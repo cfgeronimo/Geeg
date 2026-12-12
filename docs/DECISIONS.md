@@ -27,3 +27,14 @@
 - An answer that cannot be read (not JSON, or required fields missing) is reported as `SERVER`;
   HTTP 403 as `AUTH`; any other 4xx as `BAD_REQUEST`. A missing `usage` block counts as 0 tokens.
 - `Success.model` is the model id the call asked for, the same id the settings show.
+
+## 2026-12-12 — Router: classifier limits and small choices
+
+- The spec's "long paste" next to a word like summarise or extract is taken as a latest message of
+  at least 1,500 characters, or a whole conversation over 6,000 characters (so "now summarise
+  that" after a big paste still goes to DeepSeek). A latest message over 6,000 characters is bulk
+  reading whatever it says. Both numbers are constants in `TaskClassifier`.
+- A short "summarise …" with no long text is a quick question and goes to ChatGPT.
+- `NeedsKey` is returned only when all three providers have no key; a provider with no key is
+  reported as `NO_KEY` even if its cap is also reached.
+- `Provider` got a `displayName` for the plain messages ("Claude has no API key").

@@ -1,7 +1,8 @@
 package app.geeg.providers
 
-enum class Provider {
-    CLAUDE,
-    CHATGPT,
-    DEEPSEEK,
+/** The three providers, in the fixed fallback order. [displayName] is the name shown to the owner. */
+enum class Provider(val displayName: String) {
+    CLAUDE("Claude"),
+    CHATGPT("ChatGPT"),
+    DEEPSEEK("DeepSeek"),
 }
