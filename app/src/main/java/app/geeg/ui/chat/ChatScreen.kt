@@ -1,0 +1,482 @@
+package app.geeg.ui.chat
+
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.geeg.AppInfo
+import app.geeg.R
+import app.geeg.providers.Provider
+import app.geeg.router.Attempt
+import app.geeg.router.Attempt.Outcome
+import app.geeg.spend.Usd
+import app.geeg.ui.chat.ChatItem.Problem
+import app.geeg.ui.theme.GeegText
+
+private val ReadingWidth = 720.dp
+private const val MICROS_PER_CENT = Usd.MICROS_PER_DOLLAR / 100
+
+@Composable
+fun ChatRoute(viewModel: ChatViewModel, onOpenSettings: () -> Unit) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    ChatScreen(
+        state = state,
+        onSend = viewModel::send,
+        onStop = viewModel::stop,
+        onRetry = viewModel::retry,
+        onNewChat = viewModel::newChat,
+        onPick = viewModel::pick,
+        onOpenSettings = onOpenSettings,
+    )
+}
+
+@Composable
+fun ChatScreen(
+    state: ChatUiState,
+    onSend: (String) -> Unit,
+    onStop: () -> Unit,
+    onRetry: () -> Unit,
+    onNewChat: () -> Unit,
+    onPick: (Provider?) -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    var draft by rememberSaveable { mutableStateOf("") }
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
+        topBar = {
+            ChatTopBar(
+                spentTodayMicros = state.spentTodayMicros,
+                canStartNewChat = state.items.isNotEmpty(),
+                onNewChat = onNewChat,
+                onOpenSettings = onOpenSettings,
+            )
+        },
+        bottomBar = {
+            Composer(
+                draft = draft,
+                onDraftChange = { draft = it },
+                pick = state.pick,
+                onPick = onPick,
+                sending = state.sending,
+                onSend = {
+                    onSend(draft)
+                    draft = ""
+                },
+                onStop = onStop,
+            )
+        },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier.fillMaxSize().padding(innerPadding),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            if (state.items.isEmpty()) {
+                Greeting()
+            } else {
+                MessageList(state.items, state.sending, onRetry, onOpenSettings)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatTopBar(
+    spentTodayMicros: Long,
+    canStartNewChat: Boolean,
+    onNewChat: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    TopAppBar(
+        title = { Text(AppInfo.NAME) },
+        actions = {
+            SpentToday(spentTodayMicros)
+            IconButton(onClick = onNewChat, enabled = canStartNewChat) {
+                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_chat))
+            }
+            IconButton(onClick = onOpenSettings) {
+                Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings_title))
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+    )
+}
+
+/** Today's total for all providers, rounded down to whole cents. */
+@Composable
+private fun SpentToday(micros: Long) {
+    val cents = Usd.format(micros / MICROS_PER_CENT * MICROS_PER_CENT)
+    val label = if (micros in 1 until MICROS_PER_CENT) {
+        stringResource(R.string.spent_today_under_a_cent)
+    } else {
+        stringResource(R.string.spent_today, cents)
+    }
+    val description = stringResource(R.string.spent_today_description, Usd.format(micros))
+    Text(
+        text = label,
+        modifier = Modifier.padding(horizontal = 8.dp).semantics { contentDescription = description },
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun Greeting() {
+    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Text(
+            text = stringResource(R.string.greeting),
+            style = GeegText.Greeting,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+private fun MessageList(
+    items: List<ChatItem>,
+    sending: Boolean,
+    onRetry: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(items.size, sending) {
+        val rows = items.size + if (sending) 1 else 0
+        if (rows > 0) listState.animateScrollToItem(rows - 1)
+    }
+    LazyColumn(
+        modifier = Modifier.widthIn(max = ReadingWidth).fillMaxSize(),
+        state = listState,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
+    ) {
+        items(items, key = { it.id }) { item ->
+            when (item) {
+                is ChatItem.User -> UserBubble(item)
+                is ChatItem.Answer -> AnswerRow(item)
+                is Problem -> ProblemRow(item, onRetry, onOpenSettings)
+            }
+        }
+        if (sending) {
+            item(key = "thinking") { ThinkingRow() }
+        }
+    }
+}
+
+@Composable
+private fun UserBubble(item: ChatItem.User) {
+    Box(
+        modifier = Modifier.fillMaxWidth().padding(start = 48.dp),
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(20.dp),
+        ) {
+            SelectionContainer {
+                Text(
+                    text = item.text,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnswerRow(item: ChatItem.Answer) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SelectionContainer {
+            Text(text = item.text, style = GeegText.Assistant)
+        }
+        Text(
+            text = answerCaption(item),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** "ChatGPT · gpt-x", or "Claude failed (rate limit) — answered by ChatGPT · gpt-x" after a fallback. */
+@Composable
+private fun answerCaption(item: ChatItem.Answer): String {
+    val answeredBy = item.provider.displayName
+    if (item.attempts.isEmpty()) {
+        return stringResource(R.string.caption_direct, answeredBy, item.model)
+    }
+    val earlier = item.attempts.map { attemptCaption(it) }.joinToString(", ")
+    return stringResource(R.string.caption_fallback, earlier, answeredBy, item.model)
+}
+
+@Composable
+private fun attemptCaption(attempt: Attempt): String {
+    val name = attempt.provider.displayName
+    return when (attempt.outcome) {
+        Outcome.NO_KEY -> stringResource(R.string.caption_skipped, name, stringResource(R.string.outcome_no_key))
+        Outcome.CAP_REACHED ->
+            stringResource(R.string.caption_skipped, name, stringResource(R.string.outcome_cap_reached))
+        Outcome.AUTH -> stringResource(R.string.caption_failed, name, stringResource(R.string.outcome_auth))
+        Outcome.RATE_LIMIT ->
+            stringResource(R.string.caption_failed, name, stringResource(R.string.outcome_rate_limit))
+        Outcome.SERVER -> stringResource(R.string.caption_failed, name, stringResource(R.string.outcome_server))
+        Outcome.NETWORK -> stringResource(R.string.caption_failed, name, stringResource(R.string.outcome_network))
+        Outcome.BAD_REQUEST ->
+            stringResource(R.string.caption_failed, name, stringResource(R.string.outcome_bad_request))
+        Outcome.REFUSAL -> stringResource(R.string.caption_failed, name, stringResource(R.string.outcome_refusal))
+        Outcome.EMPTY -> stringResource(R.string.caption_failed, name, stringResource(R.string.outcome_empty))
+    }
+}
+
+@Composable
+private fun ProblemRow(item: Problem, onRetry: () -> Unit, onOpenSettings: () -> Unit) {
+    val needsKey = item.kind == Problem.Kind.NEEDS_KEY
+    val title = when (item.kind) {
+        Problem.Kind.NEEDS_KEY -> stringResource(R.string.problem_needs_key)
+        Problem.Kind.ALL_FAILED -> stringResource(R.string.problem_all_failed)
+        Problem.Kind.STOPPED -> stringResource(R.string.problem_stopped)
+        Problem.Kind.UNEXPECTED -> stringResource(R.string.problem_unexpected)
+    }
+    val details = if (needsKey) {
+        listOf(stringResource(R.string.problem_needs_key_detail))
+    } else {
+        item.attempts.map { it.message }
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(text = title, style = MaterialTheme.typography.titleMedium)
+        for (detail in details) {
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (needsKey) {
+                Button(onClick = onOpenSettings) { Text(stringResource(R.string.open_settings)) }
+            }
+            OutlinedButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+        }
+    }
+}
+
+@Composable
+private fun ThinkingRow() {
+    val description = stringResource(R.string.thinking)
+    val transition = rememberInfiniteTransition(label = "thinking")
+    Row(
+        modifier = Modifier
+            .heightIn(min = 24.dp)
+            .semantics {
+                contentDescription = description
+                liveRegion = LiveRegionMode.Polite
+            },
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(3) { dot ->
+            val alpha by transition.animateFloat(
+                initialValue = 0.3f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 600, delayMillis = dot * 150),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "dot",
+            )
+            Box(
+                Modifier
+                    .size(8.dp)
+                    .alpha(alpha)
+                    .background(MaterialTheme.colorScheme.onSurfaceVariant, CircleShape),
+            )
+        }
+    }
+}
+
+@Composable
+private fun Composer(
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    pick: Provider?,
+    onPick: (Provider?) -> Unit,
+    sending: Boolean,
+    onSend: () -> Unit,
+    onStop: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+            )
+            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            modifier = Modifier.widthIn(max = ReadingWidth).fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Column(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
+                TextField(
+                    value = draft,
+                    onValueChange = onDraftChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    textStyle = MaterialTheme.typography.bodyLarge,
+                    placeholder = { Text(stringResource(R.string.composer_hint)) },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    maxLines = 6,
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ModelChip(pick, onPick)
+                    Spacer(Modifier.weight(1f))
+                    if (sending) {
+                        StopButton(onStop)
+                    } else {
+                        FilledIconButton(onClick = onSend, enabled = draft.isNotBlank()) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.send))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StopButton(onStop: () -> Unit) {
+    val description = stringResource(R.string.stop)
+    FilledIconButton(
+        onClick = onStop,
+        modifier = Modifier.semantics { contentDescription = description },
+    ) {
+        Box(Modifier.size(14.dp).background(LocalContentColor.current, RoundedCornerShape(2.dp)))
+    }
+}
+
+/** The manual model pick: Auto lets the router choose, a provider puts that one first. */
+@Composable
+private fun ModelChip(pick: Provider?, onPick: (Provider?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val auto = stringResource(R.string.model_auto)
+    val description = stringResource(R.string.model_chip_description, pick?.displayName ?: auto)
+    Box {
+        Surface(
+            onClick = { open = true },
+            modifier = Modifier.semantics { contentDescription = description },
+            shape = RoundedCornerShape(16.dp),
+            color = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Row(
+                modifier = Modifier.heightIn(min = 32.dp).padding(start = 12.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(text = pick?.displayName ?: auto, style = MaterialTheme.typography.labelLarge)
+                Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+            }
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (choice in listOf<Provider?>(null) + Provider.entries) {
+                DropdownMenuItem(
+                    text = { Text(choice?.displayName ?: auto) },
+                    onClick = {
+                        onPick(choice)
+                        open = false
+                    },
+                    modifier = Modifier.semantics { selected = choice == pick },
+                    trailingIcon = {
+                        if (choice == pick) Icon(Icons.Filled.Check, contentDescription = null)
+                    },
+                )
+            }
+        }
+    }
+}

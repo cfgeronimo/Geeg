@@ -1,0 +1,33 @@
+package app.geeg.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.compose.viewModel
+import app.geeg.ui.chat.ChatRoute
+import app.geeg.ui.settings.SettingsScreen
+import app.geeg.ui.theme.GeegTheme
+
+private enum class Screen { CHAT, SETTINGS }
+
+/** The whole app: the chat, and Settings on top of it. The chat keeps its conversation meanwhile. */
+@Composable
+fun GeegApp(chatViewModelFactory: ViewModelProvider.Factory) {
+    var screen by rememberSaveable { mutableStateOf(Screen.CHAT) }
+    GeegTheme {
+        when (screen) {
+            Screen.CHAT -> ChatRoute(
+                viewModel = viewModel(factory = chatViewModelFactory),
+                onOpenSettings = { screen = Screen.SETTINGS },
+            )
+            Screen.SETTINGS -> {
+                BackHandler { screen = Screen.CHAT }
+                SettingsScreen(onBack = { screen = Screen.CHAT })
+            }
+        }
+    }
+}

@@ -38,3 +38,20 @@
 - `NeedsKey` is returned only when all three providers have no key; a provider with no key is
   reported as `NO_KEY` even if its cap is also reached.
 - `Provider` got a `displayName` for the plain messages ("Claude has no API key").
+
+## 2026-12-12 — Chat screen and app wiring: small choices
+
+- Navigation is one saved state value (chat or Settings) in `GeegApp`, with the system back button
+  handled; two screens do not need a navigation library. The chat's ViewModel belongs to the
+  Activity, so the conversation is still there after a visit to Settings.
+- A message that got no answer (no key, all providers failed, stopped, or an app error) is followed
+  by one problem row with Retry; it is always the last row. Sending a new message instead removes
+  that row and keeps the unanswered message, so a provider can then see two user turns in a row.
+- Pressing stop leaves a "Stopped before an answer arrived" row with Retry.
+- The caption under an answer lists every provider passed over before the one that answered,
+  including those skipped for a missing key or a reached cap.
+- The top bar total is all three providers together, rounded down to whole cents; a total above
+  zero and under one cent shows as "<$0.01".
+- The text being typed lives in the screen (saved across rotation), not in the ViewModel.
+- The ViewModel talks to the router through the one-method `ChatRouter` interface, so tests can
+  give it a fake.

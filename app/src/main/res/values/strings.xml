@@ -1,3 +1,42 @@
 <resources>
     <string name="app_name">Geeg</string>
+
+    <string name="back">Back</string>
+    <string name="settings_title">Settings</string>
+    <string name="open_settings">Open Settings</string>
+    <string name="new_chat">New chat</string>
+    <string name="retry">Retry</string>
+    <string name="send">Send</string>
+    <string name="stop">Stop</string>
+
+    <string name="greeting">How can I help?</string>
+    <string name="composer_hint">Message Geeg</string>
+    <string name="thinking">Geeg is thinking</string>
+
+    <string name="model_auto">Auto</string>
+    <string name="model_chip_description">Model: %1$s. Change model</string>
+
+    <string name="spent_today">$%1$s today</string>
+    <string name="spent_today_under_a_cent">&lt;$0.01 today</string>
+    <string name="spent_today_description">Spent today: %1$s US dollars</string>
+
+    <string name="caption_direct">%1$s · %2$s</string>
+    <string name="caption_fallback">%1$s — answered by %2$s · %3$s</string>
+    <string name="caption_failed">%1$s failed (%2$s)</string>
+    <string name="caption_skipped">%1$s skipped (%2$s)</string>
+    <string name="outcome_no_key">no API key</string>
+    <string name="outcome_cap_reached">daily cap reached</string>
+    <string name="outcome_auth">API key rejected</string>
+    <string name="outcome_rate_limit">rate limit</string>
+    <string name="outcome_server">server problem</string>
+    <string name="outcome_network">network problem</string>
+    <string name="outcome_bad_request">request rejected</string>
+    <string name="outcome_refusal">declined to answer</string>
+    <string name="outcome_empty">empty answer</string>
+
+    <string name="problem_needs_key">Add an API key in Settings</string>
+    <string name="problem_needs_key_detail">Geeg needs a key for Claude, ChatGPT or DeepSeek before it can answer.</string>
+    <string name="problem_all_failed">No provider could answer</string>
+    <string name="problem_stopped">Stopped before an answer arrived</string>
+    <string name="problem_unexpected">Something went wrong in the app. Your message is still here.</string>
 </resources>
