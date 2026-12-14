@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import app.geeg.ui.GeegApp
 import app.geeg.ui.chat.ChatViewModel
+import app.geeg.ui.settings.SettingsViewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -18,7 +19,10 @@ class MainActivity : ComponentActivity() {
         )
         val container = (application as GeegApplication).container
         setContent {
-            GeegApp(chatViewModelFactory = ChatViewModel.factory(container))
+            GeegApp(
+                chatViewModelFactory = ChatViewModel.factory(container),
+                settingsViewModelFactory = SettingsViewModel.factory(container),
+            )
         }
     }
 }

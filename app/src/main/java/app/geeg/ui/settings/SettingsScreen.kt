@@ -1,26 +1,96 @@
 package app.geeg.ui.settings
 
-import androidx.compose.foundation.layout.Box
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.geeg.R
+import app.geeg.providers.Provider
+import app.geeg.spend.Usd
+
+/** Settings with its view model. The window is marked secure while it is shown (no screenshots). */
+@Composable
+fun SettingsRoute(viewModel: SettingsViewModel, onBack: () -> Unit) {
+    SecureWindow()
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    SettingsScreen(
+        state = state,
+        onBack = onBack,
+        onSaveKey = viewModel::saveKey,
+        onRemoveKey = viewModel::removeKey,
+        onEdit = viewModel::edit,
+        onSaveSettings = viewModel::saveSettings,
+        onResetToday = viewModel::resetToday,
+    )
+}
+
+@Composable
+private fun SecureWindow() {
+    val activity = LocalContext.current.findActivity() ?: return
+    DisposableEffect(activity) {
+        activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(
+    state: SettingsUiState,
+    onBack: () -> Unit,
+    onSaveKey: (Provider, String) -> Unit = { _, _ -> },
+    onRemoveKey: (Provider) -> Unit = {},
+    onEdit: (Provider, Field, String) -> Unit = { _, _, _ -> },
+    onSaveSettings: (Provider) -> Unit = {},
+    onResetToday: (Provider) -> Unit = {},
+) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -40,6 +110,162 @@ fun SettingsScreen(onBack: () -> Unit) {
             )
         },
     ) { innerPadding ->
-        Box(Modifier.fillMaxSize().padding(innerPadding))
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            state.cards.forEach { card ->
+                ProviderCardView(
+                    card = card,
+                    onSaveKey = { onSaveKey(card.provider, it) },
+                    onRemoveKey = { onRemoveKey(card.provider) },
+                    onEdit = { field, text -> onEdit(card.provider, field, text) },
+                    onSaveSettings = { onSaveSettings(card.provider) },
+                    onResetToday = { onResetToday(card.provider) },
+                )
+            }
+        }
     }
+}
+
+@Composable
+private fun ProviderCardView(
+    card: ProviderCard,
+    onSaveKey: (String) -> Unit,
+    onRemoveKey: () -> Unit,
+    onEdit: (Field, String) -> Unit,
+    onSaveSettings: () -> Unit,
+    onResetToday: () -> Unit,
+) {
+    val name = card.provider.displayName
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(name, style = MaterialTheme.typography.titleMedium)
+            Text(
+                stringResource(
+                    when (card.keyStatus) {
+                        KeyStatus.CHECKING -> R.string.key_checking
+                        KeyStatus.SAVED -> R.string.key_saved
+                        KeyStatus.NONE -> R.string.key_none
+                    },
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+
+            // The typed key lives here only until Save; it is not saved across rotation on purpose.
+            var typedKey by remember { mutableStateOf("") }
+            OutlinedTextField(
+                value = typedKey,
+                onValueChange = { typedKey = it },
+                label = { Text(stringResource(R.string.key_field_label, name)) },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    autoCorrectEnabled = false,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (card.keySaveFailed) {
+                Text(
+                    stringResource(R.string.key_save_failed),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        onSaveKey(typedKey)
+                        typedKey = ""
+                    },
+                    enabled = typedKey.isNotBlank(),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text(stringResource(R.string.save_key)) }
+                OutlinedButton(
+                    onClick = onRemoveKey,
+                    enabled = card.keyStatus == KeyStatus.SAVED,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text(stringResource(R.string.remove_key)) }
+            }
+
+            AmountField(card, Field.MODEL_ID, R.string.model_id_label, onEdit, KeyboardType.Ascii)
+            AmountField(card, Field.INPUT_PRICE, R.string.input_price_label, onEdit)
+            AmountField(card, Field.OUTPUT_PRICE, R.string.output_price_label, onEdit)
+            AmountField(card, Field.DAILY_CAP, R.string.daily_cap_label, onEdit)
+            Button(
+                onClick = onSaveSettings,
+                enabled = card.hasUnsavedChanges,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text(stringResource(R.string.save_settings, name)) }
+
+            Text(
+                stringResource(
+                    R.string.spent_of_cap,
+                    Usd.format(card.spentTodayMicros),
+                    Usd.format(card.saved.dailyCapMicros),
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (card.blocked) {
+                Text(
+                    stringResource(R.string.blocked_by_cap, name),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            TextButton(
+                onClick = onResetToday,
+                enabled = card.spentTodayMicros > 0,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text(stringResource(R.string.reset_today, name)) }
+        }
+    }
+}
+
+@Composable
+private fun AmountField(
+    card: ProviderCard,
+    field: Field,
+    label: Int,
+    onEdit: (Field, String) -> Unit,
+    keyboardType: KeyboardType = KeyboardType.Decimal,
+) {
+    val text = when (field) {
+        Field.MODEL_ID -> card.form.modelId
+        Field.INPUT_PRICE -> card.form.inputPrice
+        Field.OUTPUT_PRICE -> card.form.outputPrice
+        Field.DAILY_CAP -> card.form.dailyCap
+    }
+    val invalid = field in card.invalid
+    OutlinedTextField(
+        value = text,
+        onValueChange = { onEdit(field, it) },
+        label = { Text(stringResource(label, card.provider.displayName)) },
+        singleLine = true,
+        isError = invalid,
+        supportingText = if (invalid) {
+            {
+                Text(
+                    stringResource(
+                        if (field == Field.MODEL_ID) R.string.error_model_id else R.string.error_amount,
+                    ),
+                )
+            }
+        } else {
+            null
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, autoCorrectEnabled = false),
+        modifier = Modifier.fillMaxWidth(),
+    )
 }

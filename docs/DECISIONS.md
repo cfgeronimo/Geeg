@@ -55,3 +55,12 @@
 - The text being typed lives in the screen (saved across rotation), not in the ViewModel.
 - The ViewModel talks to the router through the one-method `ChatRouter` interface, so tests can
   give it a fake.
+
+## 2026-12-14 — Settings screen: small choices
+
+- A typed key is kept in plain `remember` state (not `rememberSaveable`), so it never goes into the
+  saved-instance bundle; rotating the phone clears a key that was typed but not saved.
+- Field labels carry the provider name ("Claude API key", "DeepSeek daily cap (USD)") so screen
+  readers and tests can tell the three cards apart.
+- `FLAG_SECURE` is set by `SettingsRoute` while it is shown and cleared when it leaves.
+- "Reset today" is disabled while nothing has been spent today.

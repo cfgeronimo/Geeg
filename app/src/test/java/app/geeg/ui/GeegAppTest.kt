@@ -13,12 +13,15 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.core.app.ApplicationProvider
 import app.geeg.AppContainer
+import app.geeg.TestDataStore
 import app.geeg.keys.FakeCipher
 import app.geeg.providers.Provider
 import app.geeg.router.Attempt
 import app.geeg.router.Attempt.Outcome
 import app.geeg.router.RouteResult
 import app.geeg.ui.chat.ChatViewModel
+import app.geeg.ui.settings.SettingsViewModel
+import app.geeg.ui.settings.settingsViewModelFor
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Rule
 import org.junit.Test
@@ -32,11 +35,21 @@ class GeegAppTest {
     @get:Rule
     val compose = createComposeRule()
 
+    @get:Rule
+    val settingsData = TestDataStore()
+
+    @get:Rule
+    val spendData = TestDataStore()
+
+    private fun settingsFactory() = viewModelFactory {
+        initializer { settingsViewModelFor(settingsData, spendData) }
+    }
+
     @Test
     fun withNoKeysSendingAsksForAKeyAndTheButtonOpensSettings() {
         val context: Context = ApplicationProvider.getApplicationContext()
         val container = AppContainer(context, FakeCipher())
-        compose.setContent { GeegApp(ChatViewModel.factory(container)) }
+        compose.setContent { GeegApp(ChatViewModel.factory(container), SettingsViewModel.factory(container)) }
 
         send("Hello")
         waitForText("Add an API key in Settings")
@@ -61,7 +74,7 @@ class GeegAppTest {
                 )
             }
         }
-        compose.setContent { GeegApp(factory) }
+        compose.setContent { GeegApp(factory, settingsFactory()) }
 
         send("Plan my week")
         waitForText("Monday first.")
@@ -76,7 +89,7 @@ class GeegAppTest {
         val factory = viewModelFactory {
             initializer { ChatViewModel(router = { _, _ -> RouteResult.NeedsKey }, spentTodayMicros = flowOf(0L)) }
         }
-        compose.setContent { GeegApp(factory) }
+        compose.setContent { GeegApp(factory, settingsFactory()) }
 
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithContentDescription("Back").assertIsDisplayed().performClick()

@@ -39,4 +39,21 @@
     <string name="problem_all_failed">No provider could answer</string>
     <string name="problem_stopped">Stopped before an answer arrived</string>
     <string name="problem_unexpected">Something went wrong in the app. Your message is still here.</string>
+    <string name="key_checking">Checking for a saved key…</string>
+    <string name="key_saved">Key saved</string>
+    <string name="key_none">No key</string>
+    <string name="key_field_label">%1$s API key</string>
+    <string name="key_save_failed">The key could not be saved. Try again.</string>
+    <string name="save_key">Save key</string>
+    <string name="remove_key">Remove key</string>
+    <string name="model_id_label">%1$s model id</string>
+    <string name="input_price_label">%1$s input price (USD per million tokens)</string>
+    <string name="output_price_label">%1$s output price (USD per million tokens)</string>
+    <string name="daily_cap_label">%1$s daily cap (USD)</string>
+    <string name="error_model_id">Enter a model id.</string>
+    <string name="error_amount">Enter an amount like 1.50 (0 or more, no $ sign).</string>
+    <string name="save_settings">Save %1$s settings</string>
+    <string name="spent_of_cap">Spent today: $%1$s of $%2$s</string>
+    <string name="blocked_by_cap">The daily cap is 0, so Geeg never calls %1$s.</string>
+    <string name="reset_today">Reset %1$s today</string>
 </resources>
