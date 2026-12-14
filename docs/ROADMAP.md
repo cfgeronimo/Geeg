@@ -19,7 +19,7 @@ Nothing below is built yet. Figures marked *estimate* are guesses to check on th
 
 ## Build order
 
-cfg's items 1–6 are phases 2–7 here, in the same order. Suggested build order: **3 → 2 → 4 (no-root part) → 5 → 6 → 7**.
+cfg's items 1–6 are phases 2–7 here, in the same order. Suggested build order: **3 → 2 → 4 → 5 → 6 → 7 → 8**.
 Voice output (3) is simpler than the wake word and is needed to hear replies anyway. The laptop service
 from phase 5 is reused by phase 6.
 
@@ -27,7 +27,7 @@ from phase 5 is reused by phase 6.
 |---|---|---|---|
 | 2 | Offline wake word | mic foreground service, ONNX Runtime, a trained "Geeg" model | Large |
 | 3 | Female voice replies (Piper on phone) | sherpa-onnx, one Piper voice (~60 MB) | Medium |
-| 4 | Phone control | mostly no root; root only for Wi-Fi | Medium |
+| 4 | Phone control | root (phone is already rooted) + standard permissions | Medium |
 | 5 | Hand-off to laptop | small LAN service on the laptop | Medium |
 | 6 | Memory of past chats | exports from 3 providers, index on laptop, phase 5 | Large |
 | 7 | Calendar and Gmail | Google OAuth, confirm before any send | Medium |
@@ -46,8 +46,8 @@ sherpa-onnx later if accuracy is poor.
 - **Limits:**
   - Android 14+ does not let an app *start* a microphone foreground service from the background. It must
     be started while Geeg is open (or from its notification) and then keeps running with the screen locked.
-  - OxygenOS battery optimisation kills background services. Geeg must be set to "Unrestricted"
-    battery use, or it will stop listening.
+  - OxygenOS battery optimisation kills background services. On this rooted phone Geeg adds itself
+    to the Doze whitelist through root (phase 4's `RootShell`), or cfg sets "Unrestricted" battery use.
   - A made-up word needs tuning: expect false triggers (TV, talk) and misses until the threshold is set.
   - **Battery:** the mic and inference run all the time, about every 80 ms. *Estimate:* a few percent
     per hour on the N30's Snapdragon 695, so a full day of listening could take a large part of the
@@ -66,22 +66,27 @@ sherpa-onnx later if accuracy is poor.
 
 ## Phase 4 — Phone control (Wi-Fi, brightness, open apps, read notifications)
 
-Most of this does **not** need root:
+The N30 is **already rooted**, so there is no bootloader unlock or wipe step. Plan: use the normal
+Android API where one exists (it keeps working after OS updates and needs no `su` prompt), and root
+where Android blocks apps.
 
-| Action | Without root | With root |
-|---|---|---|
-| Brightness | `WRITE_SETTINGS` permission (user grants once) | — |
-| Open apps | launch intents; `<queries>` in the manifest for package visibility | — |
-| Read notifications aloud | `NotificationListenerService` (user grants once) + phase 3 voice | — |
-| Wi-Fi on/off | not allowed since Android 10, only the system Wi-Fi panel | `svc wifi enable/disable` via `su` |
+| Action | How |
+|---|---|
+| Wi-Fi on/off | root: `su -c 'svc wifi enable'` / `disable` (apps can't do this since Android 10) |
+| Brightness | `WRITE_SETTINGS`, granted once **by root** (`appops set app.geeg WRITE_SETTINGS allow`) so there is no settings screen to visit |
+| Open apps | launch intents; `<queries>` in the manifest for package visibility |
+| Read notifications aloud | `NotificationListenerService`, enabled once **by root** (`cmd notification allow_listener …`) + phase 3 voice |
+| Keep Geeg alive (helps phase 2) | root: `dumpsys deviceidle whitelist +app.geeg` so OxygenOS battery saving does not kill the listener |
 
-- **Root limits:** rooting needs an unlocked bootloader, which **wipes the phone**. Whether the N30
-  variant can be unlocked depends on the model/carrier and must be checked first. After root
-  (Magisk), Play Integrity fails, so banking and some payment apps may stop working, and OTA
-  updates get harder. Recommendation: build the no-root part first and decide on root separately.
-- Spoken commands map to a small fixed list of actions (no free-form shell). Notifications from
-  apps on a block list are never read aloud.
-- **Remove:** switch off and revoke the permissions; delete `app.geeg.control`.
+- **How root is used:** one small `RootShell` class runs `su -c` with a **fixed list of commands**,
+  never text built from speech or from a model's answer. The first use triggers the root manager's
+  (e.g. Magisk's) grant prompt once.
+- **Limits:** an OxygenOS update can remove root until it is re-patched. Each action then falls back to
+  the no-root path (Wi-Fi shows the system Wi-Fi panel instead). Root apps can fail Play Integrity,
+  which is already the case on this phone and not changed by Geeg.
+- Spoken commands map to a small fixed list of actions. Notifications from apps on a block list are
+  never read aloud.
+- **Remove:** switch off; revoke Geeg's root grant in the root manager; delete `app.geeg.control`.
 
 ## Phase 5 — Hand-off to the laptop over home Wi-Fi
 
