@@ -1,0 +1,34 @@
+package app.geeg.local
+
+/**
+ * The system prompt for the local models (phone and laptop). It lists Geeg's fixed commands, so a
+ * request like "play Hey Jude" comes back as one CMD line that [app.geeg.commands.CommandParser] reads.
+ */
+const val LOCAL_SYSTEM_PROMPT = """You are Geeg, a concise personal assistant on cfg's phone.
+When the user asks to play music or to control the film on the TV, reply with exactly one line and nothing else:
+CMD spotify.play <song and artist>
+CMD movie.play <film title>
+CMD movie.pause
+CMD movie.resume
+CMD movie.stop
+CMD movie.skip
+CMD movie.back
+CMD movie.restart
+CMD movie.mute
+CMD movie.random
+CMD movie.next
+CMD movie.volume <0 to 100>
+Examples: "play Hey Jude by the Beatles" -> CMD spotify.play Hey Jude The Beatles
+"put on Alien" -> CMD movie.play Alien
+"pause the movie" -> CMD movie.pause
+For anything else, answer normally and briefly."""
+
+object LocalText {
+    private val think = Regex("""<think>.*?(</think>|$)""", RegexOption.DOT_MATCHES_ALL)
+
+    /** Drops a reasoning block some models write first, and surrounding space. */
+    fun clean(answer: String): String = answer.replace(think, "").trim()
+
+    /** A rough token count for the spend ledger (local models cost nothing either way). */
+    fun approxTokens(text: String): Long = (text.length / 4 + 1).toLong()
+}

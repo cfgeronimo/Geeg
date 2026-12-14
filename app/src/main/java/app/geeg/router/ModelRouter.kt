@@ -1,5 +1,7 @@
 package app.geeg.router
 
+import app.geeg.keys.ApiKey
+
 import app.geeg.providers.ChatClient
 import app.geeg.providers.ChatMessage
 import app.geeg.providers.Provider
@@ -15,16 +17,17 @@ class ModelRouter(
     private val keys: KeySource,
     private val models: ModelSource,
     private val spend: SpendLedger,
+    private val policy: RoutePolicy = RoutePolicy.CloudOnly,
 ) {
     init {
-        require(clients.keys.containsAll(Provider.entries)) { "Every provider needs a client" }
+        require(clients.keys.containsAll(Provider.cloud)) { "Every cloud provider needs a client" }
     }
 
     /** [pick] is the provider the owner chose by hand; null lets the classifier choose. */
     suspend fun send(conversation: List<ChatMessage>, pick: Provider? = null): RouteResult {
         val attempts = mutableListOf<Attempt>()
-        for (provider in order(conversation, pick)) {
-            val key = keys.keyFor(provider)
+        for (provider in policy.order(conversation, pick).filter { it in clients }) {
+            val key = if (provider.needsKey) keys.keyFor(provider) else NO_KEY_NEEDED
             if (key == null) {
                 attempts += Attempt(provider, Outcome.NO_KEY, "${provider.displayName} has no API key")
                 continue
@@ -47,17 +50,12 @@ class ModelRouter(
                     attempts += Attempt(provider, outcomeOf(result.kind), result.safeMessage)
             }
         }
-        return if (attempts.all { it.outcome == Outcome.NO_KEY }) {
+        val unset = setOf(Outcome.NO_KEY, Outcome.UNAVAILABLE)
+        return if (attempts.any { it.outcome == Outcome.NO_KEY } && attempts.all { it.outcome in unset }) {
             RouteResult.NeedsKey
         } else {
             RouteResult.AllFailed(attempts.toList())
         }
-    }
-
-    /** The first choice, then the other providers in the fixed order Claude, ChatGPT, DeepSeek. */
-    private fun order(conversation: List<ChatMessage>, pick: Provider?): List<Provider> {
-        val first = pick ?: TaskClassifier.classify(conversation).firstChoice
-        return listOf(first) + (Provider.entries - first)
     }
 
     private fun outcomeOf(kind: ProviderResult.Failure.Kind): Outcome = when (kind) {
@@ -68,5 +66,11 @@ class ModelRouter(
         ProviderResult.Failure.Kind.BAD_REQUEST -> Outcome.BAD_REQUEST
         ProviderResult.Failure.Kind.REFUSAL -> Outcome.REFUSAL
         ProviderResult.Failure.Kind.EMPTY -> Outcome.EMPTY
+        ProviderResult.Failure.Kind.UNAVAILABLE -> Outcome.UNAVAILABLE
+    }
+
+    private companion object {
+        /** Passed to the on-phone client, which needs no key and never reads it. */
+        val NO_KEY_NEEDED = ApiKey("none")
     }
 }

@@ -1,0 +1,186 @@
+// JNI bridge between Geeg and llama.cpp: load one GGUF model, answer one conversation at a time.
+#include <jni.h>
+#include <android/log.h>
+
+#include <atomic>
+#include <string>
+#include <vector>
+
+#include "llama.h"
+
+#define LOG_TAG "GeegLlama"
+
+namespace {
+
+struct Session {
+    llama_model * model = nullptr;
+    llama_context * ctx = nullptr;
+    llama_sampler * smpl = nullptr;
+    llama_batch_ext * batch = nullptr;
+    std::atomic<bool> cancelled{false};
+};
+
+void throwIllegalState(JNIEnv * env, const char * message) {
+    jclass cls = env->FindClass("java/lang/IllegalStateException");
+    if (cls != nullptr) env->ThrowNew(cls, message);
+}
+
+std::string toStdString(JNIEnv * env, jstring text) {
+    const char * chars = env->GetStringUTFChars(text, nullptr);
+    std::string out(chars);
+    env->ReleaseStringUTFChars(text, chars);
+    return out;
+}
+
+void setTokens(llama_batch_ext * batch, const llama_token * tokens, int32_t count, llama_pos firstPos) {
+    llama_batch_ext_clear(batch);
+    for (int32_t i = 0; i < count; ++i) {
+        const int32_t idx = llama_batch_ext_add_token(batch, 0, tokens[i]);
+        const llama_pos pos = firstPos + i;
+        llama_batch_ext_set_pos(batch, idx, &pos);
+    }
+    llama_batch_ext_set_output_logits(batch, count - 1, true);
+}
+
+// Formats the conversation with the model's own chat template, or ChatML if it has none we know.
+bool format(const llama_model * model, const std::vector<llama_chat_message> & messages, std::string & out) {
+    const char * candidates[2] = {llama_model_chat_template(model, nullptr), "chatml"};
+    for (const char * tmpl : candidates) {
+        if (tmpl == nullptr) continue;
+        std::vector<char> buf(4096);
+        int32_t n = llama_chat_apply_template(tmpl, messages.data(), messages.size(), true, buf.data(), buf.size());
+        if (n > static_cast<int32_t>(buf.size())) {
+            buf.resize(n);
+            n = llama_chat_apply_template(tmpl, messages.data(), messages.size(), true, buf.data(), buf.size());
+        }
+        if (n >= 0) {
+            out.assign(buf.data(), n);
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_app_geeg_llama_LlamaNative_load(JNIEnv * env, jobject, jstring path, jint nCtx, jint nThreads) {
+    llama_log_set([](ggml_log_level level, const char * text, void *) {
+        if (level >= GGML_LOG_LEVEL_ERROR) __android_log_write(ANDROID_LOG_ERROR, LOG_TAG, text);
+    }, nullptr);
+    llama_backend_init();
+
+    auto * s = new Session();
+    llama_model_params mp = llama_model_default_params();
+    mp.n_gpu_layers = 0;
+    s->model = llama_model_load_from_file(toStdString(env, path).c_str(), mp);
+    if (s->model == nullptr) {
+        delete s;
+        throwIllegalState(env, "The model file could not be loaded");
+        return 0;
+    }
+    llama_context_params cp = llama_context_default_params();
+    cp.n_ctx = nCtx;
+    cp.n_batch = nCtx;
+    cp.n_threads = nThreads;
+    cp.n_threads_batch = nThreads;
+    s->ctx = llama_init_from_model(s->model, cp);
+    if (s->ctx == nullptr) {
+        llama_model_free(s->model);
+        delete s;
+        throwIllegalState(env, "Not enough memory to start the model");
+        return 0;
+    }
+    s->smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
+    llama_sampler_chain_add(s->smpl, llama_sampler_init_top_p(0.9f, 1));
+    llama_sampler_chain_add(s->smpl, llama_sampler_init_temp(0.7f));
+    llama_sampler_chain_add(s->smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+    s->batch = llama_batch_ext_init(s->ctx);
+    return reinterpret_cast<jlong>(s);
+}
+
+// roles and texts have the same length. Returns the answer as UTF-8 bytes.
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_app_geeg_llama_LlamaNative_chat(JNIEnv * env, jobject, jlong handle, jobjectArray roles,
+                                      jobjectArray texts, jint maxTokens) {
+    auto * s = reinterpret_cast<Session *>(handle);
+    s->cancelled = false;
+
+    const jsize count = env->GetArrayLength(roles);
+    std::vector<std::string> roleStore, textStore;
+    roleStore.reserve(count);
+    textStore.reserve(count);
+    std::vector<llama_chat_message> messages;
+    for (jsize i = 0; i < count; ++i) {
+        auto role = static_cast<jstring>(env->GetObjectArrayElement(roles, i));
+        auto text = static_cast<jstring>(env->GetObjectArrayElement(texts, i));
+        roleStore.push_back(toStdString(env, role));
+        textStore.push_back(toStdString(env, text));
+        env->DeleteLocalRef(role);
+        env->DeleteLocalRef(text);
+    }
+    for (jsize i = 0; i < count; ++i) messages.push_back({roleStore[i].c_str(), textStore[i].c_str()});
+
+    std::string prompt;
+    if (!format(s->model, messages, prompt)) {
+        throwIllegalState(env, "The conversation could not be formatted for this model");
+        return nullptr;
+    }
+
+    const llama_vocab * vocab = llama_model_get_vocab(s->model);
+    const int32_t needed = -llama_tokenize(vocab, prompt.c_str(), prompt.size(), nullptr, 0, true, true);
+    std::vector<llama_token> tokens(needed);
+    if (llama_tokenize(vocab, prompt.c_str(), prompt.size(), tokens.data(), tokens.size(), true, true) < 0) {
+        throwIllegalState(env, "The conversation could not be tokenized");
+        return nullptr;
+    }
+    const int32_t nCtx = static_cast<int32_t>(llama_n_ctx(s->ctx));
+    if (needed + maxTokens > nCtx) {
+        throwIllegalState(env, "The conversation is too long for the on-phone model");
+        return nullptr;
+    }
+
+    llama_memory_clear(llama_get_memory(s->ctx), true);
+    llama_sampler_reset(s->smpl);
+
+    std::string answer;
+    const llama_token * next = tokens.data();
+    int32_t nextCount = needed;
+    llama_pos pos = 0;
+    llama_token token;
+    for (int32_t produced = 0; produced < maxTokens && !s->cancelled.load(); ++produced) {
+        setTokens(s->batch, next, nextCount, pos);
+        if (llama_process(s->ctx, LLAMA_PROCESS_TYPE_DECODE, s->batch) != 0) {
+            throwIllegalState(env, "The model stopped with an error");
+            return nullptr;
+        }
+        pos += nextCount;
+        token = llama_sampler_sample(s->smpl, s->ctx, -1);
+        if (llama_vocab_is_eog(vocab, token)) break;
+        char piece[256];
+        const int32_t n = llama_token_to_piece(vocab, token, piece, sizeof(piece), 0, false);
+        if (n > 0) answer.append(piece, n);
+        next = &token;
+        nextCount = 1;
+    }
+
+    jbyteArray out = env->NewByteArray(static_cast<jsize>(answer.size()));
+    env->SetByteArrayRegion(out, 0, static_cast<jsize>(answer.size()),
+                            reinterpret_cast<const jbyte *>(answer.data()));
+    return out;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_geeg_llama_LlamaNative_cancel(JNIEnv *, jobject, jlong handle) {
+    reinterpret_cast<Session *>(handle)->cancelled = true;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_geeg_llama_LlamaNative_free(JNIEnv *, jobject, jlong handle) {
+    auto * s = reinterpret_cast<Session *>(handle);
+    llama_batch_ext_free(s->batch);
+    llama_sampler_free(s->smpl);
+    llama_free(s->ctx);
+    llama_model_free(s->model);
+    delete s;
+}

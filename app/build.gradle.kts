@@ -52,6 +52,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    implementation(project(":llama"))
     implementation(libs.anthropic.java)
     implementation(libs.openai.java)
     debugImplementation(libs.compose.ui.tooling)

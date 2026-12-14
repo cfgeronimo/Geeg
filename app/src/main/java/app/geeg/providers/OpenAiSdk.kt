@@ -16,13 +16,15 @@ internal suspend fun callWithOpenAiSdk(
     baseUrl: String,
     readTimeout: Duration,
     apiKey: ApiKey,
+    connectTimeout: Duration = CONNECT_TIMEOUT,
+    ioFailure: () -> ProviderResult = { networkFailure(providerName) },
     call: suspend (OpenAIClientAsync) -> ProviderResult,
 ): ProviderResult {
     val client = OpenAIOkHttpClientAsync.builder()
         .apiKey(apiKey.value)
         .baseUrl(baseUrl)
         .maxRetries(MAX_SDK_RETRIES)
-        .timeout(Timeout.builder().connect(CONNECT_TIMEOUT).read(readTimeout).build())
+        .timeout(Timeout.builder().connect(connectTimeout).read(readTimeout).build())
         .logLevel(LogLevel.OFF)
         .build()
     return try {
@@ -30,7 +32,7 @@ internal suspend fun callWithOpenAiSdk(
     } catch (e: OpenAIServiceException) {
         httpFailure(providerName, e.statusCode())
     } catch (e: OpenAIIoException) {
-        networkFailure(providerName)
+        ioFailure()
     } catch (e: OpenAIException) {
         unreadableFailure(providerName)
     } finally {

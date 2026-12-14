@@ -3,20 +3,29 @@ package app.geeg
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
+import app.geeg.commands.CommandingRouter
+import app.geeg.commands.HubCommandRunner
 import app.geeg.keys.ApiKeyStore
 import app.geeg.keys.KeystoreCipher
 import app.geeg.keys.SecretCipher
 import app.geeg.providers.ChatGptClient
 import app.geeg.providers.ClaudeClient
+import app.geeg.local.AppPhoneModelFiles
+import app.geeg.local.LlamaEngine
+import app.geeg.local.PhoneModelFiles
 import app.geeg.providers.DeepSeekClient
+import app.geeg.providers.LaptopClient
+import app.geeg.providers.OnPhoneClient
 import app.geeg.providers.Provider
 import app.geeg.router.GuardedSpend
 import app.geeg.router.ModelRouter
+import app.geeg.router.RoutePolicy
 import app.geeg.router.StoredKeys
 import app.geeg.router.StoredModels
 import app.geeg.settings.SettingsStore
 import app.geeg.spend.SpendGuard
 import app.geeg.spend.SpendStore
+import java.io.File
 import java.time.Clock
 
 /** The app's long-lived objects, built once by hand. [cipher] is replaceable for JVM tests. */
@@ -35,14 +44,27 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         Clock.systemDefaultZone(),
     )
 
-    val router = ModelRouter(
-        clients = mapOf(
-            Provider.CLAUDE to ClaudeClient(),
-            Provider.CHATGPT to ChatGptClient(),
-            Provider.DEEPSEEK to DeepSeekClient(),
+    val phoneModels: PhoneModelFiles = AppPhoneModelFiles(File(appContext.getExternalFilesDir(null), "models"))
+
+    private val homeNetwork = WifiHomeNetwork(appContext)
+
+    private val keys = StoredKeys(apiKeyStore)
+
+    /** The chat's router: phone first, laptop on home Wi-Fi, then the cloud; plus fixed commands. */
+    val router = CommandingRouter(
+        models = ModelRouter(
+            clients = mapOf(
+                Provider.CLAUDE to ClaudeClient(),
+                Provider.CHATGPT to ChatGptClient(),
+                Provider.DEEPSEEK to DeepSeekClient(),
+                Provider.ON_PHONE to OnPhoneClient(LlamaEngine(), phoneModels),
+                Provider.LAPTOP to LaptopClient(homeNetwork),
+            ),
+            keys = keys,
+            models = StoredModels(settingsStore),
+            spend = GuardedSpend(SpendGuard(settingsStore, spendStore)),
+            policy = RoutePolicy.PhoneFirst,
         ),
-        keys = StoredKeys(apiKeyStore),
-        models = StoredModels(settingsStore),
-        spend = GuardedSpend(SpendGuard(settingsStore, spendStore)),
+        commands = HubCommandRunner(homeNetwork, token = { keys.keyFor(Provider.LAPTOP) }),
     )
 }

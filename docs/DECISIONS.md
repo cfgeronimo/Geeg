@@ -64,3 +64,25 @@
   readers and tests can tell the three cards apart.
 - `FLAG_SECURE` is set by `SettingsRoute` while it is shown and cleared when it leaves.
 - "Reset today" is disabled while nothing has been spent today.
+
+## 2026-12-14 — Phase 2: on-phone main model
+
+- `Provider` gained `ON_PHONE` and `LAPTOP`. The phone needs no key; the laptop's "key" is the Geeg
+  hub token, kept in the same encrypted store. Local models cost 0 per token.
+- `ModelRouter` takes a `RoutePolicy`. `CloudOnly` keeps phase 1's order (its tests are unchanged);
+  the app uses `PhoneFirst`: quick work → phone, laptop, ChatGPT, Claude, DeepSeek; planning/writing/code
+  → laptop, Claude, ChatGPT, DeepSeek, phone; bulk reading → laptop, DeepSeek, Claude, ChatGPT, phone.
+- A local model that is not set up or not reachable fails as `UNAVAILABLE` and is shown as
+  "skipped (not available)". `NeedsKey` now means: no cloud key, and no local model set up.
+- The laptop is only tried when the phone is on Wi-Fi (connect timeout 3 s). The phone cannot tell
+  *which* Wi-Fi without location permission, so on another Wi-Fi it may knock on 192.168.1.7; the hub
+  token is the protection. Cleartext HTTP is allowed to 192.168.1.7 only.
+- Commands: only the local models get the command prompt, and only their answers are read for a
+  `CMD` line, so a cloud answer can never run anything. The phone sends the command to the hub, which
+  maps it to a fixed argument list and never uses a shell. Characters that cmd.exe treats as syntax
+  are refused (`&` becomes "and").
+- On-phone inference: llama.cpp release b13298, built from source by CMake for arm64 with
+  dot-product/fp16, CPU only, 4 threads, 4,096-token context, answers up to 512 tokens. The chat
+  template comes from the model file, with ChatML as the fallback. `<think>` blocks are removed.
+- Model files are copied by adb into the app's external files folder (`.../Android/data/app.geeg/files/models`)
+  instead of being downloaded on the phone. Settings shows which are there and picks one.

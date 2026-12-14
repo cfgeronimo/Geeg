@@ -8,6 +8,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import app.geeg.AppContainer
 import app.geeg.keys.ApiKey
 import app.geeg.keys.ApiKeyStore
+import app.geeg.local.PhoneModel
+import app.geeg.local.PhoneModelFiles
 import app.geeg.providers.Provider
 import app.geeg.settings.SettingsStore
 import app.geeg.spend.SpendStore
@@ -30,6 +32,7 @@ class SettingsViewModel(
     private val settings: SettingsStore,
     private val spend: SpendStore,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val phoneModels: PhoneModelFiles = PhoneModelFiles.None,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SettingsUiState())
@@ -41,7 +44,13 @@ class SettingsViewModel(
             changeAll { it.copy(keyStatus = statusOf(saved.getValue(it.provider))) }
         }
         viewModelScope.launch {
+            val present = withContext(io) { PhoneModel.entries.filter { phoneModels.fileFor(it) != null }.toSet() }
+            _state.update { it.copy(phone = it.phone.copy(present = present, folder = phoneModels.folder)) }
+        }
+        viewModelScope.launch {
             settings.all.collect { all ->
+                val selected = PhoneModel.byId(all.getValue(Provider.ON_PHONE).modelId)
+                _state.update { it.copy(phone = it.phone.copy(selected = selected)) }
                 changeAll { card ->
                     val now = all.getValue(card.provider)
                     // Text the owner is still editing stays; an untouched form follows the store.
@@ -97,6 +106,15 @@ class SettingsViewModel(
         viewModelScope.launch { settings.set(provider, valid) }
     }
 
+    /** Which model file the phone runs. Takes effect on the next message. */
+    fun pickPhoneModel(model: PhoneModel) {
+        _state.update { it.copy(phone = it.phone.copy(selected = model)) }
+        viewModelScope.launch {
+            val current = settings.get(Provider.ON_PHONE)
+            settings.set(Provider.ON_PHONE, current.copy(modelId = model.id))
+        }
+    }
+
     fun resetToday(provider: Provider) {
         viewModelScope.launch { spend.resetToday(provider) }
     }
@@ -114,7 +132,12 @@ class SettingsViewModel(
     companion object {
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                SettingsViewModel(container.apiKeyStore, container.settingsStore, container.spendStore)
+                SettingsViewModel(
+                    keys = container.apiKeyStore,
+                    settings = container.settingsStore,
+                    spend = container.spendStore,
+                    phoneModels = container.phoneModels,
+                )
             }
         }
     }

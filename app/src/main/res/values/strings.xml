@@ -33,6 +33,7 @@
     <string name="outcome_bad_request">request rejected</string>
     <string name="outcome_refusal">declined to answer</string>
     <string name="outcome_empty">empty answer</string>
+    <string name="outcome_unavailable">not available</string>
 
     <string name="problem_needs_key">Add an API key in Settings</string>
     <string name="problem_needs_key_detail">Geeg needs a key for Claude, ChatGPT or DeepSeek before it can answer.</string>
@@ -56,4 +57,9 @@
     <string name="spent_of_cap">Spent today: $%1$s of $%2$s</string>
     <string name="blocked_by_cap">The daily cap is 0, so Geeg never calls %1$s.</string>
     <string name="reset_today">Reset %1$s today</string>
+    <string name="phone_model_title">On-phone model</string>
+    <string name="phone_model_detail">Geeg\'s main model runs on this phone, offline. Harder questions go to the laptop on home Wi-Fi, otherwise to the cloud.</string>
+    <string name="phone_model_present">On the phone (about %1$s GB)</string>
+    <string name="phone_model_missing">Not on the phone yet (about %1$s GB)</string>
+    <string name="phone_model_folder">Model files go in: %1$s</string>
 </resources>

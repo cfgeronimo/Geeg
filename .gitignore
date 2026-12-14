@@ -38,3 +38,7 @@ google-services.json
 
 # Logs
 *.log
+
+# Geeg hub secret and caches
+laptop/geeg-hub/token.txt
+__pycache__/

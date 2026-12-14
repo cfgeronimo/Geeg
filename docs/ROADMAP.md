@@ -40,6 +40,8 @@ sherpa-onnx later if accuracy is poor.
 
 ## Phase 2 — Main model: uncensored (abliterated) on the phone, laptop models as the step up
 
+**Status (2026-12-14): code written, tests pending** — see DECISIONS.md. Laptop side: `laptop/geeg-hub`.
+
 **Role in Geeg.** From phase 2 on, the on-phone model is Geeg's **main model**: Auto sends every
 task to it first (chat, and later the wake-word requests, phone control, memory search and email
 summaries). A question the router judges harder (planning, writing, code, long reading) goes up to

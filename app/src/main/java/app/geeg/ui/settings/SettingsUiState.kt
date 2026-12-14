@@ -1,5 +1,6 @@
 package app.geeg.ui.settings
 
+import app.geeg.local.PhoneModel
 import app.geeg.providers.Provider
 import app.geeg.settings.Defaults
 import app.geeg.settings.ProviderSettings
@@ -8,7 +9,15 @@ import app.geeg.spend.Usd
 
 /** What the Settings screen shows: one card per provider. It never holds an API key. */
 data class SettingsUiState(
-    val cards: List<ProviderCard> = Provider.entries.map { ProviderCard(it) },
+    val cards: List<ProviderCard> = Provider.entries.filter { it.needsKey }.map { ProviderCard(it) },
+    val phone: PhoneModelState = PhoneModelState(),
+)
+
+/** The model on the phone: which one Geeg uses, and which files are there. */
+data class PhoneModelState(
+    val selected: PhoneModel = PhoneModel.DEFAULT,
+    val present: Set<PhoneModel> = emptySet(),
+    val folder: String = "",
 )
 
 enum class KeyStatus { CHECKING, SAVED, NONE }

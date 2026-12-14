@@ -73,7 +73,7 @@ class SettingsScreenTest {
         waitForText("Key saved")
 
         compose.onAllNodesWithText("Remove key")[1].performScrollTo().performClick()
-        waitForText("No key", count = 3)
+        waitForText("No key", count = 4)
         compose.onAllNodesWithText("Remove key")[1].assertIsNotEnabled()
     }
 

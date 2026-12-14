@@ -297,6 +297,8 @@ private fun attemptCaption(attempt: Attempt): String {
             stringResource(R.string.caption_failed, name, stringResource(R.string.outcome_bad_request))
         Outcome.REFUSAL -> stringResource(R.string.caption_failed, name, stringResource(R.string.outcome_refusal))
         Outcome.EMPTY -> stringResource(R.string.caption_failed, name, stringResource(R.string.outcome_empty))
+        Outcome.UNAVAILABLE ->
+            stringResource(R.string.caption_skipped, name, stringResource(R.string.outcome_unavailable))
     }
 }
 

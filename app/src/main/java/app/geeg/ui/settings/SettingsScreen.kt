@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -27,6 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,14 +40,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.geeg.R
+import app.geeg.local.PhoneModel
 import app.geeg.providers.Provider
 import app.geeg.spend.Usd
 
@@ -62,6 +67,7 @@ fun SettingsRoute(viewModel: SettingsViewModel, onBack: () -> Unit) {
         onEdit = viewModel::edit,
         onSaveSettings = viewModel::saveSettings,
         onResetToday = viewModel::resetToday,
+        onPickPhoneModel = viewModel::pickPhoneModel,
     )
 }
 
@@ -90,6 +96,7 @@ fun SettingsScreen(
     onEdit: (Provider, Field, String) -> Unit = { _, _, _ -> },
     onSaveSettings: (Provider) -> Unit = {},
     onResetToday: (Provider) -> Unit = {},
+    onPickPhoneModel: (PhoneModel) -> Unit = {},
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -119,6 +126,7 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            PhoneModelCard(state.phone, onPickPhoneModel)
             state.cards.forEach { card ->
                 ProviderCardView(
                     card = card,
@@ -229,6 +237,57 @@ private fun ProviderCardView(
                 enabled = card.spentTodayMicros > 0,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text(stringResource(R.string.reset_today, name)) }
+        }
+    }
+}
+
+@Composable
+private fun PhoneModelCard(phone: PhoneModelState, onPick: (PhoneModel) -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.phone_model_title), style = MaterialTheme.typography.titleMedium)
+            Text(
+                stringResource(R.string.phone_model_detail),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            PhoneModel.entries.forEach { model ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .selectable(
+                            selected = model == phone.selected,
+                            onClick = { onPick(model) },
+                            role = Role.RadioButton,
+                        ),
+                ) {
+                    RadioButton(selected = model == phone.selected, onClick = null)
+                    Column(Modifier.padding(start = 12.dp)) {
+                        Text(model.displayName, style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            stringResource(
+                                if (model in phone.present) R.string.phone_model_present else R.string.phone_model_missing,
+                                model.approxGigabytes,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+            if (phone.folder.isNotEmpty()) {
+                Text(
+                    stringResource(R.string.phone_model_folder, phone.folder),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
         }
     }
 }

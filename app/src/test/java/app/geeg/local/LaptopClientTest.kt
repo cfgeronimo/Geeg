@@ -1,0 +1,61 @@
+package app.geeg.local
+
+import app.geeg.keys.ApiKey
+import app.geeg.providers.ChatMessage
+import app.geeg.providers.HomeNetwork
+import app.geeg.providers.LaptopClient
+import app.geeg.providers.ProviderResult
+import java.time.Duration
+import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LaptopClientTest {
+
+    private val hub = MockWebServer().apply { start() }
+    private var onWifi = true
+    private val messages = listOf(ChatMessage(ChatMessage.Role.USER, "plan my week"))
+
+    private fun client(url: String = hub.url("").toString().trimEnd('/')) =
+        LaptopClient(HomeNetwork { onWifi }, url, Duration.ofSeconds(1), Duration.ofSeconds(5))
+
+    @After
+    fun stop() = hub.shutdown()
+
+    @Test
+    fun answersThroughTheHubWithItsTokenAndTheCommandPrompt() = runTest {
+        hub.enqueue(
+            MockResponse().setBody(
+                """{"id":"1","object":"chat.completion","created":1,"model":"q",""" +
+                    """"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Monday first."}}],""" +
+                    """"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}""",
+            ),
+        )
+        val result = client().complete("qwen3.8-27b-abliterated", messages, ApiKey("hub-token-123"))
+
+        assertEquals("Monday first.", (result as ProviderResult.Success).text)
+        val request = hub.takeRequest()
+        assertEquals("/v1/chat/completions", request.path)
+        assertEquals("Bearer hub-token-123", request.getHeader("Authorization"))
+        assertTrue(request.body.readUtf8().contains("CMD spotify.play"))
+    }
+
+    @Test
+    fun offWifiTheLaptopIsNotTried() = runTest {
+        onWifi = false
+        val result = client().complete("q", messages, ApiKey("hub-token-123"))
+        assertEquals(ProviderResult.Failure.Kind.UNAVAILABLE, (result as ProviderResult.Failure).kind)
+        assertEquals(0, hub.requestCount)
+    }
+
+    @Test
+    fun anUnreachableLaptopIsUnavailableNotANetworkError() = runTest {
+        hub.shutdown()
+        val result = client("http://127.0.0.1:9").complete("q", messages, ApiKey("hub-token-123"))
+        assertEquals(ProviderResult.Failure.Kind.UNAVAILABLE, (result as ProviderResult.Failure).kind)
+    }
+}
