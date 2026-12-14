@@ -57,7 +57,7 @@ class SettingsScreenTest {
         val key = "sk-test-SECRET-123"
 
         compose.onNodeWithText("Claude API key").performTextInput(key)
-        compose.onAllNodesWithText("Save key")[0].performClick()
+        compose.onAllNodesWithText("Save key")[0].performScrollTo().performClick()
         waitForText("Key saved")
 
         compose.onAllNodesWithText(key, substring = true).assertCountEquals(0)
@@ -69,10 +69,10 @@ class SettingsScreenTest {
     fun removingAKeyShowsNoKeyAgain() {
         show()
         compose.onNodeWithText("ChatGPT API key").performTextInput("sk-other")
-        compose.onAllNodesWithText("Save key")[1].performClick()
+        compose.onAllNodesWithText("Save key")[1].performScrollTo().performClick()
         waitForText("Key saved")
 
-        compose.onAllNodesWithText("Remove key")[1].performClick()
+        compose.onAllNodesWithText("Remove key")[1].performScrollTo().performClick()
         waitForText("No key", count = 3)
         compose.onAllNodesWithText("Remove key")[1].assertIsNotEnabled()
     }
