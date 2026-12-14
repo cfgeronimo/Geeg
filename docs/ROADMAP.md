@@ -31,6 +31,7 @@ from phase 5 is reused by phase 6.
 | 5 | Hand-off to laptop | small LAN service on the laptop | Medium |
 | 6 | Memory of past chats | exports from 3 providers, index on laptop, phase 5 | Large |
 | 7 | Calendar and Gmail | Google OAuth, confirm before any send | Medium |
+| 8 | Local uncensored models (phone + laptop) | llama.cpp on phone; llama.cpp/Ollama on laptop via phase 5 | Large |
 
 Speech-to-text after the wake word (so a spoken request becomes text) is needed by phases 2, 4 and 6.
 Plan: Android's on-device recognizer first (`SpeechRecognizer`, offline language pack), Whisper via
@@ -133,3 +134,49 @@ Most of this does **not** need root:
   for real would need Google's security review, which isn't worth it for one user. Email
   text goes to the AI provider that summarises it.
 - **Remove:** switch off, revoke access in the Google account, delete `app.geeg.google`.
+
+## Phase 8 — Local uncensored (abliterated) models: built-in on the phone, big ones on the laptop
+
+cfg wants abliterated models only. They answer without the usual refusals, and the uploaders call the
+method "crude, proof-of-concept": expect some quality loss versus the original and no safety filtering.
+Research of 2026-12-14. Sizes are the listed GGUF file sizes. Speeds are *estimates* for the N30
+(Snapdragon 695, 8 GB RAM, CPU inference) and must be measured.
+
+### On the phone (built-in model)
+
+Android plus Geeg already use a large part of the 8 GB, so a model file above ~3.5 GB is
+likely to be killed or to swap. That rules out the 4B Gemma 4.
+
+| Candidate | Uploader (quant) | Q4_K_M size | Fits N30? | Notes |
+|---|---|---|---|---|
+| **Huihui-Qwen3.5-4B-abliterated** | huihui-ai (GGUF by mradermacher) | 2.7 GB | Yes | Newest small Qwen found abliterated. Needs a llama.cpp build with `qwen35` support. **Pick (Qwen).** |
+| mlabonne/Qwen3-4B-abliterated | mlabonne (GGUF by bartowski) | 2.5 GB (Q5_K_M 2.89, Q6_K 3.31) | Yes | Older Qwen 3, best-known uploaders, ~32k downloads/month. Fallback if Qwen3.5 misbehaves. |
+| **Huihui-gemma-4-E2B-it-abliterated** | huihui-ai | to check (text-only GGUF) | Likely | **Pick (Gemma).** Ollama's e2b package is 7.2 GB because it includes vision/audio parts. Use a text-only GGUF and confirm it is ≤ 3.5 GB before choosing a quant. |
+| Huihui-gemma-4-E4B-it-abliterated | huihui-ai (GGUF by mradermacher) | 5.4 GB (Q4_0 5.3) | No | Too big for 8 GB alongside Android. No 3–4 GB quant exists. |
+
+- **Default built-in model: Huihui-Qwen3.5-4B-abliterated, Q4_K_M (2.7 GB).** It is the
+  smallest of the newest models, from the most active abliteration uploader, and mradermacher's
+  quants are widely used. Gemma 4 E2B is the second built-in option, switchable in Settings.
+- **Speed (*estimate*):** about 4–8 tokens/s writing and slow reading of long prompts on the
+  695's CPU. Fine for short voice answers, too slow for bulk reading, which stays with DeepSeek.
+- **How:** llama.cpp compiled into the app via JNI (arm64, NEON), model file downloaded once
+  from Settings into app storage (not bundled in the APK), checksum checked. In the router it becomes a
+  fourth provider "On-phone" with $0 cost, used when offline or picked by hand.
+- **Limits:** heats the phone and drains the battery while generating. Load time of several seconds.
+  Only one model loaded at a time.
+
+### On the laptop (router models over home Wi-Fi)
+
+| Model | Uploader | Size | Notes |
+|---|---|---|---|
+| **Huihui-Qwen3.8-27B-abliterated** | huihui-ai (official GGUF) | Q4_K_M 16.6 GB (IQ3 12.3, Q6_K 22.4) | Newer than Qwen3.5-27B; ~5.1M downloads/month. |
+| **Huihui-gemma-4-31B-it-qat-q4_0-unquantized-abliterated** | huihui-ai (GGUF) | Q4_0 about 17–18 GB (to check) | QAT base keeps Q4_0 quality close to full precision. |
+
+- **How:** llama.cpp `llama-server` (or Ollama) on the laptop, reached only through the phase 5
+  service on `192.168.1.7`. The router gains "Laptop-Qwen" and "Laptop-Gemma" providers, used
+  only when the phone is on home Wi-Fi and the laptop answers.
+- **Needs from cfg:** the laptop's RAM and GPU (VRAM). A 27–31B model at Q4 needs about 20 GB of free
+  RAM/VRAM for usable speed. With less, use a smaller quant (IQ3) or expect a few tokens/s.
+- **Remove:** delete the model files and the providers; the cloud providers are untouched.
+
+Nothing is downloaded or installed (phone or laptop) without cfg's clear yes.
