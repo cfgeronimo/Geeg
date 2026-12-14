@@ -1,11 +1,40 @@
-.gradle/
+# Build output
 build/
-local.properties
-.idea/
-*.iml
+.gradle/
 .kotlin/
 captures/
 *.apk
 *.aab
+*.ap_
+*.dex
+output-metadata.json
+
+# IDE / local machine
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+local.properties
+.cxx/
+.externalNativeBuild/
+
+# Signing keys and keystores
 *.keystore
 *.jks
+*.p12
+*.pem
+*.key
+keystore.properties
+signing.properties
+
+# Secrets and API keys
+.env
+.env.*
+secrets.properties
+secrets.xml
+*.secrets
+google-services.json
+**/credentials*.json
+
+# Logs
+*.log

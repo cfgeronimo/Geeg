@@ -1,0 +1,73 @@
+package app.geeg.ui.settings
+
+import app.geeg.providers.Provider
+import app.geeg.settings.Defaults
+import app.geeg.settings.ProviderSettings
+import app.geeg.spend.Pricing
+import app.geeg.spend.Usd
+
+/** What the Settings screen shows: one card per provider. It never holds an API key. */
+data class SettingsUiState(
+    val cards: List<ProviderCard> = Provider.entries.map { ProviderCard(it) },
+)
+
+enum class KeyStatus { CHECKING, SAVED, NONE }
+
+/** The fields of a card that are checked before they are saved. */
+enum class Field { MODEL_ID, INPUT_PRICE, OUTPUT_PRICE, DAILY_CAP }
+
+data class ProviderCard(
+    val provider: Provider,
+    val keyStatus: KeyStatus = KeyStatus.CHECKING,
+    val keySaveFailed: Boolean = false,
+    val saved: ProviderSettings = Defaults.of(provider),
+    val form: ProviderForm = ProviderForm.of(saved),
+    val invalid: Set<Field> = emptySet(),
+    val spentTodayMicros: Long = 0,
+) {
+    val hasUnsavedChanges: Boolean get() = form != ProviderForm.of(saved)
+
+    /** A saved daily cap of 0 means the provider is never called. */
+    val blocked: Boolean get() = saved.dailyCapMicros == 0L
+}
+
+/** The text in a card's model, price and cap fields, as typed. */
+data class ProviderForm(
+    val modelId: String,
+    val inputPrice: String,
+    val outputPrice: String,
+    val dailyCap: String,
+) {
+    fun with(field: Field, text: String): ProviderForm = when (field) {
+        Field.MODEL_ID -> copy(modelId = text)
+        Field.INPUT_PRICE -> copy(inputPrice = text)
+        Field.OUTPUT_PRICE -> copy(outputPrice = text)
+        Field.DAILY_CAP -> copy(dailyCap = text)
+    }
+
+    /** Blank, negative or otherwise unreadable amounts are invalid; 0 is a valid amount. */
+    fun invalidFields(): Set<Field> = buildSet {
+        if (modelId.isBlank()) add(Field.MODEL_ID)
+        if (Usd.parseMicros(inputPrice) == null) add(Field.INPUT_PRICE)
+        if (Usd.parseMicros(outputPrice) == null) add(Field.OUTPUT_PRICE)
+        if (Usd.parseMicros(dailyCap) == null) add(Field.DAILY_CAP)
+    }
+
+    /** The settings this form describes, or null while a field is invalid. */
+    fun toSettings(): ProviderSettings? {
+        if (modelId.isBlank()) return null
+        val input = Usd.parseMicros(inputPrice) ?: return null
+        val output = Usd.parseMicros(outputPrice) ?: return null
+        val cap = Usd.parseMicros(dailyCap) ?: return null
+        return ProviderSettings(modelId.trim(), Pricing(input, output), cap)
+    }
+
+    companion object {
+        fun of(settings: ProviderSettings) = ProviderForm(
+            modelId = settings.modelId,
+            inputPrice = Usd.format(settings.pricing.inputMicrosPerMillion),
+            outputPrice = Usd.format(settings.pricing.outputMicrosPerMillion),
+            dailyCap = Usd.format(settings.dailyCapMicros),
+        )
+    }
+}
