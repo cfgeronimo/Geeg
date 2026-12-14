@@ -172,16 +172,26 @@ likely to be killed or to swap. That rules out the 4B Gemma 4.
 
 ### On the laptop (router models over home Wi-Fi)
 
-| Model | Uploader | Size | Notes |
-|---|---|---|---|
-| **Huihui-Qwen3.8-27B-abliterated** | huihui-ai (official GGUF) | Q4_K_M 16.6 GB (IQ3 12.3, Q6_K 22.4) | Newer than Qwen3.5-27B; ~5.1M downloads/month. |
-| **Huihui-gemma-4-31B-it-qat-q4_0-unquantized-abliterated** | huihui-ai (GGUF) | Q4_0 about 17–18 GB (to check) | QAT base keeps Q4_0 quality close to full precision. |
+Laptop: 16 GB RAM + 16 GB graphics card. Windows, the display and Jellyfin transcoding take some VRAM,
+so plan on **~14.5 GB usable VRAM**, leaving room for the context (KV) cache. The context cache is
+quantized to q8_0 to save memory.
 
-- **How:** llama.cpp `llama-server` (or Ollama) on the laptop, reached only through the phase 5
-  service on `192.168.1.7`. The router gains "Laptop-Qwen" and "Laptop-Gemma" providers, used
-  only when the phone is on home Wi-Fi and the laptop answers.
-- **Needs from cfg:** the laptop's RAM and GPU (VRAM). A 27–31B model at Q4 needs about 20 GB of free
-  RAM/VRAM for usable speed. With less, use a smaller quant (IQ3) or expect a few tokens/s.
+| Model | Quant (uploader) | Size | Fits? | Plan |
+|---|---|---|---|---|
+| **Huihui-Qwen3.8-27B-abliterated** (dense) | UD-Q3_K_XL (huihui-ai) | 13.3 GB | Fully on GPU, ~8k context | **Pick (Qwen).** UD-IQ4_XS 14.4 GB is better quality but leaves almost no room for context. Q4_K_M 16.6 GB doesn't fit. |
+| **Huihui-gemma-4-26B-A4B-it-abliterated** (MoE, 4B active) | Q4_K_M i1 (mradermacher) | 16.8 GB | GPU + RAM split | **Pick (Gemma).** Only 4B parameters work per token, so moving some expert layers to RAM (`--n-cpu-moe`) costs little speed. Q4_0 14.5 GB fits on the GPU alone with short context. |
+| Huihui-gemma-4-31B-it-abliterated (dense) | Q4_0 (huihui-ai) | ~17–18 GB (to check) | Only split or at ~3-bit | Not picked. A dense 31B split with RAM runs slowly, and 3-bit hurts quality more than on the MoE. |
+| gemma-4-12B-it-abliterated-uncensored | Q4_K_M / Q6_K (mradermacher) | 7.4 / 9.8 GB | Easily | Fast fallback when the GPU is busy. |
+
+- **Speed (*estimate*, depends on the card):** roughly 15–30 tokens/s for the 27B fully on the GPU,
+  and similar or faster for the 26B-A4B split. To be measured.
+- **How:** llama.cpp `llama-server` (or Ollama) on the laptop, one model loaded at a time, reached
+  only through the phase 5 service on `192.168.1.7`. The router gains "Laptop-Qwen" and
+  "Laptop-Gemma" providers, used only on home Wi-Fi when the laptop answers. Qwen3.8 and Gemma 4
+  need a recent llama.cpp build.
+- **Limits:** 3-bit Qwen is noticeably weaker than 4-bit on hard reasoning. A model loaded in VRAM
+  competes with Jellyfin transcoding, so unload it after a few idle minutes (`--sleep-idle` or the hub
+  stops it). Abliterated models are "proof-of-concept" per their uploaders.
 - **Remove:** delete the model files and the providers; the cloud providers are untouched.
 
 Nothing is downloaded or installed (phone or laptop) without cfg's clear yes.
