@@ -190,8 +190,7 @@ quantized to q8_0 to save memory.
   "Laptop-Gemma" providers, used only on home Wi-Fi when the laptop answers. Qwen3.8 and Gemma 4
   need a recent llama.cpp build.
 - **Limits:** 3-bit Qwen is noticeably weaker than 4-bit on hard reasoning. A model loaded in VRAM
-  competes with Jellyfin transcoding, so unload it after a few idle minutes (`--sleep-idle` or the hub
-  stops it). Abliterated models are "proof-of-concept" per their uploaders.
+  competes with Jellyfin transcoding, so the hub stops the model server after a few idle minutes. Abliterated models are "proof-of-concept" per their uploaders.
 - **Remove:** delete the model files and the providers; the cloud providers are untouched.
 
 Nothing is downloaded or installed (phone or laptop) without cfg's clear yes.
