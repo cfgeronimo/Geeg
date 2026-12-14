@@ -84,12 +84,24 @@ Most of this does **not** need root:
 
 ## Phase 5 — Hand-off to the laptop over home Wi-Fi
 
-- **How:** a small service on the laptop (`laptop/geeg-hub`, started at login) with a few fixed
-  endpoints: run `C:\Tools\movie-play`, run `C:\Tools\spotify-play`, talk to HomeHub, and start or
-  message a Claude Code session (through the `claude` CLI in non-interactive mode, in a folder
-  chosen from a fixed list). The phone finds it at a fixed LAN address (DHCP reservation) or by mDNS.
-- **Needs from cfg:** what HomeHub is and how it is controlled; the arguments `movie-play` and
-  `spotify-play` take.
+- **Laptop facts:** `192.168.1.7` on home Wi-Fi. HomeHub lives at `C:\MediaServer`: Jellyfin
+  (port 8096), AdGuard Home (DNS) and `hub.py`, a stdlib-only dashboard/supervisor on port 8080.
+  Read `C:\MediaServer\AGENTS.md` and `HANDOVER.md` before building this phase.
+- **How:** rather than a second server, add a small, allow-listed "Geeg" route set to `hub.py`
+  (kept stdlib-only, in its own module so it can be deleted), or, if that is unwelcome, a
+  separate stdlib-only `laptop/geeg-hub` service. Fixed actions only:
+  - **Movies:** call `C:\Tools\movie-play` (Apple TV via Jellyfin/Moonfin): play by name, pause,
+    resume, stop, skip, back, restart, mute, volume, random, next. Exact syntax comes from its own
+    help/source when this is built.
+  - **Music:** `C:\Tools\spotify-play\play "song name"` plays on the iPhone's Spotify. It works only
+    while the iPhone app is awake, so Geeg says "Open Spotify on your iPhone" when it fails.
+  - **HomeHub status:** read-only status from `hub.py` (is Jellyfin up, etc.).
+  - **Claude Code:** start or message a session through the `claude` CLI in non-interactive mode,
+    in a folder chosen from a fixed list.
+  The phone reaches it at `192.168.1.7` (keep the DHCP reservation; AdGuard can also give it a
+  local name).
+- **Hard rules:** never delete Jellyfin items; never write to `C:\Media` (cfg's data); Geeg's
+  routes cannot run anything outside the allow-list.
 - **Limits:** works only while the laptop is awake. Wake-on-LAN can wake it from sleep if the
   network card and BIOS allow it, but not from shut-down on most laptops. Only allow-listed commands
   run, never arbitrary shell. The Windows firewall rule is limited to the private (home) network
