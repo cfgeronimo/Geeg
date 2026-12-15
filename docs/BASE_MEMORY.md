@@ -27,3 +27,10 @@ sections; the persona gains one line (check facts once, at most one suggestion).
 geeg_memory.db v3. Kept only if the phone eval holds. Next: B lessons learned (with nightly reflection),
 C "remind me when…" triggers, D reusable workflows in LearningLog. Research: BASE_MEMORY_RESEARCH_thinking.md
 in project files.
+
+## B — lessons learned (2026-12-15)
+New category `lesson`. With "Projects and memory" on, code writes a one-line lesson when cfg corrects
+Geeg ("no, I said …", "that's wrong", "actually …") or a tool fails for a request. Lessons are found by
+keyword like any memory. Once a day (first message of the day) a code-only reflection merges identical
+lessons and drops unused lessons older than 30 days; cfg's own items are never touched. A model-written
+summary ("turn the day into lasting facts") is left for later, off the critical path.

@@ -9,7 +9,7 @@ import app.geeg.tools.NotesStore
 
 /** The kinds of things Geeg keeps (MIND_SPEC M3). Projects, tasks and decisions live in [ProjectStore]. */
 enum class MemoryCategory(val spoken: String) {
-    SELF("about me"), FACT("fact"), PREFERENCE("preference"), PERSON("person"), SCRIPT("script"), DOC("doc"), EVENT("event"), NOTE("note");
+    SELF("about me"), FACT("fact"), PREFERENCE("preference"), PERSON("person"), SCRIPT("script"), DOC("doc"), EVENT("event"), NOTE("note"), LESSON("lesson");
 
     companion object {
         fun named(word: String): MemoryCategory? {
@@ -30,6 +30,8 @@ interface MemoryStore {
     fun all(): List<MemoryItem>
     fun used(ids: Collection<Long>)
     fun forgetNote(noteId: Long)
+    /** Removes one item. Only Geeg's own lessons are removed without asking (by [Reflection]). */
+    fun forget(id: Long)
 
     fun list(category: MemoryCategory, limit: Int = 5): List<MemoryItem> =
         all().filter { it.category == category }.sortedByDescending { it.at }.take(limit)
@@ -66,7 +68,7 @@ interface MemoryStore {
 object MemoryText {
     fun importance(category: MemoryCategory): Int = when (category) {
         MemoryCategory.FACT, MemoryCategory.PERSON -> 3
-        MemoryCategory.PREFERENCE, MemoryCategory.EVENT -> 2
+        MemoryCategory.PREFERENCE, MemoryCategory.EVENT, MemoryCategory.LESSON -> 2
         else -> 1
     }
 
@@ -103,6 +105,9 @@ class MemoryItems : MemoryStore {
     }
     override fun forgetNote(noteId: Long) {
         items.removeAll { it.second == noteId }
+    }
+    override fun forget(id: Long) {
+        items.removeAll { it.first.id == id }
     }
 }
 
@@ -202,5 +207,9 @@ class SqliteMemory(
 
     override fun forgetNote(noteId: Long) {
         writableDatabase.delete("memory", "note_id = ?", arrayOf(noteId.toString()))
+    }
+
+    override fun forget(id: Long) {
+        writableDatabase.delete("memory", "id = ?", arrayOf(id.toString()))
     }
 }

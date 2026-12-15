@@ -15,13 +15,29 @@ class MindLayer(
     private val switches: AssistSettingsStore,
     private val cues: Cues = Cues(),
     private val now: () -> Long = System::currentTimeMillis,
+    private val lessons: Lessons? = null,
+    private val memory: MemoryStore? = null,
 ) {
+    private var reflectedDay = -1L
+
+    /** A tool failed for [request] (called by the tools when "Projects and memory" is on). */
+    suspend fun toolFailed(request: String, tool: String, said: String) {
+        if (switches.get().projectsMemory) runCatching { lessons?.fromToolFailure(request, tool, said) }
+    }
 
     /** Code's reply to a project request, or null to let the tools and the model answer. */
     suspend fun answer(conversation: List<ChatMessage>): String? {
         val latest = conversation.lastOrNull()?.takeIf { it.role == ChatMessage.Role.USER }?.text ?: return null
         if (!switches.get().projectsMemory) return null
         val lastAnswer = conversation.lastOrNull { it.role == ChatMessage.Role.ASSISTANT }?.text
+        runCatching {
+            lessons?.fromCorrection(conversation.dropLast(1).lastOrNull()?.takeIf { it.role == ChatMessage.Role.ASSISTANT }?.text, latest)
+            val day = now() / (24 * 60 * 60 * 1000L)
+            if (memory != null && day != reflectedDay) {
+                reflectedDay = day
+                Reflection.run(memory, now())
+            }
+        }
         return synchronized(mind) { mind.handle(latest, lastAnswer) }
     }
 

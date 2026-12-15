@@ -99,6 +99,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         settings = settingsStore,
         fallback = { conversation, pick -> router.send(conversation, pick) },
         notes = filedNotes,
+        onFailed = { request, tool, said -> mindLayer.toolFailed(request, tool, said) },
     )
 
     /** Speech files for the live voice call. */
@@ -123,6 +124,8 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         app.geeg.mind.MindLayer(
             app.geeg.mind.Mind(app.geeg.mind.SqliteProjects(appContext), plainNotes, memory = memory),
             assistSettings,
+            lessons = app.geeg.mind.Lessons(memory),
+            memory = memory,
         )
     }
 

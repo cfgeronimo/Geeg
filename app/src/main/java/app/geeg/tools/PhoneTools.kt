@@ -27,6 +27,8 @@ class PhoneTools(
     private val fallback: suspend (List<ChatMessage>, Provider?) -> RouteResult,
     /** Where notes are kept; the app passes notes that are also filed in sorted memory. */
     notes: NotesStore = SqliteNotes(context),
+    /** Told when a tool fails for a request (lessons learned). */
+    private val onFailed: suspend (request: String, tool: String, said: String) -> Unit = { _, _, _ -> },
 ) {
     private val routines = Routines()
 
@@ -76,7 +78,7 @@ class PhoneTools(
             return fallback(conversation, pick)
         }
         return when (val o = runner.handle(latest)) {
-            is ToolRunner.Outcome.Ran -> answer(o.result.screen)
+            is ToolRunner.Outcome.Ran -> answer(o.result.screen).also { failed(latest, o) }
             is ToolRunner.Outcome.NeedsYes -> answer(o.question)
             is ToolRunner.Outcome.Cancelled -> answer(o.spoken)
             ToolRunner.Outcome.NotATool -> fallback(conversation, pick)
@@ -90,11 +92,15 @@ class PhoneTools(
     suspend fun spoken(request: String): String? {
         if (!switches.get().phoneTools) return null
         return when (val o = runner.handle(request, useModel = false)) {
-            is ToolRunner.Outcome.Ran -> o.result.spoken
+            is ToolRunner.Outcome.Ran -> o.result.spoken.also { failed(request, o) }
             is ToolRunner.Outcome.NeedsYes -> o.question
             is ToolRunner.Outcome.Cancelled -> o.spoken
             ToolRunner.Outcome.NotATool -> null
         }
+    }
+
+    private suspend fun failed(request: String, o: ToolRunner.Outcome.Ran) {
+        if (!o.result.ok) runCatching { onFailed(request, o.call.tool, o.result.spoken) }
     }
 
     private fun answer(text: String) = RouteResult.Answered(text, Provider.ON_PHONE, MODEL_LABEL, emptyList())
