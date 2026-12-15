@@ -32,7 +32,7 @@ tasks.named("preBuild") { dependsOn(fetchSherpaOnnx) }
 // C++ runtime is dropped (llama's is used) and only arm64 is kept.
 val soniqoVersion = "0.0.29"
 val soniqoRaw = rootProject.file("third_party/soniqo-speech-$soniqoVersion.aar")
-val soniqoAar = rootProject.file("third_party/soniqo-speech-$soniqoVersion-geeg.aar")
+val soniqoAar = rootProject.file("third_party/soniqo-speech-$soniqoVersion-geeg2.aar")
 val fetchSoniqoSpeech by tasks.registering {
     outputs.file(soniqoAar)
     doLast {
@@ -64,6 +64,16 @@ val fetchSoniqoSpeech by tasks.registering {
                         var bytes = zip.getInputStream(entry).use { it.readBytes() }
                         var outName = name
                         if (name.endsWith(".so")) bytes = bytes.swapName()
+                        // It asks apps to compile against API 37; Geeg compiles against 35 (AGP 8.7).
+                        // Its calls run on minSdk 26 and up, so only the compile check is lowered.
+                        if (name.endsWith("aar-metadata.properties")) {
+                            bytes = String(bytes).lines().joinToString("\n") { line ->
+                                when {
+                                    line.startsWith("minCompileSdk=") -> "minCompileSdk=35"
+                                    else -> line
+                                }
+                            }.toByteArray()
+                        }
                         if (name.endsWith("/libonnxruntime.so")) outName = name.replace("libonnxruntime.so", "libonnxrt_sq_x.so")
                         out.putNextEntry(ZipEntry(outName))
                         out.write(bytes)
