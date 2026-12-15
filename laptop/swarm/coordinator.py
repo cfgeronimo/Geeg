@@ -11,7 +11,7 @@ API
   GET  /health                       {"service": "geeg-swarm"}  (no token)
   GET  /workers                      registry with last_seen / healthy
   POST /tasks                        {"prompt": "..."} or {"messages": [...]}, optional
-                                     "worker": "P2", "max_tokens": 256, "max_attempts": 3,
+                                     "worker": "P2", "max_tokens": 256, "max_attempts": 3, "thinking": false,
                                      "needs_approval": true, "verify": true
   GET  /tasks[?state=queued]         newest first (max 200)
   GET  /tasks/<id>
@@ -249,7 +249,9 @@ def is_available(w: dict, now: float) -> bool:
 
 def build_chat_request(req: dict) -> dict:
     msgs = req.get("messages") or [{"role": "user", "content": req["prompt"]}]
-    body = {"messages": msgs, "max_tokens": int(req.get("max_tokens", 256)), "stream": False}
+    body = {"messages": msgs, "max_tokens": int(req.get("max_tokens", 256)), "stream": False,
+            # Qwen3.5 thinks first by default and can spend every token on it; off unless asked
+            "chat_template_kwargs": {"enable_thinking": bool(req.get("thinking", False))}}
     for k in ("temperature", "top_p", "stop"):
         if k in req:
             body[k] = req[k]
@@ -288,11 +290,12 @@ class Dispatcher:
         try:
             res = self.fetch(worker_url(w) + "/v1/chat/completions", w["token"],
                              build_chat_request(t["request"]), timeout=TASK_TIMEOUT_S)
-            text = res["choices"][0]["message"]["content"]
+            msg = res["choices"][0]["message"]
+            text = msg["content"]
         except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
             self.fail(tid, t["attempts"] + 1, t["max_attempts"], f"{w['id']}: {e}"[:500])
             return
-        result = json.dumps({"text": text, "usage": res.get("usage"), "timings": res.get("timings"),
+        result = json.dumps({"text": text, "reasoning": msg.get("reasoning_content"), "usage": res.get("usage"), "timings": res.get("timings"),
                              "worker": w["id"]})
         to = "awaiting_verification" if t["verify"] else "completed"
         self.store.transition(tid, to, w["id"], expect={"running"}, result=result, error=None)
@@ -371,7 +374,7 @@ def make_handler(store: Store, token: str):
                 if want and want not in {w["id"] for w in store.workers()}:
                     return self.send(400, {"error": "unknown worker"})
                 tid = store.add_task({k: body[k] for k in ("prompt", "messages", "max_tokens", "temperature",
-                                                           "top_p", "stop") if k in body},
+                                                           "top_p", "stop", "thinking") if k in body},
                                      want, int(body.get("max_attempts", 3)),
                                      bool(body.get("needs_approval")), bool(body.get("verify")))
                 return self.send(201, store.get(tid))

@@ -6,6 +6,8 @@
   py provision.py backup   P1|all     boot partition image -> C:\\Geeg\\backups\\<ID>\\ (+ sha256)
   py provision.py push-bin P1|all     llama-server + llama-bench -> /data/geeg/bin (sha256 checked)
   py provision.py push-model P1 F     C:\\Models\\library\\F -> /data/geeg/models/F (sha256 checked)
+  py provision.py serve P1 F T M C    install worker/geeg-worker.sh as a Magisk service.d script with
+                                      model F, T threads, taskset mask M ("-" for none), context C; start it
 
 The OnePlus N30 (serial de55e241) is never touched: every command refuses it.
 """
@@ -353,6 +355,32 @@ def cmd_push_model(wid: str, w: dict, name: str) -> dict:
             "result": push_root_file(w["serial"], MODELS_DIR / name, f"/data/geeg/models/{name}", "600")}
 
 
+def cmd_serve(wid: str, w: dict, model: str, threads: str, mask: str, ctx: str) -> dict:
+    """Install the boot service with these settings and start it now (no reboot needed)."""
+    s = w["serial"]
+    if not re.fullmatch(r"[\w.\-]+\.gguf", model) or not threads.isdigit() or not ctx.isdigit() \
+            or not re.fullmatch(r"[0-9a-f]*", mask):
+        raise ValueError("bad serve settings")
+    conf = f'MODEL="{model}"\nTHREADS={threads}\nCPUMASK="{mask}"\nCTX={ctx}\n'
+    tmp = HERE / f".worker-{wid}.conf"
+    tmp.write_text(conf, newline="\n")
+    try:
+        adb(s, "push", str(tmp), "/data/local/tmp/geeg-serve.conf")
+    finally:
+        tmp.unlink()
+    adb(s, "push", str(HERE / "worker" / "geeg-worker.sh"), "/data/local/tmp/geeg-worker.sh")
+    su(s, "mv /data/local/tmp/geeg-serve.conf /data/geeg/serve.conf && chmod 600 /data/geeg/serve.conf && chown 0:0 /data/geeg/serve.conf && "
+          "mkdir -p /data/adb/service.d && mv /data/local/tmp/geeg-worker.sh /data/adb/service.d/geeg-worker.sh && "
+          "chmod 755 /data/adb/service.d/geeg-worker.sh && chown 0:0 /data/adb/service.d/geeg-worker.sh")
+    # restart: stop any old loop and server, then start the script detached from this adb session
+    # (two calls: a pkill pattern would match its own command line if the start were in it too)
+    su(s, "pkill -f [g]eeg-worker.sh; pkill -f [/]data/geeg/bin/llama-server; sleep 1", check=False)
+    su(s, "setsid sh /data/adb/service.d/geeg-worker.sh </dev/null >/dev/null 2>&1", check=False, timeout=60)
+    info = {"model": model, "threads": int(threads), "cpumask": mask, "ctx": int(ctx), "port": 8092}
+    (GEEG_ROOT / "workers" / wid / "serve.json").write_text(json.dumps(info, indent=2) + "\n")
+    return {"id": wid, **info}
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__)
@@ -360,6 +388,11 @@ def main(argv: list[str]) -> int:
     cmd = argv[0]
     if cmd == "map":
         print(json.dumps(cmd_map(), indent=2))
+        return 0
+    if cmd == "serve":  # serve P2 model.gguf THREADS MASK|- CTX
+        wid = argv[1]
+        mask = "" if argv[4] == "-" else argv[4]
+        print(json.dumps(cmd_serve(wid, load_workers()[wid], argv[2], argv[3], mask, argv[5])))
         return 0
     if cmd == "push-model":  # push-model P2 file.gguf
         wid = argv[1]

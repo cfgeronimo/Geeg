@@ -124,6 +124,10 @@ class DispatchTest(Base):
         self.assertEqual(got["worker"], "P2")
         self.assertEqual(FakeWorker.seen_auth, [f"Bearer {WTOKEN}"])
 
+    def test_thinking_off_by_default(self):
+        self.assertEqual(c.build_chat_request({"prompt": "x"})["chat_template_kwargs"], {"enable_thinking": False})
+        self.assertTrue(c.build_chat_request({"prompt": "x", "thinking": True})["chat_template_kwargs"]["enable_thinking"])
+
     def test_no_healthy_worker_keeps_task_queued(self):
         t = self.store.add_task({"prompt": "hello"})
         self.run_all()

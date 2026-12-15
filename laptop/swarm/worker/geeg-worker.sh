@@ -30,10 +30,11 @@ G=/data/geeg
       TOKEN=$(sed -n 's/.*"token": *"\([^"]*\)".*/\1/p' $G/worker.json)
       if [ -n "$MODEL" ] && [ -f "$G/models/$MODEL" ] && [ -n "$TOKEN" ]; then
         RUN_IP=$IP
+        echo "$TOKEN" > $G/api-key; chmod 600 $G/api-key   # a file, so the token is not in `ps`
         TS=""; [ -n "$CPUMASK" ] && TS="taskset $CPUMASK"
         echo "$(date) starting $MODEL on $IP:8092 threads=$THREADS mask=$CPUMASK" >> $LOG
         $TS $G/bin/llama-server -m "$G/models/$MODEL" --host "$IP" --port 8092 \
-          --api-key "$TOKEN" -t "$THREADS" -c "$CTX" --parallel 1 --no-webui \
+          --api-key-file $G/api-key -t "$THREADS" -c "$CTX" --parallel 1 --no-webui \
           >> $G/server.log 2>&1 &
       else
         echo "$(date) not starting: model, worker.json or token missing" >> $LOG

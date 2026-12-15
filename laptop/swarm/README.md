@@ -47,7 +47,7 @@ Two builds: `armv8a` (`GGML_CPU_ARM_ARCH=armv8-a`, Snapdragon 835 in P1–P4) an
 
 - Kill switch (stays off across reboots): `adb -s <serial> shell su -c touch /data/geeg/disable`
   (back on: `su -c rm /data/geeg/disable`, then reboot or run the script again).
-- Remove the boot service: `su -c rm /data/adb/service.d/geeg-worker.sh` and `su -c pkill -f /data/geeg/bin/llama-server`.
+- Remove the boot service: `su -c rm /data/adb/service.d/geeg-worker.sh` and `su -c pkill -f [/]data/geeg/bin/llama-server`.
 - Remove everything Geeg put on a phone: `su -c rm -rf /data/geeg` (the identity token goes with it).
 - Boot images are only read, never flashed. To restore one: `fastboot flash boot<slot> C:\Geeg\backups\<ID>\boot<slot>.img`
   (check the build fingerprint in the `.json` beside it matches the phone first).

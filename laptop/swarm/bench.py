@@ -44,7 +44,7 @@ def sampler(s: str, stop: threading.Event, out: dict):
             out["max_cpu_c"] = max(out.get("max_cpu_c", -100), cpu_t)
         if mem < MIN_FREE_MB and not out.get("killed"):
             out["killed"] = f"free RAM {mem} MB < {MIN_FREE_MB} MB"
-            p.su(s, "pkill -f /data/geeg/bin/llama-bench", check=False)
+            p.su(s, "pkill -f [/]data/geeg/bin/llama-bench", check=False)
         stop.wait(2)
 
 
