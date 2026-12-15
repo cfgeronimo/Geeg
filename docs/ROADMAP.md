@@ -633,12 +633,13 @@ not fit the laptop with 16 GB RAM; skip until more RAM. Total download for the l
 | 22 | **N30 ↔ swarm**: Geeg sends a task (on home Wi-Fi only), gets progress notifications and the result; consequential steps still confirmed on the N30 | N30 + laptop | 18, 16 | Medium |
 | 23 | **Cloud by explicit request** in Desktop and by voice: labelled, one request, keys only on the laptop | laptop | 20 | Small |
 
-### Recommended order (pending cfg's priority answer)
+### Order (cfg's pick, 2026-12-15: "Finish N30 Geeg first")
 
-1. Keep the running N30 work as is: phase 12 fixes → 12a text chat → 12b tuning → "Safe and
-   measurable".
-2. In parallel, because it uses different devices: download the model library (≈26 GB, laptop),
-   then phase 17 on one phone of each kind (P1, P2, P5, P7) before the rest.
-3. Phase 18 → 19 → 20 (Desktop usable early, since Open WebUI does most of it).
-4. Phase 16 on the N30 once "Safe and measurable" lands (it needs the memory DB).
-5. Phases 21 → 22 → 23.
+1. Running N30 work as is: phase 12 fixes → 12a text chat → 12b tuning → "Safe and measurable"
+   (memory DB, tool log, timeouts, diagnostics).
+2. Phase 16 conversation brain on the N30, then a tested build on the phone with a test guide
+   (new questions and capabilities).
+3. Only in the background meanwhile: download the model library (≈26 GB) to the laptop. No phone
+   work for the swarm yet.
+4. Then the swarm: phase 17 on one phone of each kind (P1, P2, P5, P7) before the rest → 18 → 19 →
+   20 → 21 → 22 → 23.
