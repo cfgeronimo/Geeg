@@ -28,9 +28,11 @@ class PhoneTools(
 ) {
     private val routines = Routines()
 
+    private val clock = Clock.systemDefaultZone()
+
     val registry = ToolRegistry(
         Wave1.tools(
-            clock = Clock.systemDefaultZone(),
+            clock = clock,
             alarms = AndroidAlarms(context),
             apps = AndroidApps(context),
             device = AndroidDevice(context),
@@ -38,6 +40,15 @@ class PhoneTools(
             clipboard = AndroidClipboard(context),
             status = AndroidStatus(context),
             routines = routines,
+        ) + Wave2.tools(
+            clock = clock,
+            music = AndroidMusic(context),
+            http = OkHttpGet(),
+            location = AndroidLocation(context),
+            calendar = AndroidCalendar(context),
+            phone = AndroidPhone(context),
+            notifications = AndroidNotifications(context),
+            notes = SqliteNotes(context),
         ),
     )
 

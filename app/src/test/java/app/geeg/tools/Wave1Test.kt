@@ -145,7 +145,7 @@ class ConfirmTest {
         assertEquals(0, tool.ran)
         runner.handle("call mom")
         val ran = runner.handle("yes")
-        assertEquals("Calling Mom.", (ran as ToolRunner.Outcome.Ran).result.spoken)
+        assertEquals("Calling mom.", (ran as ToolRunner.Outcome.Ran).result.spoken)
         assertEquals(1, tool.ran)
     }
 }

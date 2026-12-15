@@ -38,6 +38,17 @@ object RootShell {
     fun bluetooth(on: Boolean) = run("svc bluetooth ${if (on) "enable" else "disable"}")
     fun dnd(on: Boolean) = run("cmd notification set_dnd ${if (on) "priority" else "off"}")
     fun airplane(on: Boolean) = run("cmd connectivity airplane-mode ${if (on) "enable" else "disable"}")
+    private val grantable = setOf(
+        "android.permission.ACCESS_COARSE_LOCATION", "android.permission.READ_CALENDAR", "android.permission.WRITE_CALENDAR",
+        "android.permission.READ_CONTACTS", "android.permission.CALL_PHONE", "android.permission.SEND_SMS",
+    )
+
+    /** Grants Geeg one of its own declared permissions through root, so there is no prompt to tap. */
+    fun grant(permission: String) = permission in grantable && run("pm grant app.geeg $permission")
+
+    /** Turns on Geeg's notification listener (read notifications, see what's playing). */
+    fun allowListener() = run("cmd notification allow_listener app.geeg/app.geeg.tools.GeegNotificationListener")
+
     fun brightness(level0to255: Int) = run("settings put system screen_brightness_mode 0 && settings put system screen_brightness ${level0to255.coerceIn(0, 255)}")
 }
 
@@ -144,8 +155,17 @@ class AndroidMedia(private val context: Context) : Media {
         return true
     }
 
-    /** Needs the notification listener (wave 2); until then Geeg can't see what's playing. */
-    override fun nowPlaying(): String? = null
+    /** Reads the active media session; needs Geeg's notification listener (enabled through root). */
+    override fun nowPlaying(): String? = runCatching {
+        val msm = context.getSystemService(android.media.session.MediaSessionManager::class.java) ?: return null
+        val component = android.content.ComponentName(context, GeegNotificationListener::class.java)
+        if (!GeegNotificationListener.connected) RootShell.allowListener()
+        val meta = msm.getActiveSessions(component).firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING }
+            ?.metadata ?: return null
+        val title = meta.getString(android.media.MediaMetadata.METADATA_KEY_TITLE) ?: return null
+        val artist = meta.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST)
+        if (artist.isNullOrBlank()) title else "$title — $artist"
+    }.getOrNull()
 }
 
 class AndroidClipboard(private val context: Context) : Clipboard {
