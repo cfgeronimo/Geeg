@@ -15,5 +15,7 @@ class PersonaExportTest {
         out.parentFile?.mkdirs()
         out.writeText(Persona.PROMPT)
         assertTrue(out.readText().startsWith(app.geeg.local.LOCAL_SYSTEM_PROMPT))
+        // The app's own prompt with Smart conversation off: the fair control for the persona.
+        File("build/plain_prompt.txt").writeText(app.geeg.local.LOCAL_SYSTEM_PROMPT)
     }
 }
