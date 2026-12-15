@@ -26,7 +26,7 @@ class MindTest {
         override fun delete(id: Long) = all.removeIf { it.id == id }
     }
     private var clock = 1000L
-    private val mind = Mind(MemoryProjects(), notes) { clock++ }
+    private val mind = Mind(MemoryProjects(), notes, now = { clock++ })
 
     private fun user(text: String) = ChatMessage(ChatMessage.Role.USER, text)
 
