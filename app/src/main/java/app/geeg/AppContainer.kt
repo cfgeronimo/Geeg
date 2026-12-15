@@ -103,7 +103,11 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     val callBrain = PhoneCallBrain(
         phoneEngine, phoneModels, settingsStore, router,
         system = { mindLayer.system(it, app.geeg.call.CALL_RULES) },
-        direct = { mindLayer.answer(it) },
+        direct = { history ->
+            mindLayer.answer(history)
+                ?: history.lastOrNull()?.takeIf { it.role == app.geeg.providers.ChatMessage.Role.USER }
+                    ?.let { phoneTools.spoken(it.text) }
+        },
     )
 
     /** Projects and memory, and Geeg's persona (`app.geeg.mind`); both switches off by default. */

@@ -129,3 +129,14 @@
   project and open tasks, older requests) goes in a second system message, so the phone's cached prompt
   start stays valid. Same rules for chat and the voice call.
 - Still phone-only, no cloud escalation; permissions stay in code (tier C confirms unchanged).
+
+## 2026-12-15 — Conversational voice call (cfg: "still feels like chat")
+
+- Geeg greets when the call opens; if no words are ready after 1.3 s it says a short filler
+  ("Mm, one sec.") that is not saved as part of the answer; the first spoken piece may be cut at a comma
+  after 4 words. "Bye" / "hang up" / "talk later" ends the call with "Okay, talk soon."
+- Call prompt rewritten as phone talk: react first, chat back, sometimes one follow-up question, never
+  "How can I help".
+- Calls use project memory and the phone tools, rule table only (instant); model-picked tools stay in
+  the chat because they take ~30 s on the N30. Tier C still asks first.
+- A microphone foreground service plus a partial wake lock keeps the call going with the screen off.

@@ -5,8 +5,13 @@ package app.geeg.call
  * written: at the end of a sentence or a line, or at a comma once the piece is long enough.
  * Markdown marks are dropped, since they are not meant to be read aloud.
  */
-class SentenceChunker(private val minWordsBeforeComma: Int = 8) {
+class SentenceChunker(
+    private val minWordsBeforeComma: Int = 8,
+    /** The first piece may be cut at a comma sooner, so Geeg starts talking quickly. */
+    private val firstMinWords: Int = minWordsBeforeComma,
+) {
     private val pending = StringBuilder()
+    private var emitted = 0
 
     /** Adds streamed text and returns the pieces that are now complete. */
     fun add(text: String): List<String> {
@@ -20,9 +25,9 @@ class SentenceChunker(private val minWordsBeforeComma: Int = 8) {
             val endsSentence = (c == '.' || c == '!' || c == '?') && next != null && next.isWhitespace()
             val endsLine = c == '\n'
             val longClause = (c == ',' || c == ';' || c == ':') && next != null && next.isWhitespace() &&
-                words(pending, start, i) >= minWordsBeforeComma
+                words(pending, start, i) >= (if (emitted == 0) firstMinWords else minWordsBeforeComma)
             if (endsSentence || endsLine || longClause) {
-                clean(pending.substring(start, i + 1))?.let(out::add)
+                clean(pending.substring(start, i + 1))?.let { out.add(it); emitted++ }
                 start = i + 1
             }
             i++

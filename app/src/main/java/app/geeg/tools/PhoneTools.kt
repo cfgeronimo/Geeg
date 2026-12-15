@@ -75,6 +75,20 @@ class PhoneTools(
         }
     }
 
+    /**
+     * For the voice call: the tools' spoken answer, or null when it isn't a tool or the switch is
+     * off. Only the instant rule table is used, so a call turn never waits on a model-picked tool.
+     */
+    suspend fun spoken(request: String): String? {
+        if (!switches.get().phoneTools) return null
+        return when (val o = runner.handle(request, useModel = false)) {
+            is ToolRunner.Outcome.Ran -> o.result.spoken
+            is ToolRunner.Outcome.NeedsYes -> o.question
+            is ToolRunner.Outcome.Cancelled -> o.spoken
+            ToolRunner.Outcome.NotATool -> null
+        }
+    }
+
     private fun answer(text: String) = RouteResult.Answered(text, Provider.ON_PHONE, MODEL_LABEL, emptyList())
 
     /** Thinking off for tool calls (cfg's rule): a short answer budget and a plain JSON prompt. */

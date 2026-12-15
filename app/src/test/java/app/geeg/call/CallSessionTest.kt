@@ -191,4 +191,77 @@ class CallSessionTest {
         runCurrent()
         assertEquals("Fine now.", said.last())
     }
+
+    @Test
+    fun greetsWhenTheCallOpens() = runTest {
+        val call = CallSession(
+            ears = { heard }, mouth = mouth, brain = { _, _ -> "" }, commands = { CommandResult.Done("") },
+            scope = backgroundScope, greeting = "Hey los.",
+        )
+        call.start()
+        runCurrent()
+        assertEquals(listOf("Hey los."), said)
+        assertEquals(CallPhase.LISTENING, call.state.value.phase)
+        assertTrue(call.history.isEmpty())
+    }
+
+    @Test
+    fun aSlowAnswerGetsAFillerThatIsNotRemembered() = runTest {
+        val ready = CompletableDeferred<Unit>()
+        val call = CallSession(
+            ears = { heard }, mouth = mouth, commands = { CommandResult.Done("") }, scope = backgroundScope,
+            brain = { _, onText ->
+                ready.await()
+                onText("It's sunny. ")
+                "It's sunny."
+            },
+            fillerAfterMillis = 1_000,
+        )
+        call.start()
+        runCurrent()
+        heard.emit(Heard.Final("how's the weather"))
+        runCurrent()
+        assertTrue(said.isEmpty())
+        testScheduler.advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(1, said.size)
+        ready.complete(Unit)
+        runCurrent()
+        assertEquals("It's sunny.", said.last())
+        assertEquals(ChatMessage(ChatMessage.Role.ASSISTANT, "It's sunny."), call.history.last())
+    }
+
+    @Test
+    fun aFastAnswerHasNoFiller() = runTest {
+        val call = CallSession(
+            ears = { heard }, mouth = mouth, commands = { CommandResult.Done("") }, scope = backgroundScope,
+            brain = { _, onText -> onText("Sure. "); "Sure." },
+            fillerAfterMillis = 1_000,
+        )
+        call.start()
+        runCurrent()
+        heard.emit(Heard.Final("can you hear me"))
+        runCurrent()
+        testScheduler.advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(listOf("Sure."), said)
+    }
+
+    @Test
+    fun byeHangsUp() = runTest {
+        var hungUp = false
+        var asked = false
+        val call = CallSession(
+            ears = { heard }, mouth = mouth, commands = { CommandResult.Done("") }, scope = backgroundScope,
+            brain = { _, _ -> asked = true; "" },
+            onHangUp = { hungUp = true },
+        )
+        call.start()
+        runCurrent()
+        heard.emit(Heard.Final("Okay, bye Geeg."))
+        runCurrent()
+        assertTrue(hungUp)
+        assertTrue(!asked)
+        assertEquals(listOf("Okay, talk soon."), said)
+    }
 }

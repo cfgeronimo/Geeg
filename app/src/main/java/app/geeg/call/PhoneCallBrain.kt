@@ -11,8 +11,11 @@ import app.geeg.router.RouteResult
 import app.geeg.settings.SettingsStore
 
 /** Spoken-call rules added to the local prompt: short, plain sentences, nothing to read out as symbols. */
-const val CALL_RULES = "This is a live voice call. Answer in one to three short spoken sentences. " +
-    "No lists, no markdown, no emoji. If you are unsure, say so briefly."
+const val CALL_RULES = "This is a live voice call with cfg, like talking to a friend on the phone. " +
+    "Talk, don't write: one to three short spoken sentences, contractions, no lists, no markdown, no emoji. " +
+    "React to what cfg said before answering when it fits (\"Oh nice\", \"Ugh, that's annoying\"). " +
+    "If cfg is just chatting, chat back and share a thought; you may end with one short natural follow-up question, " +
+    "but not every time. Never say \"How can I help\" or \"Is there anything else\". If you are unsure, say so briefly."
 
 const val CALL_PROMPT = "$LOCAL_SYSTEM_PROMPT\n$CALL_RULES"
 

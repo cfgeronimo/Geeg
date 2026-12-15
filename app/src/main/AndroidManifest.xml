@@ -90,6 +90,11 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+        <!-- Live voice call: keeps the mic and the call going with the screen off. -->
+        <service
+            android:name=".call.CallService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
         <!-- Phone tools: reads the screen's text when asked. Turned on through root; never taps. -->
         <service
             android:name=".tools.GeegAccessibility"

@@ -566,3 +566,8 @@ Status: built in `app.geeg.mind`, switches "Smart conversation" and "Projects an
 Covers: persona and clarification rules, short context from notes / project / older turns, projects with
 tasks and decisions, "where were we". Not yet: agentic multi-step workflows, laptop project work (waits
 for the laptop expansion), embeddings search (keyword match for now).
+
+### Phase 12 — conversational call (2026-12-15)
+Built: greeting, thinking filler, faster first words, voice hang-up, phone tools and project memory in
+calls, screen-off calls (foreground service), phone-talk prompt. Next: backchannel while cfg talks,
+model-picked tools under 8 s.

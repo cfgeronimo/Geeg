@@ -69,6 +69,12 @@ class CallSession(
     seed: List<ChatMessage> = emptyList(),
     /** Called with each line the call adds, to keep the shared history. */
     private val onRemember: (ChatMessage) -> Unit = {},
+    /** Said as soon as the call opens, like picking up the phone. Null for none. */
+    private val greeting: String? = null,
+    /** If no words are ready by then, Geeg says a short filler so the line never goes dead. 0 = off. */
+    private val fillerAfterMillis: Long = 0,
+    /** Called after cfg says goodbye and Geeg answers it. */
+    private val onHangUp: () -> Unit = {},
 ) {
     private val _state = MutableStateFlow(CallState())
     val state: StateFlow<CallState> = _state.asStateFlow()
@@ -78,7 +84,17 @@ class CallSession(
 
     private var turn: Job? = null
 
-    fun start(): Job = scope.launch { ears.hear().collect(::onHeard) }
+    fun start(): Job = scope.launch {
+        greeting?.let { hello ->
+            synchronized(answer) { answer.setLength(0); answer.append(hello) }
+            _state.value = CallState(CallPhase.SPEAKING)
+            turn = launch {
+                mouth.say(hello)
+                _state.update { it.copy(phase = CallPhase.LISTENING, said = hello) }
+            }
+        }
+        ears.hear().collect(::onHeard)
+    }
 
     /** Everything Geeg has written for the current turn, to tell its own echo from cfg's words. */
     private val answer = StringBuilder()
@@ -126,6 +142,16 @@ class CallSession(
     }
 
     private fun startTurn(text: String) {
+        if (GOODBYE.matches(text.trim().lowercase())) {
+            remember(ChatMessage(ChatMessage.Role.USER, text))
+            _state.value = CallState(CallPhase.SPEAKING, heard = text, said = BYE)
+            turn = scope.launch {
+                runCatching { mouth.say(BYE) }
+                remember(ChatMessage(ChatMessage.Role.ASSISTANT, BYE))
+                onHangUp()
+            }
+            return
+        }
         remember(ChatMessage(ChatMessage.Role.USER, text))
         synchronized(answer) { answer.setLength(0) }
         _state.value = CallState(CallPhase.THINKING, heard = text)
@@ -135,13 +161,27 @@ class CallSession(
             val speaker = launch {
                 for (piece in pieces) {
                     _state.update { it.copy(phase = CallPhase.SPEAKING) }
+                    if (piece.startsWith(FILLER_MARK)) {
+                        mouth.say(piece.removePrefix(FILLER_MARK))
+                        continue
+                    }
                     mouth.say(piece)
                     synchronized(spoken) { spoken.append(piece).append(' ') }
                     _state.update { it.copy(said = synchronized(spoken) { spoken.toString().trim() }) }
                 }
             }
+            val filler = if (fillerAfterMillis > 0) launch {
+                kotlinx.coroutines.delay(fillerAfterMillis)
+                val words = FILLERS[(fillerCount++) % FILLERS.size]
+                synchronized(answer) { answer.append(' ').append(words) } // so its echo never counts as cfg
+                pieces.trySend(FILLER_MARK + words)
+            } else null
+            fun send(piece: String) {
+                filler?.cancel()
+                pieces.trySend(piece)
+            }
             try {
-                val chunker = SentenceChunker()
+                val chunker = SentenceChunker(firstMinWords = 4)
                 val head = StringBuilder()
                 var isCommand: Boolean? = null
                 val full = brain.reply(history) { piece ->
@@ -153,20 +193,21 @@ class CallSession(
                             val start = head.trimStart(' ', '\n', '`', '*')
                             if (start.length >= 3) {
                                 isCommand = start.startsWith("CMD")
-                                if (isCommand == false) chunker.add(head.toString()).forEach { pieces.trySend(it) }
+                                if (isCommand == false) chunker.add(head.toString()).forEach { send(it) }
                             }
                         }
-                        false -> chunker.add(piece).forEach { pieces.trySend(it) }
+                        false -> chunker.add(piece).forEach { send(it) }
                         true -> Unit
                     }
                 }
                 val command = CommandParser.parse(LocalText.clean(full))
                 if (command != null) {
-                    pieces.trySend(commands.run(command).message)
+                    send(commands.run(command).message)
                 } else {
-                    if (isCommand == null) chunker.add(head.toString()).forEach { pieces.trySend(it) }
-                    chunker.finish()?.let { pieces.trySend(it) }
+                    if (isCommand == null) chunker.add(head.toString()).forEach { send(it) }
+                    chunker.finish()?.let { send(it) }
                 }
+                filler?.cancel()
                 pieces.close()
                 speaker.join()
                 _state.update { it.copy(phase = CallPhase.LISTENING) }
@@ -195,7 +236,16 @@ class CallSession(
         }
     }
 
+    private var fillerCount = 0
+
     private companion object {
         const val MAX_TURNS = 20
+        const val FILLER_MARK = "\u0000"
+        const val BYE = "Okay, talk soon."
+        val FILLERS = listOf("Mm, one sec.", "Let me think.", "Okay, hang on.", "Hmm, good question.")
+        val GOODBYE = Regex(
+            "^(?:ok(?:ay)?,? )?(?:bye|bye bye|goodbye|good bye|hang up|end (?:the )?call|talk (?:to you )?later|" +
+                "see you(?: later)?|see ya|that'?s all(?: for now)?|i'?m done)(?:,? geeg)?[.!]*$",
+        )
     }
 }

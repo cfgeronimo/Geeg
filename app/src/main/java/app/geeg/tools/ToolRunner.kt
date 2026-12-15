@@ -36,7 +36,8 @@ class ToolRunner(
 
     val waitingForYes: Boolean get() = pending != null && !lapsed()
 
-    suspend fun handle(request: String): Outcome {
+    /** [useModel] false = only the instant rule table (the voice call can't wait for a model-picked tool). */
+    suspend fun handle(request: String, useModel: Boolean = true): Outcome {
         pending?.let { call ->
             val stale = lapsed()
             pending = null
@@ -44,7 +45,7 @@ class ToolRunner(
                 return if (RiskyAction.isYes(request)) Outcome.Ran(call, execute(call)) else Outcome.Cancelled()
             }
         }
-        val call = rules.matches(request).firstNotNullOfOrNull(registry::check) ?: viaModel(request) ?: return Outcome.NotATool
+        val call = rules.matches(request).firstNotNullOfOrNull(registry::check) ?: (if (useModel) viaModel(request) else null) ?: return Outcome.NotATool
         return gate(call, request)
     }
 

@@ -90,7 +90,11 @@ class CallViewModel(
                     scope = this,
                     seed = container.conversation.current.value.map { it.message },
                     onRemember = { container.conversation.add(it, app.geeg.conversation.Channel.CALL) },
+                    greeting = GREETINGS.random(),
+                    fillerAfterMillis = FILLER_AFTER_MILLIS,
+                    onHangUp = { end() },
                 )
+                CallService.start(context)
                 update { copy(active = true, problem = null) }
                 launch { session.state.collectLatest { call -> update { copy(active = true, call = call) } } }
                 session.start().join()
@@ -111,6 +115,7 @@ class CallViewModel(
     }
 
     private fun endAudio() {
+        CallService.stop(context)
         mouth?.release()
         mouth = null
         audio?.isSpeakerphoneOn = false
@@ -124,6 +129,8 @@ class CallViewModel(
     companion object {
         private const val PREFS = "geeg_call"
         private const val KEY_KOKORO = "kokoro_voice"
+        private const val FILLER_AFTER_MILLIS = 1_300L
+        private val GREETINGS = listOf("Hey los.", "Hey, what's up?", "Hey boss, I'm here.", "Yo, what's going on?")
 
         fun factory(context: Context, container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer { CallViewModel(context.applicationContext, container) }
