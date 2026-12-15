@@ -571,3 +571,9 @@ for the laptop expansion), embeddings search (keyword match for now).
 Built: greeting, thinking filler, faster first words, voice hang-up, phone tools and project memory in
 calls, screen-off calls (foreground service), phone-talk prompt. Next: backchannel while cfg talks,
 model-picked tools under 8 s.
+
+## Geeg's mind (cfg, 2026-12-15 20:33): see docs/MIND_SPEC.md
+M1 playbook knowledge, M2 personality that grows (bounded, logged, resettable), M3 categorised memory
+in one SQLite store (merges with "Safe and measurable"), M4 conversation signals and follow-ups,
+M5 cfg's voice (word fixes, then a voice-sample screen, then a Moonshine fine-tune on the laptop, each
+kept only if WER drops). Build after the conversational call, before the swarm.
