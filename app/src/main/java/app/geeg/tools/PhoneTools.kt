@@ -25,6 +25,8 @@ class PhoneTools(
     private val files: PhoneModelFiles,
     private val settings: SettingsStore,
     private val fallback: suspend (List<ChatMessage>, Provider?) -> RouteResult,
+    /** Where notes are kept; the app passes notes that are also filed in sorted memory. */
+    notes: NotesStore = SqliteNotes(context),
 ) {
     private val routines = Routines()
 
@@ -48,7 +50,7 @@ class PhoneTools(
             calendar = AndroidCalendar(context),
             phone = AndroidPhone(context),
             notifications = AndroidNotifications(context),
-            notes = SqliteNotes(context),
+            notes = notes,
         ) + Wave3.tools(
             files = AndroidFiles(context),
             ocr = MlKitTextReader(context),
@@ -60,7 +62,13 @@ class PhoneTools(
         ),
     )
 
-    val runner = ToolRunner(registry, ToolRules(), ::askModel).also { routines.runner = it }
+    /** The tool log (files/tool_log.tsv). */
+    val log = ToolLog(java.io.File(context.filesDir, "tool_log.tsv"))
+
+    val runner = ToolRunner(registry, ToolRules(), ::askModel).also {
+        routines.runner = it
+        it.onRan = log::add
+    }
 
     suspend fun send(conversation: List<ChatMessage>, pick: Provider?): RouteResult {
         val latest = conversation.lastOrNull()?.takeIf { it.role == ChatMessage.Role.USER }?.text

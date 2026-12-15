@@ -1,0 +1,69 @@
+package app.geeg.mind
+
+import app.geeg.tools.MemoryNotes
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MemoryTest {
+
+    @Test
+    fun rulesSortWhatCfgSays() {
+        assertEquals(MemoryCategory.PREFERENCE, MemoryText.categorize("I love spicy ramen"))
+        assertEquals(MemoryCategory.EVENT, MemoryText.categorize("my sister's birthday is March 3"))
+        assertEquals(MemoryCategory.PERSON, MemoryText.categorize("Mike is my brother"))
+        assertEquals(MemoryCategory.SCRIPT, MemoryText.categorize("termux script to back up photos: rsync -a ~/DCIM laptop:"))
+        assertEquals(MemoryCategory.DOC, MemoryText.categorize("how to reset the router: hold the button 10 s"))
+        assertEquals(MemoryCategory.FACT, MemoryText.categorize("I work nights at the warehouse"))
+        assertEquals(MemoryCategory.NOTE, MemoryText.categorize("parking spot B12"))
+    }
+
+    @Test
+    fun notesAreFiledAndForgottenTogether() {
+        val notes = MemoryNotes()
+        val memory = MemoryItems()
+        val filed = FiledNotes(notes, memory)
+        val id = filed.add("I love spicy ramen", 1)
+        assertEquals(MemoryCategory.PREFERENCE, memory.all().single().category)
+        assertTrue(filed.delete(id))
+        assertTrue(memory.all().isEmpty())
+    }
+
+    @Test
+    fun searchRanksAndCountsUse() {
+        val memory = MemoryItems()
+        memory.add(MemoryCategory.NOTE, "ramen place on 5th closes at 9", 1)
+        memory.add(MemoryCategory.PREFERENCE, "I love spicy ramen", 2)
+        val hits = memory.search("where should we get ramen tonight")
+        assertEquals("I love spicy ramen", hits.first().text)
+        memory.used(hits.map { it.id })
+        assertEquals(1, memory.all().first { it.category == MemoryCategory.PREFERENCE }.uses)
+    }
+
+    @Test
+    fun mindAnswersFromSortedMemory() {
+        val memory = MemoryItems()
+        memory.add(MemoryCategory.FACT, "I work nights", 1)
+        memory.add(MemoryCategory.SCRIPT, "termux backup script", 2)
+        val mind = Mind(MemoryProjects(), null, { 10L }, memory)
+        assertEquals("Here's what I know: I work nights.", mind.handle("What do you know about me?"))
+        assertEquals("Your scripts: termux backup script.", mind.handle("show my scripts"))
+        assertEquals("Saved as a doc.", mind.handle("save that as a doc", lastAnswer = "Hold reset for 10 seconds."))
+        assertEquals("Hold reset for 10 seconds.", memory.list(MemoryCategory.DOC).single().text)
+        assertEquals(null, mind.handle("show my notes")) // left to the notes tool
+        val context = mind.context(listOf(app.geeg.providers.ChatMessage(app.geeg.providers.ChatMessage.Role.USER, "do I work nights this week")))!!
+        assertTrue(context, context.contains("(fact) I work nights"))
+    }
+
+    @Test
+    fun coreMemoryIsAboutCfgAndAlwaysGiven() {
+        val memory = MemoryItems()
+        memory.add(MemoryCategory.NOTE, "parking spot B12", 1)
+        memory.add(MemoryCategory.PREFERENCE, "I love spicy ramen", 2)
+        memory.add(MemoryCategory.FACT, "I work nights", 3)
+        assertEquals(listOf("I work nights", "I love spicy ramen"), memory.core().map { it.text })
+        val mind = Mind(MemoryProjects(), null, { 10L }, memory)
+        val context = mind.context(listOf(app.geeg.providers.ChatMessage(app.geeg.providers.ChatMessage.Role.USER, "hey")))!!
+        assertTrue(context, context.contains("About cfg: I work nights; I love spicy ramen"))
+    }
+}

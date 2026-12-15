@@ -66,15 +66,27 @@ class ToolRunner(
         return Outcome.Ran(call, execute(call))
     }
 
+    /** Each tool gets this long; a stuck tool must never freeze a reply ("Safe and measurable"). */
+    internal var toolTimeoutMillis: Long = TOOL_TIMEOUT_MILLIS
+
+    /** Called after every tool run: the call, its result and how long it took (the tool log). */
+    var onRan: (ToolCall, ToolResult, Long) -> Unit = { _, _, _ -> }
+
     private suspend fun execute(call: ToolCall): ToolResult {
         val tool = registry[call.tool] ?: return ToolResult.failed("I don't have that tool.")
-        return try {
-            tool.run(call.args)
+        val start = System.nanoTime()
+        val result = try {
+            kotlinx.coroutines.withTimeoutOrNull(toolTimeoutMillis) { tool.run(call.args) }
+                ?: ToolResult.failed("That took too long, so I stopped it.")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: SecurityException) {
             ToolResult.failed("Android didn't allow that. Geeg may need a permission in Settings.")
         } catch (e: Exception) {
             ToolResult.failed("That didn't work.")
         }
+        runCatching { onRan(call, result, (System.nanoTime() - start) / 1_000_000) }
+        return result
     }
 
     private suspend fun viaModel(request: String): ToolCall? {
@@ -98,6 +110,7 @@ class ToolRunner(
     }
 
     companion object {
+        const val TOOL_TIMEOUT_MILLIS = 20_000L
         /** How long a read-back question stays open (2026-12-15 audit, critical fix C1). */
         const val CONFIRM_WINDOW_MILLIS = 60_000L
     }

@@ -83,6 +83,13 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         PreferenceDataStoreFactory.create { appContext.preferencesDataStoreFile("geeg_assist") },
     )
 
+    private val plainNotes by lazy { app.geeg.tools.SqliteNotes(appContext) }
+
+    /** Sorted memory on the phone (MIND_SPEC M3): facts, preferences, people, scripts, docs, events. */
+    val memory by lazy { app.geeg.mind.SqliteMemory(appContext, plainNotes) }
+
+    private val filedNotes by lazy { app.geeg.mind.FiledNotes(plainNotes, memory) }
+
     /** The phone tools: tried first for each chat message when switched on; otherwise the router. */
     val phoneTools = app.geeg.tools.PhoneTools(
         context = appContext,
@@ -91,6 +98,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         files = phoneModels,
         settings = settingsStore,
         fallback = { conversation, pick -> router.send(conversation, pick) },
+        notes = filedNotes,
     )
 
     /** Speech files for the live voice call. */
@@ -113,7 +121,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     /** Projects and memory, and Geeg's persona (`app.geeg.mind`); both switches off by default. */
     val mindLayer by lazy {
         app.geeg.mind.MindLayer(
-            app.geeg.mind.Mind(app.geeg.mind.SqliteProjects(appContext), app.geeg.tools.SqliteNotes(appContext)),
+            app.geeg.mind.Mind(app.geeg.mind.SqliteProjects(appContext), plainNotes, memory = memory),
             assistSettings,
         )
     }
