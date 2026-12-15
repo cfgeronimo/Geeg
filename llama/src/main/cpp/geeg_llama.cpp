@@ -2,6 +2,7 @@
 #include <jni.h>
 #include <android/log.h>
 
+#include <algorithm>
 #include <atomic>
 #include <string>
 #include <vector>
@@ -18,6 +19,10 @@ struct Session {
     llama_sampler * smpl = nullptr;
     llama_batch_ext * batch = nullptr;
     std::atomic<bool> cancelled{false};
+    // The model's memory after reading the start of the last conversation (the system prompt and
+    // the earlier turns), so the next turn only has to read what is new.
+    std::vector<llama_token> snapTokens;
+    std::vector<uint8_t> snapState;
 };
 
 void throwIllegalState(JNIEnv * env, const char * message) {
@@ -43,15 +48,18 @@ void setTokens(llama_batch_ext * batch, const llama_token * tokens, int32_t coun
 }
 
 // Formats the conversation with the model's own chat template, or ChatML if it has none we know.
-bool format(const llama_model * model, const std::vector<llama_chat_message> & messages, std::string & out) {
+bool format(const llama_model * model, const std::vector<llama_chat_message> & messages, std::string & out,
+            bool addAssistant = true) {
     const char * candidates[2] = {llama_model_chat_template(model, nullptr), "chatml"};
     for (const char * tmpl : candidates) {
         if (tmpl == nullptr) continue;
         std::vector<char> buf(4096);
-        int32_t n = llama_chat_apply_template(tmpl, messages.data(), messages.size(), true, buf.data(), buf.size());
+        int32_t n = llama_chat_apply_template(tmpl, messages.data(), messages.size(), addAssistant, buf.data(),
+                                              buf.size());
         if (n > static_cast<int32_t>(buf.size())) {
             buf.resize(n);
-            n = llama_chat_apply_template(tmpl, messages.data(), messages.size(), true, buf.data(), buf.size());
+            n = llama_chat_apply_template(tmpl, messages.data(), messages.size(), addAssistant, buf.data(),
+                                          buf.size());
         }
         if (n >= 0) {
             out.assign(buf.data(), n);
@@ -60,8 +68,6 @@ bool format(const llama_model * model, const std::vector<llama_chat_message> & m
     }
     return false;
 }
-
-}  // namespace
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_app_geeg_llama_LlamaNative_load(JNIEnv * env, jobject, jstring path, jint nCtx, jint nThreads) {
@@ -99,11 +105,58 @@ Java_app_geeg_llama_LlamaNative_load(JNIEnv * env, jobject, jstring path, jint n
     return reinterpret_cast<jlong>(s);
 }
 
-// roles and texts have the same length. Returns the answer as UTF-8 bytes.
-extern "C" JNIEXPORT jbyteArray JNICALL
-Java_app_geeg_llama_LlamaNative_chat(JNIEnv * env, jobject, jlong handle, jobjectArray roles,
-                                      jobjectArray texts, jint maxTokens) {
+// How many leading [tokens] are exactly the conversation's first [keep] messages, or 0.
+int32_t prefixTokens(const llama_model * model, const std::vector<llama_chat_message> & messages, size_t keep,
+                     const std::string & prompt, const std::vector<llama_token> & tokens) {
+    if (keep == 0 || keep >= messages.size()) return 0;
+    std::vector<llama_chat_message> head(messages.begin(), messages.begin() + keep);
+    std::string text;
+    if (!format(model, head, text, false) || text.empty() || prompt.compare(0, text.size(), text) != 0) return 0;
+    const llama_vocab * vocab = llama_model_get_vocab(model);
+    const int32_t n = -llama_tokenize(vocab, text.c_str(), text.size(), nullptr, 0, true, true);
+    if (n <= 0 || n >= static_cast<int32_t>(tokens.size())) return 0;
+    std::vector<llama_token> own(n);
+    if (llama_tokenize(vocab, text.c_str(), text.size(), own.data(), own.size(), true, true) < 0) return 0;
+    return std::equal(own.begin(), own.end(), tokens.begin()) ? n : 0;
+}
+
+// Length of the longest prefix of [text] that does not end inside a UTF-8 character.
+size_t completeUtf8(const std::string & text) {
+    size_t end = text.size();
+    size_t back = 0;
+    while (back < 4 && back < end) {
+        const auto c = static_cast<unsigned char>(text[end - 1 - back]);
+        if ((c & 0xC0) != 0x80) {  // a lead byte or ASCII
+            size_t need = (c < 0x80) ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 1;
+            return (back + 1 >= need) ? end : end - 1 - back;
+        }
+        ++back;
+    }
+    return end;
+}
+
+// Hands finished text to the Kotlin sink. Returns false when the sink asks to stop.
+bool emit(JNIEnv * env, jobject sink, jmethodID onPiece, std::string & pending) {
+    const size_t ready = completeUtf8(pending);
+    if (ready == 0) return true;
+    jbyteArray bytes = env->NewByteArray(static_cast<jsize>(ready));
+    env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(ready), reinterpret_cast<const jbyte *>(pending.data()));
+    const jboolean more = env->CallBooleanMethod(sink, onPiece, bytes);
+    env->DeleteLocalRef(bytes);
+    pending.erase(0, ready);
+    return !env->ExceptionCheck() && more;
+}
+
+}  // namespace
+
+static jbyteArray generate(JNIEnv * env, jlong handle, jobjectArray roles, jobjectArray texts, jint maxTokens,
+                           jobject sink) {
     auto * s = reinterpret_cast<Session *>(handle);
+    jmethodID onPiece = nullptr;
+    if (sink != nullptr) {
+        onPiece = env->GetMethodID(env->GetObjectClass(sink), "onPiece", "([B)Z");
+        if (onPiece == nullptr) return nullptr;
+    }
     s->cancelled = false;
 
     const jsize count = env->GetArrayLength(roles);
@@ -147,15 +200,49 @@ Java_app_geeg_llama_LlamaNative_chat(JNIEnv * env, jobject, jlong handle, jobjec
         return nullptr;
     }
 
-    llama_memory_clear(llama_get_memory(s->ctx), true);
+    llama_memory_t memory = llama_get_memory(s->ctx);
+    llama_memory_clear(memory, true);
     llama_sampler_reset(s->smpl);
 
+    // Start from the saved memory when this conversation begins with what it read last time.
+    int32_t start = 0;
+    const auto & snap = s->snapTokens;
+    if (!snap.empty() && snap.size() < tokens.size() && std::equal(snap.begin(), snap.end(), tokens.begin())) {
+        if (llama_state_seq_set_data(s->ctx, s->snapState.data(), s->snapState.size(), 0) > 0) {
+            start = static_cast<int32_t>(snap.size());
+        } else {
+            llama_memory_clear(memory, true);
+        }
+    }
+    // Read up to the start of the newest message, then save that for the next turn. The longest
+    // start that formats the same way wins: all earlier turns, else just the system prompt.
+    int32_t mark = prefixTokens(s->model, messages, messages.size() - 1, prompt, tokens);
+    if (mark == 0) mark = prefixTokens(s->model, messages, 1, prompt, tokens);
+    if (mark > start) {
+        setTokens(s->batch, tokens.data() + start, mark - start, start);
+        if (llama_process(s->ctx, LLAMA_PROCESS_TYPE_DECODE, s->batch) != 0) {
+            throwIllegalState(env, "The model stopped with an error");
+            return nullptr;
+        }
+        const size_t size = llama_state_seq_get_size(s->ctx, 0);
+        s->snapState.resize(size);
+        if (size > 0 && llama_state_seq_get_data(s->ctx, s->snapState.data(), size, 0) == size) {
+            s->snapTokens.assign(tokens.begin(), tokens.begin() + mark);
+        } else {
+            s->snapTokens.clear();
+            s->snapState.clear();
+        }
+        start = mark;
+    }
+    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "prompt %d tokens, %d already read", needed, start);
+
     std::string answer;
-    const llama_token * next = tokens.data();
-    int32_t nextCount = needed;
-    llama_pos pos = 0;
+    std::string pending;
+    const llama_token * next = tokens.data() + start;
+    int32_t nextCount = needed - start;
+    llama_pos pos = start;
     llama_token token;
-    for (int32_t produced = 0; produced < maxTokens && !s->cancelled.load(); ++produced) {
+    for (int32_t produced = 0; produced < maxTokens && nextCount > 0 && !s->cancelled.load(); ++produced) {
         setTokens(s->batch, next, nextCount, pos);
         if (llama_process(s->ctx, LLAMA_PROCESS_TYPE_DECODE, s->batch) != 0) {
             throwIllegalState(env, "The model stopped with an error");
@@ -166,15 +253,37 @@ Java_app_geeg_llama_LlamaNative_chat(JNIEnv * env, jobject, jlong handle, jobjec
         if (llama_vocab_is_eog(vocab, token)) break;
         char piece[256];
         const int32_t n = llama_token_to_piece(vocab, token, piece, sizeof(piece), 0, false);
-        if (n > 0) answer.append(piece, n);
+        if (n > 0) {
+            answer.append(piece, n);
+            if (sink != nullptr) {
+                pending.append(piece, n);
+                if (!emit(env, sink, onPiece, pending)) break;
+            }
+        }
         next = &token;
         nextCount = 1;
     }
 
+    if (env->ExceptionCheck()) return nullptr;
     jbyteArray out = env->NewByteArray(static_cast<jsize>(answer.size()));
     env->SetByteArrayRegion(out, 0, static_cast<jsize>(answer.size()),
                             reinterpret_cast<const jbyte *>(answer.data()));
     return out;
+}
+
+// roles and texts have the same length. Returns the whole answer as UTF-8 bytes.
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_app_geeg_llama_LlamaNative_chat(JNIEnv * env, jobject, jlong handle, jobjectArray roles,
+                                      jobjectArray texts, jint maxTokens) {
+    return generate(env, handle, roles, texts, maxTokens, nullptr);
+}
+
+// As chat, and also hands each finished piece of text to sink.onPiece(byte[]) as it is written.
+// The sink returns false to stop early.
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_app_geeg_llama_LlamaNative_chatStream(JNIEnv * env, jobject, jlong handle, jobjectArray roles,
+                                            jobjectArray texts, jint maxTokens, jobject sink) {
+    return generate(env, handle, roles, texts, maxTokens, sink);
 }
 
 extern "C" JNIEXPORT void JNICALL

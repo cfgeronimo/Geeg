@@ -84,6 +84,39 @@ class PhoneFirstRoutingTest {
     }
 
     @Test
+    fun phoneOnlyWithTheModelMissingPointsToSettings() = runTest {
+        val phoneOnly = ModelRouter(
+            clients = Provider.entries.associateWith { provider ->
+                object : ChatClient {
+                    override suspend fun complete(model: String, messages: List<ChatMessage>, apiKey: ApiKey) =
+                        answers.getValue(provider)
+                }
+            },
+            keys = { keys[it] },
+            models = { "m-${it.name}" },
+            spend = object : SpendLedger {
+                override suspend fun allows(provider: Provider) = true
+                override suspend fun record(provider: Provider, inputTokens: Long, outputTokens: Long) = Unit
+            },
+            policy = RoutePolicy.PhoneOnly,
+        )
+        answers[Provider.ON_PHONE] = unavailable
+
+        assertEquals(RouteResult.NeedsKey, phoneOnly.send(ask("hello")))
+    }
+
+    @Test
+    fun onlyTheLaptopBeingAwayIsAFailureNotMissingSetup() = runTest {
+        answers[Provider.LAPTOP] = unavailable
+        answers[Provider.CLAUDE] = ProviderResult.Failure(ProviderResult.Failure.Kind.SERVER, "down")
+        answers[Provider.CHATGPT] = ProviderResult.Failure(ProviderResult.Failure.Kind.SERVER, "down")
+        answers[Provider.DEEPSEEK] = ProviderResult.Failure(ProviderResult.Failure.Kind.SERVER, "down")
+        answers[Provider.ON_PHONE] = ProviderResult.Failure(ProviderResult.Failure.Kind.SERVER, "down")
+
+        assert(router.send(ask("Draft an email to my landlord about the heating")) is RouteResult.AllFailed)
+    }
+
+    @Test
     fun nothingSetUpAtAllAsksForAKey() = runTest {
         answers[Provider.ON_PHONE] = unavailable
         keys.clear()

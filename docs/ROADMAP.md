@@ -302,6 +302,9 @@ tests green, change by adding, and nothing onto the N30 without asking cfg first
 
 ## Phase 12 — Live voice call, like a phone call with Geeg
 
+**Priority (2026-12-15, cfg): high, built next, before phases 3–11.** Status: first version written,
+awaiting the laptop build and tests, then cfg's live test on the N30.
+
 cfg wants a hands-free call, as good as possible: speak, hear the answer, and cut in mid-sentence.
 Local and free by default. Research of 2026-12-15. Speeds marked *estimate* must be measured on
 the N30.
@@ -363,6 +366,93 @@ phase reuses their parts.
 ### Remove
 
 Switch off in Settings, then delete `app.geeg.call` and the speech and voice model files.
+
+## Phases 13–15 — added Dec 15 (build after the phase 12 voice call)
+
+What Geeg has today: a weather, calendar or Pokémon GO source: none. Reading notifications: planned only
+(phase 5). Calendar read: planned only (phase 8). Chat memory: planned (phase 7 and the Dec 15 plan).
+Voice out: phase 12 (first version, not yet on the phone). These three phases reuse those pieces.
+Each is its own package, can be switched off in Settings, and nothing goes on the phone without cfg's yes.
+
+### Phase 13 — Spoken morning briefing
+
+- Triggered by "Geeg, good morning", a button, or an optional time cfg sets. Spoken with the phase 12 voice.
+- **Weather:** Open-Meteo (free, no key) for home's location, today's high/low, rain chance, and
+  anything unusual. Cached so it still answers offline with the last forecast.
+- **My day:** today's calendar events and reminders (phase 8 read-only Calendar; until then, the
+  phone's own calendar through `CalendarContract`, read-only).
+- **Pokémon GO events:** today's and the next few days' events from a public event feed (e.g. the
+  community ScrapedDuck JSON of LeekDuck events; source to confirm). For each event: its name,
+  the best local time to play where it is live (local-time events like Community Day run in each
+  player's own time zone; global events have one fixed time), and that time in Pacific time.
+- The briefing text is made by the on-phone model from these facts; numbers and times are inserted
+  from the data, not written by the model, so they can't be invented.
+- Tests: feed parsers with saved sample files, time-zone conversion (local vs global events, DST
+  days), and the briefing builder with fakes.
+- Remove: switch off, delete `app.geeg.briefing`.
+
+### Phase 14 — Notifications read out and hands-free replies (earbuds)
+
+- Builds on phase 5's `NotificationListenerService` (enabled once by root). When earbuds are
+  connected and cfg turns it on, new notifications are summarised and read aloud; a block list
+  and quiet hours keep it calm. "What did I miss?" gives a summary of the waiting ones.
+- Replies by voice through the notification's own reply action (`RemoteInput`), so it works for
+  messaging apps that offer reply. **Every reply to another person is read back and sent only
+  after cfg says "yes" (tier C).** No reply is ever sent automatically.
+- Summaries use the on-phone model only; notification text never leaves the phone.
+- Tests: summariser and grouping with fake notifications, the confirm-before-send gate (a reply
+  with no "yes" is never sent), block list.
+- Remove: switch off, revoke the listener, delete `app.geeg.notify`.
+
+### Phase 15 — "Where was I"
+
+- When Geeg opens, it shows (and in a call, says) the last project or task cfg was on: the last
+  chat topic, the last command run, and any open task, from the on-phone memory store.
+- One tap or "carry on" resumes it; "something else" clears it. Stored only on the phone.
+- Tests: the resume card picks the latest open item; nothing shows when there is none.
+- Remove: switch off, delete `app.geeg.resume`.
+
+## Dec 15 additions (evening)
+
+### Phone only for now
+
+cfg, Dec 15: "I want it built just to be on the phone, at this current build state. We'll expand
+to the laptop afterwards." Auto routing now uses only the model on the phone (`RoutePolicy.PhoneOnly`).
+The laptop step-up (`RoutePolicy.PhoneFirst`, `LaptopClient`, geeg-hub) stays in the code, switched
+off, for the laptop phase later. Paid models are used only when cfg picks one by hand.
+
+### Phase 12a — Text chat with Geeg (high priority, next to phase 12)
+
+Geeg already has a chat screen (bubbles, typing box, model picker). What this phase adds:
+
+- Answers stream word by word from the phone's Qwen model, like the call, instead of arriving whole.
+- One conversation history shared by the chat, the voice call and memory: a call shows up in the
+  chat afterwards and the chat carries on from it. Stored on the phone only (SQLite).
+- The phone model by default; a paid model only when cfg picks one for a message.
+- Tests: streaming into the bubble, stop mid-answer, history shared between call and chat, restart
+  keeps the history.
+
+### Phase 12b — Get the most out of the model on the N30
+
+After the voice-call fixes, measure Qwen 4B on the N30 alone, then tune one thing at a time and keep
+only what is faster or better: quantisation (Q4_K_M vs Q4_0 / IQ4 with ARM repacking), threads (big
+cores only vs all), context size and KV cache type, flash attention, GPU (Adreno 619 via OpenCL) or
+NPU offload, memory use. Report prompt and answer tokens per second for each. Then try the largest
+model the phone runs well. Changing settings to test is fine; swapping the model on the phone or
+copying a new model file needs cfg's yes first.
+
+### Phase 12 fixes after cfg's first live call (Dec 15)
+
+- No reply was spoken: any voice activity (cfg's own trailing words, the room, echo) counted as an
+  interruption, even while Geeg was still thinking, so every answer was cancelled before its first
+  sentence. Now only recognised words that are not Geeg's own echo interrupt, and a failing turn
+  says so instead of going silent.
+- Hearing: the first speech model was trained on read audiobooks only. Calls now cut speech into
+  utterances with the VAD and recognise each one with a stronger offline model (Parakeet TDT 0.6B,
+  or Moonshine base if memory is tight), with quiet-speech gain and no noise suppressor.
+- Delay: the model is loaded and the call prompt is read when the call starts, and each turn reuses
+  what the model already read; the voice is Piper by default (Kokoro is a switch on the call screen).
+- Every step logs its timing under `adb logcat -s GeegCall` for live testing.
 
 ## Research of 2026-12-15: search logic, voice use, conversation and learning
 

@@ -192,6 +192,10 @@ contrast at least 4.5:1 for text.
 One change at a time; each change ends with `gradlew testDebugUnitTest` green and
 one git commit. Final check: `gradlew testDebugUnitTest assembleDebug lintDebug`.
 
+Added 2026-12-15 (cfg): all testing can also be done by hand on the phone itself, live. The
+automated tests above must still pass before every install, and every install on the N30 still needs
+cfg's yes.
+
 ## Command depth rule (cfg, 2026-12-15)
 
 Every command Geeg has or gets is written up in `docs/COMMANDS.md` before it is built, with the

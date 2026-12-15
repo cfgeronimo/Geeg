@@ -102,3 +102,18 @@
   adb's user (uid 2000), so Geeg could not see a model copied that way. Geeg now creates its
   `models` folder when it starts. A file copied with adb still belongs to uid 2000, so every copy ends with
   (root): `chown -R <geeg uid>:<gid of files/> .../Android/data/app.geeg/files/models && restorecon -R .../app.geeg`.
+
+## 2026-12-15 — Phase 12 first version: live voice call
+
+- Speech: sherpa-onnx (Android AAR, v1.13.8, fetched into `third_party/` by Gradle, not in git):
+  streaming Zipformer English 2023-06-26 (int8) for words, Silero VAD for "cfg started talking", and
+  Kokoro (preferred) or Piper lessac for the voice. The files go in `<app files>/call/`, and Geeg
+  creates the subfolders itself.
+- Audio uses the call path (`VOICE_COMMUNICATION` mic, `MODE_IN_COMMUNICATION`, speakerphone) with the
+  phone's echo canceller, so cfg can talk over Geeg. Barge-in = VAD speech start while Geeg thinks or
+  speaks: stop audio, cancel the model, keep only what was actually said.
+- The answer streams from the phone model (new JNI `chatStream`), cut into sentences (or at commas after
+  8 words) and spoken one by one. A `CMD` answer is never read out; it runs and the outcome is spoken.
+- Turn end: 0.8 s of silence after speech (recognizer endpoint rule). Call answers are capped at 200
+  tokens and told to be 1–3 spoken sentences.
+- First version runs while the call screen is open (screen kept on), not in a background service yet.

@@ -1,0 +1,130 @@
+package app.geeg.call
+
+import android.content.Context
+import android.media.AudioManager
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import app.geeg.AppContainer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** What the call screen shows. [problem] is set when a call cannot start. */
+data class CallUiState(
+    val active: Boolean = false,
+    val call: CallState = CallState(),
+    val problem: String? = null,
+    /** Kokoro's files are on the phone, so the voice switch is shown. */
+    val kokoroAvailable: Boolean = false,
+    /** cfg picked Kokoro; Piper otherwise. Applies from the next call. */
+    val kokoro: Boolean = false,
+)
+
+/** Starts and ends a live voice call. The call ends when the screen is left. */
+class CallViewModel(
+    private val context: Context,
+    private val container: AppContainer,
+) : ViewModel() {
+    private val _state = MutableStateFlow(CallUiState())
+    val state: StateFlow<CallUiState> = _state.asStateFlow()
+
+    private var job: Job? = null
+    private var mouth: SherpaMouth? = null
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    init {
+        _state.value = idle()
+    }
+
+    private fun idle() = CallUiState(
+        kokoroAvailable = container.callModels.hasKokoro,
+        kokoro = prefs.getBoolean(KEY_KOKORO, false),
+    )
+
+    private fun update(change: CallUiState.() -> CallUiState) {
+        _state.value = _state.value.change()
+    }
+
+    /** Piper (fast) or Kokoro (nicer, slower); used from the next call. */
+    fun useKokoro(on: Boolean) {
+        prefs.edit().putBoolean(KEY_KOKORO, on).apply()
+        update { copy(kokoro = on) }
+    }
+
+    /** Call only after RECORD_AUDIO is granted. */
+    fun start() {
+        if (job != null) return
+        container.callModels.missing()?.let { problem ->
+            update { copy(problem = "$problem Copy them to ${container.callModels.root.path}.") }
+            return
+        }
+        job = viewModelScope.launch {
+            try {
+                val models = container.callModels
+                // The model loads and reads the call prompt while the voice starts and cfg talks.
+                launch(Dispatchers.Default) { container.callBrain.warmUp() }
+                val voice = withContext(Dispatchers.Default) { SherpaMouth(models, _state.value.kokoro) }
+                mouth = voice
+                audio?.mode = AudioManager.MODE_IN_COMMUNICATION
+                audio?.isSpeakerphoneOn = true
+                CallLog.info("call started: hearing ${models.hearing}")
+                val ears = if (models.hearing == CallModels.Hearing.STREAMING_ZIPFORMER) {
+                    SherpaEars(models)
+                } else {
+                    SegmentEars(models)
+                }
+                val session = CallSession(
+                    ears = ears,
+                    mouth = voice,
+                    brain = container.callBrain,
+                    commands = container.commandRunner,
+                    scope = this,
+                )
+                update { copy(active = true, problem = null) }
+                launch { session.state.collectLatest { call -> update { copy(active = true, call = call) } } }
+                session.start().join()
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                CallLog.problem("call failed", e)
+                update { copy(active = false, problem = "The call could not start: ${e.message}") }
+            } finally {
+                endAudio()
+            }
+        }
+    }
+
+    fun end() {
+        job?.cancel()
+        job = null
+        _state.value = idle()
+    }
+
+    private fun endAudio() {
+        mouth?.release()
+        mouth = null
+        audio?.isSpeakerphoneOn = false
+        audio?.mode = AudioManager.MODE_NORMAL
+    }
+
+    override fun onCleared() {
+        end()
+    }
+
+    companion object {
+        private const val PREFS = "geeg_call"
+        private const val KEY_KOKORO = "kokoro_voice"
+
+        fun factory(context: Context, container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
+            initializer { CallViewModel(context.applicationContext, container) }
+        }
+    }
+}
