@@ -363,3 +363,65 @@ phase reuses their parts.
 ### Remove
 
 Switch off in Settings, then delete `app.geeg.call` and the speech and voice model files.
+
+## Research of 2026-12-15: search logic, voice use, conversation and learning
+
+Added only; nothing above changes. Small, switch-off helpers for this are built in `app.geeg.assist`
+(pure Kotlin, JVM-tested, **not wired in yet** so they do not clash with phase 12). Each has its own
+switch in `AssistSettings`, all off by default per the rules above. Wiring them into the chat, the
+call loop (phase 12) and phase 11's search, plus a Settings row for each, is the next step.
+
+### Search: when and how
+
+- **Model first, web only when needed.** 2025–26 adaptive-retrieval research (SeaKR, "Adaptive
+  Retrieval without Self-Knowledge?", "Decide Then Retrieve") found that cheap checks decide as well
+  as costly ones. Geeg's order: an explicit ask ("look it up") or live/changing topics (weather,
+  prices, news, scores, "today", a 2026+ year) go to the web; everything else is answered by the
+  model; if the model's answer says it is unsure, Geeg does **one** search. *Built:* `SearchGate`.
+- **One clean query.** Drop the wake word and filler, and fill a short follow-up ("what about
+  tomorrow?") from the last question, so one query does it. *Built:* `QueryRewriter`.
+- **Fewest fetches.** One search, read at most the top 2–3 pages (Readability4J), stop as soon as
+  the answer is found. *Planned for phase 11.*
+- **Cache.** Same question, same answer, for as long as it stays true: live 5 min, weather/news/prices
+  30 min, schedules 1 day, facts 7 days. In memory only. *Built:* `AnswerCache`.
+- **Short spoken answer, sources on screen.** Speak 1–2 plain sentences (no links, markdown or
+  "[1]"); the full answer and its links stay on screen. *Built:* `SpokenReply`.
+
+### Voice use
+
+- **Answer first, short.** Lead with the answer, 1–3 sentences, offer more instead of reading it all.
+  Matches Google's and Meta's voice-design guides. *Built:* `SpokenReply`, `ConversationStyle`.
+- **Wake word and push-to-talk.** Keep both: push-to-talk (button, or the headset button) costs
+  nothing when idle; the offline wake word (phase 3) runs a tiny always-on detector and only then
+  starts speech recognition. Large models never listen in the background.
+- **Follow-ups without repeating.** Keep the last question as context for ~2 minutes (`QueryRewriter`),
+  and in calls (phase 12) keep listening briefly after a reply so cfg can just keep talking.
+- **Confirm before risky actions.** Calls, texts, mail, deletes, money and installs are read back
+  ("Just to check: call mom. Yes or no?") and only a clear yes runs them; silence or a mishearing is
+  a no. *Built:* `RiskyAction`.
+- **Battery and data.** Push-to-talk by default; cache answers; search only when needed; put the
+  model to sleep after a minute idle; prefer the phone model on mobile data and the laptop on home
+  Wi-Fi only when plugged in or on a long task.
+
+### Conversation skills (cfg, 2026-12-15)
+
+- Natural turn-taking: barge-in and end-of-speech timing are phase 12.
+- Short follow-ups that remember what was just said: `QueryRewriter`, plus the chat history.
+- At most one clarifying question in a row, then a best guess that says it is a guess. *Built:*
+  `ConversationStyle.mayClarify`.
+- Match cfg's length and tone, and use their names (cfg, los, boss) now and then, not every turn.
+  *Built:* `ConversationStyle`.
+
+### Getting smarter with use (cfg, 2026-12-15)
+
+- Log each task's outcome: worked, failed, or corrected. Corrections become lessons added to the
+  prompt (newest 5). *Built:* `LearningLog`, kept on the phone only.
+- A request that worked the same way 3 times in a row becomes a **learned shortcut** (no model run
+  next time). A failure or correction resets it. **A shortcut never skips a confirmation.**
+- A "What I learned" screen lists shortcuts and lessons, with forget-one and wipe-all. *Data side
+  built (`summary`, `forget`, `wipe`); the screen is planned with the phase B memory.*
+- Later: move the log into the phase B SQLite memory, and let lessons be searched like memories.
+
+### Remove
+
+Delete `app.geeg.assist` and its tests; nothing else refers to it yet.

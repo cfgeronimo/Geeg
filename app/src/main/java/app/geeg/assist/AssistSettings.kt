@@ -1,0 +1,59 @@
+package app.geeg.assist
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+/**
+ * On/off switches for the voice and search helpers in this package. All off by default, per the
+ * roadmap rule. Remove the feature by deleting `app.geeg.assist` and its tests.
+ */
+data class AssistSettings(
+    /** Speak at most a few short sentences; full text and sources stay on screen. */
+    val shortSpokenReplies: Boolean = false,
+    /** Answer from the model unless the question needs fresh facts (see [SearchGate]). */
+    val searchOnlyWhenNeeded: Boolean = false,
+    /** Reuse a recent answer to the same question instead of fetching again (see [AnswerCache]). */
+    val answerCache: Boolean = false,
+    /** Name, tone and follow-up habits from [ConversationStyle]. */
+    val conversationStyle: Boolean = false,
+    /** Keep task outcomes and corrections, and offer learned shortcuts ([LearningLog]). */
+    val learnFromOutcomes: Boolean = false,
+)
+
+class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
+
+    val settings: Flow<AssistSettings> = dataStore.data.map { prefs ->
+        AssistSettings(
+            shortSpokenReplies = prefs[SHORT_SPOKEN] ?: false,
+            searchOnlyWhenNeeded = prefs[SEARCH_GATE] ?: false,
+            answerCache = prefs[CACHE] ?: false,
+            conversationStyle = prefs[STYLE] ?: false,
+            learnFromOutcomes = prefs[LEARN] ?: false,
+        )
+    }
+
+    suspend fun get(): AssistSettings = settings.first()
+
+    suspend fun set(value: AssistSettings) {
+        dataStore.edit {
+            it[SHORT_SPOKEN] = value.shortSpokenReplies
+            it[SEARCH_GATE] = value.searchOnlyWhenNeeded
+            it[CACHE] = value.answerCache
+            it[STYLE] = value.conversationStyle
+            it[LEARN] = value.learnFromOutcomes
+        }
+    }
+
+    private companion object {
+        val SHORT_SPOKEN = booleanPreferencesKey("assist_short_spoken_replies")
+        val SEARCH_GATE = booleanPreferencesKey("assist_search_only_when_needed")
+        val CACHE = booleanPreferencesKey("assist_answer_cache")
+        val STYLE = booleanPreferencesKey("assist_conversation_style")
+        val LEARN = booleanPreferencesKey("assist_learn_from_outcomes")
+    }
+}
