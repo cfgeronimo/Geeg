@@ -101,3 +101,9 @@ only if cfg wants photo descriptions), 16 screen reading, 18 maps, 19 Termux, 21
 **Thinking:** budgeted as above, not always on. cfg can still switch "Always think" on in Settings.
 
 Each tool gets its full write-up in COMMANDS.md (the seven parts) before it is built.
+
+## Decided by cfg (2026-12-15): when thinking is on
+
+"Only for harder questions. And when researching." Thinking is **off** for commands, tool calls,
+chat and calls, and **on** for harder questions and for research (web search plus reading). This
+replaces the "Always think" switch idea above. The budgets above still cap how long it thinks.

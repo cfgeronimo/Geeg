@@ -221,3 +221,9 @@ The model router still picks the model inside it. Full logic: `docs/COMMANDS.md`
 - **For now, phone only (cfg, 2026-12-15):** `phoneOnly` is on by default. Every task runs on the
   phone, heavy ones as the lighter phone version, and nothing is sent to or queued for the laptop.
   The laptop rules above apply once cfg says to expand to the laptop.
+
+## Thinking mode rule (cfg, 2026-12-15)
+
+The phone model's thinking mode is **off** for commands, tool calls, chat and calls. It is **on** only
+for harder questions (maths, "why/how", comparisons, multi-step problems) and for research. Details
+and budgets are in `docs/TOOLS.md`.
