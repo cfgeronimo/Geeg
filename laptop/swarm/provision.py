@@ -1,0 +1,327 @@
+"""Provision Geeg worker phones (roadmap phase 17). Standard library only.
+
+  py provision.py map                 adb devices -> P1..P8 (writes workers.json beside this file)
+  py provision.py inspect  P1|all     facts -> C:\\Geeg\\workers\\<ID>\\inspect.json
+  py provision.py identity P1|all     permanent /data/geeg/worker.json on the phone (never rewritten)
+  py provision.py backup   P1|all     boot partition image -> C:\\Geeg\\backups\\<ID>\\ (+ sha256)
+
+The OnePlus N30 (serial de55e241) is never touched: every command refuses it.
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import hashlib
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+
+ADB = os.environ.get("GEEG_ADB", r"C:\Android\sdk\platform-tools\adb.exe")
+HERE = Path(__file__).resolve().parent
+WORKERS_FILE = HERE / "workers.json"
+GEEG_ROOT = Path(os.environ.get("GEEG_ROOT", r"C:\Geeg"))
+FORBIDDEN = {"de55e241"}  # the OnePlus N30: Geeg's own phone, never a worker
+
+# ID -> (model substring, RAM class in GB). Identical phones are ordered by serial.
+PLAN = [
+    ("P1", "A5010", 8), ("P2", "A5010", 6), ("P3", "A5010", 6), ("P4", "A5000", 6),
+    ("P5", "moto g 5G - 2024", 4), ("P6", "moto g 5G - 2024", 4),
+    ("P7", "Pixel 4", 6), ("P8", "Pixel 4a", 6),
+]
+
+
+# ---------- parsers (pure, unit tested) ----------
+
+def parse_devices(text: str) -> list[str]:
+    """Serials in state 'device' from `adb devices -l`."""
+    out = []
+    for line in text.splitlines()[1:]:
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] == "device":
+            out.append(parts[0])
+    return out
+
+
+def parse_meminfo(text: str) -> dict:
+    """{'MemTotal': kB, 'MemAvailable': kB, ...}"""
+    out = {}
+    for line in text.splitlines():
+        m = re.match(r"(\w+):\s+(\d+)", line)
+        if m:
+            out[m.group(1)] = int(m.group(2))
+    return out
+
+
+def ram_class_gb(mem_total_kb: int) -> int:
+    """Marketed RAM size from MemTotal (the kernel reserves some): 3.5 GB -> 4, 5.6 -> 6, 7.5 -> 8."""
+    gb = mem_total_kb / 1024 / 1024
+    for size in (2, 3, 4, 6, 8, 12, 16):
+        if gb <= size:
+            return size
+    return round(gb)
+
+
+def parse_df(text: str) -> dict:
+    """Last data line of `df -k <path>` -> sizes in kB."""
+    rows = [l.split() for l in text.strip().splitlines() if l.strip()]
+    if len(rows) < 2:
+        return {}
+    p = rows[-1]
+    if len(p) < 6:
+        return {}
+    return {"filesystem": p[0], "size_kb": int(p[1]), "used_kb": int(p[2]),
+            "avail_kb": int(p[3]), "mount": p[5]}
+
+
+def parse_battery(text: str) -> dict:
+    out = {}
+    for line in text.splitlines():
+        m = re.match(r"\s*(level|temperature|status|health|AC powered|USB powered|voltage):\s*(\S+)", line)
+        if m:
+            k, v = m.group(1).replace(" ", "_").lower(), m.group(2)
+            out[k] = v == "true" if v in ("true", "false") else int(v) if v.lstrip("-").isdigit() else v
+    if "temperature" in out:
+        out["temperature_c"] = out["temperature"] / 10
+    return out
+
+
+def parse_thermal(text: str) -> dict:
+    """Lines 'type=millidegrees' -> {type: celsius}. Unreadable zones are skipped."""
+    out = {}
+    for line in text.splitlines():
+        if "=" not in line:
+            continue
+        name, _, val = line.strip().partition("=")
+        try:
+            v = int(val)
+        except ValueError:
+            continue
+        c = v / 1000 if abs(v) > 200 else float(v)
+        if name and -40 < c < 150:
+            out[name] = round(c, 1)
+    return out
+
+
+def parse_wifi_ip(text: str) -> str | None:
+    m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)/", text)
+    return m.group(1) if m else None
+
+
+def parse_cpu_freqs(text: str) -> dict:
+    """Lines 'cpuN=maxkHz' -> {N: kHz}."""
+    out = {}
+    for line in text.splitlines():
+        m = re.match(r"cpu(\d+)=(\d+)", line.strip())
+        if m:
+            out[int(m.group(1))] = int(m.group(2))
+    return out
+
+
+def fast_cores(freqs: dict) -> list[int]:
+    """Cores above the slowest (little) cluster: prime + big cores. One cluster -> all cores."""
+    if not freqs:
+        return []
+    low = min(freqs.values())
+    big = sorted(c for c, f in freqs.items() if f > low)  # everything above the little cluster
+    return big or sorted(freqs)
+
+
+def assign_ids(devices: list[dict]) -> dict:
+    """devices: [{'serial','model','mem_kb'}] -> {ID: device}. Raises if a plan slot has no phone."""
+    used, out = set(), {}
+    for wid, model, ram in PLAN:
+        cands = sorted((d for d in devices if d["serial"] not in used and d["serial"] not in FORBIDDEN
+                        and model_matches(d["model"], model) and ram_class_gb(d["mem_kb"]) == ram),
+                       key=lambda d: d["serial"])
+        if not cands:
+            raise LookupError(f"no phone for {wid} ({model}, {ram} GB)")
+        out[wid] = cands[0]
+        used.add(cands[0]["serial"])
+    return out
+
+
+def model_matches(model: str, want: str) -> bool:
+    if want == "Pixel 4":
+        return model.strip() == "Pixel 4"
+    return want in model
+
+
+# ---------- adb ----------
+
+def adb(serial: str, *args: str, check: bool = True, binary: bool = False, timeout: int = 300):
+    if serial in FORBIDDEN:
+        raise PermissionError("refusing to touch the N30")
+    r = subprocess.run([ADB, "-s", serial, *args], capture_output=True, timeout=timeout)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"adb {' '.join(args)} on {serial}: {r.stderr.decode(errors='replace').strip()}")
+    return r.stdout if binary else r.stdout.decode(errors="replace").replace("\r\n", "\n")
+
+
+def sh(serial: str, cmd: str, **kw) -> str:
+    return adb(serial, "shell", cmd, **kw)
+
+
+def su(serial: str, cmd: str, **kw) -> str:
+    return adb(serial, "shell", "su", "-c", f"'{cmd}'", **kw) if "'" not in cmd else \
+        adb(serial, "shell", f"su -c \"{cmd}\"", **kw)
+
+
+def load_workers() -> dict:
+    return json.loads(WORKERS_FILE.read_text())["workers"]
+
+
+def targets(arg: str) -> list[tuple[str, dict]]:
+    w = load_workers()
+    if arg == "all":
+        return list(w.items())
+    return [(i, w[i]) for i in arg.split(",")]
+
+
+# ---------- commands ----------
+
+def cmd_map() -> dict:
+    txt = subprocess.run([ADB, "devices", "-l"], capture_output=True, text=True).stdout
+    devs = []
+    for s in parse_devices(txt):
+        if s in FORBIDDEN:
+            continue
+        model = sh(s, "getprop ro.product.model").strip()
+        mem = parse_meminfo(sh(s, "cat /proc/meminfo"))["MemTotal"]
+        devs.append({"serial": s, "model": model, "mem_kb": mem})
+    ids = assign_ids(devs)
+    data = {"note": "Permanent worker IDs. Identical phones are ordered by serial. Never reassign.",
+            "workers": {k: {"serial": v["serial"], "model": v["model"], "ram_gb": ram_class_gb(v["mem_kb"])}
+                        for k, v in ids.items()}}
+    if WORKERS_FILE.exists():
+        old = json.loads(WORKERS_FILE.read_text())["workers"]
+        for k, v in old.items():
+            if data["workers"].get(k, {}).get("serial") != v["serial"]:
+                raise RuntimeError(f"{k} would move from {v['serial']}; refusing to rewrite workers.json")
+    WORKERS_FILE.write_text(json.dumps(data, indent=2) + "\n")
+    return data
+
+
+PROPS = ["ro.product.manufacturer", "ro.product.model", "ro.build.version.release", "ro.build.version.sdk",
+         "ro.product.cpu.abi", "ro.board.platform", "ro.soc.model", "ro.hardware", "ro.build.fingerprint",
+         "ro.boot.slot_suffix"]
+
+
+def cmd_inspect(wid: str, w: dict) -> dict:
+    s = w["serial"]
+    props = dict(zip(PROPS, sh(s, "; ".join(f"getprop {p}" for p in PROPS)).split("\n")))
+    rid = su(s, "id", check=False).strip()
+    info = {
+        "id": wid, "serial": s, "inspected": _dt.datetime.now().isoformat(timespec="seconds"),
+        "props": props,
+        "mem": parse_meminfo(sh(s, "cat /proc/meminfo")),
+        "data_df": parse_df(sh(s, "df -k /data")),
+        "root": {"su_id": rid, "ok": rid.startswith("uid=0("),
+                 "magisk": su(s, "magisk -v; magisk -V", check=False).split()},
+        "battery": parse_battery(sh(s, "dumpsys battery")),
+        "thermal_c": parse_thermal(sh(s, "for z in /sys/class/thermal/thermal_zone*; do "
+                                         "echo \"$(cat $z/type 2>/dev/null)=$(cat $z/temp 2>/dev/null)\"; done")),
+        "wifi_ip": parse_wifi_ip(sh(s, "ip -4 addr show wlan0", check=False)),
+    }
+    freqs = parse_cpu_freqs(sh(s, "for c in /sys/devices/system/cpu/cpu[0-9]*; do "
+                                  "echo \"${c##*/}=$(cat $c/cpufreq/cpuinfo_max_freq 2>/dev/null)\"; done"))
+    info["cpu_max_khz"] = freqs
+    info["fast_cores"] = fast_cores(freqs)
+    d = GEEG_ROOT / "workers" / wid
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "inspect.json").write_text(json.dumps(info, indent=2) + "\n")
+    return info
+
+
+def cmd_identity(wid: str, w: dict) -> dict:
+    """Write /data/geeg/worker.json once. If it exists it is read back, never replaced."""
+    s = w["serial"]
+    local = GEEG_ROOT / "workers" / wid / "worker.json"
+    existing = su(s, "cat /data/geeg/worker.json 2>/dev/null", check=False).strip()
+    if existing.startswith("{"):
+        ident = json.loads(existing)
+        if ident.get("serial") != s or ident.get("id") != wid:
+            raise RuntimeError(f"{wid}: phone already holds identity {ident.get('id')}/{ident.get('serial')}")
+    else:
+        ident = {"id": wid, "serial": s, "token": secrets.token_urlsafe(32),
+                 "created": _dt.datetime.now().isoformat(timespec="seconds")}
+        tmp = HERE / f".worker-{wid}.json"
+        tmp.write_text(json.dumps(ident))
+        try:
+            adb(s, "push", str(tmp), "/data/local/tmp/geeg-worker.json")
+        finally:
+            tmp.unlink()
+        su(s, "mkdir -p /data/geeg/bin /data/geeg/models && chmod 700 /data/geeg && "
+              "cp /data/local/tmp/geeg-worker.json /data/geeg/worker.json && chmod 600 /data/geeg/worker.json && "
+              "rm /data/local/tmp/geeg-worker.json")
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_text(json.dumps(ident, indent=2) + "\n")
+    return {"id": wid, "serial": s, "token_saved": str(local)}
+
+
+def boot_partition(s: str, slot: str) -> str:
+    for base in ("/dev/block/by-name", "/dev/block/bootdevice/by-name"):
+        p = f"{base}/boot{slot}"
+        if su(s, f"ls {p} 2>/dev/null", check=False).strip() == p:
+            return p
+    raise FileNotFoundError(f"{s}: no boot{slot} partition found")
+
+
+def cmd_backup(wid: str, w: dict) -> dict:
+    s = w["serial"]
+    slot = sh(s, "getprop ro.boot.slot_suffix").strip()
+    fp = sh(s, "getprop ro.build.fingerprint").strip()
+    d = GEEG_ROOT / "backups" / wid
+    meta_path = d / f"boot{slot or ''}.json"
+    if meta_path.exists() and json.loads(meta_path.read_text()).get("fingerprint") == fp:
+        return {"id": wid, "skipped": "backup for this build already exists", "path": str(meta_path)}
+    part = boot_partition(s, slot)
+    name = f"boot{slot}.img"
+    tmp = f"/data/local/tmp/geeg-{name}"
+    su(s, f"dd if={part} of={tmp} bs=4194304 && chmod 644 {tmp}", timeout=600)
+    try:
+        phone_sha = sh(s, f"sha256sum {tmp}").split()[0]
+        d.mkdir(parents=True, exist_ok=True)
+        img = d / name
+        adb(s, "pull", tmp, str(img), timeout=600)
+    finally:
+        su(s, f"rm -f {tmp}", check=False)
+    local_sha = hashlib.sha256(img.read_bytes()).hexdigest()
+    if local_sha != phone_sha:
+        raise RuntimeError(f"{wid}: sha256 mismatch {local_sha} != {phone_sha}")
+    meta = {"id": wid, "serial": s, "slot": slot or "(none: A-only device)", "partition": part,
+            "fingerprint": fp, "file": name, "size": img.stat().st_size, "sha256": local_sha,
+            "taken": _dt.datetime.now().isoformat(timespec="seconds")}
+    meta_path.write_text(json.dumps(meta, indent=2) + "\n")
+    return meta
+
+
+def main(argv: list[str]) -> int:
+    if not argv:
+        print(__doc__)
+        return 2
+    cmd = argv[0]
+    if cmd == "map":
+        print(json.dumps(cmd_map(), indent=2))
+        return 0
+    fn = {"inspect": cmd_inspect, "identity": cmd_identity, "backup": cmd_backup}[cmd]
+    rc = 0
+    for wid, w in targets(argv[1] if len(argv) > 1 else "all"):
+        try:
+            r = fn(wid, w)
+            if cmd == "inspect":
+                r = {"id": wid, "root": r["root"]["ok"], "android": r["props"]["ro.build.version.release"],
+                     "ip": r["wifi_ip"], "fast_cores": r["fast_cores"],
+                     "avail_mb": r["mem"].get("MemAvailable", 0) // 1024,
+                     "data_free_gb": round(r["data_df"].get("avail_kb", 0) / 1048576, 1)}
+            print(json.dumps(r))
+        except Exception as e:  # report and carry on with the next phone
+            rc = 1
+            print(json.dumps({"id": wid, "error": str(e)}))
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
