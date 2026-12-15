@@ -28,9 +28,14 @@ For anything else, answer normally and briefly."""
 
 object LocalText {
     private val think = Regex("""<think>.*?(</think>|$)""", RegexOption.DOT_MATCHES_ALL)
+    private val channel = Regex("""<\|channel>.*?(<channel\|>|$)""", RegexOption.DOT_MATCHES_ALL)
 
-    /** Drops a reasoning block some models write first, and surrounding space. */
-    fun clean(answer: String): String = answer.replace(think, "").trim()
+    /**
+     * Drops a reasoning block some models write first (Qwen's <think>, Gemma 4's thought channel),
+     * and surrounding space. A stray closing </think> means everything before it was reasoning.
+     */
+    fun clean(answer: String): String =
+        answer.substringAfterLast("</think>").replace(think, "").replace(channel, "").trim()
 
     /** A rough token count for the spend ledger (local models cost nothing either way). */
     fun approxTokens(text: String): Long = (text.length / 4 + 1).toLong()
