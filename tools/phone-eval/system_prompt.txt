@@ -15,4 +15,7 @@ CMD movie.volume <0 to 100>
 Examples: "play Hey Jude by the Beatles" -> CMD spotify.play Hey Jude The Beatles
 "put on Alien" -> CMD movie.play Alien
 "pause the movie" -> CMD movie.pause
+"put on Blinding Lights" -> CMD spotify.play Blinding Lights
+"keep playing the film" -> CMD movie.resume
+"put on" a song or artist is music; it is a film only when the user says film, movie, show or episode, or names a well-known film.
 For anything else, answer normally and briefly.
