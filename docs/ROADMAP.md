@@ -577,7 +577,7 @@ touched by the new phases. Status words used below: *proposed* (only written her
 - **No Pokémon GO or other workloads** on P1–P8 (spec 3). (The N30's morning briefing, phase 13, is
   unrelated and stays.)
 - **Brick safety.** Before the first root change on any phone: pull its boot image (`dd` of the
-  active `boot` partition, via su) to `C:\Models\..\backups\<id>\`, with its build fingerprint.
+  active `boot` partition, via su) to `C:\Geeg\backups\<id>\`, with its build fingerprint.
   Workers run llama.cpp as a plain binary + one Magisk `service.d` script, never a module that
   patches the system, so Magisk safe mode (or deleting one script) undoes everything. Geeg on the
   N30 is an app: revert = `adb install -r -d` of the last good APK, which the laptop keeps
