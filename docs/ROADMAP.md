@@ -446,3 +446,8 @@ optional and needs cfg's yes to install.
 ### Phone model capability (2026-12-15)
 
 What the Huihui Qwen3.5 4B can and can't do as Geeg's only brain on the phone: [PHONE_MODEL.md](PHONE_MODEL.md).
+
+### Tools for the phone model (2026-12-15)
+
+The full tool list, reliability on a 4B, costs, offline status, thinking-mode cost and the
+recommended order are in [TOOLS.md](TOOLS.md). It's research only, with nothing built.
