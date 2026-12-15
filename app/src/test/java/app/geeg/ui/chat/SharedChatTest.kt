@@ -114,4 +114,32 @@ class SharedChatTest {
         assertEquals(listOf("second", "ok"), store.current.value.map { it.message.text })
         assertEquals(4, file.readLines().size)
     }
+
+    @Test
+    fun opensWithWhereWasIOnAnOlderConversation() {
+        var clock = 1_000_000L
+        val store = ConversationStore(file) { clock }
+        store.add(ChatMessage(Role.USER, "plan my trip to Tokyo"), Channel.CHAT)
+        store.add(ChatMessage(Role.ASSISTANT, "Sure, when?"), Channel.CHAT)
+
+        clock += ChatViewModel.RESUME_AFTER_MILLIS + 1
+        val vm = ChatViewModel({ _, _ -> answered("ok") }, flowOf(0L), ConversationStore(file) { clock }, now = { clock })
+        assertEquals("plan my trip to Tokyo", vm.state.value.resume)
+        vm.carryOn()
+        assertEquals(null, vm.state.value.resume)
+        assertEquals(2, vm.state.value.items.size)
+
+        val again = ChatViewModel({ _, _ -> answered("ok") }, flowOf(0L), ConversationStore(file) { clock }, now = { clock })
+        again.somethingElse()
+        assertEquals(null, again.state.value.resume)
+        assertTrue(again.state.value.items.isEmpty())
+    }
+
+    @Test
+    fun noWhereWasIForARecentConversation() {
+        val store = ConversationStore(file) { 5_000L }
+        store.add(ChatMessage(Role.USER, "hi"), Channel.CHAT)
+        val vm = ChatViewModel({ _, _ -> answered("ok") }, flowOf(0L), ConversationStore(file) { 5_000L }, now = { 6_000L })
+        assertEquals(null, vm.state.value.resume)
+    }
 }

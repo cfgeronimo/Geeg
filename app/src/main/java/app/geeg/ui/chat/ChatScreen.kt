@@ -100,7 +100,28 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenSettings: () -> Unit, onStartCall:
         onPick = viewModel::pick,
         onOpenSettings = onOpenSettings,
         onStartCall = onStartCall,
+        onCarryOn = viewModel::carryOn,
+        onSomethingElse = viewModel::somethingElse,
     )
+}
+
+/** Phase 15: "Where was I" when Geeg opens on an older conversation. */
+@Composable
+private fun ResumeCard(topic: String, onCarryOn: () -> Unit, onSomethingElse: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.widthIn(max = ReadingWidth).fillMaxWidth().padding(16.dp),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.resume_title), style = MaterialTheme.typography.titleSmall)
+            Text(topic, style = MaterialTheme.typography.bodyMedium, maxLines = 3)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onCarryOn) { Text(stringResource(R.string.resume_carry_on)) }
+                OutlinedButton(onClick = onSomethingElse) { Text(stringResource(R.string.resume_something_else)) }
+            }
+        }
+    }
 }
 
 @Composable
@@ -113,6 +134,8 @@ fun ChatScreen(
     onPick: (Provider?) -> Unit,
     onOpenSettings: () -> Unit,
     onStartCall: (() -> Unit)? = null,
+    onCarryOn: () -> Unit = {},
+    onSomethingElse: () -> Unit = {},
 ) {
     var draft by rememberSaveable { mutableStateOf("") }
     Scaffold(
@@ -146,10 +169,13 @@ fun ChatScreen(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
             contentAlignment = Alignment.TopCenter,
         ) {
-            if (state.items.isEmpty()) {
-                Greeting()
-            } else {
-                MessageList(state.items, state.sending, state.streaming, onRetry, onOpenSettings)
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                state.resume?.let { ResumeCard(it, onCarryOn, onSomethingElse) }
+                if (state.items.isEmpty()) {
+                    Greeting()
+                } else {
+                    MessageList(state.items, state.sending, state.streaming, onRetry, onOpenSettings)
+                }
             }
         }
     }

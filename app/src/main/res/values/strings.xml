@@ -71,5 +71,8 @@
     <string name="call_thinking">Thinking</string>
     <string name="call_speaking">Speaking. Talk to interrupt.</string>
     <string name="call_end">End call</string>
+    <string name="resume_title">Where were we: you last asked</string>
+    <string name="resume_carry_on">Carry on</string>
+    <string name="resume_something_else">Something else</string>
     <string name="call_kokoro">Kokoro voice (nicer, slower), from the next call</string>
 </resources>
