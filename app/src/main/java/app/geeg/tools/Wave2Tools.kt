@@ -29,6 +29,7 @@ object Wave2 {
         CallTool(phone), TextTool(phone),
         NotificationsRead(notifications), NotificationReply(notifications), NotificationsClear(notifications),
         NoteSave(notes, clock), NoteFind(notes), NoteForget(notes),
+        PogoEventsTool(http, clock),
     )
 }
 

@@ -434,9 +434,13 @@ class Routines(private val steps: Map<String, List<ToolCall>> = DEFAULTS) {
                 ToolCall("device.toggle", mapOf("setting" to "dnd", "state" to "on")),
                 ToolCall("device.level", mapOf("setting" to "brightness", "percent" to "10")),
             ),
+            // Phase 13 morning briefing: the time, the weather, the day and Pokémon GO events.
             "good morning" to listOf(
                 ToolCall("device.toggle", mapOf("setting" to "dnd", "state" to "off")),
                 ToolCall("time.now"),
+                ToolCall("weather.get"),
+                ToolCall("calendar.day"),
+                ToolCall("pogo.events"),
             ),
         )
     }

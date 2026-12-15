@@ -390,6 +390,12 @@ Each is its own package, can be switched off in Settings, and nothing goes on th
 - Tests: feed parsers with saved sample files, time-zone conversion (local vs global events, DST
   days), and the briefing builder with fakes.
 - Remove: switch off, delete `app.geeg.briefing`.
+- Status (Dec 15): first version built on the phone tools. "Good morning" / "morning briefing" runs
+  the routine: Do Not Disturb off, the time, the weather (Open-Meteo), today's calendar, and
+  Pokémon GO events (`pogo.events`, ScrapedDuck feed). Local-time events give their window
+  (same clock time everywhere, so the same in Pacific); global events are converted to Pacific.
+  Every sentence is built from the data, so nothing is invented and it is instant even with a slow
+  model. "Pokémon GO events" asks for the events alone. A set time each morning comes later.
 
 ### Phase 14 — Notifications read out and hands-free replies (earbuds)
 

@@ -23,7 +23,7 @@ enum class ToolGroup(val keywords: Regex) {
     TIME_MATH(Regex("""\b(time|date|day|clock|timer|alarm|remind|minutes?|hours?|seconds?|calculate|plus|minus|times|divided|percent|convert|how many|what'?s \d|\d+\s*[-+*/x×÷^]\s*\d+)\b""", RegexOption.IGNORE_CASE)),
     PHONE(Regex("""\b(open|launch|close|wi-?fi|bluetooth|brightness|volume|flashlight|torch|do not disturb|dnd|airplane|battery|storage|clipboard|copy|paste|routine|goodnight|good night|good morning)\b""", RegexOption.IGNORE_CASE)),
     MEDIA(Regex("""\b(play|pause|resume|skip|next|previous|song|music|track|spotify|queue|playlist)\b""", RegexOption.IGNORE_CASE)),
-    INFO(Regex("""\b(weather|forecast|search|look up|news|translate|where am i|directions|navigate|map)\b""", RegexOption.IGNORE_CASE)),
+    INFO(Regex("""\b(weather|forecast|search|look up|news|translate|where am i|directions|navigate|map|pok[eé]mon|pogo)\b""", RegexOption.IGNORE_CASE)),
     PEOPLE(Regex("""\b(call|text|message|sms|calendar|meeting|event|appointment|notifications?)\b""", RegexOption.IGNORE_CASE)),
     MEMORY_FILES(Regex("""\b(remember|note|notes|forget|file|files|photo|picture|screen|script|termux)\b""", RegexOption.IGNORE_CASE)),
 }
