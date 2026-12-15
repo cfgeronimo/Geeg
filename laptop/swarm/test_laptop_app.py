@@ -1,0 +1,314 @@
+import json
+import random
+import sqlite3
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import coordinator as c
+import laptop_app as a
+from learner import Learner, model_key, model_size_b
+
+TOKEN = "s" * 32
+PHONE = "p" * 32
+NOW = 1_000_000.0
+
+WORKERS = [
+    {"id": "L1", "serial": None, "ip": "127.0.0.1", "port": 8091, "token": None, "ram_gb": 16,
+     "model": "Huihui-Qwen3.5-9B-abliterated.Q4_K_M.gguf"},
+    {"id": "P1", "serial": "e06ed785", "ip": "10.0.0.1", "port": 8092, "token": "t1", "ram_gb": 8,
+     "model": "Huihui-Qwen3.5-2B-abliterated.Q8_0.gguf"},
+    {"id": "P5", "serial": "ZD222MQC7Z", "ip": "10.0.0.5", "port": 8092, "token": "t5", "ram_gb": 4,
+     "model": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M.gguf"},
+    {"id": "P9", "serial": "x", "ip": "10.0.0.9", "port": 8092, "token": "t9", "ram_gb": 4,
+     "model": "Huihui-Qwen3.5-0.8B-abliterated.Q8_0.gguf"},
+]
+
+
+def fresh(workers=WORKERS):
+    d = tempfile.mkdtemp()
+    s = c.Store(Path(d) / "swarm.db")
+    for w in workers:
+        s.upsert_worker(w)
+        s.mark_seen(w["id"], True, now=time.time())
+    return s, Learner(s.db, s.lock, random.Random(1))
+
+
+class FakeFetch:
+    """Answers like llama-server. `script` maps worker id -> function(body) -> text (or raises)."""
+
+    def __init__(self, script=None, tps=None):
+        self.script, self.tps, self.calls = script or {}, tps or {}, []
+
+    def __call__(self, url, token, body=None, timeout=5):
+        wid = {f"http://{w['ip']}:{w['port']}": w["id"] for w in WORKERS}[url.rsplit("/v1", 1)[0].rsplit("/health", 1)[0]]
+        if body is None:
+            return {"status": "ok"}
+        self.calls.append((wid, body))
+        fn = self.script.get(wid, lambda b: "answer from " + wid)
+        text = fn(body)
+        return {"choices": [{"message": {"content": text}}],
+                "timings": {"prompt_per_second": 50.0, "predicted_per_second": self.tps.get(wid, 5.0)}}
+
+
+def drain(disp, jobs=None, rounds=40):
+    for _ in range(rounds):
+        for th in disp.tick():
+            th.join()
+        if jobs:
+            jobs.tick()
+
+
+class LearnerTest(unittest.TestCase):
+    def test_model_size_and_key(self):
+        self.assertEqual(model_size_b("Huihui-Qwen3.5-2B-abliterated.Q8_0.gguf"), 2.0)
+        self.assertEqual(model_size_b("Huihui-Qwen3.5-0.8B-abliterated.Q8_0.gguf"), 0.8)
+        self.assertEqual(model_size_b("Huihui-Qwen3.5-27B-abliterated.Q3_K_M"), 27.0)
+        self.assertEqual(model_size_b(None), 0.0)
+        self.assertEqual(model_key(r"C:\Models\library\x-4B.Q4_K_M.gguf"), "x-4B.Q4_K_M")
+
+    def test_capability_filter_keeps_small_models_off_big_work(self):
+        s, l = fresh()
+        ws = s.workers(with_token=True)
+        for _ in range(20):
+            w = l.pick({"request": {"kind": "CODE_OR_BUILD", "prompt": "x"}}, ws)
+            self.assertEqual(w["id"], "L1")
+        phones = [w for w in ws if w["id"] != "L1"]
+        # nothing fits: the largest model left, unless strict
+        self.assertIn(l.pick({"request": {"kind": "CODE_OR_BUILD", "prompt": "x"}}, phones)["id"], {"P1", "P5"})
+        self.assertIsNone(l.pick({"request": {"kind": "CODE_OR_BUILD", "prompt": "x", "strict": True}}, phones))
+
+    def test_learns_quality_per_kind(self):
+        s, l = fresh()
+        ws = [w for w in s.workers(with_token=True) if w["id"] in ("P1", "P5")]
+        for _ in range(30):
+            l.record_quality("extract", ws[0]["model"], False)
+            l.record_quality("extract", ws[1]["model"], True)
+        picks = [l.pick({"request": {"kind": "extract", "prompt": "x"}}, ws)["id"] for _ in range(50)]
+        self.assertGreater(picks.count("P5"), 45)
+        # other kinds are untouched
+        self.assertEqual(l.quality("summarize", ws[0]["model"]), (0.0, 0.0))
+
+    def test_speed_ewma_and_heat(self):
+        s, l = fresh()
+        l.record_speed("P1", "m-2B", {"prompt_per_second": 10, "predicted_per_second": 4})
+        l.record_speed("P1", "m-2B", {"prompt_per_second": 20, "predicted_per_second": 8})
+        sp = l.speed("P1", "m-2B")
+        self.assertAlmostEqual(sp["tg_tps"], 0.7 * 4 + 0.3 * 8)
+        self.assertEqual(sp["n"], 2)
+        w = {"id": "P1", "model": "m-2B"}
+        cool = l.expected_seconds(w, {"prompt": "x", "max_tokens": 100})
+        l.record_temp("P1", "m-2B", 85)
+        self.assertAlmostEqual(l.expected_seconds(w, {"prompt": "x", "max_tokens": 100}), cool * 1.5)
+        self.assertFalse(l.too_hot(w))
+        l.record_temp("P1", "m-2B", 95)
+        self.assertTrue(l.too_hot(w))
+        self.assertIsNone(l.pick({"request": {"kind": "chat", "prompt": "x"}}, [w]))
+
+    def test_faster_worker_wins_when_quality_equal(self):
+        s, l = fresh()
+        ws = [w for w in s.workers(with_token=True) if w["id"] in ("P1", "P5")]
+        l.record_speed("P1", ws[0]["model"], {"prompt_per_second": 20, "predicted_per_second": 2})
+        l.record_speed("P5", ws[1]["model"], {"prompt_per_second": 30, "predicted_per_second": 9})
+        for m in (ws[0]["model"], ws[1]["model"]):
+            for _ in range(200):
+                l.record_quality("draft", m, True)
+        picks = [l.pick({"request": {"kind": "draft", "prompt": "x", "max_tokens": 300}}, ws)["id"] for _ in range(30)]
+        self.assertGreater(picks.count("P5"), 25)
+
+    def test_seed_bench_from_results(self):
+        s, l = fresh()
+        n = l.seed_bench(Path(__file__).parent / "results" / "bench-raw.jsonl")
+        self.assertGreater(n, 0)
+        sp = l.speed("P5", "Huihui-Qwen3.5-2B-abliterated.Q4_K_M")
+        self.assertAlmostEqual(sp["tg_tps"], 8.76)
+        self.assertEqual(sp["n"], 0)
+
+
+class DispatchAndJobsTest(unittest.TestCase):
+    def test_dispatcher_records_speed_and_quality(self):
+        s, l = fresh()
+        f = FakeFetch(tps={"L1": 12.0})
+        d = a.LearningDispatcher(s, l, fetch=f)
+        tid = s.add_task({"prompt": "write code", "kind": "CODE_OR_BUILD"})
+        drain(d)
+        t = s.get(tid)
+        self.assertEqual((t["state"], t["worker"]), ("completed", "L1"))
+        self.assertEqual(l.quality("CODE_OR_BUILD", WORKERS[0]["model"]), (0.5, 0.0))
+        self.assertEqual(l.speed("L1", WORKERS[0]["model"])["tg_tps"], 12.0)
+
+    def test_failure_is_learned_and_retried_elsewhere_by_score(self):
+        s, l = fresh([WORKERS[1]])
+        def boom(b):
+            raise OSError("down")
+        d = a.LearningDispatcher(s, l, fetch=FakeFetch({"P1": boom}), backoff_s=0)
+        tid = s.add_task({"prompt": "hi", "kind": "chat"}, max_attempts=2)
+        drain(d)
+        self.assertEqual(s.get(tid)["state"], "failed")
+        self.assertEqual(l.quality("chat", WORKERS[1]["model"]), (0.0, 1.0))
+
+    def test_avoid_list_is_honoured(self):
+        s, l = fresh()
+        d = a.LearningDispatcher(s, l, fetch=FakeFetch())
+        tid = s.add_task({"prompt": "x", "kind": "CODE_OR_BUILD", "avoid": ["L1"]})
+        drain(d)
+        self.assertNotEqual(s.get(tid)["worker"], "L1")
+
+    def test_job_plan_parts_check_merge(self):
+        s, l = fresh()
+        def l1(b):
+            p = b["messages"][-1]["content"]
+            if p.startswith("Split this job"):
+                return 'Sure: ["angle one", "angle two", "angle three"]'
+            if p.startswith("Combine"):
+                return "MERGED " + str(p.count("Part "))
+            if p.startswith("You check"):
+                return "PASS fine"
+            return "part answer L1"
+        def checker(b):
+            p = b["messages"][-1]["content"]
+            return "PASS ok" if p.startswith("You check") else "part answer"
+        f = FakeFetch({"L1": l1, "P1": checker, "P5": checker, "P9": checker})
+        d = a.LearningDispatcher(s, l, fetch=f)
+        jobs = a.Jobs(s, l)
+        jid = jobs.add("research home batteries", kind="research")
+        drain(d, jobs)
+        j = jobs.get(jid)
+        self.assertEqual(j["state"], "done")
+        self.assertEqual(j["result"], "MERGED 3")
+        self.assertEqual([p["verdict"] for p in j["parts"]], ["pass"] * 3)
+        # a checker never checks its own work
+        for p in j["parts"]:
+            self.assertNotEqual(s.get(p["task_id"])["worker"], s.get(p["check_task"])["worker"])
+        self.assertGreater(sum(r["ok"] for r in l.table()["quality"] if r["kind"] == "research"), 0)
+
+    def test_failed_check_redoes_once_then_fails_part(self):
+        s, l = fresh([WORKERS[1], WORKERS[2]])
+        def strict(b):
+            p = b["messages"][-1]["content"]
+            return "FAIL wrong" if p.startswith("You check") else ("MERGED" if p.startswith("Combine") else "bad answer")
+        d = a.LearningDispatcher(s, l, fetch=FakeFetch({"P1": strict, "P5": strict}))
+        jobs = a.Jobs(s, l)
+        jid = jobs.add("g", parts=["only part"], kind="draft")
+        drain(d, jobs, 60)
+        j = jobs.get(jid)
+        self.assertEqual((j["state"], j["error"]), ("failed", "every part failed"))
+        self.assertEqual(j["parts"][0]["redo"], 1)
+        self.assertEqual(sum(r["bad"] for r in l.table()["quality"] if r["kind"] == "draft"), 2.0)
+
+    def test_unparseable_plan_falls_back_to_goal(self):
+        self.assertEqual(a.Jobs.parse_plan("no list here", "goal"), ["goal"])
+        self.assertEqual(a.Jobs.parse_plan('["a","b"]', "g"), ["a", "b"])
+        self.assertEqual(len(a.Jobs.parse_plan(json.dumps([str(i) for i in range(20)]), "g")), a.MAX_PARTS)
+
+    def test_classify_matches_phone_kinds(self):
+        self.assertEqual(a.classify("research the best e-bikes"), "LONG_RESEARCH")
+        self.assertEqual(a.classify("debug my repo"), "CODE_OR_BUILD")
+        self.assertEqual(a.classify("what time is it"), "QUICK_ANSWER")
+
+    def test_heat_reader_skips_the_n30(self):
+        s, l = fresh(WORKERS + [{"id": "N30", "serial": "de55e241", "ip": "x", "port": 1, "token": "", "ram_gb": 8,
+                                  "model": "m-4B"}])
+        seen = []
+        def su(serial, cmd, **kw):
+            seen.append(serial)
+            return "cpu0-usr=91000\nbattery=30000\n"
+        from provision import parse_thermal
+        a.heat_once(s, l, su=su, parse=parse_thermal)
+        self.assertNotIn("de55e241", seen)
+        self.assertEqual(l.speed("P1", WORKERS[1]["model"])["temp_c"], 91.0)
+
+
+class HttpTest(unittest.TestCase):
+    def setUp(self):
+        self.s, self.l = fresh()
+        self.f = FakeFetch()
+        self.d = a.LearningDispatcher(self.s, self.l, fetch=self.f)
+        self.jobs = a.Jobs(self.s, self.l)
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), a.make_app_handler(self.s, self.l, self.jobs, TOKEN, PHONE))
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.stop = threading.Event()
+        def loop():
+            while not self.stop.is_set():
+                drain(self.d, self.jobs, 1)
+                time.sleep(0.05)
+        threading.Thread(target=loop, daemon=True).start()
+
+    def tearDown(self):
+        self.stop.set()
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    def call(self, path, body=None, tok=TOKEN, raw=False):
+        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode() if body is not None else None,
+                                     method="POST" if body is not None else "GET")
+        if tok:
+            req.add_header("Authorization", "Bearer " + tok)
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                data = r.read()
+                return r.status, (data.decode() if raw else json.loads(data))
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def test_handoff_round_trip_and_feedback(self):
+        code, v = self.call("/handoff", {"text": "think through my budget step by step"}, tok=PHONE)
+        self.assertEqual(code, 201)
+        self.assertTrue(v["id"].startswith("t"))
+        for _ in range(10):
+            code, v = self.call(f"/handoff/{v['id']}?since={v['state']}&wait=5", tok=PHONE)
+            if v["final"]:
+                break
+        self.assertEqual((v["state"], v["text"]), ("completed", "answer from L1"))
+        self.assertEqual(self.s.get(int(v["id"][1:]))["request"]["kind"], "BIG_THINKING")
+        code, _ = self.call(f"/handoff/{v['id']}/feedback", {"good": False}, tok=PHONE)
+        self.assertEqual(code, 200)
+        self.assertEqual(self.l.quality("BIG_THINKING", WORKERS[0]["model"]), (0.5, 2.0))
+
+    def test_phone_token_is_scoped(self):
+        self.assertEqual(self.call("/workers", tok=PHONE)[0], 401)
+        self.assertEqual(self.call("/jobs", tok=PHONE)[0], 401)
+        self.assertEqual(self.call("/learning", tok=PHONE)[0], 401)
+        self.assertEqual(self.call("/v1/models", tok=PHONE)[0], 200)
+        self.assertEqual(self.call("/handoff", {"text": "x"}, tok=None)[0], 401)
+        self.assertEqual(self.call("/workers")[0], 200)
+
+    def test_openai_compatible_chat_and_stream(self):
+        code, r = self.call("/v1/chat/completions", {"model": "geeg-CODE_OR_BUILD",
+                                                     "messages": [{"role": "user", "content": "hello"}]}, tok=PHONE)
+        self.assertEqual(code, 200)
+        self.assertEqual(r["choices"][0]["message"]["content"], "answer from L1")
+        code, txt = self.call("/v1/chat/completions", {"model": "geeg-auto", "stream": True,
+                                                       "messages": [{"role": "user", "content": "hi"}]}, tok=PHONE, raw=True)
+        self.assertEqual(code, 200)
+        self.assertIn('"content": "answer from', txt)
+        self.assertTrue(txt.rstrip().endswith("data: [DONE]"))
+
+    def test_swarm_handoff_and_cancel(self):
+        code, v = self.call("/handoff", {"text": "plan a trip", "swarm": True})
+        self.assertTrue(v["id"].startswith("j"))
+        code, r = self.call(f"/handoff/{v['id']}/cancel", {})
+        # either cancelled in time or already finished; never an error
+        self.assertEqual(code, 200)
+
+    def test_desktop_page_and_learning(self):
+        req = urllib.request.urlopen(self.base + "/", timeout=5)
+        self.assertIn(b"Geeg Desktop", req.read())
+        code, l = self.call("/learning?kind=LONG_RESEARCH")
+        self.assertEqual(code, 200)
+        self.assertEqual({r["worker"] for r in l["explain"]}, {"L1", "P1", "P5", "P9"})
+
+    def test_coordinator_routes_still_work(self):
+        code, t = self.call("/tasks", {"prompt": "hi"})
+        self.assertEqual(code, 201)
+        self.assertEqual(self.call(f"/tasks/{t['id']}")[0], 200)
+
+
+if __name__ == "__main__":
+    unittest.main()

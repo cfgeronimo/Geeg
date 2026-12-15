@@ -10,6 +10,9 @@ Laptop-side tools for the eight rooted worker phones. Home network only. The One
 | `bench.py` | llama-bench pp128/tg64 at 2 threads, 4 threads and fast cores only, with free RAM and temperature |
 | `worker/geeg-worker.sh` | Magisk `service.d` script: llama-server on the Wi-Fi address, port 8092, token from `worker.json` |
 | `coordinator.py` | Worker registry, 10 s heartbeats, SQLite task queue (phase 18 first cut) |
+| `laptop_app.py` | Geeg laptop app on top of the coordinator: learning router, swarm jobs, N30 hand-off, OpenAI-compatible `/v1`, Desktop page (see `docs/LAPTOP_APP.md`) |
+| `learner.py` | What the laptop learns: quality per task kind + model, speed per worker, heat |
+| `desktop.html` | Geeg Desktop page served at `/` |
 | `results/` | Bench numbers (`bench-raw.jsonl`) and picks (`first-bench.md`) |
 
 Off the repo (on the laptop): `C:\Geeg\workers\<ID>\` (inspect.json, worker.json with the token,
@@ -62,4 +65,6 @@ Task states (ROADMAP phase 18): pending → queued (or awaiting_approval) → as
 completed / awaiting_verification; failed (after `max_attempts`, retried with backoff), paused, cancelled.
 In-flight tasks return to the queue when the coordinator restarts.
 
-Tests: `py -m unittest test_provision test_coordinator`
+Run `py laptop_app.py` instead of `coordinator.py` (same database and API, plus the laptop app; never both).
+
+Tests: `py -m unittest test_provision test_coordinator test_laptop_app`

@@ -1,0 +1,86 @@
+# Geeg laptop app (roadmap phases 18, 20, 21, 22)
+
+The laptop is an extension of Geeg on the N30. The phone keeps memory, approvals and everything
+personal; when a task is too heavy for it, it hands the task to the laptop. The laptop runs it on
+its own model (worker **L1**, llama-server on `:8091`) or spreads it over the worker phones P1–P8,
+learns which worker and model suit each kind of task, and hands the answer back.
+
+Code: `laptop/swarm/laptop_app.py`, `learner.py`, `desktop.html`. It is built on PR 5's
+`coordinator.py` and does not change it: same SQLite file (`C:\Geeg\swarm.db`), task states,
+worker registry and API. Run `py laptop_app.py` **instead of** `coordinator.py`.
+
+## How it picks a worker (phase 18, learning)
+
+1. **Capability first.** Each task kind has a minimum model size (`learner.MIN_MODEL_B`): code and
+   builds need 9B (the laptop), big thinking and merging need 4B, extraction and checking run on
+   0.8B. A worker whose hottest CPU zone is 90 °C or more is skipped; 80 °C and up counts as slower.
+   Heat is read over USB (adb + su) every 30 s; the N30 is never read (`provision.FORBIDDEN`).
+2. **Learning orders the rest.** For each (kind, model) it keeps good/bad counts and samples from
+   Beta(good+1, bad+1) on every pick (Thompson sampling), so it mostly uses what works and still
+   tries others now and then. For each (worker, model) it keeps moving averages of prompt and
+   generation speed, seeded from `results/bench-raw.jsonl` and updated from llama-server's
+   `timings` after every task. Score = sampled quality − 0.5 × t/(t + 60 s), t = expected seconds.
+3. **What counts as good or bad.** Finished unchecked: +0.5 good. Error or timeout: +0.5 bad.
+   Checker PASS/FAIL (swarm jobs): ±1. cfg's thumbs up/down from the N30: ±2.
+
+Because each worker runs one model, choosing a worker is choosing a model. Swapping a worker's
+model stays with phase 19 (`provision.py push-model` / `serve`); the learning table then shows
+which model earns its place on which phone (Desktop → Learning).
+
+## Swarm jobs (phase 21)
+
+`plan` (on a ≥4B model: split into ≤6 independent parts, JSON list) → each part on the best free
+worker → a **different** worker checks it (PASS/FAIL) → one redo elsewhere on FAIL, then the part is
+dropped and named as missing → `merge` on a ≥4B model. A failed plan runs the goal as one part; a
+failed merge returns the parts joined. Parallelism is per task, not per layer: splitting one model
+over phones (llama.cpp `rpc-server`, exo, prima.cpp) stays an experiment because USB/Wi-Fi links
+and SD835 cores make it slower than one phone per task.
+
+## N30 hand-off (phase 22)
+
+Two ways in, both with `Authorization: Bearer <GEEG_PHONE_TOKEN>` (this token opens only
+`/handoff` and `/v1`, nothing that manages workers):
+
+- **OpenAI-compatible** `POST /v1/chat/completions`, model `geeg-auto`, `geeg-swarm` or
+  `geeg-<Job>` with the N30's `TaskPlacement.Job` names (`geeg-LONG_RESEARCH`, …). The N30's
+  existing `LaptopClient` (OpenAI client) can point here instead of `:8091` with no new code.
+  `stream: true` works (one chunk, then `[DONE]`).
+- **Hand-off** for long work with progress:
+  `POST /handoff {"text", "kind", "swarm", "max_tokens", "needs_approval"}` → `{"id": "t12"|"j3", "state", "progress"}`;
+  `GET /handoff/<id>?since=<state>&wait=25` long-polls (use the change for a progress notification);
+  `POST /handoff/<id>/cancel`; `POST /handoff/<id>/feedback {"good": true|false}`.
+
+What the N30 side needs (owned by the N30 thread, not built here, switch stays off until cfg
+expands to the laptop): `TaskPlacement.Context.phoneOnly = false`, laptop base URL
+`http://192.168.1.7:8770`, the phone token in the encrypted key store, home Wi-Fi check before
+sending (already in `HomeNetwork`), and a notification per progress change. Workers only get the
+text of the task, never memory, contacts or mail. Anything consequential is still confirmed on the
+N30; the laptop only produces text.
+
+## Geeg Desktop (phase 20)
+
+`http://192.168.1.7:8770/` (token saved in the browser): **Workers** (who would get a task of a
+chosen kind, and why: fits, heat, quality, tries, estimated seconds, score), **Send** (one worker
+or swarm), **Tasks**, **Jobs**, **Learning**. Open WebUI or LibreChat can be added as the chat
+front end by pointing them at `/v1` with model `geeg-auto` (planned in the master roadmap; not
+installed by this change).
+
+## Run
+
+```powershell
+$env:GEEG_SWARM_TOKEN = "<long random text>"
+$env:GEEG_PHONE_TOKEN = "<another long random text>"   # optional, for the N30
+py laptop_app.py          # http://192.168.1.7:8770
+```
+
+Options: `GEEG_LAPTOP_WORKER=0` (don't use the laptop's own model), `GEEG_LAPTOP_MODEL_URL`
+(default `http://127.0.0.1:8091`), `GEEG_LAPTOP_MODEL`, `GEEG_LAPTOP_MODEL_TOKEN`, `GEEG_HEAT=0`.
+Tests: `py -m unittest test_provision test_coordinator test_laptop_app` (46 pass in the cloud).
+
+## Research used
+
+- Learning which model to route to from bandit feedback: [arXiv 2510.07429](https://arxiv.org/html/2510.07429v1),
+  [arXiv 2510.00841](https://arxiv.org/html/2510.00841) (dueling feedback). Kept to a Beta posterior per kind and model.
+- Splitting one model across devices: [exo](https://www.cnx-software.com/2025/02/18/exo-software-a-distributed-llm-solution-running-on-a-cluster-of-computers-smartphones-or-sbcs/),
+  [prima.cpp](https://arxiv.org/html/2504.08791v2), [distributed-llama](https://raw.githubusercontent.com/b4rtaz/distributed-llama/main/README.md).
+  Not used yet (link speed), noted for a later experiment with the laptop + P1.

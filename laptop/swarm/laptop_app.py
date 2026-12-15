@@ -1,0 +1,617 @@
+"""Geeg laptop app (roadmap phases 18, 20, 21, 22). Standard library + sqlite3 only.
+
+The laptop is an extension of Geeg on the N30: the phone hands it heavier work, the laptop runs it on
+its own model server (worker L1, llama-server on :8091) or spreads it over the worker phones, learns
+which worker and model suit each kind of task, and hands the answer back.
+
+It is built on top of coordinator.py (PR 5) and does not change it: same SQLite file, same task
+states, same worker registry and HTTP API. Run this INSTEAD of coordinator.py, never both at once.
+
+  learner.py    which worker/model gets a task (quality per kind+model, speed per worker, heat)
+  jobs          phase 21: plan -> parts on several workers -> a different worker checks each -> merge
+  /handoff      phase 22: the N30 sends a task or job, long-polls progress, sends thumbs up/down
+  /v1/...       OpenAI-compatible, so the N30's LaptopClient and Open WebUI can use the swarm as a model
+  /             phase 20: Geeg Desktop page (workers, why-this-worker, tasks, jobs, what it learned)
+
+Extra API (on top of coordinator.py's):
+  POST /handoff                {"text": "...", "kind": "LONG_RESEARCH", "swarm": false, "max_tokens": 512,
+                                "needs_approval": false}  -> {"id": "t12" | "j3", "state": ...}
+  GET  /handoff/<id>?since=<state>&wait=25   long-poll: returns when the state differs from `since`
+  POST /handoff/<id>/cancel
+  POST /handoff/<id>/feedback  {"good": true}     cfg's verdict, learned with double weight
+  POST /jobs                   {"goal": "...", "parts": ["...", ...]?, "kind": "research", "check": true}
+  GET  /jobs, GET /jobs/<n>
+  GET  /learning[?kind=LONG_RESEARCH]
+  GET  /v1/models, POST /v1/chat/completions (model geeg-auto | geeg-swarm | geeg-<KIND>; stream ok)
+
+Tokens: GEEG_SWARM_TOKEN opens everything. GEEG_PHONE_TOKEN (optional, for the N30) opens only
+/handoff and /v1. Home network only, like coordinator.py.
+"""
+from __future__ import annotations
+
+import hmac
+import json
+import os
+import re
+import sys
+import threading
+import time
+import urllib.error
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import coordinator as c
+from learner import DEFAULT_KIND, MIN_MODEL_B, Learner, model_key
+
+HERE = Path(__file__).resolve().parent
+LAPTOP_ID = "L1"
+LAPTOP_URL = os.environ.get("GEEG_LAPTOP_MODEL_URL", "http://127.0.0.1:8091")
+MAX_PARTS = 6
+WAIT_MAX_S = 30
+HEAT_EVERY_S = 30
+
+JOB_SCHEMA = """
+CREATE TABLE IF NOT EXISTS jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, updated REAL, state TEXT NOT NULL, kind TEXT,
+  goal TEXT NOT NULL, check_parts INTEGER DEFAULT 1, plan_task INTEGER, merge_task INTEGER,
+  max_tokens INTEGER DEFAULT 400, result TEXT, error TEXT, source TEXT);
+CREATE TABLE IF NOT EXISTS job_parts (
+  job_id INTEGER, idx INTEGER, prompt TEXT, task_id INTEGER, check_task INTEGER, redo INTEGER DEFAULT 0,
+  verdict TEXT, PRIMARY KEY(job_id, idx));
+"""
+JOB_FINAL = {"done", "failed", "cancelled"}
+
+PLAN_PROMPT = (
+    "Split this job into at most {n} independent parts that small models can each do alone "
+    "(research one angle, extract, draft one section). Reply with only a JSON list of strings, "
+    "each a complete instruction. If it cannot be split, reply with a one-item list.\n\nJob: {goal}")
+CHECK_PROMPT = (
+    "You check another model's work. Instruction:\n{task}\n\nAnswer:\n{answer}\n\n"
+    "Does the answer follow the instruction and avoid obvious errors? Reply PASS or FAIL, then one short reason.")
+MERGE_PROMPT = (
+    "Combine these partial answers into one clear answer to the job. Drop repeats, keep facts, note gaps.\n\n"
+    "Job: {goal}\n\n{parts}")
+
+# Mirrors the N30's TaskPlacement.classify (app.geeg.assist) for requests that arrive without a kind.
+_KIND_RULES = [
+    ("MEDIA_SERVER", r"\b(jellyfin|movie|film|episode|media server|homehub|adguard)\b"),
+    ("CODE_OR_BUILD", r"\b(build|compile|apk|code|coding|program|refactor|debug|repo|git|pull request|deploy)\b"),
+    ("LONG_RESEARCH", r"\b(research|deep dive|compare .* and|report on|look into|find everything)\b"),
+    ("SMALL_SCRIPT", r"\b(script|termux|shell|batch)\b"),
+    ("BIG_THINKING", r"\b(plan|strategy|essay|in detail|step by step|think (it )?through|analy[sz]e|pros and cons)\b"),
+]
+
+
+def classify(text: str) -> str:
+    for kind, pat in _KIND_RULES:
+        if re.search(pat, text or "", re.I):
+            return kind
+    return DEFAULT_KIND
+
+
+def task_text(t: dict) -> str:
+    try:
+        return json.loads(t["result"])["text"] if t.get("result") else ""
+    except (ValueError, KeyError, TypeError):
+        return ""
+
+
+def prompt_of(req: dict) -> str:
+    if req.get("prompt"):
+        return req["prompt"]
+    msgs = req.get("messages") or []
+    return next((m.get("content", "") for m in reversed(msgs) if m.get("role") == "user"), "")
+
+
+# ---------- dispatcher that learns ----------
+
+class LearningDispatcher(c.Dispatcher):
+    """coordinator.Dispatcher with the learner choosing the worker, and every outcome fed back."""
+
+    def __init__(self, store: c.Store, learner: Learner, fetch=c.http_json, backoff_s: float = 15):
+        super().__init__(store, fetch, backoff_s)
+        self.learner = learner
+
+    def tick(self, now: float | None = None) -> list[threading.Thread]:
+        now = now or time.time()
+        workers = {w["id"]: w for w in self.store.workers(with_token=True)}
+        busy = self.store.busy_workers()
+        started = []
+        for t in self.store.next_queued(now):
+            avoid = set(t["request"].get("avoid") or [])
+            free = [w for wid, w in workers.items() if wid not in busy and wid not in avoid
+                    and c.is_available(w, now) and (not t["want_worker"] or wid == t["want_worker"])]
+            if not free:
+                continue
+            w = self.learner.pick(t, free)
+            if w is None:
+                continue
+            if not self.store.transition(t["id"], "assigned", w["id"], expect={"queued"}, worker=w["id"]):
+                continue
+            busy.add(w["id"])
+            th = threading.Thread(target=self.run, args=(t, w), daemon=True)
+            th.start()
+            started.append(th)
+        return started
+
+    def run(self, t: dict, w: dict):
+        super().run(t, w)
+        after = self.store.get(t["id"]) or {}
+        kind = t["request"].get("kind") or DEFAULT_KIND
+        model = w.get("model")
+        if after.get("result") and after["state"] in ("completed", "awaiting_verification"):
+            try:
+                self.learner.record_speed(w["id"], model, json.loads(after["result"]).get("timings"))
+            except ValueError:
+                pass
+            if after["state"] == "completed":
+                self.learner.record_quality(kind, model, True, 0.5)   # finished, nobody checked it
+        elif after.get("state") in ("queued", "failed"):
+            self.learner.record_quality(kind, model, False, 0.5)      # error or timeout on this worker
+
+
+# ---------- phase 21: jobs ----------
+
+class Jobs:
+    def __init__(self, store: c.Store, learner: Learner):
+        self.store, self.learner = store, learner
+        with store.lock:
+            store.db.executescript(JOB_SCHEMA)
+
+    def _q(self, sql, args=()):
+        with self.store.lock:
+            return [dict(r) for r in self.store.db.execute(sql, args)]
+
+    def _set(self, jid: int, **f):
+        with self.store.lock:
+            sets = ", ".join(f"{k}=?" for k in f)
+            self.store.db.execute(f"UPDATE jobs SET {sets}, updated=? WHERE id=?", (*f.values(), time.time(), jid))
+
+    def add(self, goal: str, parts: list[str] | None = None, kind: str = "research", check: bool = True,
+            max_tokens: int = 400, source: str = "desktop") -> int:
+        now = time.time()
+        with self.store.lock:
+            jid = self.store.db.execute(
+                "INSERT INTO jobs(created, updated, state, kind, goal, check_parts, max_tokens, source) "
+                "VALUES(?,?,?,?,?,?,?,?)", (now, now, "planning", kind, goal, int(check), max_tokens, source)).lastrowid
+        if parts:
+            self._start_parts(jid, parts[:MAX_PARTS])
+        else:
+            tid = self.store.add_task({"prompt": PLAN_PROMPT.format(n=MAX_PARTS, goal=goal), "kind": "plan",
+                                       "max_tokens": 400, "job": jid})
+            self._set(jid, plan_task=tid)
+        return jid
+
+    def _start_parts(self, jid: int, parts: list[str]):
+        job = self.get(jid)
+        for i, p in enumerate(parts):
+            tid = self.store.add_task({"prompt": p, "kind": job["kind"], "max_tokens": job["max_tokens"], "job": jid},
+                                      verify=bool(job["check_parts"]))
+            with self.store.lock:
+                self.store.db.execute("INSERT INTO job_parts(job_id, idx, prompt, task_id) VALUES(?,?,?,?)",
+                                      (jid, i, p, tid))
+        self._set(jid, state="running")
+
+    @staticmethod
+    def parse_plan(text: str, goal: str) -> list[str]:
+        m = re.search(r"\[.*\]", text or "", re.S)
+        try:
+            parts = [p.strip() for p in json.loads(m.group(0)) if isinstance(p, str) and p.strip()] if m else []
+        except ValueError:
+            parts = []
+        return parts[:MAX_PARTS] or [goal]
+
+    def get(self, jid: int) -> dict | None:
+        r = self._q("SELECT * FROM jobs WHERE id=?", (jid,))
+        if not r:
+            return None
+        j = r[0]
+        j["parts"] = self._q("SELECT * FROM job_parts WHERE job_id=? ORDER BY idx", (jid,))
+        return j
+
+    def list(self, limit: int = 50) -> list[dict]:
+        return self._q("SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (limit,))
+
+    def progress(self, j: dict) -> str:
+        if j["state"] == "planning":
+            return "planning"
+        done = sum(1 for p in j["parts"] if p["verdict"] in ("pass", "fail", "unchecked"))
+        return f"{done}/{len(j['parts'])} parts" + (", merging" if j["state"] == "merging" else "")
+
+    def cancel(self, jid: int) -> bool:
+        j = self.get(jid)
+        if not j or j["state"] in JOB_FINAL:
+            return False
+        for tid in [j["plan_task"], j["merge_task"]] + [x for p in j["parts"] for x in (p["task_id"], p["check_task"])]:
+            if tid:
+                self.store.transition(tid, "cancelled", "job cancelled", expect=set(c.STATES) - c.FINAL)
+        self._set(jid, state="cancelled")
+        return True
+
+    def worker_model(self, wid: str | None) -> str | None:
+        return next((w["model"] for w in self.store.workers() if w["id"] == wid), None)
+
+    def tick(self):
+        for j in self._q("SELECT id FROM jobs WHERE state NOT IN ('done','failed','cancelled')"):
+            try:
+                self._step(self.get(j["id"]))
+            except Exception as e:  # one bad job must not stop the others
+                print("job error:", j["id"], e, file=sys.stderr)
+
+    def _step(self, j: dict):
+        jid = j["id"]
+        if j["state"] == "planning":
+            t = self.store.get(j["plan_task"]) if j["plan_task"] else None
+            if t and t["state"] == "completed":
+                self._start_parts(jid, self.parse_plan(task_text(t), j["goal"]))
+            elif t and t["state"] in ("failed", "cancelled"):
+                self._start_parts(jid, [j["goal"]])    # no plan: one part, still checked and merged
+            return
+        if j["state"] == "running":
+            for p in j["parts"]:
+                if p["verdict"] is None:
+                    self._step_part(j, p)
+            j = self.get(jid)
+            if all(p["verdict"] is not None for p in j["parts"]):
+                good = [(p, self.store.get(p["task_id"])) for p in j["parts"] if p["verdict"] in ("pass", "unchecked")]
+                if not good:
+                    return self._set(jid, state="failed", error="every part failed")
+                if len(good) == 1 and len(j["parts"]) == 1:
+                    return self._set(jid, state="done", result=task_text(good[0][1]))
+                body = "\n\n".join(f"Part {i + 1} ({p['prompt'][:120]}):\n{task_text(t)}" for i, (p, t) in enumerate(good))
+                failed = [p["prompt"][:120] for p in j["parts"] if p["verdict"] == "fail"]
+                if failed:
+                    body += "\n\nParts that failed (say these are missing): " + "; ".join(failed)
+                tid = self.store.add_task({"prompt": MERGE_PROMPT.format(goal=j["goal"], parts=body), "kind": "merge",
+                                           "max_tokens": max(512, j["max_tokens"]), "job": jid})
+                self._set(jid, state="merging", merge_task=tid)
+            return
+        if j["state"] == "merging":
+            t = self.store.get(j["merge_task"])
+            if t["state"] == "completed":
+                self._set(jid, state="done", result=task_text(t))
+            elif t["state"] in ("failed", "cancelled"):
+                parts = [task_text(self.store.get(p["task_id"])) for p in j["parts"] if p["verdict"] in ("pass", "unchecked")]
+                self._set(jid, state="done", result="\n\n".join(parts), error="merge failed; parts joined as they are")
+
+    def _part(self, jid: int, idx: int, **f):
+        with self.store.lock:
+            sets = ", ".join(f"{k}=?" for k in f)
+            self.store.db.execute(f"UPDATE job_parts SET {sets} WHERE job_id=? AND idx=?", (*f.values(), jid, idx))
+
+    def _step_part(self, j: dict, p: dict):
+        t = self.store.get(p["task_id"])
+        kind = j["kind"]
+        if t["state"] == "completed" and not j["check_parts"]:
+            return self._part(j["id"], p["idx"], verdict="unchecked")
+        if t["state"] in ("failed", "cancelled"):
+            return self._part(j["id"], p["idx"], verdict="fail")
+        if t["state"] != "awaiting_verification":
+            return
+        producer = json.loads(t["result"]).get("worker") if t.get("result") else t.get("worker")
+        if not p["check_task"]:
+            ct = self.store.add_task({"prompt": CHECK_PROMPT.format(task=p["prompt"], answer=task_text(t)),
+                                      "kind": "check", "max_tokens": 60, "avoid": [producer], "job": j["id"]})
+            return self._part(j["id"], p["idx"], check_task=ct)
+        ct = self.store.get(p["check_task"])
+        if ct["state"] in ("failed", "cancelled"):     # no checker answer: accept, but learn nothing
+            self.store.transition(t["id"], "completed", "checker unavailable", expect={"awaiting_verification"})
+            return self._part(j["id"], p["idx"], verdict="unchecked")
+        if ct["state"] != "completed":
+            return
+        passed = task_text(ct).strip().upper().startswith("PASS")
+        self.learner.record_quality(kind, self.worker_model(producer), passed, 1.0)
+        if passed:
+            self.store.transition(t["id"], "completed", "checker: PASS", expect={"awaiting_verification"})
+            return self._part(j["id"], p["idx"], verdict="pass")
+        if not p["redo"]:   # one redo on a different worker
+            req = dict(t["request"], avoid=[producer])
+            self.store.transition(t["id"], "queued", "checker: FAIL, redo elsewhere", expect={"awaiting_verification"},
+                                  worker=None, request=json.dumps(req), not_before=0)
+            return self._part(j["id"], p["idx"], check_task=None, redo=1)
+        self.store.transition(t["id"], "failed", "checker: FAIL twice", expect={"awaiting_verification"})
+        self._part(j["id"], p["idx"], verdict="fail")
+
+
+# ---------- phase 22 + 20: HTTP ----------
+
+def public_id(kind: str, n: int) -> str:
+    return f"{kind}{n}"
+
+
+def handoff_view(store: c.Store, jobs: Jobs, hid: str) -> dict | None:
+    if hid[:1] == "t" and hid[1:].isdigit():
+        t = store.get(int(hid[1:]))
+        if not t:
+            return None
+        return {"id": hid, "state": t["state"], "progress": t["state"], "worker": t["worker"],
+                "text": task_text(t) if t["state"] in ("completed", "awaiting_verification") else None,
+                "error": t["error"], "final": t["state"] in c.FINAL}
+    if hid[:1] == "j" and hid[1:].isdigit():
+        j = jobs.get(int(hid[1:]))
+        if not j:
+            return None
+        return {"id": hid, "state": j["state"], "progress": jobs.progress(j), "worker": None,
+                "text": j["result"] if j["state"] == "done" else None, "error": j["error"],
+                "final": j["state"] in JOB_FINAL}
+    return None
+
+
+def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, phone_token: str = ""):
+    Base = c.make_handler(store, token)
+    page = (HERE / "desktop.html").read_bytes() if (HERE / "desktop.html").exists() else b"<h1>Geeg</h1>"
+
+    class H(Base):
+        server_version = "geeg-laptop"
+
+        def auth_level(self) -> str | None:
+            got = self.headers.get("Authorization", "").encode()
+            if hmac.compare_digest(got, f"Bearer {token}".encode()):
+                return "full"
+            if phone_token and hmac.compare_digest(got, f"Bearer {phone_token}".encode()):
+                return "phone"
+            return None
+
+        def gate(self, phone_ok: bool) -> bool:
+            lvl = self.auth_level()
+            if lvl == "full" or (lvl == "phone" and phone_ok):
+                return True
+            self.send(401, {"error": "unauthorized"})
+            return False
+
+        def body(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > c.MAX_BODY:
+                self.send(413, {"error": "too large"})
+                return None
+            try:
+                b = json.loads(self.rfile.read(n) or b"{}")
+            except ValueError:
+                self.send(400, {"error": "bad json"})
+                return None
+            if not isinstance(b, dict):
+                self.send(400, {"error": "need an object"})
+                return None
+            return b
+
+        def do_GET(self):
+            parts, q = self.path_parts()
+            if parts == [] or parts == ["desktop"]:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(page)))
+                self.end_headers()
+                return self.wfile.write(page)
+            if parts[:1] == ["handoff"] and len(parts) == 2:
+                if not self.gate(True):
+                    return
+                wait = min(float(q.get("wait", 0) or 0), WAIT_MAX_S)
+                end = time.time() + wait
+                while True:
+                    v = handoff_view(store, jobs, parts[1])
+                    if v is None:
+                        return self.send(404, {"error": "no such hand-off"})
+                    if v["final"] or v["state"] != q.get("since") or time.time() >= end:
+                        return self.send(200, v)
+                    time.sleep(0.5)
+            if parts == ["v1", "models"]:
+                if not self.gate(True):
+                    return
+                ids = ["geeg-auto", "geeg-swarm"] + [f"geeg-{k}" for k in MIN_MODEL_B]
+                return self.send(200, {"object": "list", "data": [{"id": i, "object": "model", "owned_by": "geeg"} for i in ids]})
+            if parts == ["jobs"]:
+                return self.gate(False) and self.send(200, jobs.list())
+            if len(parts) == 2 and parts[0] == "jobs" and parts[1].isdigit():
+                if not self.gate(False):
+                    return
+                j = jobs.get(int(parts[1]))
+                return self.send(200, j) if j else self.send(404, {"error": "no such job"})
+            if parts == ["learning"]:
+                if not self.gate(False):
+                    return
+                out = learner.table()
+                kind = q.get("kind")
+                if kind:
+                    out["explain"] = learner.explain(kind, store.workers())
+                return self.send(200, out)
+            return super().do_GET()
+
+        def do_POST(self):
+            parts, _ = self.path_parts()
+            if parts == ["handoff"]:
+                if not self.gate(True):
+                    return
+                b = self.body()
+                if b is None:
+                    return
+                return self.send(201, self.new_handoff(b, "n30"))
+            if len(parts) == 3 and parts[0] == "handoff" and parts[2] in ("cancel", "feedback"):
+                if not self.gate(True):
+                    return
+                b = self.body()
+                if b is None:
+                    return
+                return self.handoff_action(parts[1], parts[2], b)
+            if parts == ["jobs"]:
+                if not self.gate(False):
+                    return
+                b = self.body()
+                if b is None:
+                    return
+                if not isinstance(b.get("goal"), str) or not b["goal"].strip():
+                    return self.send(400, {"error": "need goal"})
+                pl = b.get("parts") if isinstance(b.get("parts"), list) else None
+                jid = jobs.add(b["goal"], [str(p) for p in pl] if pl else None, str(b.get("kind", "research")),
+                               bool(b.get("check", True)), int(b.get("max_tokens", 400)), "desktop")
+                return self.send(201, jobs.get(jid))
+            if len(parts) == 3 and parts[0] == "jobs" and parts[1].isdigit() and parts[2] == "cancel":
+                if not self.gate(False):
+                    return
+                return self.send(200, {"ok": jobs.cancel(int(parts[1]))})
+            if parts == ["v1", "chat", "completions"]:
+                if not self.gate(True):
+                    return
+                b = self.body()
+                if b is None:
+                    return
+                return self.chat(b)
+            return super().do_POST()
+
+        # ----- hand-off -----
+        def new_handoff(self, b: dict, source: str) -> dict:
+            text = b.get("text") or prompt_of(b)
+            if not isinstance(text, str) or not text.strip():
+                return {"error": "need text or messages"}
+            kind = b.get("kind") if b.get("kind") in MIN_MODEL_B else classify(text)
+            mt = int(b.get("max_tokens", 512))
+            if b.get("swarm"):
+                jid = jobs.add(text, None, "research" if kind == "LONG_RESEARCH" else kind, True, mt, source)
+                return handoff_view(store, jobs, public_id("j", jid))
+            req = {"kind": kind, "max_tokens": mt, "thinking": bool(b.get("thinking", kind in ("BIG_THINKING", "LONG_RESEARCH")))}
+            if isinstance(b.get("messages"), list):
+                req["messages"] = b["messages"]
+            else:
+                req["prompt"] = text
+            tid = store.add_task(req, needs_approval=bool(b.get("needs_approval")))
+            return handoff_view(store, jobs, public_id("t", tid))
+
+        def handoff_action(self, hid: str, action: str, b: dict):
+            v = handoff_view(store, jobs, hid)
+            if v is None:
+                return self.send(404, {"error": "no such hand-off"})
+            n = int(hid[1:])
+            if action == "cancel":
+                ok = jobs.cancel(n) if hid[0] == "j" else store.transition(n, "cancelled", "cancelled from the N30",
+                                                                           expect=set(c.STATES) - c.FINAL)
+                return self.send(200, {"ok": bool(ok)})
+            good = bool(b.get("good"))
+            if hid[0] == "t":
+                t = store.get(n)
+                tid, kind = n, t["request"].get("kind") or DEFAULT_KIND
+            else:
+                j = jobs.get(n)
+                tid, kind = j["merge_task"] or (j["parts"][0]["task_id"] if j["parts"] else None), "merge"
+            t = store.get(tid) if tid else None
+            if not t or not t["worker"]:
+                return self.send(409, {"error": "nothing finished to rate yet"})
+            learner.record_quality(kind, jobs.worker_model(t["worker"]), good, 2.0)
+            return self.send(200, {"ok": True})
+
+        # ----- OpenAI-compatible -----
+        def chat(self, b: dict):
+            msgs = b.get("messages")
+            if not isinstance(msgs, list) or not msgs:
+                return self.send(400, {"error": {"message": "need messages"}})
+            model = str(b.get("model") or "geeg-auto")
+            text = prompt_of(b)
+            kind = model[5:] if model.startswith("geeg-") and model[5:] in MIN_MODEL_B else classify(text)
+            mt = int(b.get("max_tokens") or b.get("max_completion_tokens") or 512)
+            if model == "geeg-swarm":
+                v = handoff_view(store, jobs, public_id("j", jobs.add(text, None, "research", True, mt, "v1")))
+            else:
+                req = {"messages": msgs, "kind": kind, "max_tokens": mt}
+                for k in ("temperature", "top_p", "stop"):
+                    if k in b:
+                        req[k] = b[k]
+                v = handoff_view(store, jobs, public_id("t", store.add_task(req)))
+            end = time.time() + c.TASK_TIMEOUT_S * 2
+            while not v["final"] and v["state"] != "awaiting_verification" and time.time() < end:
+                time.sleep(0.5)
+                v = handoff_view(store, jobs, v["id"])
+            if v["text"] is None:
+                return self.send(502, {"error": {"message": f"geeg: {v['state']}: {v['error'] or 'no answer'}"}})
+            label = f"{model} via {v['worker'] or 'swarm'}"
+            if b.get("stream"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                for chunk in ({"role": "assistant", "content": v["text"]}, {}):
+                    ev = {"id": v["id"], "object": "chat.completion.chunk", "model": label,
+                          "choices": [{"index": 0, "delta": chunk, "finish_reason": None if chunk else "stop"}]}
+                    self.wfile.write(b"data: " + json.dumps(ev).encode() + b"\n\n")
+                self.wfile.write(b"data: [DONE]\n\n")
+                return
+            return self.send(200, {"id": v["id"], "object": "chat.completion", "created": int(time.time()), "model": label,
+                                   "choices": [{"index": 0, "finish_reason": "stop",
+                                                "message": {"role": "assistant", "content": v["text"]}}]})
+
+    return H
+
+
+# ---------- the laptop as worker L1, and phone heat ----------
+
+def laptop_worker(fetch=c.http_json) -> dict | None:
+    """The laptop's own llama-server (port 8091) is worker L1. Model name from its /v1/models."""
+    tok = os.environ.get("GEEG_LAPTOP_MODEL_TOKEN") or None
+    host, _, port = LAPTOP_URL.removeprefix("http://").partition(":")
+    model = os.environ.get("GEEG_LAPTOP_MODEL")
+    if not model:
+        try:
+            model = fetch(LAPTOP_URL + "/v1/models", tok, timeout=3)["data"][0]["id"]
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            model = None
+    return {"id": LAPTOP_ID, "serial": None, "ip": host, "port": int(port or 8091), "token": tok,
+            "ram_gb": 16, "model": model}
+
+
+def cpu_temp(zones: dict) -> float | None:
+    cpu = [v for k, v in zones.items() if re.search(r"cpu|tsens|soc|mtktscpu", k, re.I)]
+    return max(cpu) if cpu else (max(zones.values()) if zones else None)
+
+
+def heat_once(store: c.Store, learner: Learner, su=None, parse=None):
+    """Hottest CPU zone of each phone worker over USB (adb + su). Never touches the N30."""
+    if su is None or parse is None:
+        import provision as p
+        su, parse = su or p.su, parse or p.parse_thermal
+    for w in store.workers():
+        if not w["serial"] or w["serial"] == "de55e241":
+            continue
+        try:
+            zones = parse(su(w["serial"], "for z in /sys/class/thermal/thermal_zone*; do "
+                                          "echo $(cat $z/type 2>/dev/null)=$(cat $z/temp 2>/dev/null); done",
+                             check=False, timeout=15))
+        except Exception:
+            continue
+        t = cpu_temp(zones)
+        if t is not None:
+            learner.record_temp(w["id"], w["model"], t)
+
+
+def main() -> int:
+    token = os.environ.get("GEEG_SWARM_TOKEN", "")
+    phone_token = os.environ.get("GEEG_PHONE_TOKEN", "")
+    if len(token) < 24 or (phone_token and len(phone_token) < 24):
+        print("set GEEG_SWARM_TOKEN (and GEEG_PHONE_TOKEN, if used) to at least 24 random characters", file=sys.stderr)
+        return 2
+    if c.HOST in ("0.0.0.0", "::", ""):
+        print("refusing to listen on every interface; set GEEG_SWARM_HOST to the LAN address", file=sys.stderr)
+        return 2
+    store = c.Store(c.GEEG_ROOT / "swarm.db")
+    learner = Learner(store.db, store.lock)
+    print(f"bench rows seeded: {learner.seed_bench(HERE / 'results' / 'bench-raw.jsonl')}")
+    for w in c.load_worker_files():
+        store.upsert_worker(w)
+    if os.environ.get("GEEG_LAPTOP_WORKER", "1") == "1":
+        store.upsert_worker(laptop_worker())
+    jobs = Jobs(store, learner)
+    print(f"recovered {store.recover()} in-flight task(s)")
+    stop = threading.Event()
+    disp = LearningDispatcher(store, learner)
+    threading.Thread(target=c.loop, args=(lambda: c.heartbeat_once(store), c.HEARTBEAT_S, stop), daemon=True).start()
+    threading.Thread(target=c.loop, args=(disp.tick, 1, stop), daemon=True).start()
+    threading.Thread(target=c.loop, args=(jobs.tick, 1, stop), daemon=True).start()
+    if os.environ.get("GEEG_HEAT", "1") == "1":
+        threading.Thread(target=c.loop, args=(lambda: heat_once(store, learner), HEAT_EVERY_S, stop), daemon=True).start()
+    srv = ThreadingHTTPServer((c.HOST, c.PORT), make_app_handler(store, learner, jobs, token, phone_token))
+    print(f"Geeg laptop on http://{c.HOST}:{c.PORT}  workers: {[w['id'] for w in store.workers()]}")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    stop.set()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

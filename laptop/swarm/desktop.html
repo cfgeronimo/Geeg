@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Geeg Desktop</title>
+<style>
+  :root { --bg:#f7f7f5; --fg:#1d1d1b; --mute:#6b6b66; --line:#deded8; --acc:#2f6f5e; --bad:#a33a2a; --warn:#9a6a00; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161615; --fg:#ececea; --mute:#9a9a94; --line:#2e2e2b; --acc:#6fbfa8; --bad:#e07a6a; --warn:#d9a84a; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  header { display:flex; gap:16px; align-items:center; padding:12px 24px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; }
+  nav button { background:none; border:0; color:var(--mute); font:inherit; padding:6px 8px; cursor:pointer; }
+  nav button[aria-current="true"] { color:var(--fg); border-bottom:2px solid var(--acc); }
+  main { max-width:1100px; margin:0 auto; padding:24px; }
+  section[hidden] { display:none; }
+  table { width:100%; border-collapse:collapse; margin:8px 0 24px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--mute); font-weight:500; }
+  .ok { color:var(--acc); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+  label { display:block; margin:12px 0 4px; color:var(--mute); }
+  input, select, textarea { width:100%; font:inherit; padding:8px; border:1px solid var(--line); border-radius:6px; background:transparent; color:inherit; }
+  textarea { min-height:90px; }
+  .row { display:flex; gap:12px; } .row > * { flex:1; }
+  button.primary { margin-top:12px; background:var(--acc); color:#fff; border:0; border-radius:6px; padding:8px 16px; font:inherit; cursor:pointer; }
+  pre { white-space:pre-wrap; background:transparent; border:1px solid var(--line); border-radius:6px; padding:12px; }
+  .mute { color:var(--mute); }
+  :focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Geeg Desktop</h1>
+  <nav aria-label="Pages">
+    <button data-p="workers" aria-current="true">Workers</button>
+    <button data-p="send">Send</button>
+    <button data-p="tasks">Tasks</button>
+    <button data-p="jobs">Jobs</button>
+    <button data-p="learning">Learning</button>
+  </nav>
+  <span id="status" class="mute" style="margin-left:auto"></span>
+</header>
+<main>
+  <section id="login" hidden>
+    <label for="tok">Coordinator token (stays in this browser)</label>
+    <input id="tok" type="password" autocomplete="off">
+    <button class="primary" id="save">Save token</button>
+  </section>
+
+  <section id="workers">
+    <div class="row"><div>
+      <label for="kind">Who would get a task of this kind</label>
+      <select id="kind"></select>
+    </div><div></div></div>
+    <table><thead><tr><th>Worker</th><th>Model</th><th>Up</th><th>Fits</th><th>Heat</th><th>Quality</th><th>Tries</th><th>Est. s</th><th>Score</th></tr></thead><tbody id="wt"></tbody></table>
+  </section>
+
+  <section id="send" hidden>
+    <label for="text">Task</label>
+    <textarea id="text"></textarea>
+    <div class="row">
+      <div><label for="skind">Kind</label><select id="skind"><option value="">Guess from the text</option></select></div>
+      <div><label for="how">Run on</label><select id="how"><option value="one">Best single worker</option><option value="swarm">Swarm: split, check, merge</option></select></div>
+      <div><label for="mt">Max tokens</label><input id="mt" type="number" value="512" min="16" max="4096"></div>
+    </div>
+    <button class="primary" id="go">Send task</button>
+    <pre id="out" class="mute">The answer shows here.</pre>
+  </section>
+
+  <section id="tasks" hidden>
+    <table><thead><tr><th>#</th><th>State</th><th>Kind</th><th>Worker</th><th>Prompt</th><th>Answer</th></tr></thead><tbody id="tt"></tbody></table>
+  </section>
+
+  <section id="jobs" hidden>
+    <table><thead><tr><th>#</th><th>State</th><th>Kind</th><th>Goal</th><th>Result</th></tr></thead><tbody id="jt"></tbody></table>
+  </section>
+
+  <section id="learning" hidden>
+    <h2 style="font-size:15px">Quality by kind and model</h2>
+    <table><thead><tr><th>Kind</th><th>Model</th><th>Good</th><th>Bad</th><th>Mean</th></tr></thead><tbody id="lq"></tbody></table>
+    <h2 style="font-size:15px">Speed by worker</h2>
+    <table><thead><tr><th>Worker</th><th>Model</th><th>Prompt t/s</th><th>Gen t/s</th><th>Runs</th><th>°C</th></tr></thead><tbody id="ls"></tbody></table>
+  </section>
+</main>
+<script>
+const KINDS = ["QUICK_ANSWER","SMALL_SCRIPT","CODE_OR_BUILD","BIG_THINKING","LONG_RESEARCH","MEDIA_SERVER",
+               "plan","extract","classify","check","summarize","draft","research","merge","chat"];
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[ch]));
+const cut = (s, n) => { s = String(s ?? ""); return s.length > n ? s.slice(0, n) + "…" : s; };
+let page = "workers";
+for (const k of KINDS) { $("kind").add(new Option(k, k)); $("skind").add(new Option(k, k)); }
+$("kind").value = "LONG_RESEARCH";
+
+async function api(path, body) {
+  const r = await fetch(path, { method: body ? "POST" : "GET",
+    headers: { "Authorization": "Bearer " + (localStorage.geegToken || ""), "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401) { $("login").hidden = false; throw new Error("Token needed"); }
+  return r.json();
+}
+function show(p) {
+  page = p;
+  for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-current", b.dataset.p === p);
+  for (const s of ["workers","send","tasks","jobs","learning"]) $(s).hidden = s !== p;
+  refresh();
+}
+async function refresh() {
+  try {
+    if (page === "workers") {
+      const [ws, l] = await Promise.all([api("/workers"), api("/learning?kind=" + $("kind").value)]);
+      const up = Object.fromEntries(ws.map(w => [w.id, w.available]));
+      $("wt").innerHTML = l.explain.map(r => `<tr><td>${esc(r.worker)}</td><td>${esc(r.model)}</td>
+        <td class="${up[r.worker] ? "ok" : "bad"}">${up[r.worker] ? "yes" : "no"}</td>
+        <td class="${r.fits ? "ok" : "mute"}">${r.fits ? "yes" : "too small"}</td>
+        <td class="${r.hot ? "bad" : ""}">${r.hot ? "too hot" : "ok"}</td>
+        <td>${r.quality}</td><td>${r.tries}</td><td>${r.est_s}</td><td>${r.score}</td></tr>`).join("");
+    } else if (page === "tasks") {
+      const ts = await api("/tasks");
+      $("tt").innerHTML = ts.map(t => { let a = ""; try { a = JSON.parse(t.result || "{}").text; } catch {}
+        return `<tr><td>${t.id}</td><td>${esc(t.state)}</td><td>${esc(t.request.kind || "")}</td><td>${esc(t.worker || "")}</td>
+        <td>${esc(cut(t.request.prompt || (t.request.messages || []).slice(-1)[0]?.content, 90))}</td><td>${esc(cut(a || t.error, 140))}</td></tr>`; }).join("");
+    } else if (page === "jobs") {
+      const js = await api("/jobs");
+      $("jt").innerHTML = js.map(j => `<tr><td>${j.id}</td><td>${esc(j.state)}</td><td>${esc(j.kind)}</td>
+        <td>${esc(cut(j.goal, 90))}</td><td>${esc(cut(j.result || j.error, 160))}</td></tr>`).join("");
+    } else if (page === "learning") {
+      const l = await api("/learning");
+      $("lq").innerHTML = l.quality.map(r => `<tr><td>${esc(r.kind)}</td><td>${esc(r.model)}</td><td>${r.ok}</td><td>${r.bad}</td><td>${r.mean}</td></tr>`).join("");
+      $("ls").innerHTML = l.speed.map(r => `<tr><td>${esc(r.worker)}</td><td>${esc(r.model)}</td><td>${r.pp_tps?.toFixed(1) ?? ""}</td>
+        <td>${r.tg_tps?.toFixed(1) ?? ""}</td><td>${r.n}</td><td>${r.temp_c ?? ""}</td></tr>`).join("");
+    }
+    $("status").textContent = "Updated " + new Date().toLocaleTimeString();
+  } catch (e) { $("status").textContent = e.message; }
+}
+$("go").onclick = async () => {
+  const text = $("text").value.trim();
+  if (!text) { $("out").textContent = "Write a task first."; return; }
+  $("out").textContent = "Sent. Waiting for the answer…";
+  try {
+    let v = await api("/handoff", { text, kind: $("skind").value || undefined, swarm: $("how").value === "swarm", max_tokens: +$("mt").value });
+    while (!v.final && v.state !== "awaiting_verification") {
+      $("out").textContent = `${v.id}: ${v.progress}…`;
+      v = await api(`/handoff/${v.id}?since=${encodeURIComponent(v.state)}&wait=25`);
+    }
+    $("out").textContent = v.text ?? `${v.state}: ${v.error || "no answer"}. Try again, or send it to the swarm.`;
+  } catch (e) { $("out").textContent = "Couldn't send it: " + e.message + ". Check the token and that the laptop app is running."; }
+};
+$("save").onclick = () => { localStorage.geegToken = $("tok").value; $("login").hidden = true; refresh(); };
+$("kind").onchange = refresh;
+for (const b of document.querySelectorAll("nav button")) b.onclick = () => show(b.dataset.p);
+if (!localStorage.geegToken) $("login").hidden = false;
+refresh(); setInterval(() => { if (page !== "send") refresh(); }, 5000);
+</script>
+</body>
+</html>
