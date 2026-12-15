@@ -2,6 +2,7 @@ package app.geeg.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -21,8 +22,13 @@ fun GeegApp(
     chatViewModelFactory: ViewModelProvider.Factory,
     settingsViewModelFactory: ViewModelProvider.Factory,
     callViewModelFactory: ViewModelProvider.Factory? = null,
+    /** Goes up by one each time the phone's assistant button (long-press power) opens Geeg: a call starts. */
+    assistPresses: Int = 0,
 ) {
     var screen by rememberSaveable { mutableStateOf(Screen.CHAT) }
+    LaunchedEffect(assistPresses) {
+        if (assistPresses > 0 && callViewModelFactory != null) screen = Screen.CALL
+    }
     GeegTheme {
         when (screen) {
             Screen.CHAT -> ChatRoute(

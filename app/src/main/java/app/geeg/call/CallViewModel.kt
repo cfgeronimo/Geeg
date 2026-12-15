@@ -26,6 +26,8 @@ data class CallUiState(
     val kokoroAvailable: Boolean = false,
     /** cfg picked Kokoro; Piper otherwise. Applies from the next call. */
     val kokoro: Boolean = false,
+    /** cfg picked speech-android's hearing (Parakeet-EOU + Smart Turn); Geeg's own otherwise. */
+    val soniqo: Boolean = false,
 )
 
 /** Starts and ends a live voice call. The call ends when the screen is left. */
@@ -48,6 +50,7 @@ class CallViewModel(
     private fun idle() = CallUiState(
         kokoroAvailable = container.callModels.hasKokoro,
         kokoro = prefs.getBoolean(KEY_KOKORO, false),
+        soniqo = prefs.getBoolean(KEY_SONIQO, false),
     )
 
     private fun update(change: CallUiState.() -> CallUiState) {
@@ -58,6 +61,12 @@ class CallViewModel(
     fun useKokoro(on: Boolean) {
         prefs.edit().putBoolean(KEY_KOKORO, on).apply()
         update { copy(kokoro = on) }
+    }
+
+    /** Geeg's own hearing or speech-android's; used from the next call. */
+    fun useSoniqo(on: Boolean) {
+        prefs.edit().putBoolean(KEY_SONIQO, on).apply()
+        update { copy(soniqo = on) }
     }
 
     /** Call only after RECORD_AUDIO is granted. */
@@ -77,7 +86,9 @@ class CallViewModel(
                 audio?.mode = AudioManager.MODE_IN_COMMUNICATION
                 audio?.isSpeakerphoneOn = true
                 CallLog.info("call started: hearing ${models.hearing}")
-                val ears = if (models.hearing == CallModels.Hearing.STREAMING_ZIPFORMER) {
+                val ears = if (_state.value.soniqo) {
+                    SoniqoEars(context)
+                } else if (models.hearing == CallModels.Hearing.STREAMING_ZIPFORMER) {
                     SherpaEars(models)
                 } else {
                     SegmentEars(models)
@@ -124,6 +135,7 @@ class CallViewModel(
     companion object {
         private const val PREFS = "geeg_call"
         private const val KEY_KOKORO = "kokoro_voice"
+        private const val KEY_SONIQO = "soniqo_hearing"
 
         fun factory(context: Context, container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer { CallViewModel(context.applicationContext, container) }

@@ -20,6 +20,58 @@ val fetchSherpaOnnx by tasks.registering {
 }
 tasks.named("preBuild") { dependsOn(fetchSherpaOnnx) }
 
+// speech-android (soniqo, Apache-2.0): a second hearing engine for calls (Parakeet-EOU streaming
+// speech-to-text and Smart Turn end-of-turn). Fetched once from Maven Central into third_party/.
+// Its AAR carries its own libonnxruntime.so (ONNX Runtime 1.27), which clashes with sherpa-onnx's
+// (1.28) because both have the same file name. So the copy is patched: its ONNX Runtime is renamed
+// to a name of the same length, the two libraries that point at it are edited in place, its own
+// C++ runtime is dropped (llama's is used) and only arm64 is kept.
+val soniqoVersion = "0.0.29"
+val soniqoRaw = rootProject.file("third_party/soniqo-speech-$soniqoVersion.aar")
+val soniqoAar = rootProject.file("third_party/soniqo-speech-$soniqoVersion-geeg.aar")
+val fetchSoniqoSpeech by tasks.registering {
+    outputs.file(soniqoAar)
+    doLast {
+        if (!soniqoAar.isFile) {
+            soniqoAar.parentFile.mkdirs()
+            if (!soniqoRaw.isFile) {
+                val url = "https://repo1.maven.org/maven2/audio/soniqo/speech/$soniqoVersion/speech-$soniqoVersion.aar"
+                uri(url).toURL().openStream().use { input -> soniqoRaw.outputStream().use { input.copyTo(it) } }
+            }
+            val from = "libonnxruntime.so".toByteArray()
+            val to = "libonnxrt_sq_x.so".toByteArray()
+            check(from.size == to.size)
+            fun ByteArray.swapName(): ByteArray {
+                val out = copyOf()
+                var i = 0
+                while (i <= out.size - from.size) {
+                    if ((from.indices).all { out[i + it] == from[it] }) {
+                        to.copyInto(out, i); i += from.size
+                    } else i++
+                }
+                return out
+            }
+            java.util.zip.ZipFile(soniqoRaw).use { zip ->
+                java.util.zip.ZipOutputStream(soniqoAar.outputStream()).use { out ->
+                    for (entry in zip.entries()) {
+                        val name = entry.name
+                        if (name.startsWith("jni/") && !name.startsWith("jni/arm64-v8a/") && name != "jni/") continue
+                        if (name.endsWith("/libc++_shared.so")) continue
+                        var bytes = zip.getInputStream(entry).use { it.readBytes() }
+                        var outName = name
+                        if (name.endsWith(".so")) bytes = bytes.swapName()
+                        if (name.endsWith("/libonnxruntime.so")) outName = name.replace("libonnxruntime.so", "libonnxrt_sq_x.so")
+                        out.putNextEntry(java.util.zip.ZipEntry(outName))
+                        out.write(bytes)
+                        out.closeEntry()
+                    }
+                }
+            }
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(fetchSoniqoSpeech) }
+
 android {
     namespace = "app.geeg"
     compileSdk = 35
@@ -40,9 +92,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlinOptions {
-        jvmTarget = "17"
     }
     buildFeatures {
         compose = true
@@ -75,6 +124,10 @@ dependencies {
     implementation(project(":llama"))
     // sherpa-onnx (speech recognition, VAD, voices) is not on Maven Central; see the task below.
     implementation(files(sherpaAar))
+    // speech-android, patched (see fetchSoniqoSpeech). A local AAR brings no dependencies, so its
+    // runtime needs are listed here (it asks for okhttp 5; the calls it makes exist in 4.12).
+    implementation(files(soniqoAar))
+    implementation(libs.androidx.work.runtime)
     implementation(libs.anthropic.java)
     implementation(libs.openai.java)
     debugImplementation(libs.compose.ui.tooling)
@@ -87,4 +140,10 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.compose.ui.test.junit4)
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
 }

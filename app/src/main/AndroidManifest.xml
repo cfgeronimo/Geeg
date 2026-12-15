@@ -53,12 +53,27 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- The phone's assistant button (long-press power) opens a Geeg call, once Geeg is
+                 picked as the digital assistant app. Remove these two filters to undo. -->
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
+        <!-- Hearing test for the call (speed and accuracy of each hearing engine); started over adb with root only. -->
+        <activity
+            android:name=".call.HearingTestActivity"
+            android:exported="false" />
         <!-- Phone tools: notifications and what's playing. Enabled through root, never by default. -->
         <service
             android:name=".tools.GeegNotificationListener"

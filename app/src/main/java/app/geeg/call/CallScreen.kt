@@ -62,11 +62,17 @@ fun CallRoute(viewModel: CallViewModel, onEnd: () -> Unit) {
             onEnd()
         },
         onKokoro = viewModel::useKokoro,
+        onSoniqo = viewModel::useSoniqo,
     )
 }
 
 @Composable
-fun CallScreen(state: CallUiState, onEnd: () -> Unit, onKokoro: (Boolean) -> Unit = {}) {
+fun CallScreen(
+    state: CallUiState,
+    onEnd: () -> Unit,
+    onKokoro: (Boolean) -> Unit = {},
+    onSoniqo: (Boolean) -> Unit = {},
+) {
     Column(
         Modifier
             .fillMaxSize()
@@ -111,6 +117,16 @@ fun CallScreen(state: CallUiState, onEnd: () -> Unit, onKokoro: (Boolean) -> Uni
                 Spacer(Modifier.width(12.dp))
                 Switch(checked = state.kokoro, onCheckedChange = onKokoro)
             }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.call_soniqo),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Spacer(Modifier.width(12.dp))
+            Switch(checked = state.soniqo, onCheckedChange = onSoniqo)
         }
     }
 }
