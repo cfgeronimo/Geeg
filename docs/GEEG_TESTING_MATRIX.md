@@ -82,8 +82,13 @@ Latest run results for this branch are at the bottom.
 
 ## Runs for this branch
 
-Results of the laptop run are filled in below once it completes. Nothing here is marked passed unless it ran.
+Nothing here is marked passed unless it ran.
 
 | Date | Commit | Command | Result |
 |---|---|---|---|
-| 2026-12-15 | (pending) | `:app:testDebugUnitTest` | (pending) |
+| 2026-12-15 | `7aa1690` | `:app:testDebugUnitTest --tests "app.geeg.tools.*"` (laptop, JDK 17) | Pass: 42 tests, 0 failed (SafetyGateTest 9/9) |
+| 2026-12-15 | `7aa1690` | `:app:testDebugUnitTest` | Pass: 321 tests in 49 classes, 0 failed, 0 skipped |
+| 2026-12-15 | `7aa1690` | `:app:assembleDebug` | Pass |
+| 2026-12-15 | `7aa1690` | `:app:lintDebug` | Pass: 0 errors, 51 warnings (mostly newer-dependency notices) |
+
+The later commit `b0183c5` only adds docs. Nothing was installed on the N30 (the phone was busy with the benchmark).
