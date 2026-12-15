@@ -442,3 +442,7 @@ Rules are in SPEC.md ("Task routing rules"), and the logic is in COMMANDS.md sec
 `TaskPlacement`, `RoutingMemory` and `LaptopQueue` (off). Next: wire them into the chat and the
 phase 6 hand-off, with a "waiting for the laptop" list on screen. Termux for phone scripts is
 optional and needs cfg's yes to install.
+
+### Phone model capability (2026-12-15)
+
+What the Huihui Qwen3.5 4B can and can't do as Geeg's only brain on the phone: [PHONE_MODEL.md](PHONE_MODEL.md).
