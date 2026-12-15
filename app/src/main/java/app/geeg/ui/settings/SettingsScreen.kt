@@ -77,6 +77,8 @@ fun SettingsRoute(viewModel: SettingsViewModel, onBack: () -> Unit) {
         onResetToday = viewModel::resetToday,
         onPickPhoneModel = viewModel::pickPhoneModel,
         onPhoneTools = viewModel::setPhoneTools,
+        onSmartConversation = viewModel::setSmartConversation,
+        onProjectsMemory = viewModel::setProjectsMemory,
         wakeWord = wakeWordSwitch(),
     )
 }
@@ -138,6 +140,8 @@ fun SettingsScreen(
     onResetToday: (Provider) -> Unit = {},
     onPickPhoneModel: (PhoneModel) -> Unit = {},
     onPhoneTools: (Boolean) -> Unit = {},
+    onSmartConversation: (Boolean) -> Unit = {},
+    onProjectsMemory: (Boolean) -> Unit = {},
     /** The wake word's state and switch; no card when null (tests, previews). */
     wakeWord: Pair<Boolean, (Boolean) -> Unit>? = null,
 ) {
@@ -171,8 +175,10 @@ fun SettingsScreen(
         ) {
             PhoneModelCard(state.phone, onPickPhoneModel)
             PhoneToolsCard(state.phoneTools, onPhoneTools)
+            SwitchCard(R.string.smart_conversation_title, R.string.smart_conversation_detail, state.smartConversation, onSmartConversation)
+            SwitchCard(R.string.projects_memory_title, R.string.projects_memory_detail, state.projectsMemory, onProjectsMemory)
             wakeWord?.let { (on, onChange) ->
-                PhoneToolsCard(on, onChange, stringResource(R.string.wake_title), stringResource(R.string.wake_detail))
+                SwitchCard(R.string.wake_title, R.string.wake_detail, on, onChange)
             }
             state.cards.forEach { card ->
                 ProviderCardView(
@@ -289,12 +295,11 @@ private fun ProviderCardView(
 }
 
 @Composable
-private fun PhoneToolsCard(
-    on: Boolean,
-    onChange: (Boolean) -> Unit,
-    title: String = stringResource(R.string.phone_tools_title),
-    detail: String = stringResource(R.string.phone_tools_detail),
-) {
+private fun PhoneToolsCard(on: Boolean, onChange: (Boolean) -> Unit) =
+    SwitchCard(R.string.phone_tools_title, R.string.phone_tools_detail, on, onChange)
+
+@Composable
+private fun SwitchCard(@androidx.annotation.StringRes title: Int, @androidx.annotation.StringRes detail: Int, on: Boolean, onChange: (Boolean) -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -308,9 +313,9 @@ private fun PhoneToolsCard(
                 .padding(16.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    detail,
+                    stringResource(detail),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )

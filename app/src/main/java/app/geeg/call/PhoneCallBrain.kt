@@ -11,9 +11,10 @@ import app.geeg.router.RouteResult
 import app.geeg.settings.SettingsStore
 
 /** Spoken-call rules added to the local prompt: short, plain sentences, nothing to read out as symbols. */
-const val CALL_PROMPT = "$LOCAL_SYSTEM_PROMPT\n" +
-    "This is a live voice call. Answer in one to three short spoken sentences. " +
+const val CALL_RULES = "This is a live voice call. Answer in one to three short spoken sentences. " +
     "No lists, no markdown, no emoji. If you are unsure, say so briefly."
+
+const val CALL_PROMPT = "$LOCAL_SYSTEM_PROMPT\n$CALL_RULES"
 
 /**
  * The call's brain: the model on the phone, streamed, so Geeg can start speaking after the first
@@ -24,11 +25,16 @@ class PhoneCallBrain(
     private val files: PhoneModelFiles,
     private val settings: SettingsStore,
     private val router: CommandingRouter,
+    /** System messages for the call (persona and context when "Smart conversation" is on). */
+    private val system: suspend (List<ChatMessage>) -> List<String> = { listOf(CALL_PROMPT) },
+    /** Code's reply to a project request ("Projects and memory"), or null. */
+    private val direct: suspend (List<ChatMessage>) -> String? = { null },
 ) : CallBrain {
 
     override suspend fun reply(history: List<ChatMessage>, onText: (String) -> Unit): String {
+        direct(history)?.let { onText(it); return it }
         val file = modelFile() ?: return fallback(history).also(onText)
-        val prompt = listOf("system" to CALL_PROMPT) + history.takeLast(MAX_TURNS).map { message ->
+        val prompt = system(history).map { "system" to it } + history.takeLast(MAX_TURNS).map { message ->
             (if (message.role == ChatMessage.Role.USER) "user" else "assistant") to message.text
         }
         val start = System.nanoTime()
@@ -50,7 +56,7 @@ class PhoneCallBrain(
     override suspend fun warmUp() {
         val file = modelFile() ?: return
         val start = System.nanoTime()
-        runCatching { engine.warmUp(file, listOf("system" to CALL_PROMPT, "user" to "hi")) }
+        runCatching { engine.warmUp(file, listOf("system" to system(emptyList()).first(), "user" to "hi")) }
             .onSuccess { CallLog.info("brain: warm after ${CallLog.since(start)} ms") }
             .onFailure { CallLog.problem("brain warm-up failed", it) }
     }

@@ -1,0 +1,144 @@
+package app.geeg.mind
+
+import app.geeg.providers.ChatMessage
+import app.geeg.tools.NotesStore
+
+/**
+ * Projects and conversational memory (cfg's spec, Dec 15, sections 3–4), all on the phone.
+ * [handle] answers project requests from code, instantly and exactly; [context] gives the model a
+ * few lines of what it should keep in mind. Both are used only while their Settings switches are on.
+ * Remove: switch off, delete `app.geeg.mind` and its lines in AppContainer.
+ */
+class Mind(
+    private val projects: ProjectStore,
+    private val notes: NotesStore?,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    /** The project being talked about: set by name, else the most recently touched one. */
+    private var currentId: Long? = null
+
+    private fun current(): Project? =
+        projects.projects().let { all -> all.firstOrNull { it.id == currentId } ?: all.maxByOrNull { it.updatedAt } }
+
+    private fun find(name: String): Project? {
+        val n = norm(name).removeSuffix(" project")
+        if (n in setOf("it", "this", "that", "this one", "that one", "the project")) return current()
+        return projects.projects().firstOrNull { norm(it.name) == n }
+            ?: projects.projects().firstOrNull { norm(it.name).contains(n) || n.contains(norm(it.name)) }
+    }
+
+    /** A reply when [text] is a project request, else null (the model or tools take it). */
+    fun handle(text: String): String? {
+        val t = text.trim().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
+        Regex("^(start|create|make|new|open)( a)?( new)? project( called| named)? (.+)$", RegexOption.IGNORE_CASE).find(t)?.let {
+            val name = it.groupValues[5].trim()
+            find(name)?.takeIf { p -> norm(p.name) == norm(name) }?.let { p -> return "You already have ${p.name}. I'll keep working in it." .also { currentId = p.id } }
+            val p = projects.addProject(name.replaceFirstChar(Char::uppercase), now())
+            currentId = p.id
+            return "Started the project ${p.name}. Tell me the first task whenever you're ready."
+        }
+        Regex("^(?:let'?s )?(?:work on|switch to|go back to|back to) (?:the )?(.+?)(?: project)?$", RegexOption.IGNORE_CASE).find(t)?.let {
+            val p = find(it.groupValues[1]) ?: return null
+            currentId = p.id
+            return status(p, lead = "Back on ${p.name}.")
+        }
+        Regex("^(?:add|put)(?: a)?(?: task)? (.+?) (?:to|on|under) (?:the |my )?(.+?)(?: project)?(?: list)?$", RegexOption.IGNORE_CASE).find(t)?.let {
+            val p = find(it.groupValues[2]) ?: return null
+            return addTask(p, it.groupValues[1])
+        }
+        Regex("^(?:add|new) (?:a )?task:? (.+)$", RegexOption.IGNORE_CASE).find(t)?.let {
+            val p = current() ?: return "Which project is that for? Say \"start a project called …\" first."
+            return addTask(p, it.groupValues[1])
+        }
+        Regex("^(?:i(?:'ve| have)? )?(?:finished|done with|completed?|mark(?:ed)?) (?:the )?(.+?)(?: (?:as )?done)?$", RegexOption.IGNORE_CASE).find(t)?.let {
+            return finish(it.groupValues[1])
+        }
+        Regex("^(?:we|i) decided (?:that |to )?(.+)$", RegexOption.IGNORE_CASE).find(t)?.let {
+            val p = current() ?: return null
+            projects.addDecision(p.id, it.groupValues[1], now())
+            return "Noted for ${p.name}: ${it.groupValues[1]}."
+        }
+        if (Regex("^(?:what are |list |show )?(?:my |all )?(?:the )?projects$", RegexOption.IGNORE_CASE).matches(t)) {
+            val all = projects.projects().sortedByDescending { it.updatedAt }
+            if (all.isEmpty()) return "No projects yet. Say \"start a project called …\" to make one."
+            return "Your projects: " + all.joinToString("; ") { p ->
+                val open = projects.tasks(p.id).count { !it.done }
+                "${p.name} ($open open)"
+            } + "."
+        }
+        Regex("^(?:what'?s|what is|what are) (?:left|open|next|remaining|the status|the next step)s?(?: (?:on|for|in|with) (?:the )?(.+?))?(?: project)?$", RegexOption.IGNORE_CASE).find(t)?.let {
+            val p = it.groupValues[1].takeIf(String::isNotBlank)?.let(::find) ?: current() ?: return null
+            return status(p)
+        }
+        Regex("^(?:where (?:were|was) (?:we|i)|where did (?:we|i) leave off|continue where (?:we|i) left off|pick up where (?:we|i) left off|what was i (?:doing|working on))(?: (?:on|with) (?:the )?(.+?))?(?: project)?$", RegexOption.IGNORE_CASE).find(t)?.let {
+            val p = it.groupValues[1].takeIf(String::isNotBlank)?.let(::find) ?: current() ?: return null
+            currentId = p.id
+            return status(p, lead = "We were working on ${p.name}.")
+        }
+        return null
+    }
+
+    private fun addTask(p: Project, raw: String): String {
+        val text = raw.trim().removePrefix("task ").trim('"', '\'')
+        projects.addTask(p.id, text, now())
+        currentId = p.id
+        val open = projects.tasks(p.id).count { !it.done }
+        return "Added \"$text\" to ${p.name}. $open open."
+    }
+
+    private fun finish(raw: String): String? {
+        val words = norm(raw).split(' ').filter { it.length > 2 }.toSet()
+        val pool = (listOfNotNull(current()) + projects.projects()).distinctBy { it.id }
+        for (p in pool) {
+            val task = projects.tasks(p.id).filter { !it.done }.maxByOrNull { task ->
+                val tw = norm(task.text).split(' ').toSet()
+                words.count { it in tw }
+            }?.takeIf { task -> norm(task.text).split(' ').toSet().let { tw -> words.count { it in tw } } > 0 } ?: continue
+            projects.setDone(task.id, true, now())
+            currentId = p.id
+            val left = projects.tasks(p.id).filter { !it.done }
+            return "Marked \"${task.text}\" done. " +
+                if (left.isEmpty()) "Everything on ${p.name} is finished." else "${left.size} left on ${p.name}: ${left.take(3).joinToString("; ") { it.text }}."
+        }
+        return null
+    }
+
+    /** "We were working on X. Done: a. Still open: b; c. Last decision: d." Nothing invented. */
+    fun status(p: Project, lead: String = "${p.name}:"): String {
+        val tasks = projects.tasks(p.id)
+        val done = tasks.filter { it.done }
+        val open = tasks.filter { !it.done }
+        val decision = projects.decisions(p.id).lastOrNull()
+        return buildString {
+            append(lead)
+            if (tasks.isEmpty()) append(" No tasks yet.")
+            if (done.isNotEmpty()) append(" Done: ${done.takeLast(3).joinToString("; ") { it.text }}.")
+            if (open.isNotEmpty()) append(" Still open: ${open.take(3).joinToString("; ") { it.text }}${if (open.size > 3) " and ${open.size - 3} more" else ""}.")
+            else if (tasks.isNotEmpty()) append(" Nothing left open.")
+            decision?.let { append(" Last decision: ${it.text}.") }
+        }
+    }
+
+    /**
+     * A few lines for the model, or null: what cfg told Geeg that matches the latest message, the
+     * current project, and the older requests that have scrolled out of the recent turns.
+     */
+    fun context(conversation: List<ChatMessage>, recentTurns: Int = 8): String? {
+        val latest = conversation.lastOrNull { it.role == ChatMessage.Role.USER }?.text.orEmpty()
+        val lines = ArrayList<String>()
+        val words = norm(latest).split(' ').filter { it.length > 3 }.toSet()
+        if (notes != null && words.isNotEmpty()) {
+            val hits = notes.search(latest, 5).filter { n -> norm(n.text).split(' ').any { it in words } }.take(3)
+            if (hits.isNotEmpty()) lines += "What cfg told you before: " + hits.joinToString("; ") { it.text.take(120) }
+        }
+        current()?.let { p ->
+            val open = projects.tasks(p.id).filter { !it.done }.take(3)
+            lines += "Current project: ${p.name}" + if (open.isEmpty()) "" else "; open: ${open.joinToString("; ") { it.text }}"
+        }
+        val older = conversation.dropLast(recentTurns).filter { it.role == ChatMessage.Role.USER }.takeLast(3)
+        if (older.isNotEmpty()) lines += "Earlier in this conversation cfg asked: " + older.joinToString("; ") { it.text.take(80) }
+        return lines.takeIf { it.isNotEmpty() }?.joinToString("\n")
+    }
+
+    private fun norm(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
+}

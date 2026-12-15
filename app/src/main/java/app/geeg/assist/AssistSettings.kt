@@ -29,6 +29,10 @@ data class AssistSettings(
     val taskRouting: Boolean = false,
     /** The phone tools (`app.geeg.tools`): timers, apps, device controls and the rest. */
     val phoneTools: Boolean = false,
+    /** Geeg's personality and conversation rules plus a short memory context (`app.geeg.mind`). */
+    val smartConversation: Boolean = false,
+    /** Projects, tasks, decisions and "where were we", answered from the phone's own store. */
+    val projectsMemory: Boolean = false,
 )
 
 class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
@@ -43,6 +47,8 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
             musicQueueAndPlaylists = prefs[MUSIC] ?: false,
             taskRouting = prefs[ROUTING] ?: false,
             phoneTools = prefs[TOOLS] ?: false,
+            smartConversation = prefs[SMART] ?: false,
+            projectsMemory = prefs[PROJECTS] ?: false,
         )
     }
 
@@ -58,6 +64,8 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
             it[MUSIC] = value.musicQueueAndPlaylists
             it[ROUTING] = value.taskRouting
             it[TOOLS] = value.phoneTools
+            it[SMART] = value.smartConversation
+            it[PROJECTS] = value.projectsMemory
         }
     }
 
@@ -70,5 +78,7 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
         val MUSIC = booleanPreferencesKey("assist_music_queue_and_playlists")
         val ROUTING = booleanPreferencesKey("assist_task_routing")
         val TOOLS = booleanPreferencesKey("assist_phone_tools")
+        val SMART = booleanPreferencesKey("assist_smart_conversation")
+        val PROJECTS = booleanPreferencesKey("assist_projects_memory")
     }
 }

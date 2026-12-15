@@ -61,6 +61,10 @@
     <string name="phone_tools_title">Phone tools</string>
     <string name="screen_reader_description">Lets Geeg read your screen, and tap, type or scroll only when you ask. Taps that send, pay, delete or call always ask first.</string>
     <string name="phone_tools_detail">Timers, alarms, maths, apps, Wi-Fi, brightness, volume, media, clipboard, battery, routines, Spotify, web search, weather, calendar, calls, texts, notifications, notes, files, photo text, screen reading, maps, Termux scripts and translation, run on the phone. Calls, texts, deletes and payments always ask first.</string>
+    <string name="smart_conversation_title">Smart conversation</string>
+    <string name="smart_conversation_detail">Geeg\'s personality and conversation rules, plus a short reminder of your notes, current project and earlier requests, given to the phone model.</string>
+    <string name="projects_memory_title">Projects and memory</string>
+    <string name="projects_memory_detail">Say \"new project …\", \"add … to …\", \"we decided …\", \"what\'s left on …\" or \"where were we\". Kept on this phone only.</string>
     <string name="phone_model_detail">Geeg\'s main model runs on this phone, offline. Harder questions go to the laptop on home Wi-Fi, otherwise to the cloud.</string>
     <string name="phone_model_present">On the phone (about %1$s GB)</string>
     <string name="phone_model_missing">Not on the phone yet (about %1$s GB)</string>
