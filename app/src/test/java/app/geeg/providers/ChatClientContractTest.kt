@@ -244,7 +244,7 @@ abstract class ChatClientContractTest {
         }
 
         val output = printed.toString(Charsets.UTF_8) + logged
-        assertTrue("the results were captured", "Hello there." in output)
+        assertTrue("the results were captured, got: $output", "Hello there." in output)
         assertFalse("the key was printed or logged", key.value in output)
     }
 
