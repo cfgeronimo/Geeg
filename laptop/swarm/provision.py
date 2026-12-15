@@ -101,7 +101,8 @@ def parse_thermal(text: str) -> dict:
             v = int(val)
         except ValueError:
             continue
-        c = v / 1000 if abs(v) > 200 else float(v)
+        # millidegrees on most kernels; SD835 tsens zones report decidegrees (687 = 68.7 C)
+        c = v / 1000 if abs(v) >= 1000 else v / 10 if abs(v) >= 200 else float(v)
         if name and -40 < c < 150:
             out[name] = round(c, 1)
     return out
@@ -223,8 +224,8 @@ def cmd_inspect(wid: str, w: dict) -> dict:
         "root": {"su_id": rid, "ok": rid.startswith("uid=0("),
                  "magisk": su(s, "magisk -v; magisk -V", check=False).split()},
         "battery": parse_battery(sh(s, "dumpsys battery")),
-        "thermal_c": parse_thermal(sh(s, "for z in /sys/class/thermal/thermal_zone*; do "
-                                         "echo \"$(cat $z/type 2>/dev/null)=$(cat $z/temp 2>/dev/null)\"; done")),
+        "thermal_c": parse_thermal(su(s, "for z in /sys/class/thermal/thermal_zone*; do "
+                                         "echo $(cat $z/type 2>/dev/null)=$(cat $z/temp 2>/dev/null); done", check=False)),
         "wifi_ip": parse_wifi_ip(sh(s, "ip -4 addr show wlan0", check=False)),
     }
     freqs = parse_cpu_freqs(sh(s, "for c in /sys/devices/system/cpu/cpu[0-9]*; do "

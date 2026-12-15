@@ -28,8 +28,8 @@ class ParserTest(unittest.TestCase):
         self.assertEqual((b["level"], b["usb_powered"], b["temperature_c"]), (87, True, 31.2))
 
     def test_thermal(self):
-        t = "cpu0-silver=41200\nbattery=31\nbogus=\nxo=-9999999\n"
-        self.assertEqual(p.parse_thermal(t), {"cpu0-silver": 41.2, "battery": 31.0})
+        t = "cpu0-silver=41200\nbattery=31\nbogus=\nxo=-9999999\ntsens_tz_sensor9=687\n"
+        self.assertEqual(p.parse_thermal(t), {"cpu0-silver": 41.2, "battery": 31.0, "tsens_tz_sensor9": 68.7})
 
     def test_wifi_ip(self):
         self.assertEqual(p.parse_wifi_ip("    inet 192.168.1.42/24 brd 192.168.1.255 scope global wlan0"), "192.168.1.42")
