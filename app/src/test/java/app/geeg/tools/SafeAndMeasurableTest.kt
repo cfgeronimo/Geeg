@@ -47,7 +47,16 @@ class SafeAndMeasurableTest {
     @Test
     fun smallTalkNeverGoesToAModelPickedTool() = runTest {
         var asked = 0
-        val runner = ToolRunner(ToolRegistry(listOf(Stuck())), ToolRules()) { _, _ -> asked++; """{"tool":"time.now","args":{}}""" }
+        val clock = object : Tool {
+            override val name = "time.now"
+            override val group = ToolGroup.TIME_MATH
+            override val description = "The time."
+            override val params = emptyList<Param>()
+            override suspend fun run(args: Map<String, String>) = ToolResult.done("It's noon.")
+        }
+        val runner = ToolRunner(ToolRegistry(listOf(clock)), ToolRules()) { _, _ -> asked++; """{"tool":"time.now","args":{}}""" }
+        assertTrue(runner.handle("what day is it") is ToolRunner.Outcome.Ran) // control: the model path still works
+        asked = 0
         assertEquals(ToolRunner.Outcome.NotATool, runner.handle("how was your day"))
         assertEquals(ToolRunner.Outcome.NotATool, runner.handle("hey geeg, how's it going today"))
         assertEquals(0, asked)
