@@ -191,3 +191,11 @@ contrast at least 4.5:1 for text.
 
 One change at a time; each change ends with `gradlew testDebugUnitTest` green and
 one git commit. Final check: `gradlew testDebugUnitTest assembleDebug lintDebug`.
+
+## Command depth rule (cfg, 2026-12-15)
+
+Every command Geeg has or gets is written up in `docs/COMMANDS.md` before it is built, with the
+same seven parts: **how it reads the request**, **how it decides**, **its source**, **fallbacks
+when something fails**, **what needs cfg's yes**, **how it learns**, and **its tests**. The logic
+that decides lives in plain Kotlin with JVM tests, behind a Settings switch that starts off. A
+learned shortcut never skips a confirmation.

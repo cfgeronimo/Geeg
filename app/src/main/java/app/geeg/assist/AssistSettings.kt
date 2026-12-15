@@ -23,6 +23,8 @@ data class AssistSettings(
     val conversationStyle: Boolean = false,
     /** Keep task outcomes and corrections, and offer learned shortcuts ([LearningLog]). */
     val learnFromOutcomes: Boolean = false,
+    /** "queue up …" and "make a playlist …" from the taste memory (`app.geeg.playlist`). */
+    val musicQueueAndPlaylists: Boolean = false,
 )
 
 class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
@@ -34,6 +36,7 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
             answerCache = prefs[CACHE] ?: false,
             conversationStyle = prefs[STYLE] ?: false,
             learnFromOutcomes = prefs[LEARN] ?: false,
+            musicQueueAndPlaylists = prefs[MUSIC] ?: false,
         )
     }
 
@@ -46,6 +49,7 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
             it[CACHE] = value.answerCache
             it[STYLE] = value.conversationStyle
             it[LEARN] = value.learnFromOutcomes
+            it[MUSIC] = value.musicQueueAndPlaylists
         }
     }
 
@@ -55,5 +59,6 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
         val CACHE = booleanPreferencesKey("assist_answer_cache")
         val STYLE = booleanPreferencesKey("assist_conversation_style")
         val LEARN = booleanPreferencesKey("assist_learn_from_outcomes")
+        val MUSIC = booleanPreferencesKey("assist_music_queue_and_playlists")
     }
 }

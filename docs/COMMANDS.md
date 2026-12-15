@@ -1,0 +1,176 @@
+# Geeg commands: the logic behind each one
+
+The rule (SPEC.md, "Command depth rule"): every command has these seven parts. Status says what is
+built. Helpers named here live in `app.geeg.assist` and `app.geeg.playlist` (PR 2), off by default.
+
+Shared by all commands:
+
+- **Order of checks:** risky-action check (`RiskyAction`) → learned shortcut (`LearningLog`) →
+  fixed rule table (`CommandParser` / `MusicRequest`) → model (router, which may write `CMD …`).
+- **Tiers:** A does it now; B does it with a 10 s spoken undo; C reads it back and waits for a clear
+  yes (calls, texts, mail, deletes, money, installs). Silence or a mishearing is a no.
+- **Every run is logged** as worked / failed / corrected (`LearningLog`). Corrections become lessons;
+  3 wins in a row make a shortcut; a failure or correction resets it. Shortcuts never skip tier C.
+- **Spoken result:** one short sentence (`SpokenReply`); details stay on screen.
+
+---
+
+## 1. Ask a question (chat answer)
+
+- **Reads:** anything that is not a command. Wake word and filler dropped (`QueryRewriter`).
+- **Decides:** `SearchGate`: model first; web only for live/changing topics, an explicit "look it
+  up", a 2026+ year, or when the model says it is unsure (one search then). Model = phase 2 router
+  (phone first, laptop on home Wi-Fi, cloud only when asked by voice).
+- **Source:** on-phone model; laptop model; web (phase 11); answer cache (`AnswerCache`, 5 min to 7 days).
+- **Fallbacks:** phone model busy or missing → laptop if home → "I can't reach a model right now".
+  Web fails → model answer with "I couldn't check online".
+- **Needs yes:** no (tier A). Cloud models only when cfg says so by voice.
+- **Learns:** corrections ("no, I meant…") become lessons in the prompt; repeated questions hit the cache.
+- **Tests:** `SearchGateTest`, `QueryRewriterTest`, `AnswerCacheTest`, `SpokenReplyTest`.
+- **Status:** model answers built (phase 1–2); search gate, rewrite, cache, spoken shaping built (off).
+
+## 2. Play a song — `spotify.play <song>`
+
+- **Reads:** "play X (by Y)". Model writes `CMD spotify.play X Y`; `CommandParser` checks it.
+- **Decides:** on the phone: Spotify app via search intent + media controls (plan I); otherwise
+  the laptop's `spotify-play` (iPhone).
+- **Source:** Spotify app on the N30; fallback laptop hub → iPhone Spotify.
+- **Fallbacks:** no exact match → plays the top result and says which; iPhone app asleep → "Open
+  Spotify on your iPhone"; not on home Wi-Fi → phone Spotify only.
+- **Needs yes:** no (A).
+- **Learns:** `TasteProfile` ASKED (+2) for the artist and track; a skip in the first 30 s is −1.5.
+- **Tests:** `CommandParserTest`, `CommandingRouterTest`; taste in `PlaylistTest`.
+- **Status:** laptop path built (phase 1); phone path planned (phase 9).
+
+## 3. Queue songs — "queue up some chill R&B" (new)
+
+- **Reads:** `MusicRequest.parse`: mode QUEUE, the vibe ("chill R&B", "like Redbone", "my usual"
+  for "these"), count: **10 by default**, a number if said ("queue 5…"), "a couple" = 3, "a few" = 5,
+  "a bunch" = 15, at most 100.
+- **Decides:** the model gets the vibe plus `TasteProfile.topArtists()` and returns ~2× the count of
+  song ideas as JSON (title, artist). `PlaylistPlanner.plan(skipRecentlyPlayed = true)` drops banned,
+  recently skipped, **just heard (last 100)**, duplicates, and more than 3 per artist, and mixes ~30%
+  new artists among favourites.
+- **Source:** Spotify Web API search (`/search?type=track`), `bestMatch` picks the real recording
+  (right artist, exact title first, no karaoke/cover/live/remix unless asked), then
+  `POST /me/player/queue` per song.
+- **Fallbacks:** nothing playing → start the first song with `PUT /me/player/play` on the N30, then
+  queue the rest. No active device (app asleep or closed) → open Spotify on the phone, wait up to
+  5 s for the device to appear, retry once; still none → "Spotify isn't open, want me to open it?"
+  A song not found → skip it and take the next idea; fewer than half found → say how many made it.
+  Network or 429 → stop, say how many were queued.
+- **Needs yes:** no (A); a queue of more than 30 asks once.
+- **Learns:** each queued song played to the end = PLAYED (+1), skipped early = SKIPPED (−1.5),
+  "never play this" = BANNED. "More like this" while one plays = ASKED for that artist.
+- **Tests:** `MusicRequestTest`, `QueueRepeatTest`, `PlaylistTest`. Spotify calls get a fake client.
+- **Status:** request reading, taste and planning built (off). Spotify connection not built.
+
+## 4. Make a playlist — "make me a playlist of 90s hip hop called Gym" (new)
+
+- **Reads:** `MusicRequest` mode PLAYLIST, vibe, **25 songs by default**, name if "called/named …"
+  (else "Geeg: <vibe>").
+- **Decides:** same as the queue, without the "just heard" filter (a playlist may hold favourites).
+- **Source:** Spotify Web API: search each song, `POST /me/playlists` (private), then add tracks in
+  batches of 100.
+- **Fallbacks:** a playlist with that name exists → add to it or make "Gym 2" (asks which); songs not
+  found are replaced from spare ideas; token expired → refresh once, then ask cfg to sign in again.
+- **Needs yes:** creating is A (private, can be deleted); **deleting or making it public is C**.
+- **Learns:** the taste memory is **seeded once** from Liked Songs (LIKED +3) and top artists
+  (TOP_ARTIST +4), then updated from plays, skips and asks; scores fade with a 60-day half-life,
+  bans never fade.
+- **Tests:** as for the queue, plus a fake playlist client.
+- **Status:** logic built (off). **Not connected to cfg's Spotify yet**: needs a Spotify app (client
+  id, PKCE sign-in on the phone, scopes `user-library-read user-top-read user-read-playback-state
+  user-modify-playback-state playlist-modify-private`), with cfg's yes.
+
+## 5. Film on the TV — `movie.play`, pause, resume, stop, skip, back, restart, mute, volume, random, next
+
+- **Reads:** model writes one `CMD movie.*` line; `CommandParser` accepts only the fixed list, volume 0–100.
+- **Decides:** fixed command → laptop hub → `movie-play` (Apple TV via Jellyfin/Moonfin).
+- **Source:** Jellyfin library on the laptop.
+- **Fallbacks:** not on home Wi-Fi → "That needs the laptop"; no token → "Add the laptop's token";
+  title not found → the hub's closest matches read out, cfg picks one; laptop asleep → Wake-on-LAN once (phase 6).
+- **Needs yes:** no (A). Never deletes Jellyfin items.
+- **Learns:** "put on Alien" → which film it played, after 3 wins it's a shortcut; "no, the 1979 one" is a lesson.
+- **Tests:** `CommandParserTest`, `CommandingRouterTest`, hub tests in `laptop/geeg-hub`.
+- **Status:** built (phase 1).
+
+## 6. Phone controls — Wi-Fi, brightness, volume, open/close apps (phase 5/9)
+
+- **Reads:** rule table first ("wifi off", "brightness 40", "open Maps"); model only if no rule fits.
+- **Decides:** normal Android API where one exists; root (`RootShell`, fixed commands only) where not.
+- **Source:** the phone. App names → installed apps list, fuzzy match.
+- **Fallbacks:** root lost after an update → open the system panel; two apps match → ask which (one question).
+- **Needs yes:** Wi-Fi off is B (it can cut Geeg off the laptop); others A.
+- **Learns:** nicknames for apps ("the bank app" → which app) after one correction.
+- **Tests:** rule table and fuzzy app match on the JVM; root calls with a fake shell.
+- **Status:** planned.
+
+## 7. Calls and texts (phase 9)
+
+- **Reads:** "call mom", "text Sam I'm late".
+- **Decides:** contact match (exact → nickname learned → fuzzy); two matches → ask which.
+- **Source:** phone contacts.
+- **Fallbacks:** no match → "I don't have a Sam"; no signal → say so.
+- **Needs yes:** **always C**: "Just to check: text Sam 'I'm late'. Yes or no?" Shortcuts never skip it.
+- **Learns:** "mom" → which contact, after a confirmed call.
+- **Tests:** `RiskyActionTest`; contact matcher with fake contacts.
+- **Status:** confirmation logic built (off); calls/texts planned.
+
+## 8. Notifications read out and replies (phases 5, 14)
+
+- **Reads:** "read my notifications", "reply to that".
+- **Decides:** newest first, block list skipped, grouped by app.
+- **Source:** `NotificationListenerService`.
+- **Fallbacks:** listener off → turn it on by root once, or show how.
+- **Needs yes:** replies to people **C**; reading is A.
+- **Learns:** apps cfg always says "skip" for go on the block list after asking once.
+- **Tests:** ordering, block list, reply confirmation.
+- **Status:** planned.
+
+## 9. Calendar and Gmail (phase 8)
+
+- **Reads:** "what's on today", "any mail from X", "reply yes to that".
+- **Decides:** read and summarise in 1–2 sentences, details on screen.
+- **Source:** Google Calendar and Gmail APIs.
+- **Fallbacks:** sign-in expired → say so, no retry loop.
+- **Needs yes:** sending, accepting invites, deleting: **C**.
+- **Learns:** who matters (people cfg asks about) ranks first in summaries.
+- **Tests:** summariser with fixture data; confirmation.
+- **Status:** planned.
+
+## 10. Laptop hand-off — open programs, HomeHub status, Claude Code (phases 6, 10)
+
+- **Reads:** "open RegiBot on the laptop", "is Jellyfin up", "ask Claude Code to …".
+- **Decides:** allow-list only; a new program is added by voice and confirmed once with its path.
+- **Source:** geeg-hub on 192.168.1.7, home Wi-Fi only.
+- **Fallbacks:** laptop asleep → Wake-on-LAN once; not home → say so.
+- **Needs yes:** adding to the allow-list C; running an allowed program A; Claude Code tasks B.
+- **Learns:** program nicknames.
+- **Tests:** hub allow-list tests (`test_geeg_hub.py`).
+- **Status:** movie and Spotify built; the rest planned.
+
+## 11. Memory recall — "what did I decide about X?" (plan B, phase 7)
+
+- **Reads:** questions about the past.
+- **Decides:** phone SQLite memory (FTS) first; top 3 snippets into the prompt.
+- **Source:** on-phone memory; lessons from `LearningLog`.
+- **Fallbacks:** nothing found → says so, never invents.
+- **Needs yes:** forgetting a memory or wiping is C.
+- **Learns:** what cfg asks to remember; "what I learned" view lists it.
+- **Tests:** retrieval ranking with fixtures.
+- **Status:** planned; `LearningLog` built (off).
+
+## 12. Live voice call (phase 12, other thread)
+
+Turn-taking, barge-in and end-of-speech timing belong there. It reuses `SpokenReply`,
+`ConversationStyle` (one clarifying question at most, length matching) and `RiskyAction`.
+
+## 13. Morning briefing, "where was I" (phases 13, 15)
+
+- **Decides:** fixed order (weather, day, events), each item 1 sentence; skips empty items.
+- **Source:** weather web (cached 30 min), calendar, Pokémon GO events.
+- **Fallbacks:** an item fails → skip it and say "no weather today".
+- **Needs yes:** no.
+- **Learns:** items cfg says "skip" for drop off after asking once.
+- **Status:** planned.

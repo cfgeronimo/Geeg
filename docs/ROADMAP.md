@@ -425,3 +425,13 @@ call loop (phase 12) and phase 11's search, plus a Settings row for each, is the
 ### Remove
 
 Delete `app.geeg.assist` and its tests; nothing else refers to it yet.
+
+### Command logic, every command (cfg, 2026-12-15)
+
+cfg wants the same depth for every command. Each one, built or planned, is written up in
+[COMMANDS.md](COMMANDS.md) with how it reads the request, decides, its source, fallbacks, what needs
+a yes, how it learns, and its tests; SPEC.md now makes that a rule. New there: **queue songs**
+("queue up some chill R&B", 10 by default, no repeats of what was just heard) and **make a playlist**
+(25 by default, named if asked), from a music-taste memory seeded by Spotify Liked Songs and top
+artists and kept up to date by plays, skips and asks. The logic is built in `app.geeg.playlist`
+(off); connecting to cfg's Spotify account waits for cfg's yes.
