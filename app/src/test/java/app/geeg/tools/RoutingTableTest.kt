@@ -28,6 +28,7 @@ class RoutingTableTest {
             "close chrome" to "app.close",
             "turn wifi off" to "device.toggle",
             "brightness 30" to "device.level",
+            "set brightness to 20 percent" to "device.level",
             "pause" to "media.key",
             "next song" to "media.key",
             "play hey jude" to "spotify.play",

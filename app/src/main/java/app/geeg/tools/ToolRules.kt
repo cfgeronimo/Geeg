@@ -48,7 +48,7 @@ class ToolRules {
         rule("""^(turn |switch )(on|off) (the )?(wi-?fi|bluetooth|flashlight|torch|do not disturb|dnd|airplane mode)$""") {
             ToolCall("device.toggle", mapOf("setting" to setting(it.groupValues[4]), "state" to it.groupValues[2].lowercase()))
         },
-        rule("""^(set )?(the )?(brightness|volume) (to )?(\d{1,3})\s*%?$""") {
+        rule("""^(set )?(the )?(brightness|volume) (to )?(\d{1,3})\s*(%|percent)?$""") {
             ToolCall("device.level", mapOf("setting" to it.groupValues[3].lowercase(), "percent" to it.groupValues[5]))
         },
         rule("""^(turn (the )?)?(brightness|volume) (up|down)$""") {
