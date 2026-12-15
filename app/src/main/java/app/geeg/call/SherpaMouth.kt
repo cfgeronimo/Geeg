@@ -4,7 +4,11 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import com.k2fsa.sherpa.onnx.OfflineTts
-import com.k2fsa.sherpa.onnx.getOfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -26,22 +30,34 @@ class SherpaMouth(models: CallModels) : Mouth {
     @Volatile private var written = 0L
 
     init {
-        val config = if (models.hasKokoro) {
-            getOfflineTtsConfig(
-                modelDir = models.kokoroDir.path,
-                modelName = "model.onnx",
-                voices = "voices.bin",
-                dataDir = "${models.kokoroDir.path}/espeak-ng-data",
+        // sherpa-onnx 1.13.8's getOfflineTtsConfig has no defaults, so the configs are built directly.
+        val modelConfig = if (models.hasKokoro) {
+            val dir = models.kokoroDir
+            // The multi-language Kokoro 1.0 reads English words from its US lexicon when it has one.
+            val lexicon = File(dir, "lexicon-us-en.txt").takeIf { it.isFile }?.path ?: ""
+            OfflineTtsModelConfig(
+                kokoro = OfflineTtsKokoroModelConfig(
+                    model = File(dir, "model.onnx").path,
+                    voices = File(dir, "voices.bin").path,
+                    tokens = File(dir, "tokens.txt").path,
+                    dataDir = File(dir, "espeak-ng-data").path,
+                    lexicon = lexicon,
+                    lang = "en-us",
+                ),
                 numThreads = 4,
             )
         } else {
-            getOfflineTtsConfig(
-                modelDir = models.piperDir.path,
-                modelName = "en_US-lessac-medium.onnx",
-                dataDir = "${models.piperDir.path}/espeak-ng-data",
+            val dir = models.piperDir
+            OfflineTtsModelConfig(
+                vits = OfflineTtsVitsModelConfig(
+                    model = File(dir, "en_US-lessac-medium.onnx").path,
+                    tokens = File(dir, "tokens.txt").path,
+                    dataDir = File(dir, "espeak-ng-data").path,
+                ),
                 numThreads = 2,
             )
         }
+        val config = OfflineTtsConfig(model = modelConfig)
         tts = OfflineTts(config = config)
         speakerId = if (models.hasKokoro) KOKORO_AF_HEART else 0
         val rate = tts.sampleRate()

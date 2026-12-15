@@ -14,7 +14,7 @@ val fetchSherpaOnnx by tasks.registering {
         if (!sherpaAar.isFile) {
             sherpaAar.parentFile.mkdirs()
             val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$sherpaVersion/sherpa-onnx-$sherpaVersion.aar"
-            java.net.URI(url).toURL().openStream().use { input -> sherpaAar.outputStream().use { input.copyTo(it) } }
+            uri(url).toURL().openStream().use { input -> sherpaAar.outputStream().use { input.copyTo(it) } }
         }
     }
 }

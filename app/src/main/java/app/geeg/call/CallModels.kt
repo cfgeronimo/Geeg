@@ -12,8 +12,8 @@ import java.io.File
 class CallModels(val root: File) {
     val asrDir = File(root, "asr")
     val asrEncoder = File(asrDir, "encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx")
-    val asrDecoder = File(asrDir, "decoder-epoch-99-avg-1-chunk-16-left-128.onnx")
-    val asrJoiner = File(asrDir, "joiner-epoch-99-avg-1-chunk-16-left-128.onnx")
+    val asrDecoder = File(asrDir, "decoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx")
+    val asrJoiner = File(asrDir, "joiner-epoch-99-avg-1-chunk-16-left-128.int8.onnx")
     val asrTokens = File(asrDir, "tokens.txt")
     val vad = File(root, "vad/silero_vad.onnx")
     val kokoroDir = File(root, "kokoro")
