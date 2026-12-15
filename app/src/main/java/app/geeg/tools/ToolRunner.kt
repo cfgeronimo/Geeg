@@ -1,0 +1,84 @@
+package app.geeg.tools
+
+import app.geeg.assist.RiskyAction
+
+/**
+ * Runs a spoken request through the tools:
+ * 1. a pending tier C question is answered first (only a clear yes runs it);
+ * 2. the rule table ([ToolRules]) may give a call straight away, with no model;
+ * 3. otherwise the request's [ToolGroup] is picked and the model is asked, through [askModel], with
+ *    only that group's tools and grammar; its reply is checked by [ToolRegistry.parse];
+ * 4. tier C calls (and anything [RiskyAction] flags) are read back before they run.
+ * [Outcome.NotATool] means the request is for the chat model instead.
+ */
+class ToolRunner(
+    private val registry: ToolRegistry,
+    private val rules: ToolRules,
+    /** Sends (prompt, grammar) to the phone model with thinking off; returns its text, or null. */
+    private val askModel: suspend (prompt: String, grammar: String) -> String?,
+) {
+    sealed interface Outcome {
+        data class Ran(val call: ToolCall, val result: ToolResult) : Outcome
+        data class NeedsYes(val call: ToolCall, val question: String) : Outcome
+        data class Cancelled(val spoken: String = "Okay, I won't.") : Outcome
+        data object NotATool : Outcome
+    }
+
+    private var pending: ToolCall? = null
+
+    val waitingForYes: Boolean get() = pending != null
+
+    suspend fun handle(request: String): Outcome {
+        pending?.let { call ->
+            pending = null
+            return if (RiskyAction.isYes(request)) Outcome.Ran(call, execute(call)) else Outcome.Cancelled()
+        }
+        val call = rules.match(request)?.let(registry::check) ?: viaModel(request) ?: return Outcome.NotATool
+        return gate(call, request)
+    }
+
+    /** Runs a call that is already known (rule table, learned shortcut or routine step) through the same gate. */
+    suspend fun runCall(call: ToolCall, request: String = ""): Outcome {
+        val checked = registry.check(call) ?: return Outcome.NotATool
+        return gate(checked, request)
+    }
+
+    private suspend fun gate(call: ToolCall, request: String): Outcome {
+        val tool = registry[call.tool] ?: return Outcome.NotATool
+        val risky = tool.tier(call.args) == Tier.C || (request.isNotBlank() && RiskyAction.needsConfirm(request) && tool.tier(call.args) != Tier.A)
+        if (risky) {
+            pending = call
+            return Outcome.NeedsYes(call, confirmText(tool, call))
+        }
+        return Outcome.Ran(call, execute(call))
+    }
+
+    private suspend fun execute(call: ToolCall): ToolResult {
+        val tool = registry[call.tool] ?: return ToolResult.failed("I don't have that tool.")
+        return try {
+            tool.run(call.args)
+        } catch (e: SecurityException) {
+            ToolResult.failed("Android didn't allow that. Geeg may need a permission in Settings.")
+        } catch (e: Exception) {
+            ToolResult.failed("That didn't work.")
+        }
+    }
+
+    private suspend fun viaModel(request: String): ToolCall? {
+        val group = pickGroup(request) ?: return null
+        val prompt = registry.promptFor(group) + "\nRequest: " + request.trim()
+        val reply = askModel(prompt, registry.grammarFor(group)) ?: return null
+        return registry.parse(reply)
+    }
+
+    private fun pickGroup(request: String): ToolGroup? =
+        ToolGroup.entries
+            .map { it to it.keywords.findAll(request).count() }
+            .filter { it.second > 0 && registry.inGroup(it.first).isNotEmpty() }
+            .maxByOrNull { it.second }?.first
+
+    private fun confirmText(tool: Tool, call: ToolCall): String {
+        val what = call.args.values.joinToString(", ")
+        return "Just to check: ${tool.name.replace('.', ' ')}${if (what.isBlank()) "" else " — $what"}. Yes or no?"
+    }
+}

@@ -16,7 +16,7 @@ class AssistSettingsStoreTest {
     }
 
     @Test fun switchesAreSavedAndReadBack() = runBlocking {
-        val on = AssistSettings(true, true, true, true, true, true, true)
+        val on = AssistSettings(true, true, true, true, true, true, true, true)
         store.set(on)
         assertEquals(on, store.get())
     }

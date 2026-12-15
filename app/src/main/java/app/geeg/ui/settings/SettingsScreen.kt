@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -30,6 +31,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -68,6 +70,7 @@ fun SettingsRoute(viewModel: SettingsViewModel, onBack: () -> Unit) {
         onSaveSettings = viewModel::saveSettings,
         onResetToday = viewModel::resetToday,
         onPickPhoneModel = viewModel::pickPhoneModel,
+        onPhoneTools = viewModel::setPhoneTools,
     )
 }
 
@@ -97,6 +100,7 @@ fun SettingsScreen(
     onSaveSettings: (Provider) -> Unit = {},
     onResetToday: (Provider) -> Unit = {},
     onPickPhoneModel: (PhoneModel) -> Unit = {},
+    onPhoneTools: (Boolean) -> Unit = {},
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -127,6 +131,7 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             PhoneModelCard(state.phone, onPickPhoneModel)
+            PhoneToolsCard(state.phoneTools, onPhoneTools)
             state.cards.forEach { card ->
                 ProviderCardView(
                     card = card,
@@ -237,6 +242,33 @@ private fun ProviderCardView(
                 enabled = card.spentTodayMicros > 0,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text(stringResource(R.string.reset_today, name)) }
+        }
+    }
+}
+
+@Composable
+private fun PhoneToolsCard(on: Boolean, onChange: (Boolean) -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .toggleable(value = on, onValueChange = onChange, role = Role.Switch)
+                .padding(16.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.phone_tools_title), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    stringResource(R.string.phone_tools_detail),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Switch(checked = on, onCheckedChange = null, modifier = Modifier.padding(start = 12.dp))
         }
     }
 }

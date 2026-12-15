@@ -122,7 +122,7 @@ class ChatViewModel(
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ChatViewModel(
-                    router = { conversation, pick -> container.router.send(conversation, pick) },
+                    router = { conversation, pick -> container.phoneTools.send(conversation, pick) },
                     spentTodayMicros = container.spendStore.today.map { it.values.sum() },
                 )
             }

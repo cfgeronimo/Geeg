@@ -78,6 +78,21 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         commands = commandRunner,
     )
 
+    /** On/off switches for the assist helpers and the phone tools (all off by default). */
+    val assistSettings = app.geeg.assist.AssistSettingsStore(
+        PreferenceDataStoreFactory.create { appContext.preferencesDataStoreFile("geeg_assist") },
+    )
+
+    /** The phone tools: tried first for each chat message when switched on; otherwise the router. */
+    val phoneTools = app.geeg.tools.PhoneTools(
+        context = appContext,
+        switches = assistSettings,
+        engine = phoneEngine,
+        files = phoneModels,
+        settings = settingsStore,
+        fallback = { conversation, pick -> router.send(conversation, pick) },
+    )
+
     /** Speech files for the live voice call. */
     val callModels = CallModels(File(appContext.getExternalFilesDir(null), "call"))
 

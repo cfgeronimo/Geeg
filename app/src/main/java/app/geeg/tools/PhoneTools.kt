@@ -1,0 +1,79 @@
+package app.geeg.tools
+
+import android.content.Context
+import app.geeg.assist.AssistSettingsStore
+import app.geeg.local.LocalEngine
+import app.geeg.local.LocalText
+import app.geeg.local.PhoneModel
+import app.geeg.local.PhoneModelFiles
+import app.geeg.providers.ChatMessage
+import app.geeg.providers.Provider
+import app.geeg.router.RouteResult
+import app.geeg.settings.SettingsStore
+import java.time.Clock
+import kotlin.coroutines.cancellation.CancellationException
+
+/**
+ * The phone tools, wired for the chat. When the "Phone tools" switch is on, each new message is
+ * offered to the tools first; anything that isn't a tool goes on to [fallback] (the model router).
+ * Remove: switch off, then delete `app.geeg.tools` and its lines in AppContainer.
+ */
+class PhoneTools(
+    context: Context,
+    private val switches: AssistSettingsStore,
+    private val engine: LocalEngine,
+    private val files: PhoneModelFiles,
+    private val settings: SettingsStore,
+    private val fallback: suspend (List<ChatMessage>, Provider?) -> RouteResult,
+) {
+    private val routines = Routines()
+
+    val registry = ToolRegistry(
+        Wave1.tools(
+            clock = Clock.systemDefaultZone(),
+            alarms = AndroidAlarms(context),
+            apps = AndroidApps(context),
+            device = AndroidDevice(context),
+            media = AndroidMedia(context),
+            clipboard = AndroidClipboard(context),
+            status = AndroidStatus(context),
+            routines = routines,
+        ),
+    )
+
+    val runner = ToolRunner(registry, ToolRules(), ::askModel).also { routines.runner = it }
+
+    suspend fun send(conversation: List<ChatMessage>, pick: Provider?): RouteResult {
+        val latest = conversation.lastOrNull()?.takeIf { it.role == ChatMessage.Role.USER }?.text
+        if (latest == null || pick != null && pick != Provider.ON_PHONE || !switches.get().phoneTools) {
+            return fallback(conversation, pick)
+        }
+        return when (val o = runner.handle(latest)) {
+            is ToolRunner.Outcome.Ran -> answer(o.result.screen)
+            is ToolRunner.Outcome.NeedsYes -> answer(o.question)
+            is ToolRunner.Outcome.Cancelled -> answer(o.spoken)
+            ToolRunner.Outcome.NotATool -> fallback(conversation, pick)
+        }
+    }
+
+    private fun answer(text: String) = RouteResult.Answered(text, Provider.ON_PHONE, MODEL_LABEL, emptyList())
+
+    /** Thinking off for tool calls (cfg's rule): a short answer budget and a plain JSON prompt. */
+    private suspend fun askModel(prompt: String, grammar: String): String? {
+        val model = PhoneModel.byId(settings.get(Provider.ON_PHONE).modelId)
+        val file = files.fileFor(model) ?: return null
+        return try {
+            LocalText.clean(engine.chat(file, listOf("system" to SYSTEM, "user" to prompt), MAX_CALL_TOKENS))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalStateException) {
+            null
+        }
+    }
+
+    companion object {
+        const val MODEL_LABEL = "phone tools"
+        const val MAX_CALL_TOKENS = 96
+        const val SYSTEM = "You turn a request into one tool call. Reply with JSON only. Do not think out loud."
+    }
+}

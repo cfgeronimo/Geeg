@@ -58,6 +58,8 @@
     <string name="blocked_by_cap">The daily cap is 0, so Geeg never calls %1$s.</string>
     <string name="reset_today">Reset %1$s today</string>
     <string name="phone_model_title">On-phone model</string>
+    <string name="phone_tools_title">Phone tools</string>
+    <string name="phone_tools_detail">Timers, alarms, maths, opening apps, Wi-Fi, brightness, volume, media keys, clipboard, battery and routines, run on the phone. Calls, texts, deletes and payments always ask first.</string>
     <string name="phone_model_detail">Geeg\'s main model runs on this phone, offline. Harder questions go to the laptop on home Wi-Fi, otherwise to the cloud.</string>
     <string name="phone_model_present">On the phone (about %1$s GB)</string>
     <string name="phone_model_missing">Not on the phone yet (about %1$s GB)</string>

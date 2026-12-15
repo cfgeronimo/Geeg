@@ -1,0 +1,121 @@
+package app.geeg.tools
+
+/**
+ * The fast rule table: common requests become a tool call with no model run (instant, and right
+ * every time). Anything it doesn't recognise goes to the model with one group's tools.
+ */
+class ToolRules {
+
+    private data class Rule(val pattern: Regex, val build: (MatchResult) -> ToolCall?)
+
+    private fun rule(p: String, build: (MatchResult) -> ToolCall?) = Rule(Regex(p, RegexOption.IGNORE_CASE), build)
+
+    private val rules: List<Rule> = listOf(
+        // Time and date
+        rule("""^((what('?s| is) the )?time( is it)?|what time is it)( (now|here))?\??$""") { ToolCall("time.now") },
+        rule("""^what time is it in (.+?)\??$""") { ToolCall("time.now", mapOf("place" to it.groupValues[1])) },
+        rule("""^(what('?s| is) (the |today'?s )?date|what day is it)( today)?\??$""") { ToolCall("time.now") },
+        rule("""^how many days (until|till|to) (.+?)\??$""") { ToolCall("time.days_until", mapOf("date" to it.groupValues[2])) },
+        // Timers and alarms
+        rule("""^(set (a |an )?)?timer (for )?(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)( called (.+))?$""") {
+            ToolCall("timer.set", mapOf("seconds" to toSeconds(it.groupValues[4], it.groupValues[5]).toString()) +
+                listOfNotNull(it.groupValues[7].takeIf(String::isNotBlank)?.let { l -> "label" to l }))
+        },
+        rule("""^(set (a |an )?)?(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?) timer$""") {
+            ToolCall("timer.set", mapOf("seconds" to toSeconds(it.groupValues[3], it.groupValues[4]).toString()))
+        },
+        rule("""^(set (an )?alarm|wake me( up)?) (for |at )?(\d{1,2})(:(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?$""") {
+            val h = to24(it.groupValues[5].toInt(), it.groupValues[8]) ?: return@rule null
+            ToolCall("alarm.set", mapOf("hour" to h.toString(), "minute" to (it.groupValues[7].ifBlank { "0" })))
+        },
+        rule("""^(show|list) (my )?alarms$""") { ToolCall("alarm.show") },
+        // Calculator
+        rule("""^(what('?s| is) |calculate |compute )?([-+*/x×÷^().%\d\s]+|.*\b(plus|minus|times|divided by|percent of|squared|cubed|square root of)\b.*)\??$""") {
+            val e = it.groupValues[3].trim()
+            if (e.any(Char::isDigit) && e.any { c -> c in "+-*/x×÷^%" || c.isLetter() }) ToolCall("calc.eval", mapOf("expression" to e)) else null
+        },
+        rule("""^(convert )?(-?[\d.]+)\s*([a-z°]+)\s+(to|in|into)\s+([a-z°]+)\??$""") {
+            ToolCall("calc.convert", mapOf("value" to it.groupValues[2], "from" to it.groupValues[3], "to" to it.groupValues[5]))
+        },
+        // Apps
+        rule("""^(open|launch|start) (the )?(.+?)( app)?$""") { ToolCall("app.open", mapOf("name" to it.groupValues[3])) },
+        rule("""^(close|kill|force stop) (the )?(.+?)( app)?$""") { ToolCall("app.close", mapOf("name" to it.groupValues[3])) },
+        // Device
+        rule("""^(turn |switch )?(wi-?fi|bluetooth|flashlight|torch|do not disturb|dnd|airplane mode) (on|off)$""") {
+            ToolCall("device.toggle", mapOf("setting" to setting(it.groupValues[2]), "state" to it.groupValues[3].lowercase()))
+        },
+        rule("""^(turn |switch )(on|off) (the )?(wi-?fi|bluetooth|flashlight|torch|do not disturb|dnd|airplane mode)$""") {
+            ToolCall("device.toggle", mapOf("setting" to setting(it.groupValues[4]), "state" to it.groupValues[2].lowercase()))
+        },
+        rule("""^(set )?(the )?(brightness|volume) (to )?(\d{1,3})\s*%?$""") {
+            ToolCall("device.level", mapOf("setting" to it.groupValues[3].lowercase(), "percent" to it.groupValues[5]))
+        },
+        rule("""^(turn (the )?)?(brightness|volume) (up|down)$""") {
+            ToolCall("device.level", mapOf("setting" to it.groupValues[3].lowercase(), "percent" to it.groupValues[4].lowercase()))
+        },
+        rule("""^(mute|unmute)( (the )?(phone|volume))?$""") {
+            ToolCall("device.level", mapOf("setting" to "volume", "percent" to if (it.groupValues[1].lowercase() == "mute") "0" else "up"))
+        },
+        // Media keys
+        rule("""^(pause|stop)( (the )?(music|song|audio|playback))?$""") { ToolCall("media.key", mapOf("key" to "pause")) },
+        rule("""^(resume|continue|unpause)( (the )?(music|song|audio|playback))?$""") { ToolCall("media.key", mapOf("key" to "play")) },
+        rule("""^(skip|next)( (the )?(song|track))?$|^next (song|track)$""") { ToolCall("media.key", mapOf("key" to "next")) },
+        rule("""^(previous|go back|last)( (song|track))?$""") { ToolCall("media.key", mapOf("key" to "previous")) },
+        rule("""^what('?s| is) (this song|playing)\??$""") { ToolCall("media.now_playing") },
+        // Clipboard
+        rule("""^(read|what('?s| is) (on|in)) (my |the )?clipboard\??$""") { ToolCall("clipboard.read") },
+        rule("""^copy (.+)$""") { ToolCall("clipboard.write", mapOf("text" to it.groupValues[1])) },
+        // Phone status
+        rule("""^(how much |what('?s| is) (my |the )?)?battery( left| level)?\??$""") { ToolCall("status.get", mapOf("what" to "battery")) },
+        rule("""^(how much |what('?s| is) (my |the )?)?(storage|space)( left| free)?\??$""") { ToolCall("status.get", mapOf("what" to "storage")) },
+        rule("""^(am i |is the phone )?(online|connected)\??$""") { ToolCall("status.get", mapOf("what" to "network")) },
+        // Routines
+        rule("""^(good ?night|good ?morning|i'?m (leaving|home)|run (my )?(.+) routine)$""") {
+            val name = it.groupValues[4].ifBlank { it.groupValues[1] }
+            ToolCall("routine.run", mapOf("name" to name))
+        },
+    )
+
+    fun match(request: String): ToolCall? {
+        val text = clean(request)
+        for (r in rules) {
+            val m = r.pattern.matchEntire(text) ?: continue
+            r.build(m)?.let { return it }
+        }
+        return null
+    }
+
+    companion object {
+        private val lead = Regex("""^(hey |ok |okay )?(geeg[,.!]?\s*)?(please |can you |could you |would you )*""", RegexOption.IGNORE_CASE)
+        private val tail = Regex("""[\s,]*(please|for me|thanks|thank you)?[\s.!]*$""", RegexOption.IGNORE_CASE)
+
+        fun clean(s: String) = s.trim().replace(lead, "").replace(tail, "").replace(Regex("""\s+"""), " ").trim()
+
+        fun toSeconds(n: String, unit: String): Long {
+            val v = n.toLong()
+            return when (unit.lowercase().first()) {
+                'h' -> v * 3600
+                'm' -> v * 60
+                else -> v
+            }
+        }
+
+        fun to24(h: Int, ampm: String): Int? {
+            val p = ampm.lowercase().replace(".", "")
+            return when {
+                p == "am" && h in 1..12 -> if (h == 12) 0 else h
+                p == "pm" && h in 1..12 -> if (h == 12) 12 else h + 12
+                p.isEmpty() && h in 0..23 -> h
+                else -> null
+            }
+        }
+
+        fun setting(s: String) = when (s.lowercase().replace("-", "")) {
+            "wifi" -> "wifi"
+            "bluetooth" -> "bluetooth"
+            "flashlight", "torch" -> "flashlight"
+            "do not disturb", "dnd" -> "dnd"
+            else -> "airplane"
+        }
+    }
+}

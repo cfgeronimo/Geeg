@@ -27,6 +27,8 @@ data class AssistSettings(
     val musicQueueAndPlaylists: Boolean = false,
     /** Phone-or-laptop placement for whole tasks ([TaskPlacement]). */
     val taskRouting: Boolean = false,
+    /** The phone tools (`app.geeg.tools`): timers, apps, device controls and the rest. */
+    val phoneTools: Boolean = false,
 )
 
 class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
@@ -40,6 +42,7 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
             learnFromOutcomes = prefs[LEARN] ?: false,
             musicQueueAndPlaylists = prefs[MUSIC] ?: false,
             taskRouting = prefs[ROUTING] ?: false,
+            phoneTools = prefs[TOOLS] ?: false,
         )
     }
 
@@ -54,6 +57,7 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
             it[LEARN] = value.learnFromOutcomes
             it[MUSIC] = value.musicQueueAndPlaylists
             it[ROUTING] = value.taskRouting
+            it[TOOLS] = value.phoneTools
         }
     }
 
@@ -65,5 +69,6 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
         val LEARN = booleanPreferencesKey("assist_learn_from_outcomes")
         val MUSIC = booleanPreferencesKey("assist_music_queue_and_playlists")
         val ROUTING = booleanPreferencesKey("assist_task_routing")
+        val TOOLS = booleanPreferencesKey("assist_phone_tools")
     }
 }

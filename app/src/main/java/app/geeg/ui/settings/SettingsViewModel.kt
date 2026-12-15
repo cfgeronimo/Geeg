@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.geeg.AppContainer
+import app.geeg.assist.AssistSettingsStore
 import app.geeg.keys.ApiKey
 import app.geeg.keys.ApiKeyStore
 import app.geeg.local.PhoneModel
@@ -33,6 +34,7 @@ class SettingsViewModel(
     private val spend: SpendStore,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val phoneModels: PhoneModelFiles = PhoneModelFiles.None,
+    private val assist: AssistSettingsStore? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SettingsUiState())
@@ -57,6 +59,11 @@ class SettingsViewModel(
                     val form = if (card.hasUnsavedChanges) card.form else ProviderForm.of(now)
                     card.copy(saved = now, form = form)
                 }
+            }
+        }
+        assist?.let { store ->
+            viewModelScope.launch {
+                store.settings.collect { a -> _state.update { it.copy(phoneTools = a.phoneTools) } }
             }
         }
         viewModelScope.launch {
@@ -115,6 +122,12 @@ class SettingsViewModel(
         }
     }
 
+    /** Turns the phone tools on or off. */
+    fun setPhoneTools(on: Boolean) {
+        val store = assist ?: return
+        viewModelScope.launch { store.set(store.get().copy(phoneTools = on)) }
+    }
+
     fun resetToday(provider: Provider) {
         viewModelScope.launch { spend.resetToday(provider) }
     }
@@ -137,6 +150,7 @@ class SettingsViewModel(
                     settings = container.settingsStore,
                     spend = container.spendStore,
                     phoneModels = container.phoneModels,
+                    assist = container.assistSettings,
                 )
             }
         }

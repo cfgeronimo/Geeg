@@ -11,6 +11,8 @@ import app.geeg.spend.Usd
 data class SettingsUiState(
     val cards: List<ProviderCard> = Provider.entries.filter { it.needsKey }.map { ProviderCard(it) },
     val phone: PhoneModelState = PhoneModelState(),
+    /** The "Phone tools" switch (`app.geeg.tools`). Off by default. */
+    val phoneTools: Boolean = false,
 )
 
 /** The model on the phone: which one Geeg uses, and which files are there. */
