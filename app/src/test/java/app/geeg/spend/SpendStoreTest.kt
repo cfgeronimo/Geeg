@@ -40,7 +40,7 @@ class SpendStoreTest {
         assertEquals(0L, store.spentToday(Provider.CHATGPT))
         assertEquals(3L, store.spentToday(Provider.DEEPSEEK))
         assertEquals(
-            mapOf(Provider.CLAUDE to 20_000L, Provider.CHATGPT to 0L, Provider.DEEPSEEK to 3L),
+            Provider.entries.associateWith { 0L } + mapOf(Provider.CLAUDE to 20_000L, Provider.DEEPSEEK to 3L),
             store.today.first(),
         )
     }
