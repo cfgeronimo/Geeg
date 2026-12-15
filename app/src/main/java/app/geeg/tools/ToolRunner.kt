@@ -33,7 +33,7 @@ class ToolRunner(
             pending = null
             return if (RiskyAction.isYes(request)) Outcome.Ran(call, execute(call)) else Outcome.Cancelled()
         }
-        val call = rules.match(request)?.let(registry::check) ?: viaModel(request) ?: return Outcome.NotATool
+        val call = rules.matches(request).firstNotNullOfOrNull(registry::check) ?: viaModel(request) ?: return Outcome.NotATool
         return gate(call, request)
     }
 

@@ -37,7 +37,8 @@ class ToolRules {
         rule("""^(convert )?(-?[\d.]+)\s*([a-z°]+)\s+(to|in|into)\s+([a-z°]+)\??$""") {
             ToolCall("calc.convert", mapOf("value" to it.groupValues[2], "from" to it.groupValues[3], "to" to it.groupValues[5]))
         },
-        // Apps
+        // Apps (a file named in the request is opened as a file, not an app)
+        rule("""^open (the |my )?(file|document) (called |named )?(.+)$""") { ToolCall("file.open", mapOf("name" to it.groupValues[4])) },
         rule("""^(open|launch|start) (the )?(.+?)( app)?$""") { ToolCall("app.open", mapOf("name" to it.groupValues[3])) },
         rule("""^(close|kill|force stop) (the )?(.+?)( app)?$""") { ToolCall("app.close", mapOf("name" to it.groupValues[3])) },
         // Device
@@ -94,6 +95,26 @@ class ToolRules {
             ToolCall("note.find", listOfNotNull(q.takeIf(String::isNotBlank)?.let { x -> "query" to x }).toMap())
         },
         rule("""^forget (the note about |about )?(.+)$""") { ToolCall("note.forget", mapOf("query" to it.groupValues[2])) },
+        // Wave 3: files, photos, screen, maps, Termux, translate
+        rule("""^(find|where('?s| is)) (my |the )?(file |document )?(called |named )?(.+?)( file| document)?\??$""") {
+            if (it.groupValues[4].isBlank() && it.groupValues[5].isBlank() && it.groupValues[7].isBlank()) null
+            else ToolCall("file.find", mapOf("name" to it.groupValues[6]))
+        },
+        rule("""^(read|what does) (the text (in|on) )?(my |the )?(last |latest |newest )?(photo|picture|screenshot)( say)?\??$""") {
+            ToolCall("photo.read_text", mapOf("which" to if (it.groupValues[6].lowercase() == "screenshot") "screenshot" else "photo"))
+        },
+        rule("""^(read|what('?s| is) on) (my |the )?screen\??$""") { ToolCall("screen.read") },
+        rule("""^(directions|navigate|take me|get me) (to )?(.+?)( by (car|foot|bike|transit|bus|train)| walking| on foot)?$""") {
+            val m = when (it.groupValues[5].ifBlank { it.groupValues[4].trim() }.lowercase()) {
+                "foot", "walking", "on foot" -> "walk"; "bike" -> "bike"; "transit", "bus", "train" -> "transit"; else -> "drive"
+            }
+            ToolCall("maps.directions", mapOf("to" to it.groupValues[3], "mode" to m))
+        },
+        rule("""^where am i\??$""") { ToolCall("maps.where_am_i") },
+        rule("""^run (my |the )?(.+?) script( in termux)?$""") { ToolCall("termux.run", mapOf("script" to it.groupValues[2])) },
+        rule("""^(how do (you|i) say|translate) (.+?) (in|into|to) ([a-z]+)\??$""") {
+            ToolCall("translate", mapOf("text" to it.groupValues[3].trim('"', '\''), "language" to it.groupValues[5]))
+        },
         // Routines
         rule("""^(good ?night|good ?morning|i'?m (leaving|home)|run (my )?(.+) routine)$""") {
             val name = it.groupValues[4].ifBlank { it.groupValues[1] }
@@ -101,13 +122,12 @@ class ToolRules {
         },
     )
 
-    fun match(request: String): ToolCall? {
+    fun match(request: String): ToolCall? = matches(request).firstOrNull()
+
+    /** Every rule's call for this request, in table order; the runner takes the first its tools accept. */
+    fun matches(request: String): List<ToolCall> {
         val text = clean(request)
-        for (r in rules) {
-            val m = r.pattern.matchEntire(text) ?: continue
-            r.build(m)?.let { return it }
-        }
-        return null
+        return rules.mapNotNull { r -> r.pattern.matchEntire(text)?.let(r.build) }
     }
 
     companion object {

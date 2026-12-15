@@ -71,6 +71,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    implementation(libs.mlkit.text.recognition)
     implementation(project(":llama"))
     // sherpa-onnx (speech recognition, VAD, voices) is not on Maven Central; see the task below.
     implementation(files(sherpaAar))

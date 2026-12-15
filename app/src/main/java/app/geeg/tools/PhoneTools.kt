@@ -49,6 +49,14 @@ class PhoneTools(
             phone = AndroidPhone(context),
             notifications = AndroidNotifications(context),
             notes = SqliteNotes(context),
+        ) + Wave3.tools(
+            files = AndroidFiles(context),
+            ocr = MlKitTextReader(context),
+            screen = AndroidScreenText(),
+            maps = AndroidMaps(context),
+            location = AndroidLocation(context),
+            termux = AndroidTermux(context),
+            translator = { text, language -> askPlain("Translate into $language. Reply with the translation only.\n\n$text", 160) },
         ),
     )
 
@@ -70,11 +78,13 @@ class PhoneTools(
     private fun answer(text: String) = RouteResult.Answered(text, Provider.ON_PHONE, MODEL_LABEL, emptyList())
 
     /** Thinking off for tool calls (cfg's rule): a short answer budget and a plain JSON prompt. */
-    private suspend fun askModel(prompt: String, grammar: String): String? {
+    private suspend fun askModel(prompt: String, grammar: String): String? = askPlain(prompt, MAX_CALL_TOKENS, SYSTEM)
+
+    private suspend fun askPlain(prompt: String, maxTokens: Int, system: String = PLAIN): String? {
         val model = PhoneModel.byId(settings.get(Provider.ON_PHONE).modelId)
         val file = files.fileFor(model) ?: return null
         return try {
-            LocalText.clean(engine.chat(file, listOf("system" to SYSTEM, "user" to prompt), MAX_CALL_TOKENS))
+            LocalText.clean(engine.chat(file, listOf("system" to system, "user" to prompt), maxTokens))
         } catch (e: CancellationException) {
             throw e
         } catch (e: IllegalStateException) {
@@ -85,6 +95,7 @@ class PhoneTools(
     companion object {
         const val MODEL_LABEL = "phone tools"
         const val MAX_CALL_TOKENS = 96
+        const val PLAIN = "You are a precise helper. Answer briefly. Do not think out loud."
         const val SYSTEM = "You turn a request into one tool call. Reply with JSON only. Do not think out loud."
     }
 }

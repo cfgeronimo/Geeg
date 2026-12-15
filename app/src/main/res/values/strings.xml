@@ -59,7 +59,8 @@
     <string name="reset_today">Reset %1$s today</string>
     <string name="phone_model_title">On-phone model</string>
     <string name="phone_tools_title">Phone tools</string>
-    <string name="phone_tools_detail">Timers, alarms, maths, apps, Wi-Fi, brightness, volume, media, clipboard, battery, routines, Spotify, web search, weather, calendar, calls, texts, notifications and notes, run on the phone. Calls, texts, deletes and payments always ask first.</string>
+    <string name="screen_reader_description">Lets Geeg read the text on your screen when you ask. It never taps or types.</string>
+    <string name="phone_tools_detail">Timers, alarms, maths, apps, Wi-Fi, brightness, volume, media, clipboard, battery, routines, Spotify, web search, weather, calendar, calls, texts, notifications, notes, files, photo text, screen reading, maps, Termux scripts and translation, run on the phone. Calls, texts, deletes and payments always ask first.</string>
     <string name="phone_model_detail">Geeg\'s main model runs on this phone, offline. Harder questions go to the laptop on home Wi-Fi, otherwise to the cloud.</string>
     <string name="phone_model_present">On the phone (about %1$s GB)</string>
     <string name="phone_model_missing">Not on the phone yet (about %1$s GB)</string>

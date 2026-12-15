@@ -1,0 +1,158 @@
+package app.geeg.tools
+
+import android.accessibilityservice.AccessibilityService
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.location.Geocoder
+import android.net.Uri
+import android.os.Environment
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.io.File
+import java.util.Locale
+import kotlin.coroutines.resume
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+
+/**
+ * Shared storage, read with "all files" access granted once through root (appops). Only the usual
+ * user folders are searched; nothing is ever deleted or renamed here.
+ */
+class AndroidFiles(private val context: Context) : Files {
+    private val root get() = Environment.getExternalStorageDirectory()
+    private val folders = listOf("Download", "Documents", "Pictures", "DCIM", "Music", "Movies", "Recordings")
+
+    private fun access(): Boolean = Environment.isExternalStorageManager() || (RootShell.allFiles() && Environment.isExternalStorageManager())
+
+    override fun find(query: String, limit: Int): List<FileHit> {
+        if (!access()) return emptyList()
+        val q = AppMatcher.norm(query)
+        if (q.isEmpty()) return emptyList()
+        return folders.asSequence().map { File(root, it) }.filter { it.isDirectory }
+            .flatMap { dir -> dir.walkTopDown().maxDepth(4).filter { it.isFile && !it.name.startsWith(".") }.map { dir.name to it } }
+            .filter { (_, f) -> q.split(' ').all { w -> w in AppMatcher.norm(f.nameWithoutExtension) } }
+            .take(MAX_SCAN)
+            .sortedByDescending { it.second.lastModified() }
+            .take(limit)
+            .map { (folder, f) -> FileHit(f.name, folder, f.absolutePath, f.length(), f.lastModified()) }
+            .toList()
+    }
+
+    override fun open(uri: String): Boolean {
+        val file = File(uri)
+        if (!file.isFile || !file.absolutePath.startsWith(root.absolutePath)) return false
+        val content = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase(Locale.ROOT)) ?: "*/*"
+        return try {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW).setDataAndType(content, type)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            true
+        } catch (e: ActivityNotFoundException) {
+            false
+        }
+    }
+
+    override fun latestImage(screenshotsOnly: Boolean): String? {
+        if (!access()) return null
+        val dirs = if (screenshotsOnly) listOf("Pictures/Screenshots", "DCIM/Screenshots") else listOf("DCIM/Camera", "Pictures/Screenshots", "DCIM/Screenshots", "Pictures")
+        return dirs.map { File(root, it) }.filter { it.isDirectory }
+            .flatMap { d -> d.listFiles().orEmpty().filter { it.isFile && it.extension.lowercase() in setOf("jpg", "jpeg", "png", "webp", "heic") } }
+            .maxByOrNull { it.lastModified() }?.absolutePath
+    }
+
+    companion object { const val MAX_SCAN = 200 }
+}
+
+/** ML Kit's on-device Latin text recognition. No network. */
+class MlKitTextReader(private val context: Context) : TextReader {
+    override suspend fun read(imageUri: String): String? = withContext(Dispatchers.IO) {
+        val image = runCatching { InputImage.fromFilePath(context, Uri.fromFile(File(imageUri))) }.getOrNull() ?: return@withContext null
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        try {
+            suspendCancellableCoroutine { cont ->
+                recognizer.process(image)
+                    .addOnSuccessListener { cont.resume(it.text) }
+                    .addOnFailureListener { cont.resume(null) }
+            }
+        } finally {
+            recognizer.close()
+        }
+    }
+}
+
+/** Reads the screen's text for "what's on my screen". Turned on through root; it never taps or types. */
+class GeegAccessibility : AccessibilityService() {
+    override fun onServiceConnected() { instance = this }
+    override fun onUnbind(intent: Intent?): Boolean { instance = null; return super.onUnbind(intent) }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onInterrupt() = Unit
+
+    fun text(): String? {
+        val root = rootInActiveWindow ?: return null
+        val out = StringBuilder()
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 40 || out.length > 4000) return
+            val t = n.text?.toString() ?: n.contentDescription?.toString()
+            if (!t.isNullOrBlank() && n.packageName?.toString() != packageName) out.appendLine(t.trim())
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        walk(root, 0)
+        return out.toString()
+    }
+
+    companion object { @Volatile var instance: GeegAccessibility? = null }
+}
+
+class AndroidScreenText : ScreenText {
+    override fun current(): String? {
+        if (GeegAccessibility.instance == null) RootShell.allowAccessibility()
+        return GeegAccessibility.instance?.text()
+    }
+}
+
+class AndroidMaps(private val context: Context) : Maps {
+    override fun open(uri: String): Boolean = try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    } catch (e: ActivityNotFoundException) {
+        false
+    }
+
+    @Suppress("DEPRECATION")
+    override fun address(lat: Double, lon: Double): String? = runCatching {
+        if (!Geocoder.isPresent()) return null
+        val a = Geocoder(context, Locale.US).getFromLocation(lat, lon, 1)?.firstOrNull() ?: return null
+        listOfNotNull(a.thoroughfare, a.locality).joinToString(", ").ifBlank { null }
+    }.getOrNull()
+}
+
+class AndroidTermux(private val context: Context) : Termux {
+    override fun installed(): Boolean = runCatching { context.packageManager.getPackageInfo(PACKAGE, 0); true }.getOrDefault(false)
+
+    override fun run(name: String): Boolean {
+        val script = TermuxRun.scriptName(name) ?: return false
+        if (!context.ensure(PERMISSION)) return false
+        return runCatching {
+            context.startService(
+                Intent("com.termux.RUN_COMMAND").setClassName(PACKAGE, "com.termux.app.RunCommandService")
+                    .putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
+                    .putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("/data/data/com.termux/files/home/geeg/$script.sh"))
+                    .putExtra("com.termux.RUN_COMMAND_BACKGROUND", true),
+            ) != null
+        }.getOrDefault(false)
+    }
+
+    companion object {
+        const val PACKAGE = "com.termux"
+        const val PERMISSION = "com.termux.permission.RUN_COMMAND"
+    }
+}

@@ -41,6 +41,7 @@ object RootShell {
     private val grantable = setOf(
         "android.permission.ACCESS_COARSE_LOCATION", "android.permission.READ_CALENDAR", "android.permission.WRITE_CALENDAR",
         "android.permission.READ_CONTACTS", "android.permission.CALL_PHONE", "android.permission.SEND_SMS",
+        "com.termux.permission.RUN_COMMAND",
     )
 
     /** Grants Geeg one of its own declared permissions through root, so there is no prompt to tap. */
@@ -48,6 +49,16 @@ object RootShell {
 
     /** Turns on Geeg's notification listener (read notifications, see what's playing). */
     fun allowListener() = run("cmd notification allow_listener app.geeg/app.geeg.tools.GeegNotificationListener")
+
+    /** "All files" access for the file tools (read only in Geeg's code). */
+    fun allFiles() = run("appops set --uid app.geeg MANAGE_EXTERNAL_STORAGE allow")
+
+    /** Adds Geeg's screen reader to the enabled accessibility services, keeping the others. */
+    fun allowAccessibility() = run(
+        "s=\$(settings get secure enabled_accessibility_services); c=app.geeg/app.geeg.tools.GeegAccessibility; " +
+            "case \"\$s\" in *\$c*) ;; null|'') settings put secure enabled_accessibility_services \$c ;; " +
+            "*) settings put secure enabled_accessibility_services \"\$s:\$c\" ;; esac; settings put secure accessibility_enabled 1",
+    )
 
     fun brightness(level0to255: Int) = run("settings put system screen_brightness_mode 0 && settings put system screen_brightness ${level0to255.coerceIn(0, 255)}")
 }
