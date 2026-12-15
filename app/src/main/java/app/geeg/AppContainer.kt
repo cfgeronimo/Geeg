@@ -13,6 +13,7 @@ import app.geeg.providers.ClaudeClient
 import app.geeg.local.AppPhoneModelFiles
 import app.geeg.local.LlamaEngine
 import app.geeg.local.PhoneModelFiles
+import app.geeg.local.WifiHomeNetwork
 import app.geeg.providers.DeepSeekClient
 import app.geeg.providers.LaptopClient
 import app.geeg.providers.OnPhoneClient
