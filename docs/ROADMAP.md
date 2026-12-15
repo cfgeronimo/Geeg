@@ -555,3 +555,7 @@ What the Huihui Qwen3.5 4B can and can't do as Geeg's only brain on the phone: [
 
 The full tool list, reliability on a 4B, costs, offline status, thinking-mode cost and the
 recommended order are in [TOOLS.md](TOOLS.md). It's research only, with nothing built.
+
+## Architecture audit and revised plan (2026-12-15)
+
+An audit of the code as built, with a revised, prioritised plan that works around the work in progress (benchmark, PR 1 update, PR 3): `GEEG_ARCHITECTURE_AUDIT.md`, `GEEG_INFRASTRUCTURE_IMPROVEMENTS.md`, `GEEG_DEVELOPMENT_ROADMAP.md`, `GEEG_TESTING_MATRIX.md`, `GEEG_TECHNICAL_DECISIONS.md`. Nothing above is removed or renumbered; the new items point back at these phases.

@@ -10,6 +10,9 @@ import app.geeg.assist.RiskyAction
  *    only that group's tools and grammar; its reply is checked by [ToolRegistry.parse];
  * 4. tier C calls (and anything [RiskyAction] flags) are read back before they run.
  * [Outcome.NotATool] means the request is for the chat model instead.
+ *
+ * A read-back waits at most [confirmWindowMillis]. After that the question has lapsed: a late "yes"
+ * (or anything else) is handled as a new request, so an old call never runs on a stray yes.
  */
 class ToolRunner(
     private val registry: ToolRegistry,
@@ -17,6 +20,10 @@ class ToolRunner(
     /** Sends (prompt, grammar) to the phone model with thinking off; returns its text, or null. */
     private val askModel: suspend (prompt: String, grammar: String) -> String?,
 ) {
+    /** The clock for [confirmWindowMillis]; tests replace it. */
+    internal var now: () -> Long = System::currentTimeMillis
+    internal var confirmWindowMillis: Long = CONFIRM_WINDOW_MILLIS
+
     sealed interface Outcome {
         data class Ran(val call: ToolCall, val result: ToolResult) : Outcome
         data class NeedsYes(val call: ToolCall, val question: String) : Outcome
@@ -25,13 +32,17 @@ class ToolRunner(
     }
 
     private var pending: ToolCall? = null
+    private var pendingSince = 0L
 
-    val waitingForYes: Boolean get() = pending != null
+    val waitingForYes: Boolean get() = pending != null && !lapsed()
 
     suspend fun handle(request: String): Outcome {
         pending?.let { call ->
+            val stale = lapsed()
             pending = null
-            return if (RiskyAction.isYes(request)) Outcome.Ran(call, execute(call)) else Outcome.Cancelled()
+            if (!stale) {
+                return if (RiskyAction.isYes(request)) Outcome.Ran(call, execute(call)) else Outcome.Cancelled()
+            }
         }
         val call = rules.matches(request).firstNotNullOfOrNull(registry::check) ?: viaModel(request) ?: return Outcome.NotATool
         return gate(call, request)
@@ -48,6 +59,7 @@ class ToolRunner(
         val risky = tool.tier(call.args) == Tier.C || (request.isNotBlank() && RiskyAction.needsConfirm(request) && tool.tier(call.args) != Tier.A)
         if (risky) {
             pending = call
+            pendingSince = now()
             return Outcome.NeedsYes(call, confirmText(tool, call))
         }
         return Outcome.Ran(call, execute(call))
@@ -77,8 +89,15 @@ class ToolRunner(
             .filter { it.second > 0 && registry.inGroup(it.first).isNotEmpty() }
             .maxByOrNull { it.second }?.first
 
+    private fun lapsed(): Boolean = now() - pendingSince > confirmWindowMillis
+
     private fun confirmText(tool: Tool, call: ToolCall): String {
         val what = call.args.values.joinToString(", ")
         return "Just to check: ${tool.name.replace('.', ' ')}${if (what.isBlank()) "" else " — $what"}. Yes or no?"
+    }
+
+    companion object {
+        /** How long a read-back question stays open (2026-12-15 audit, critical fix C1). */
+        const val CONFIRM_WINDOW_MILLIS = 60_000L
     }
 }

@@ -8,11 +8,12 @@ class GeegApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // Root grants what the switched-on features use, again on every start (cfg's D1 pick).
+        // Root grants what Geeg can hold, again on every start in case one was lost. Notification
+        // and screen access follow the "Phone tools" switch (decision D1).
         Thread({
             runCatching {
-                val toolsOn = runBlocking { container.assistSettings.get().phoneTools }
-                RootGrants.apply(this, toolsOn)
+                val phoneTools = runBlocking { container.assistSettings.get().phoneTools }
+                RootGrants.apply(this, phoneTools)
             }
         }, "geeg-root-grants").start()
     }

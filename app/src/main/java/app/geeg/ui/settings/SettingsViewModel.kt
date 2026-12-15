@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.geeg.AppContainer
+import app.geeg.RootGrants
 import app.geeg.assist.AssistSettingsStore
 import app.geeg.keys.ApiKey
 import app.geeg.keys.ApiKeyStore
@@ -35,7 +36,7 @@ class SettingsViewModel(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val phoneModels: PhoneModelFiles = PhoneModelFiles.None,
     private val assist: AssistSettingsStore? = null,
-    /** Runs root grants for the new switch state (grants follow switches). */
+    /** Runs after the "Phone tools" switch is saved; the app passes root grants (decision D1). */
     private val onPhoneToolsChanged: (Boolean) -> Unit = {},
 ) : ViewModel() {
 
@@ -129,7 +130,7 @@ class SettingsViewModel(
         val store = assist ?: return
         viewModelScope.launch {
             store.set(store.get().copy(phoneTools = on))
-            onPhoneToolsChanged(on)
+            withContext(io) { onPhoneToolsChanged(on) }
         }
     }
 
@@ -156,9 +157,7 @@ class SettingsViewModel(
                     spend = container.spendStore,
                     phoneModels = container.phoneModels,
                     assist = container.assistSettings,
-                    onPhoneToolsChanged = { on ->
-                        Thread({ runCatching { app.geeg.RootGrants.apply(container.appContext, on) } }, "geeg-root-grants").start()
-                    },
+                    onPhoneToolsChanged = { on -> RootGrants.apply(container.appContext, on) },
                 )
             }
         }
