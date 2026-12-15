@@ -29,8 +29,11 @@ MAX_BODY = 1_000_000
 MAX_ARG = 200
 
 # The fixed tools. Each maps a command to its exact argument list (see README.md for the syntax).
-SPOTIFY_PLAY = [r"C:\Tools\spotify-play\play"]
-MOVIE_PLAY = [r"C:\Tools\movie-play\movie-play"]
+# play.py needs spotipy, which lives only in the tool's own virtual environment,
+# so it runs with that Python (what play.cmd does), not with this one.
+SPOTIFY_PLAY = [r"C:\Tools\spotify-play\.venv\Scripts\python.exe", r"C:\Tools\spotify-play\play.py"]
+# movie.py is standard library only; movie.cmd runs it as "py -I movie.py".
+MOVIE_PLAY = [sys.executable, "-I", r"C:\Tools\movie-play\movie.py"]
 
 # name -> (takes_text, argv builder)
 COMMANDS = {

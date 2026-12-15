@@ -1,4 +1,5 @@
 import json
+import sys
 import threading
 import unittest
 import urllib.error
@@ -57,6 +58,16 @@ class HubTest(unittest.TestCase):
         status, body = self.post("/commands", {"name": "spotify.play", "arg": "Hey Jude; del C:\\*"})
         self.assertEqual((200, True), (status, body["ok"]))
         self.assertEqual([geeg_hub.SPOTIFY_PLAY + ["Hey Jude; del C:\\*"]], self.ran)
+
+    def test_commands_use_the_real_tools_on_this_laptop(self):
+        spotify_python = r"C:\Tools\spotify-play\.venv\Scripts\python.exe"
+        spotify = [spotify_python, r"C:\Tools\spotify-play\play.py"]
+        movie = [sys.executable, "-I", r"C:\Tools\movie-play\movie.py"]
+        self.assertEqual(spotify + ["Hey Jude"], geeg_hub.build_argv("spotify.play", "Hey Jude"))
+        self.assertEqual(movie + ["play", "Up"], geeg_hub.build_argv("movie.play", "Up"))
+        for word in ("pause", "resume", "stop", "skip", "back", "restart", "mute", "random", "next"):
+            self.assertEqual(movie + [word], geeg_hub.build_argv("movie." + word, None))
+        self.assertEqual(movie + ["volume", "40"], geeg_hub.build_argv("movie.volume", "40"))
 
     def test_cmd_syntax_characters_are_refused_and_ampersand_becomes_and(self):
         self.assertEqual(400, self.post("/commands", {"name": "spotify.play", "arg": "x | calc"})[0])
