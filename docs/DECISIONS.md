@@ -117,3 +117,17 @@
 - Turn end: 0.8 s of silence after speech (recognizer endpoint rule). Call answers are capped at 200
   tokens and told to be 1–3 spoken sentences.
 - First version runs while the call screen is open (screen kept on), not in a background service yet.
+
+## 2026-12-15 — Master roadmap for the worker swarm
+
+- One merged plan in `ROADMAP.md` ("Master roadmap …"), new phases 16–23; nothing earlier removed.
+- Workers run llama.cpp `llama-server` as a binary started by a Magisk `service.d` script, not a
+  Kotlin app: the OnePlus 5/5T are on Android 9/10, and a binary is easy to undo (no system changes).
+- The coordinator grows out of `laptop/geeg-hub` (stdlib Python + SQLite), not a new server.
+- Geeg Desktop reuses Open WebUI (or LibreChat) for chat and prompts and LiteLLM for providers;
+  only the Task, Worker and Library pages are ours.
+- Worker models by RAM: 4 GB → Qwen3.5 2B Q4_K_M; 6 GB → 2B Q8_0 or 4B IQ4_XS/Q3_K_M; 8 GB → 4B
+  Q4_K_M; 0.8B Q8_0 as a checker everywhere. Laptop: 9B Q4_K_M (GPU) and 27B Q3_K_M (GPU+RAM).
+  Gemma 4 26B skipped (does not fit 16 GB RAM).
+- Every phone gets a boot-image backup before its first root change; the laptop keeps the last good
+  Geeg APK for a one-command rollback.

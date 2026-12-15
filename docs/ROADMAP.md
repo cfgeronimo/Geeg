@@ -559,3 +559,86 @@ recommended order are in [TOOLS.md](TOOLS.md). It's research only, with nothing 
 ## Architecture audit and revised plan (2026-12-15)
 
 An audit of the code as built, with a revised, prioritised plan that works around the work in progress (benchmark, PR 1 update, PR 3): `GEEG_ARCHITECTURE_AUDIT.md`, `GEEG_INFRASTRUCTURE_IMPROVEMENTS.md`, `GEEG_DEVELOPMENT_ROADMAP.md`, `GEEG_TESTING_MATRIX.md`, `GEEG_TECHNICAL_DECISIONS.md`. Nothing above is removed or renumbered; the new items point back at these phases.
+
+## Master roadmap: phone, conversation brain and worker swarm (2026-12-15)
+
+Merges cfg's three Dec 15 specs (architecture audit, conversational intelligence, worker swarm) into
+one order. Nothing above is removed or renumbered. Work already running on the N30 (phase 12 fixes,
+12a, 12b, PR 3, the model benchmark, the "Safe and measurable" milestone) keeps its place and is not
+touched by the new phases. Status words used below: *proposed* (only written here), *built*, *tested*
+(JVM/unit), *verified* (checked on the device).
+
+### Rules added for the swarm
+
+- The N30 stays the **personal memory and approval authority**. Workers get only the text a task
+  needs, never memory, contacts, mail or the N30's keys.
+- Workers and the coordinator are **home network only**, token per worker, coordinator listens on
+  the LAN address only (same rule as `laptop/geeg-hub`).
+- **No Pokémon GO or other workloads** on P1–P8 (spec 3). (The N30's morning briefing, phase 13, is
+  unrelated and stays.)
+- **Brick safety.** Before the first root change on any phone: pull its boot image (`dd` of the
+  active `boot` partition, via su) to `C:\Models\..\backups\<id>\`, with its build fingerprint.
+  Workers run llama.cpp as a plain binary + one Magisk `service.d` script, never a module that
+  patches the system, so Magisk safe mode (or deleting one script) undoes everything. Geeg on the
+  N30 is an app: revert = `adb install -r -d` of the last good APK, which the laptop keeps
+  (`builds/last-good/`). Model files never go in system partitions.
+- **Models**: abliterated or uncensored only, free, from Hugging Face, checked by sha256, laptop
+  keeps the master copy (`C:\Models\library\`). Cloud (Claude, ChatGPT, DeepSeek) only when cfg
+  names one for that request, labelled on every answer, back to local afterwards.
+
+### Worker models per phone (checked 2026-12-15)
+
+Sizes from the huihui_ai Ollama listing (includes the vision part; the text-only GGUF is smaller) and
+mradermacher's GGUF table. All huihui models are Apache-2.0. Speeds are *estimates* until measured
+with `tools/phone-eval/`.
+
+| Phones | RAM | Chip | Model to use | File | Why |
+|---|---|---|---|---|---|
+| P5, P6 Moto G 5G 2024 | 4 GB | Dimensity 6100+ | Huihui-Qwen3.5-2B-abliterated Q4_K_M | ≤1.9 GB | ~1.5–2 GB free after Android; 4B does not fit |
+| P2, P3 OnePlus 5T, P4 OnePlus 5 | 6 GB | SD835 (no dot-product) | Qwen3.5-2B-abliterated Q8_0 (try 4B IQ4_XS) | 2.7 GB | 4B Q4_K_M needed 3.6–4.0 GB on the N30; too tight on 6 GB. Old cores: slow |
+| P7 Pixel 4, P8 Pixel 4a | 6 GB | SD855 / SD730G | Qwen3.5-4B-abliterated IQ4_XS or Q3_K_M, 2k context; fall back to 2B Q8_0 | ~2.3–2.6 GB | dot-product cores make 4B usable |
+| P1 OnePlus 5T #1 | 8 GB | SD835 | Huihui-Qwen3.5-4B-abliterated Q4_K_M (same file as the N30) | 3.3 GB | same budget as the N30 |
+| every worker (verifier/router) | — | — | Huihui-Qwen3.5-0.8B-abliterated Q8_0 | 1.0 GB | tiny checks, classification, extraction |
+| Laptop, fast (6 GB GPU) | 16 GB | GTX 1660 Ti | Huihui-Qwen3.5-9B-abliterated Q4_K_M | 6.6 GB | mostly on GPU |
+| Laptop, big (GPU + RAM) | 16 GB | — | Huihui-Qwen3.5-27B-abliterated Q3_K_M | 13.4 GB | best quality that fits 6 + 16 GB; slow (*~2–4 tok/s*) |
+
+Gemma 4 E2B abliterated stays the N30 comparison model (text-only GGUF already in `C:\Models`); the
+Ollama E2B package is 7.2 GB with audio/vision, too big for workers. Gemma 4 26B (18 GB at Q4) does
+not fit the laptop with 16 GB RAM; skip until more RAM. Total download for the library ≈ 26 GB.
+
+### Free open-source shortcuts (take these instead of writing our own)
+
+| Need | Shortcut | License | Use |
+|---|---|---|---|
+| Worker inference | llama.cpp `llama-server` built once with the laptop's NDK, pushed as a binary | MIT | OpenAI-style API on every phone; no worker app needed on Android 9/10 |
+| One big model over several phones | llama.cpp `rpc-server` | MIT | experiment only: Wi-Fi makes it slow |
+| Provider routing (laptop models, workers, Claude, ChatGPT, DeepSeek) | LiteLLM proxy | MIT | Model Selection + cost info for free; cloud entries off unless asked |
+| Geeg Desktop chat + prompt library | Open WebUI (or LibreChat, MIT) pointed at the coordinator | Open WebUI licence (BSD-3 + branding) | Chat, model picker, prompts, history done; we add Tasks, Workers, Library pages |
+| Task queue | SQLite table in the coordinator (stdlib, like `geeg-hub`) | — | survives restarts; no broker to install |
+| Device control | adb over Wi-Fi, scrcpy, Magisk `service.d` | Apache-2.0 / GPL tool | provisioning and screens without a worker app |
+| Health | `dumpsys battery`, `/proc/meminfo`, `/sys/class/thermal` read by the worker script | — | Worker Dashboard numbers |
+| Phone memory search | SQLite FTS5 + sqlite-vec (already chosen) | MIT/Apache | no new dependency |
+| Voice | sherpa-onnx (in use), speech-android ideas | Apache-2.0 | see `similar-projects` notes |
+
+### New phases (after or beside the running work)
+
+| Phase | What | Where | Depends on | Size |
+|---|---|---|---|---|
+| 16 | **Conversation brain**: rolling summary, references ("that one", "where we left off"), intent kinds (question, idea, request, correction, authorization), one-question clarifying, projects as SQLite rows with goal/decisions/next step | N30 | audit ME1–ME3, AI items, phase 15 | Large |
+| 17 | **Worker provisioning** P1–P8: inspect script (model, Android, ABI, RAM, storage, root check, thermal), permanent ID file on `/data/geeg/worker.json`, boot backup, llama-server + watchdog via `service.d` | laptop + workers | — | Medium |
+| 18 | **Coordinator**: extend `laptop/geeg-hub` with worker registry, heartbeats, SQLite task queue (pending → queued → assigned → running → done/failed/paused/cancelled/awaiting approval/awaiting verification), retries, checkpoints, routing by RAM and measured speed | laptop | 17 | Large |
+| 19 | **Model library + distribution**: registry table (repo, quant, size, sha256, licence, fits-which-phones), push to workers, verify hash | laptop | 17 | Medium |
+| 20 | **Geeg Desktop**: Open WebUI/LibreChat for Chat + Prompts; coordinator web pages for Task Manager, Worker Dashboard, Model Library; LiteLLM for Model Selection | laptop | 18, 19 | Large |
+| 21 | **Swarm tasks**: split a job into subtasks (research, extraction, drafting), fan out to workers, a second worker or the 0.8B checks results, the laptop model merges | laptop + workers | 18 | Large |
+| 22 | **N30 ↔ swarm**: Geeg sends a task (on home Wi-Fi only), gets progress notifications and the result; consequential steps still confirmed on the N30 | N30 + laptop | 18, 16 | Medium |
+| 23 | **Cloud by explicit request** in Desktop and by voice: labelled, one request, keys only on the laptop | laptop | 20 | Small |
+
+### Recommended order (pending cfg's priority answer)
+
+1. Keep the running N30 work as is: phase 12 fixes → 12a text chat → 12b tuning → "Safe and
+   measurable".
+2. In parallel, because it uses different devices: download the model library (≈26 GB, laptop),
+   then phase 17 on one phone of each kind (P1, P2, P5, P7) before the rest.
+3. Phase 18 → 19 → 20 (Desktop usable early, since Open WebUI does most of it).
+4. Phase 16 on the N30 once "Safe and measurable" lands (it needs the memory DB).
+5. Phases 21 → 22 → 23.
