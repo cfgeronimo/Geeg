@@ -36,6 +36,7 @@ from phase 6 is reused by phase 7.
 | 9 | Phone commands | rule table + JSON grammar, tiers A/B/C, default assistant | Large |
 | 10 | Laptop and home commands | allow-listed laptop programs, Spotify on the N30 | Medium |
 | 11 | Info and daily life | web search, page reading, sources named | Medium |
+| 12 | Live voice call (hands-free, barge-in) | sherpa-onnx ASR + Silero VAD + Kokoro/Piper TTS, echo cancellation | Large |
 
 Speech-to-text after the wake word (so a spoken request becomes text) is needed by phases 3, 5 and 7.
 Plan: Android's on-device recognizer first (`SpeechRecognizer`, offline language pack), Whisper via
@@ -298,3 +299,67 @@ tests green, change by adding, and nothing onto the N30 without asking cfg first
 - **Phase 9:** phone commands (G, H, I).
 - **Phase 10:** laptop and home commands (H, plus hub commands).
 - **Phase 11:** info and daily life (J's web search and page reading).
+
+## Phase 12 — Live voice call, like a phone call with Geeg
+
+cfg wants a hands-free call, as good as possible: speak, hear the answer, and cut in mid-sentence.
+Local and free by default. Research of 2026-12-15. Speeds marked *estimate* must be measured on
+the N30.
+
+**What Geeg has now:** text chat only. The on-phone Qwen 4B writes about 4–8 tokens/s (*estimate*).
+No speech input or output yet. Phase 3 (wake word) and phase 4 (Piper voice) are planned, and this
+phase reuses their parts.
+
+### Pipeline (all on the phone, in one foreground service)
+
+1. **Microphone with echo cancellation.** Record with `AudioSource.VOICE_COMMUNICATION` plus
+   Android's `AcousticEchoCanceler` and `NoiseSuppressor`, and play through the same communication
+   audio mode. The phone then removes Geeg's own voice from the mic, which barge-in depends on.
+   Headphones make it near perfect.
+2. **Voice activity detection:** Silero VAD (ONNX, through sherpa-onnx), on 30 ms frames. It
+   detects the end of speech after about 500–700 ms of silence (tunable), and detects cfg starting to
+   talk while Geeg speaks.
+3. **Streaming speech recognition:** a sherpa-onnx streaming Zipformer (English, int8). It writes the
+   words while cfg talks, so the text is ready almost as soon as cfg stops. A larger offline model
+   (Whisper base or SenseVoice via sherpa-onnx) may re-check the last sentence if accuracy needs it.
+4. **Model:** the phase 2 router, with replies kept short for calls ("answer in 1–3 sentences unless
+   asked"). The model's words are taken **as they stream**: Geeg cuts them at sentence ends, or at
+   commas after ~8 words, and sends each piece to the voice straight away.
+5. **Voice (text-to-speech):** **Kokoro 82M** via sherpa-onnx, for the most natural female voice
+   (e.g. `af_heart`), if it runs faster than real time on the N30. **Piper** (`en_US-lessac` or
+   `amy`, medium) is the faster fallback, and is already in phase 4. Pick after one benchmark of both.
+6. **Barge-in:** when the VAD hears cfg for over ~250 ms during playback, Geeg stops the audio, cancels
+   the model and the voice, keeps what it already said, and listens. A short "mm-hm" under the
+   threshold does not interrupt.
+
+### Speed target (*estimates*)
+
+- Time to the first spoken word after cfg stops talking: **about 1.5–2.5 s** on the phone.
+  - End-of-speech wait: ~0.6 s.
+  - Final recognition: ~0.1 s.
+  - Model's first sentence (~15 tokens at 4–8 tokens/s): ~1.5–2 s, sped up by phase 2's prompt cache.
+  - First voice audio: ~0.2–0.5 s.
+- On home Wi-Fi, the laptop model writes faster, but longer calls cost the phone more battery than the network does.
+
+### Phone-friendliness and limits
+
+- Runs only while a call is on (button or "Geeg, call"), with a persistent notification. Ends after
+  about 30 s of silence or on "bye".
+- CPU load: the speech model, the LLM and the voice share the Snapdragon 695. While the model is
+  writing, recognition pauses except for the VAD. Expect the phone to get warm on long calls.
+- Memory: Qwen 4B (2.7 GB), plus the speech models (~100 MB), plus Kokoro (~330 MB, or Piper ~60 MB) fits in 8 GB.
+- Echo cancellation on the speaker is good, not perfect. Loud speaker volume can still trigger a
+  false barge-in, so the threshold is tuned on the N30.
+
+### Build steps (one change at a time)
+
+1. Benchmark on the N30: Kokoro vs Piper speed, streaming Zipformer speed, and AEC quality on speaker.
+2. Speech in: VAD and streaming recognition into the chat box (push to talk first).
+3. Speech out: streamed sentences to the chosen voice.
+4. The call loop with barge-in and the end-of-speech timing.
+5. Tests on the JVM: sentence chunker, turn state machine (listening, thinking, speaking, interrupted)
+   with fake audio, and cancellation.
+
+### Remove
+
+Switch off in Settings, then delete `app.geeg.call` and the speech and voice model files.
