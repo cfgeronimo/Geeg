@@ -3,7 +3,9 @@
 # Installed as /data/adb/service.d/geeg-worker.sh (Magisk runs it at late boot).
 # Never blocks boot: all work happens in a detached background loop.
 # Kill switch:  su -c touch /data/geeg/disable   (stops it within 15 s and keeps it off after reboots)
-# Settings:     /data/geeg/serve.conf  (MODEL=..., THREADS=4, CPUMASK=f0, CTX=4096, LOADMODE=mmap+mlock)
+# Settings:     /data/geeg/serve.conf  (MODEL=..., THREADS=4, CPUMASK=f0, CTX=4096, LOADMODE=mmap+mlock, HOST=0.0.0.0)
+#               HOST unset: bind the Wi-Fi address only. HOST=0.0.0.0: also reachable over USB through
+#               `adb forward` (the phones stay on USB; ~2x faster than Wi-Fi in the RPC test).
 # Remove:       su -c rm /data/adb/service.d/geeg-worker.sh ; su -c pkill -f /data/geeg/bin/llama-server
 
 G=/data/geeg
@@ -19,13 +21,15 @@ G=/data/geeg
       exit 0
     fi
     IP=$(ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | head -1)
+    HOST=""; [ -f $G/serve.conf ] && HOST=$(sed -n 's/^HOST="*\([0-9.]*\)"*$/\1/p' $G/serve.conf)
+    [ -n "$HOST" ] && IP=$HOST   # fixed bind address: no restart when Wi-Fi changes, starts without Wi-Fi
     PID=$(pgrep -f "$G/bin/llama-server" | head -1)
     if [ -n "$PID" ] && [ -n "$IP" ] && [ "$IP" != "$RUN_IP" ]; then
       echo "$(date) Wi-Fi address changed to $IP, restarting" >> $LOG
       kill $PID; sleep 3; PID=""
     fi
     if [ -z "$PID" ] && [ -n "$IP" ]; then
-      MODEL=""; THREADS=4; CPUMASK=""; CTX=4096; LOADMODE=""
+      MODEL=""; THREADS=4; CPUMASK=""; CTX=4096; LOADMODE=""; HOST=""
       [ -f $G/serve.conf ] && . $G/serve.conf
       TOKEN=$(sed -n 's/.*"token": *"\([^"]*\)".*/\1/p' $G/worker.json)
       if [ -n "$MODEL" ] && [ -f "$G/models/$MODEL" ] && [ -n "$TOKEN" ]; then
