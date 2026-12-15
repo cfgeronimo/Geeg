@@ -3,7 +3,7 @@
 The laptop side of Geeg, for the home network only. Standard-library Python, separate from HomeHub
 (`C:\MediaServer`), which it does not touch.
 
-- `POST /v1/chat/completions`: forwarded to llama-server on `127.0.0.1:8081` (the laptop model).
+- `POST /v1/chat/completions`: forwarded to llama-server on `127.0.0.1:8091` (the laptop model).
 - `POST /commands`: runs one fixed command (`spotify.play`, `movie.*`), each a fixed argument list, no shell.
 - `GET /health`.
 
@@ -13,7 +13,7 @@ Every POST needs `Authorization: Bearer <token>`. The same token goes in Geeg's 
 
 ```bat
 :: 1. the laptop model, local only
-C:\Tools\llama.cpp\llama-server.exe -m C:\Models\<model>.gguf --host 127.0.0.1 --port 8081 -ngl 99 -c 8192
+C:\Tools\llama.cpp\llama-server.exe -m C:\Models\<model>.gguf --host 127.0.0.1 --port 8091 -ngl 99 -c 8192
 :: 2. the hub, on the home Wi-Fi address
 set GEEG_HUB_TOKEN=<at least 24 random characters>
 python laptop\geeg-hub\geeg_hub.py

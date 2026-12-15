@@ -24,7 +24,7 @@ from pathlib import Path
 
 HOST = os.environ.get("GEEG_HUB_HOST", "192.168.1.7")  # the laptop's home Wi-Fi address
 PORT = int(os.environ.get("GEEG_HUB_PORT", "8765"))
-LLAMA_URL = os.environ.get("GEEG_LLAMA_URL", "http://127.0.0.1:8081")
+LLAMA_URL = os.environ.get("GEEG_LLAMA_URL", "http://127.0.0.1:8091")
 MAX_BODY = 1_000_000
 MAX_ARG = 200
 
@@ -75,7 +75,7 @@ def build_argv(name: str, arg: str | None) -> list[str]:
 def run_tool(argv: list[str]) -> tuple[bool, str]:
     """Runs a fixed tool without a shell. Returns (ok, short output)."""
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=60, shell=False)
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=150, shell=False)
     except (OSError, subprocess.TimeoutExpired) as e:
         return False, f"could not run the tool: {type(e).__name__}"
     output = (done.stdout or done.stderr or "").strip()[-300:]

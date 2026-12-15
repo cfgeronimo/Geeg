@@ -126,6 +126,13 @@ Java_app_geeg_llama_LlamaNative_chat(JNIEnv * env, jobject, jlong handle, jobjec
         throwIllegalState(env, "The conversation could not be formatted for this model");
         return nullptr;
     }
+    // Qwen-style models think first, which takes long on a phone CPU. An empty think block is
+    // Qwen's own way to answer directly.
+    const std::string qwenTurn = "<|im_start|>assistant\n";
+    if (prompt.size() >= qwenTurn.size() &&
+        prompt.compare(prompt.size() - qwenTurn.size(), qwenTurn.size(), qwenTurn) == 0) {
+        prompt += "<think>\n\n</think>\n\n";
+    }
 
     const llama_vocab * vocab = llama_model_get_vocab(s->model);
     const int32_t needed = -llama_tokenize(vocab, prompt.c_str(), prompt.size(), nullptr, 0, true, true);

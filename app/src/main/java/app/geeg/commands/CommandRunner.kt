@@ -42,7 +42,7 @@ class HubCommandRunner(
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
         .build()
 
     override suspend fun run(command: Command): CommandResult {
