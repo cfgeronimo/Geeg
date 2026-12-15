@@ -86,3 +86,12 @@
   template comes from the model file, with ChatML as the fallback. `<think>` blocks are removed.
 - Model files are copied by adb into the app's external files folder (`.../Android/data/app.geeg/files/models`)
   instead of being downloaded on the phone. Settings shows which are there and picks one.
+
+## 2026-12-15 — Plan decisions from cfg's main chat (not built yet)
+
+- Cloud models only on request ("ask Claude …", "use ChatGPT", until "back to local"). Phase 2's
+  automatic cloud step-up is to be replaced: away from home, phone model only.
+- Laptop models fit a 6 GB GPU + 16 GB RAM: Huihui Qwen3.5 9B abliterated and Gemma 4 12B abliterated, both Q4_K_M.
+- The laptop llama-server uses port 8091 (8081 is qBittorrent).
+- Memory lives on the phone only (SQLite + FTS5 + sqlite-vec). Health and money details are kept out unless asked.
+- Command tiers A/B/C. Tier C (calls, texts, mail, deletes, money, installs) always asks, even for learned habits.

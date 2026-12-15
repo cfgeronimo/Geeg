@@ -33,6 +33,9 @@ from phase 6 is reused by phase 7.
 | 6 | Hand-off to laptop | small LAN service on the laptop | Medium |
 | 7 | Memory of past chats | exports from 3 providers, index on laptop, phase 6 | Large |
 | 8 | Calendar and Gmail | Google OAuth, confirm before any send | Medium |
+| 9 | Phone commands | rule table + JSON grammar, tiers A/B/C, default assistant | Large |
+| 10 | Laptop and home commands | allow-listed laptop programs, Spotify on the N30 | Medium |
+| 11 | Info and daily life | web search, page reading, sources named | Medium |
 
 Speech-to-text after the wake word (so a spoken request becomes text) is needed by phases 3, 5 and 7.
 Plan: Android's on-device recognizer first (`SpeechRecognizer`, offline language pack), Whisper via
@@ -204,3 +207,94 @@ where Android blocks apps.
   for real would need Google's security review, which isn't worth it for one user. Email
   text goes to the AI provider that summarises it.
 - **Remove:** switch off, revoke access in the Google account, delete `app.geeg.google`.
+
+## Plan additions of 2026-12-15 (from cfg's main chat)
+
+These add to the phases above; nothing above is removed. cfg's rules still hold: one change at a time,
+tests green, change by adding, and nothing onto the N30 without asking cfg first. Address cfg as
+"cfg" or "los", in lowercase.
+
+### A. Models: free, local and uncensored by default (changes phase 2's routing)
+
+- Default: Huihui Qwen3.5 4B abliterated on the phone.
+- On home Wi-Fi, longer chats go to the laptop's abliterated models. Away from home: the phone
+  model only.
+- **No automatic cloud step-up.** Claude, ChatGPT and DeepSeek answer only when cfg asks by voice
+  ("ask Claude …", "use ChatGPT"), for that one request or until "back to local".
+- Geeg always says which model answered.
+- **Laptop models re-picked for the real hardware** (GTX 1660 Ti, 6 GB VRAM, 16 GB RAM), replacing
+  the 16 GB-GPU picks in phase 2's laptop table:
+
+  | Model | Quant | Size | Plan |
+  |---|---|---|---|
+  | **Huihui-Qwen3.5-9B-abliterated** (mradermacher GGUF) | Q4_K_M | 5.6 GB | **Pick (Qwen).** Nearly all on the GPU with a short context. |
+  | **gemma-4-12B-it-abliterated-uncensored** (mradermacher GGUF) | Q4_K_M | 7.4 GB | **Pick (Gemma).** Split: most layers on the GPU, the rest in RAM. |
+
+  *Estimate:* roughly 10–30 tokens/s, to be measured. The 26B/27B/31B models don't fit in 6 GB + 16 GB alongside Windows.
+- The laptop model listens on `127.0.0.1:8091`, because qBittorrent uses 8081.
+
+### B. Memory, on the phone only
+
+- One SQLite file on the N30: an FTS5 keyword index plus sqlite-vec for vectors. A small ONNX
+  embedding model (bge-small or MiniLM; also test EmbeddingGemma 300M).
+- It saves facts automatically, logs habits, and keeps a **lessons** list from mistakes and corrections.
+- Voice: "remember X", "forget X", "what do you know about me".
+- A nightly tidy-up runs while charging.
+- Health and money details stay out unless cfg asks. Laptop models get only the lines they need.
+
+### C. Retrieval
+
+- A **core of about 300 words** is always in the prompt: rules, nicknames, lessons and top facts. It
+  is cached with llama.cpp's prompt cache. The 3–5 most relevant memory lines are added per request,
+  never the whole memory.
+
+### D. Seed memory
+
+- An importer for a seed file of cfg's existing Claude memory, in `laptop/seed/`. cfg reviews the
+  imported result on the laptop and says yes before it goes to the N30.
+
+### E. Personality
+
+- One shared system prompt for all models: short, plain, result first, warm, few questions. Each
+  question comes with options and a recommended pick, and Geeg says when it is unsure.
+- The rules live in one editable file. Recent conversation is carried along. Older turns are summarized.
+
+### F. Memory acceptance test (on the laptop, 4B model)
+
+- 20 sample questions. Targets: at least 18 right, lookup under 0.1 s, first spoken word in about
+  2 s, prompt under about 1,000 words.
+
+### G. Commands (phase 9)
+
+- A fast rule table runs before the model. A llama.cpp JSON grammar handles actions.
+- Three tiers:
+  - **A** does it now.
+  - **B** does it with a 10-second undo.
+  - **C** reads it back and waits for a yes: calls, texts, mail, deletes, money, installs.
+- A learned habit never skips Tier C.
+- A follow-up window of about 6 s, barge-in, and short answers to commands. Geeg becomes the
+  phone's default assistant.
+
+### H. Opening apps (phases 9–10)
+
+- "open X" and "close X" for apps on the phone.
+- Laptop programs only from an allow-list that cfg grows by voice. Each new entry is confirmed once,
+  with its path. "open RegiBot" goes on that list, as launch only.
+
+### I. Spotify
+
+- Runs on the N30 directly, through the Spotify app and Android's media controls. The laptop's
+  `spotify-play` stays as the fallback for the iPhone.
+
+### J. Speed and research add-ons
+
+- On the phone: compare Q4_0 with Q4_K_M, add an answer cache, and test Adreno OpenCL once.
+- On the laptop: speculative decoding with a small draft model from the same family.
+- Web search through DuckDuckGo's plain results page, or SearXNG on the laptop when at home.
+- Page reading with Readability4J on the phone and trafilatura on the laptop. Answers name their sources.
+
+### K. New phases after 3–8
+
+- **Phase 9:** phone commands (G, H, I).
+- **Phase 10:** laptop and home commands (H, plus hub commands).
+- **Phase 11:** info and daily life (J's web search and page reading).
