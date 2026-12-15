@@ -102,8 +102,11 @@ class SwapTest(unittest.TestCase):
 
 class LauncherTest(unittest.TestCase):
     def test_config_makes_tokens_once(self):
+        import importlib.util
         from importlib.machinery import SourceFileLoader
-        m = SourceFileLoader("geeglaptop", str(Path(__file__).parent / "GeegLaptop.pyw")).load_module()
+        loader = SourceFileLoader("geeglaptop", str(Path(__file__).parent / "GeegLaptop.pyw"))
+        m = importlib.util.module_from_spec(importlib.util.spec_from_loader("geeglaptop", loader))
+        loader.exec_module(m)
         d = Path(tempfile.mkdtemp())
         with mock.patch.object(m, "ROOT", d), mock.patch.object(m, "CONF", d / "laptop.json"), \
                 mock.patch.dict(os.environ, {"GEEG_SWARM_HOST": "192.168.1.7"}):
