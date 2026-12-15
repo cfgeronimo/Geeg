@@ -73,4 +73,10 @@
     <string name="call_end">End call</string>
     <string name="call_kokoro">Kokoro voice (nicer, slower), from the next call</string>
     <string name="call_soniqo">speech-android hearing (test), from the next call. Downloads ~500 MB once</string>
+    <string name="wake_title">Wake word: "Hey Geeg"</string>
+    <string name="wake_detail">Listens offline for "Hey Geeg", even with the screen locked, and opens a call. Uses some battery. Needs the wake word files on the phone.</string>
+    <string name="wake_channel">Wake word listening</string>
+    <string name="wake_channel_wake">Wake word heard</string>
+    <string name="wake_listening">Listening for "Hey Geeg"</string>
+    <string name="wake_heard">Hey! Opening Geeg</string>
 </resources>

@@ -83,6 +83,7 @@ class CallViewModel(
                 launch(Dispatchers.Default) { container.callBrain.warmUp() }
                 val voice = withContext(Dispatchers.Default) { SherpaMouth(models, _state.value.kokoro) }
                 mouth = voice
+                app.geeg.wakeword.WakeWord.callActive.value = true
                 audio?.mode = AudioManager.MODE_IN_COMMUNICATION
                 audio?.isSpeakerphoneOn = true
                 CallLog.info("call started: hearing ${models.hearing}")
@@ -122,6 +123,7 @@ class CallViewModel(
     }
 
     private fun endAudio() {
+        app.geeg.wakeword.WakeWord.callActive.value = false
         mouth?.release()
         mouth = null
         audio?.isSpeakerphoneOn = false

@@ -1,9 +1,14 @@
 package app.geeg.ui.settings
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.view.WindowManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -52,6 +57,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.geeg.R
+import app.geeg.wakeword.WakeWord
 import app.geeg.local.PhoneModel
 import app.geeg.providers.Provider
 import app.geeg.spend.Usd
@@ -71,7 +77,38 @@ fun SettingsRoute(viewModel: SettingsViewModel, onBack: () -> Unit) {
         onResetToday = viewModel::resetToday,
         onPickPhoneModel = viewModel::pickPhoneModel,
         onPhoneTools = viewModel::setPhoneTools,
+        wakeWord = wakeWordSwitch(),
     )
+}
+
+/** The "Hey Geeg" switch: asks for the microphone (and notifications) first, then starts or stops listening. */
+@Composable
+private fun wakeWordSwitch(): Pair<Boolean, (Boolean) -> Unit> {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(WakeWord.isOn(context)) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (granted[Manifest.permission.RECORD_AUDIO] == true) {
+            WakeWord.set(context, true)
+            on = true
+        }
+    }
+    return on to { want: Boolean ->
+        if (!want) {
+            WakeWord.set(context, false)
+            on = false
+        } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+            (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+        ) {
+            WakeWord.set(context, true)
+            on = true
+        } else {
+            val wanted = buildList {
+                add(Manifest.permission.RECORD_AUDIO)
+                if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            ask.launch(wanted.toTypedArray())
+        }
+    }
 }
 
 @Composable
@@ -101,6 +138,8 @@ fun SettingsScreen(
     onResetToday: (Provider) -> Unit = {},
     onPickPhoneModel: (PhoneModel) -> Unit = {},
     onPhoneTools: (Boolean) -> Unit = {},
+    /** The wake word's state and switch; no card when null (tests, previews). */
+    wakeWord: Pair<Boolean, (Boolean) -> Unit>? = null,
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -132,6 +171,9 @@ fun SettingsScreen(
         ) {
             PhoneModelCard(state.phone, onPickPhoneModel)
             PhoneToolsCard(state.phoneTools, onPhoneTools)
+            wakeWord?.let { (on, onChange) ->
+                PhoneToolsCard(on, onChange, stringResource(R.string.wake_title), stringResource(R.string.wake_detail))
+            }
             state.cards.forEach { card ->
                 ProviderCardView(
                     card = card,
@@ -247,7 +289,12 @@ private fun ProviderCardView(
 }
 
 @Composable
-private fun PhoneToolsCard(on: Boolean, onChange: (Boolean) -> Unit) {
+private fun PhoneToolsCard(
+    on: Boolean,
+    onChange: (Boolean) -> Unit,
+    title: String = stringResource(R.string.phone_tools_title),
+    detail: String = stringResource(R.string.phone_tools_detail),
+) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -261,9 +308,9 @@ private fun PhoneToolsCard(on: Boolean, onChange: (Boolean) -> Unit) {
                 .padding(16.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.phone_tools_title), style = MaterialTheme.typography.titleMedium)
+                Text(title, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    stringResource(R.string.phone_tools_detail),
+                    detail,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )
