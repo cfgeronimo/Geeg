@@ -61,7 +61,7 @@ class Wave4Test {
     }
 
     @Test fun missingButtonIsSaidPlainly() {
-        assertEquals("I can't see \"checkout\" on the screen.", spoken("tap checkout"))
+        assertEquals("I can't see \"rocket\" on the screen.", spoken("tap rocket"))
     }
 
     @Test fun typeScrollBackHome() {

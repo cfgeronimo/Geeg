@@ -96,6 +96,8 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        // Only the N30's arm64 (llama and speech-android ship nothing else); drops ~7 MB of 32-bit copies.
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     buildTypes {
