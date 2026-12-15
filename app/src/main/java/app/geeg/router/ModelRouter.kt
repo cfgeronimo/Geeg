@@ -51,7 +51,12 @@ class ModelRouter(
             }
         }
         val unset = setOf(Outcome.NO_KEY, Outcome.UNAVAILABLE)
-        return if (attempts.any { it.outcome == Outcome.NO_KEY } && attempts.all { it.outcome in unset }) {
+        // Nothing is set up: a key is missing, or the phone model is not on the phone (with
+        // RoutePolicy.PhoneOnly that is the only attempt). Either way the answer is in Settings.
+        val notSetUp = attempts.any {
+            it.outcome == Outcome.NO_KEY || (it.provider == Provider.ON_PHONE && it.outcome == Outcome.UNAVAILABLE)
+        }
+        return if (notSetUp && attempts.all { it.outcome in unset }) {
             RouteResult.NeedsKey
         } else {
             RouteResult.AllFailed(attempts.toList())

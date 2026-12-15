@@ -36,7 +36,7 @@
     <string name="outcome_unavailable">not available</string>
 
     <string name="problem_needs_key">Add an API key in Settings</string>
-    <string name="problem_needs_key_detail">Geeg needs a key for Claude, ChatGPT or DeepSeek before it can answer.</string>
+    <string name="problem_needs_key_detail">Geeg needs its phone model on the phone, or a key for Claude, ChatGPT or DeepSeek, before it can answer.</string>
     <string name="problem_all_failed">No provider could answer</string>
     <string name="problem_stopped">Stopped before an answer arrived</string>
     <string name="problem_unexpected">Something went wrong in the app. Your message is still here.</string>
