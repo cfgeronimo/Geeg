@@ -12,6 +12,9 @@ Laptop-side tools for the eight rooted worker phones. Home network only. The One
 | `coordinator.py` | Worker registry, 10 s heartbeats, SQLite task queue (phase 18 first cut) |
 | `laptop_app.py` | Geeg laptop app on top of the coordinator: learning router, swarm jobs, N30 hand-off, OpenAI-compatible `/v1`, Desktop page (see `docs/LAPTOP_APP.md`) |
 | `learner.py` | What the laptop learns: quality per task kind + model, speed per worker, heat |
+| `vault.py` | 5 TB drive storage (`D:\Geeg`): compacted chats (searchable), backups, shared persona |
+| `experiments.py`, `experiments-seed.json` | Model trials per task kind and phone; promote winners, retire losers |
+| `cloud.py` | Paid models, only when cfg names one |
 | `desktop.html` | Geeg Desktop page served at `/` |
 | `results/` | Bench numbers (`bench-raw.jsonl`) and picks (`first-bench.md`) |
 
@@ -67,4 +70,4 @@ In-flight tasks return to the queue when the coordinator restarts.
 
 Run `py laptop_app.py` instead of `coordinator.py` (same database and API, plus the laptop app; never both).
 
-Tests: `py -m unittest test_provision test_coordinator test_laptop_app`
+Tests: `py -m unittest test_provision test_coordinator test_laptop_app test_vault_experiments`

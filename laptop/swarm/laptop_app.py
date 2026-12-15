@@ -22,7 +22,15 @@ Extra API (on top of coordinator.py's):
   POST /jobs                   {"goal": "...", "parts": ["...", ...]?, "kind": "research", "check": true}
   GET  /jobs, GET /jobs/<n>
   GET  /learning[?kind=LONG_RESEARCH]
-  GET  /v1/models, POST /v1/chat/completions (model geeg-auto | geeg-swarm | geeg-<KIND>; stream ok)
+  GET  /v1/models, POST /v1/chat/completions (model geeg-auto | geeg-swarm | geeg-<KIND> | cloud-<name>; stream ok)
+  GET|POST /persona            who Geeg is on both devices; {"teach": "..."} adds a lesson     (phone ok)
+  POST /archive/chats          compacted chat from the N30 -> 5 TB drive; GET /archive/chats?q=  (phone ok)
+  GET  /archive/chats/<id>                                                                     (phone ok)
+  POST /backup/<device>/<name> raw bytes, optional X-Sha256 header; last 7 kept                (phone ok)
+  GET  /storage                drive usage and backups
+  GET|POST /experiments, POST /experiments/<id>/<trial|promoted|retired>,
+  POST /experiments/evaluate {"kind"}, GET /experiments/swaps
+  GET  /cloud                  which paid models have keys (used only when cfg names one: "cloud": "claude")
 
 Tokens: GEEG_SWARM_TOKEN opens everything. GEEG_PHONE_TOKEN (optional, for the N30) opens only
 /handoff and /v1. Home network only, like coordinator.py.
@@ -40,8 +48,11 @@ import urllib.error
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+import cloud
 import coordinator as c
+from experiments import Experiments
 from learner import DEFAULT_KIND, MIN_MODEL_B, Learner, model_key
+from vault import Vault
 
 HERE = Path(__file__).resolve().parent
 LAPTOP_ID = "L1"
@@ -337,8 +348,17 @@ def handoff_view(store: c.Store, jobs: Jobs, hid: str) -> dict | None:
     return None
 
 
-def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, phone_token: str = ""):
+def with_persona(msgs: list[dict], vault: Vault | None) -> list[dict]:
+    """Same Geeg on both devices: the shared persona leads unless the caller sent its own system message."""
+    if vault is None or any(m.get("role") == "system" for m in msgs if isinstance(m, dict)):
+        return msgs
+    return [{"role": "system", "content": vault.system_prompt()}] + msgs
+
+
+def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, phone_token: str = "",
+                     vault: Vault | None = None, exps: Experiments | None = None):
     Base = c.make_handler(store, token)
+    cloud_lock = threading.Lock()   # one paid request at a time
     page = (HERE / "desktop.html").read_bytes() if (HERE / "desktop.html").exists() else b"<h1>Geeg</h1>"
 
     class H(Base):
@@ -394,10 +414,30 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                     if v["final"] or v["state"] != q.get("since") or time.time() >= end:
                         return self.send(200, v)
                     time.sleep(0.5)
+            if parts == ["persona"] and vault:
+                return self.gate(True) and self.send(200, vault.persona())
+            if parts == ["archive", "chats"] and vault:
+                return self.gate(True) and self.send(200, vault.find_chats(q.get("q", "").replace("+", " ")))
+            if len(parts) == 3 and parts[:2] == ["archive", "chats"] and vault:
+                if not self.gate(True):
+                    return
+                try:
+                    ch = vault.get_chat(parts[2])
+                except ValueError:
+                    ch = None
+                return self.send(200, ch) if ch else self.send(404, {"error": "no such chat"})
+            if parts == ["storage"] and vault:
+                return self.gate(False) and self.send(200, dict(vault.usage(), backups=vault.backups()))
+            if parts == ["experiments"] and exps:
+                return self.gate(False) and self.send(200, exps.list(q.get("kind")))
+            if parts == ["experiments", "swaps"] and exps:
+                return self.gate(False) and self.send(200, exps.next_swaps(store.workers()))
+            if parts == ["cloud"]:
+                return self.gate(False) and self.send(200, cloud.available())
             if parts == ["v1", "models"]:
                 if not self.gate(True):
                     return
-                ids = ["geeg-auto", "geeg-swarm"] + [f"geeg-{k}" for k in MIN_MODEL_B]
+                ids = ["geeg-auto", "geeg-swarm"] + [f"geeg-{k}" for k in MIN_MODEL_B] + [f"cloud-{n}" for n in cloud.PROVIDERS]
                 return self.send(200, {"object": "list", "data": [{"id": i, "object": "model", "owned_by": "geeg"} for i in ids]})
             if parts == ["jobs"]:
                 return self.gate(False) and self.send(200, jobs.list())
@@ -418,6 +458,47 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
 
         def do_POST(self):
             parts, _ = self.path_parts()
+            if len(parts) == 3 and parts[0] == "backup" and vault:
+                if not self.gate(True):
+                    return
+                try:
+                    n = int(self.headers.get("Content-Length") or -1)
+                    if n < 0:
+                        return self.send(411, {"error": "need Content-Length"})
+                    return self.send(201, vault.put_backup(parts[1], parts[2], self.rfile, n, self.headers.get("X-Sha256")))
+                except ValueError as e:
+                    return self.send(400, {"error": str(e)})
+            if parts == ["persona"] and vault:
+                if not self.gate(True):
+                    return
+                b = self.body()
+                return None if b is None else self.send(200, vault.set_persona(b))
+            if parts == ["archive", "chats"] and vault:
+                if not self.gate(True):
+                    return
+                b = self.body()
+                if b is None:
+                    return
+                try:
+                    return self.send(201, vault.put_chat(b))
+                except (KeyError, ValueError) as e:
+                    return self.send(400, {"error": f"bad chat: {e}"})
+            if parts and parts[0] == "experiments" and exps:
+                if not self.gate(False):
+                    return
+                b = self.body()
+                if b is None:
+                    return
+                if parts == ["experiments"]:
+                    if not (isinstance(b.get("kind"), str) and isinstance(b.get("model"), str)):
+                        return self.send(400, {"error": "need kind and model"})
+                    return self.send(201, exps.add(b["kind"], b["model"], b.get("worker"), str(b.get("note", ""))))
+                if parts == ["experiments", "evaluate"]:
+                    return self.send(200, exps.evaluate(str(b.get("kind", ""))))
+                if len(parts) == 3 and parts[1].isdigit():
+                    ok = exps.set_state(int(parts[1]), parts[2], b.get("note"))
+                    return self.send(200 if ok else 400, {"ok": ok})
+                return self.send(404, {"error": "not found"})
             if parts == ["handoff"]:
                 if not self.gate(True):
                     return
@@ -464,14 +545,15 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                 return {"error": "need text or messages"}
             kind = b.get("kind") if b.get("kind") in MIN_MODEL_B else classify(text)
             mt = int(b.get("max_tokens", 512))
+            if b.get("cloud"):
+                msgs = b["messages"] if isinstance(b.get("messages"), list) else [{"role": "user", "content": text}]
+                return self.paid(str(b["cloud"]), with_persona(msgs, vault), mt)
             if b.get("swarm"):
                 jid = jobs.add(text, None, "research" if kind == "LONG_RESEARCH" else kind, True, mt, source)
                 return handoff_view(store, jobs, public_id("j", jid))
             req = {"kind": kind, "max_tokens": mt, "thinking": bool(b.get("thinking", kind in ("BIG_THINKING", "LONG_RESEARCH")))}
-            if isinstance(b.get("messages"), list):
-                req["messages"] = b["messages"]
-            else:
-                req["prompt"] = text
+            req["messages"] = with_persona(b["messages"] if isinstance(b.get("messages"), list)
+                                           else [{"role": "user", "content": text}], vault)
             tid = store.add_task(req, needs_approval=bool(b.get("needs_approval")))
             return handoff_view(store, jobs, public_id("t", tid))
 
@@ -497,6 +579,17 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             learner.record_quality(kind, jobs.worker_model(t["worker"]), good, 2.0)
             return self.send(200, {"ok": True})
 
+        def paid(self, provider: str, msgs: list[dict], max_tokens: int) -> dict:
+            """Only reached when cfg named a paid model for this request. Labelled, one at a time."""
+            with cloud_lock:
+                try:
+                    r = cloud.complete(provider, msgs, max_tokens)
+                except cloud.CloudError as e:
+                    return {"id": "c0", "state": "failed", "progress": "failed", "worker": None, "text": None,
+                            "error": str(e), "final": True}
+            return {"id": "c0", "state": "completed", "progress": "completed", "worker": r["label"],
+                    "text": r["text"], "error": None, "final": True, "label": r["label"]}
+
         # ----- OpenAI-compatible -----
         def chat(self, b: dict):
             msgs = b.get("messages")
@@ -506,10 +599,12 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             text = prompt_of(b)
             kind = model[5:] if model.startswith("geeg-") and model[5:] in MIN_MODEL_B else classify(text)
             mt = int(b.get("max_tokens") or b.get("max_completion_tokens") or 512)
-            if model == "geeg-swarm":
+            if model.startswith("cloud-"):
+                v = self.paid(model[6:], with_persona(msgs, vault), mt)
+            elif model == "geeg-swarm":
                 v = handoff_view(store, jobs, public_id("j", jobs.add(text, None, "research", True, mt, "v1")))
             else:
-                req = {"messages": msgs, "kind": kind, "max_tokens": mt}
+                req = {"messages": with_persona(msgs, vault), "kind": kind, "max_tokens": mt}
                 for k in ("temperature", "top_p", "stop"):
                     if k in b:
                         req[k] = b[k]
@@ -595,6 +690,10 @@ def main() -> int:
     if os.environ.get("GEEG_LAPTOP_WORKER", "1") == "1":
         store.upsert_worker(laptop_worker())
     jobs = Jobs(store, learner)
+    vault = Vault()
+    exps = Experiments(store.db, store.lock, learner)
+    print(f"experiments seeded: {exps.seed(HERE / 'experiments-seed.json')}")
+    print(f"storage: {vault.usage()}")
     print(f"recovered {store.recover()} in-flight task(s)")
     stop = threading.Event()
     disp = LearningDispatcher(store, learner)
@@ -603,7 +702,7 @@ def main() -> int:
     threading.Thread(target=c.loop, args=(jobs.tick, 1, stop), daemon=True).start()
     if os.environ.get("GEEG_HEAT", "1") == "1":
         threading.Thread(target=c.loop, args=(lambda: heat_once(store, learner), HEAT_EVERY_S, stop), daemon=True).start()
-    srv = ThreadingHTTPServer((c.HOST, c.PORT), make_app_handler(store, learner, jobs, token, phone_token))
+    srv = ThreadingHTTPServer((c.HOST, c.PORT), make_app_handler(store, learner, jobs, token, phone_token, vault, exps))
     print(f"Geeg laptop on http://{c.HOST}:{c.PORT}  workers: {[w['id'] for w in store.workers()]}")
     try:
         srv.serve_forever()

@@ -70,6 +70,8 @@ def model_key(model: str | None) -> str:
 class Learner:
     def __init__(self, db, lock: threading.RLock | None = None, rng: random.Random | None = None):
         self.db, self.lock, self.rng = db, lock or threading.RLock(), rng or random.Random()
+        # experiments.Experiments sets this: (kind, worker) -> (excluded, score bonus)
+        self.policy = lambda kind, w: (False, 0.0)
         with self.lock:
             self.db.executescript(LEARN_SCHEMA)
 
@@ -173,11 +175,12 @@ class Learner:
         ok, bad = self.quality(kind, w.get("model"))
         q = self.rng.betavariate(ok + 1, bad + 1) if sample else (ok + 1) / (ok + bad + 2)
         secs = self.expected_seconds(w, req)
-        return q - TIME_WEIGHT * secs / (secs + TIME_SCALE)
+        return q - TIME_WEIGHT * secs / (secs + TIME_SCALE) + self.policy(kind, w)[1]
 
     def pick(self, task: dict, free: list[dict]) -> dict | None:
         req = task["request"]
         kind = req.get("kind") or DEFAULT_KIND
+        free = [w for w in free if not self.policy(kind, w)[0]]   # retired for this kind
         cands = [w for w in free if self.fits(kind, w) and not self.too_hot(w)]
         if not cands:
             # nothing big enough: the largest model that is not too hot (a weaker answer beats none),
@@ -196,7 +199,7 @@ class Learner:
         for w in workers:
             ok, bad = self.quality(kind, w.get("model"))
             out.append({"worker": w["id"], "model": model_key(w.get("model")), "fits": self.fits(kind, w),
-                        "hot": self.too_hot(w), "quality": round((ok + 1) / (ok + bad + 2), 3),
+                        "hot": self.too_hot(w), "retired": self.policy(kind, w)[0], "quality": round((ok + 1) / (ok + bad + 2), 3),
                         "tries": ok + bad, "est_s": round(self.expected_seconds(w, req), 1),
                         "score": round(self.score(kind, w, req, sample=False), 3)})
         return sorted(out, key=lambda r: (not r["fits"], r["hot"], -r["score"]))

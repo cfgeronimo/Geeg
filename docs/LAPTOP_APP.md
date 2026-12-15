@@ -65,6 +65,55 @@ or swarm), **Tasks**, **Jobs**, **Learning**. Open WebUI or LibreChat can be add
 front end by pointing them at `/v1` with model `geeg-auto` (planned in the master roadmap; not
 installed by this change).
 
+## Storage on the 5 TB drive
+
+`vault.py`. Root = `GEEG_STORE`, else `D:\Geeg` (the external drive that already holds
+`D:\Media`, `D:\Backup` and `D:\HomeHub`; nothing outside `D:\Geeg` is touched), else `C:\Geeg\store`.
+
+- **Compacted chats**: the N30 sends `POST /archive/chats {"id", "device", "title", "project", "summary", "messages"}`.
+  Saved gzipped under `chats\<device>\<year>\`, searchable (SQLite FTS5) with `GET /archive/chats?q=`,
+  reopened with `GET /archive/chats/<id>`. Sending the same id again replaces it.
+- **Backups**: `POST /backup/<device>/<name>` with the raw bytes (and `X-Sha256`) — the N30's own
+  encrypted memory export, or a worker's `/data/geeg` tarball. The last 7 per name are kept.
+- The N30 stays the authority for its memory (Dec 15 rule): these are copies it chose to send, and
+  nothing here deletes anything on a phone.
+
+## One Geeg on both devices
+
+`persona.json` on the drive holds how Geeg talks (default = the N30's `ConversationStyle` line: cfg, los,
+boss, answer first, one clarifying question at most) plus **lessons** cfg teaches it. Every laptop
+answer (hand-off, `/v1`) starts from it unless the caller sends its own system message, so a hand-off
+sounds like the phone. Edit it on Desktop → Geeg, or from the N30: `POST /persona {"teach": "..."}`
+or `{"style": "..."}` (phone token allowed). The N30 can fetch `GET /persona` to use the same text.
+
+## Paid models (phase 23)
+
+`cloud.py`: Claude (`ANTHROPIC_API_KEY`, `GEEG_CLAUDE_MODEL`, default `claude-sonnet-5-5`), ChatGPT
+(`OPENAI_API_KEY` + `GEEG_OPENAI_MODEL`) and DeepSeek (`DEEPSEEK_API_KEY` + `GEEG_DEEPSEEK_MODEL`).
+Used only when the request names one (`"cloud": "claude"` on `/handoff`, or model `cloud-claude`
+on `/v1`); never picked by the router, never a fallback, one at a time, labelled "(paid)".
+`GET /cloud` shows which keys are set.
+
+## Experiments: many models per task and phone
+
+`experiments.py` + Desktop → Experiments. A trial = "try this model for this kind (on this phone or
+any)". Trials get tasks like any other candidate (the learner's sampling explores them). With 20+
+results each, **Pick winner** promotes the best (small score bonus) and retires any more than 0.1
+below it for that kind only. **Load next** lists which trial model each phone should load to finish
+its trials, skipping models too big for its RAM (file ≤ 40% of RAM; laptop up to 14 GB). Loading is
+phase 19 (`provision.py push-model` / `serve`) and model swaps still need cfg's yes.
+`experiments-seed.json` loads the current picks plus candidates on first run.
+
+### Best laptop model (6 GB GPU + 16 GB RAM)
+
+Fast default: Huihui-Qwen3.5-9B-abliterated Q4_K_M (mostly on the GPU). Best quality that fits:
+a 27B abliterated at Q3_K_M (~13 GB, GPU + RAM, *~2–4 tok/s*). Newer 27B builds exist now
+([Huihui-Qwen3.8-27B-abliterated](https://huggingface.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF),
+[Qwen3.6-27B MTP](https://huggingface.co/huihui-ai/Huihui-Qwen3.6-27B-abliterated-MTP-GGUF)); they are
+seeded as laptop trials against the Qwen3.5 27B already in `C:\Models\library`, so the measurements
+choose. A MoE such as [Qwen3.5-35B-A3B abliterated](https://huggingface.co/noctrex/Huihui-Qwen3.5-35B-A3B-abliterated-MXFP4_MOE-GGUF)
+would be faster per token but its files are ~18 GB+, past what 16 GB RAM can hold; skip until more RAM.
+
 ## Run
 
 ```powershell
@@ -75,7 +124,8 @@ py laptop_app.py          # http://192.168.1.7:8770
 
 Options: `GEEG_LAPTOP_WORKER=0` (don't use the laptop's own model), `GEEG_LAPTOP_MODEL_URL`
 (default `http://127.0.0.1:8091`), `GEEG_LAPTOP_MODEL`, `GEEG_LAPTOP_MODEL_TOKEN`, `GEEG_HEAT=0`.
-Tests: `py -m unittest test_provision test_coordinator test_laptop_app` (46 pass in the cloud).
+Tests: `py -m unittest test_provision test_coordinator test_laptop_app test_vault_experiments` (60 pass in the cloud).
+Storage: `GEEG_STORE` (default `D:\Geeg`).
 
 ## Research used
 
