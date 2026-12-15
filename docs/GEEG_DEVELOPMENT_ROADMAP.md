@@ -20,7 +20,7 @@ Priority: **P0** do next, **P1** soon, **P2** later, **P3** someday. Complexity:
 | CF2 | Tier safety net: `alwaysConfirm` names + registry test (C2) | P0 | Future tools can't skip the yes by mistake | CF1 | S | A tool named `*.send`/`*.delete`/`*.install`/`pay.*` without tier C fails the build's tests | New `ToolRegistryPolicyTest` |
 | CF3 | Root shell timeout/destroy, per-command result (H2) | P0 | Root grants report truthfully; no stuck `su` | Root-grant update landed (PR 1 thread) | S | Grants batch finishes or names the failing command; no orphan process | JVM test with fake shell; one manual run on N30 |
 | CF4 | Merge PR 1 tip into PR 3 before PR 3 installs (H5) | P0 | One app with both root grants and wake word | PR 3 thread's choice | S | PR 3 contains `57f8c66` or later | PR 3's full suite |
-| CF5 | Root grants follow feature switches (H1, see decision D1) | P1 | Off means off, while keeping cfg's auto-grant | CF3, cfg's pick on D1 | S | Accessibility/listener only enabled while their switches are on; every grant logged | Unit test on the grant list per switch state |
+| CF5 | Root grants follow feature switches (H1, decision D1, cfg picked it) | P0 | Off means off, while keeping cfg's auto-grant | — | S | **Done on this branch** for "Phone tools"; PR 3's switches to join | `RootGrantsTest`, `PhoneToolsSwitchTest` |
 
 ## 2. Infrastructure
 

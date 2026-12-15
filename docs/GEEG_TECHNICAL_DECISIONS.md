@@ -13,7 +13,7 @@ Decisions from the architecture audit. Where the audit brief disagrees with some
   1. *Keep as is* (cfg's current decision). Simple; the phone is cfg's, rooted, single user.
   2. *Grant follows switches* (recommended): keep auto-grant, but enable the accessibility service and notification listener only while a feature that needs them is on; log each grant; a Settings switch "Root: grant permissions automatically" (default on). Satisfies both: no taps needed, and off still means off.
   3. *Ask once per permission* with a Settings explanation. Contradicts cfg's no-manual-steps rule.
-- **Decision:** keep option 1 running; option 2 is roadmap item CF5 and needs cfg's pick before it is built.
+- **Decision (cfg picked option 2, Dec 15 11:59Z):** grant follows switches. Built on PR 4: runtime permissions, all files, write settings, overlay and battery exemptions are still granted on every start; the notification listener and the accessibility service are turned on only while "Phone tools" is on, and turned off through root when it is switched off. Each command runs as its own `su` call and its result is logged (tag `GeegRoot`). When PR 3's screen tools and wake word land, their switches join this list.
 - **Documented reasons per access** (needed whichever option): mic = calls/wake word; contacts/phone/SMS = call and text tools (always confirmed); calendar = briefing/calendar tools; location = weather/maps; camera/media = photo text; all files = file find/open; notifications = read-outs/replies; accessibility = screen read/control; write settings = brightness; battery exemption = wake word and scheduled briefing.
 
 ## D2. Standing go-ahead to push app updates vs. "do not push or install without explicit authorisation"

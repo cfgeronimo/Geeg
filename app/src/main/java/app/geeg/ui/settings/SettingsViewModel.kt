@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.geeg.AppContainer
+import app.geeg.RootGrants
 import app.geeg.assist.AssistSettingsStore
 import app.geeg.keys.ApiKey
 import app.geeg.keys.ApiKeyStore
@@ -35,6 +36,8 @@ class SettingsViewModel(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val phoneModels: PhoneModelFiles = PhoneModelFiles.None,
     private val assist: AssistSettingsStore? = null,
+    /** Runs after the "Phone tools" switch is saved; the app passes root grants (decision D1). */
+    private val onPhoneToolsChanged: (Boolean) -> Unit = {},
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SettingsUiState())
@@ -125,7 +128,10 @@ class SettingsViewModel(
     /** Turns the phone tools on or off. */
     fun setPhoneTools(on: Boolean) {
         val store = assist ?: return
-        viewModelScope.launch { store.set(store.get().copy(phoneTools = on)) }
+        viewModelScope.launch {
+            store.set(store.get().copy(phoneTools = on))
+            withContext(io) { onPhoneToolsChanged(on) }
+        }
     }
 
     fun resetToday(provider: Provider) {
@@ -151,6 +157,7 @@ class SettingsViewModel(
                     spend = container.spendStore,
                     phoneModels = container.phoneModels,
                     assist = container.assistSettings,
+                    onPhoneToolsChanged = { on -> RootGrants.apply(container.appContext, on) },
                 )
             }
         }
