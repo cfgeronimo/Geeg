@@ -366,3 +366,48 @@ phase reuses their parts.
 ### Remove
 
 Switch off in Settings, then delete `app.geeg.call` and the speech and voice model files.
+
+## Phases 13–15 — added Dec 15 (build after the phase 12 voice call)
+
+What Geeg has today: a weather, calendar or Pokémon GO source: none. Reading notifications: planned only
+(phase 5). Calendar read: planned only (phase 8). Chat memory: planned (phase 7 and the Dec 15 plan).
+Voice out: phase 12 (first version, not yet on the phone). These three phases reuse those pieces.
+Each is its own package, can be switched off in Settings, and nothing goes on the phone without cfg's yes.
+
+### Phase 13 — Spoken morning briefing
+
+- Triggered by "Geeg, good morning", a button, or an optional time cfg sets. Spoken with the phase 12 voice.
+- **Weather:** Open-Meteo (free, no key) for home's location, today's high/low, rain chance, and
+  anything unusual. Cached so it still answers offline with the last forecast.
+- **My day:** today's calendar events and reminders (phase 8 read-only Calendar; until then, the
+  phone's own calendar through `CalendarContract`, read-only).
+- **Pokémon GO events:** today's and the next few days' events from a public event feed (e.g. the
+  community ScrapedDuck JSON of LeekDuck events; source to confirm). For each event: its name,
+  the best local time to play where it is live (local-time events like Community Day run in each
+  player's own time zone; global events have one fixed time), and that time in Pacific time.
+- The briefing text is made by the on-phone model from these facts; numbers and times are inserted
+  from the data, not written by the model, so they can't be invented.
+- Tests: feed parsers with saved sample files, time-zone conversion (local vs global events, DST
+  days), and the briefing builder with fakes.
+- Remove: switch off, delete `app.geeg.briefing`.
+
+### Phase 14 — Notifications read out and hands-free replies (earbuds)
+
+- Builds on phase 5's `NotificationListenerService` (enabled once by root). When earbuds are
+  connected and cfg turns it on, new notifications are summarised and read aloud; a block list
+  and quiet hours keep it calm. "What did I miss?" gives a summary of the waiting ones.
+- Replies by voice through the notification's own reply action (`RemoteInput`), so it works for
+  messaging apps that offer reply. **Every reply to another person is read back and sent only
+  after cfg says "yes" (tier C).** No reply is ever sent automatically.
+- Summaries use the on-phone model only; notification text never leaves the phone.
+- Tests: summariser and grouping with fake notifications, the confirm-before-send gate (a reply
+  with no "yes" is never sent), block list.
+- Remove: switch off, revoke the listener, delete `app.geeg.notify`.
+
+### Phase 15 — "Where was I"
+
+- When Geeg opens, it shows (and in a call, says) the last project or task cfg was on: the last
+  chat topic, the last command run, and any open task, from the on-phone memory store.
+- One tap or "carry on" resumes it; "something else" clears it. Stored only on the phone.
+- Tests: the resume card picks the latest open item; nothing shows when there is none.
+- Remove: switch off, delete `app.geeg.resume`.
