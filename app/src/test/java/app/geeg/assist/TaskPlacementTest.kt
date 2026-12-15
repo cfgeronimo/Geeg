@@ -8,9 +8,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TaskPlacementTest {
-    private val home = Context(laptopReachable = true, onHomeWifi = true)
-    private val away = Context(laptopReachable = false, onHomeWifi = false)
-    private val homeLaptopOff = Context(laptopReachable = false, onHomeWifi = true)
+    private val home = Context(laptopReachable = true, onHomeWifi = true, phoneOnly = false)
+    private val away = Context(laptopReachable = false, onHomeWifi = false, phoneOnly = false)
+    private val homeLaptopOff = Context(laptopReachable = false, onHomeWifi = true, phoneOnly = false)
 
     @Test fun readsTheKindOfJob() {
         assertEquals(Job.CODE_OR_BUILD, TaskPlacement.classify("build me an app that tracks water"))
@@ -21,6 +21,15 @@ class TaskPlacementTest {
         assertEquals(Job.SMALL_SCRIPT, TaskPlacement.classify("write a script to rename my files"))
         assertEquals(Job.QUICK_ANSWER, TaskPlacement.classify("how tall is Everest"))
         assertEquals(Job.OFFLINE, TaskPlacement.classify("how tall is Everest", offline = true))
+    }
+
+    @Test fun phoneOnlyByDefaultEvenWithTheLaptopUp() {
+        val ctx = Context(laptopReachable = true, onHomeWifi = true)
+        val memory = RoutingMemory().apply { corrected(Job.QUICK_ANSWER, Where.LAPTOP) }
+        for (job in Job.entries) {
+            val where = TaskPlacement.place(job, ctx, memory).where
+            assertEquals(job.name, if (job.heavy) Where.PHONE_LIGHT else Where.PHONE, where)
+        }
     }
 
     @Test fun lightJobsStayOnThePhoneHeavyGoToTheLaptop() {

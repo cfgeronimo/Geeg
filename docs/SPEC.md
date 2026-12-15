@@ -217,3 +217,7 @@ The model router still picks the model inside it. Full logic: `docs/COMMANDS.md`
   again when it runs, and an earlier yes does not carry over.
 - **Learning:** "do that on the laptop" or "do it on the phone" counts double, and a failure counts
   toward the other machine. Two net votes flip the default for that kind of job. Votes can be wiped.
+
+- **For now, phone only (cfg, 2026-12-15):** `phoneOnly` is on by default. Every task runs on the
+  phone, heavy ones as the lighter phone version, and nothing is sent to or queued for the laptop.
+  The laptop rules above apply once cfg says to expand to the laptop.

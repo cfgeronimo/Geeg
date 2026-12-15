@@ -204,3 +204,7 @@ Small scripts (rename files, batch tasks, quick Python) can run on the N30 throu
 `com.termux.permission.RUN_COMMAND`. Scripts live in one folder Geeg owns, and model-written code
 never runs unseen. App builds stay on the laptop, because Gradle and the Android SDK are too heavy for
 the phone. Installing Termux needs cfg's yes.
+
+**Phone only for now (cfg, 2026-12-15):** until cfg says to expand, `phoneOnly` is on. Light jobs
+run on the phone, heavy ones get the phone's lighter version ("the laptop isn't set up for Geeg
+yet"), and nothing is queued for the laptop.

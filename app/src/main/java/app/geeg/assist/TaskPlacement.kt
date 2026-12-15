@@ -28,6 +28,8 @@ object TaskPlacement {
         val onHomeWifi: Boolean,
         val batteryPercent: Int = 100,
         val charging: Boolean = false,
+        /** cfg, 2026-12-15: phone only for now; the laptop is added later. Nothing is sent or queued for it. */
+        val phoneOnly: Boolean = true,
     ) {
         val laptopUsable get() = laptopReachable && onHomeWifi
         val lowBattery get() = batteryPercent < LOW_BATTERY && !charging
@@ -57,6 +59,13 @@ object TaskPlacement {
     }
 
     fun place(job: Job, ctx: Context, memory: RoutingMemory? = null): Placement {
+        if (ctx.phoneOnly) {
+            return if (job.heavy) {
+                Placement(job, Where.PHONE_LIGHT, "Doing what the phone can; the laptop isn't set up for Geeg yet.")
+            } else {
+                Placement(job, Where.PHONE, "on the phone")
+            }
+        }
         val learned = memory?.preferred(job)
         val wantsLaptop = when {
             learned != null -> learned == Where.LAPTOP
