@@ -30,7 +30,7 @@ class PhoneTools(
     /** Told when a tool fails for a request (lessons learned). */
     private val onFailed: suspend (request: String, tool: String, said: String) -> Unit = { _, _, _ -> },
 ) {
-    private val routines = Routines()
+    private val routines = Routines(store = RoutineStore.InFile(java.io.File(context.filesDir, "routines.tsv")))
 
     private val clock = Clock.systemDefaultZone()
 
@@ -77,6 +77,7 @@ class PhoneTools(
         if (latest == null || pick != null && pick != Provider.ON_PHONE || !switches.get().phoneTools) {
             return fallback(conversation, pick)
         }
+        saveRoutine(latest)?.let { return answer(it) }
         return when (val o = runner.handle(latest)) {
             is ToolRunner.Outcome.Ran -> answer(o.result.screen).also { failed(latest, o) }
             is ToolRunner.Outcome.NeedsYes -> answer(o.question)
@@ -91,12 +92,23 @@ class PhoneTools(
      */
     suspend fun spoken(request: String): String? {
         if (!switches.get().phoneTools) return null
+        saveRoutine(request)?.let { return it }
         return when (val o = runner.handle(request, useModel = false)) {
             is ToolRunner.Outcome.Ran -> o.result.spoken.also { failed(request, o) }
             is ToolRunner.Outcome.NeedsYes -> o.question
             is ToolRunner.Outcome.Cancelled -> o.spoken
             ToolRunner.Outcome.NotATool -> null
         }
+    }
+
+    /** "save that as a routine called X": the tools that just worked become routine X (base memory "D"). */
+    private fun saveRoutine(request: String): String? {
+        val m = SAVE_ROUTINE.find(request.trim().trimEnd('.', '!')) ?: return null
+        val name = m.groupValues[1].trim()
+        val calls = runner.recentCalls()
+        if (calls.isEmpty()) return "There's nothing from the last few minutes to save yet."
+        routines.save(name, calls)
+        return "Saved $name: ${calls.joinToString(", ") { it.tool }}. Say \"run my $name routine\"."
     }
 
     private suspend fun failed(request: String, o: ToolRunner.Outcome.Ran) {
@@ -121,6 +133,10 @@ class PhoneTools(
     }
 
     companion object {
+        private val SAVE_ROUTINE = Regex(
+            """^(?:save|remember) (?:that|this|these steps|those steps|what you just did) as (?:a |my )?routine (?:called |named )?(.+)$""",
+            RegexOption.IGNORE_CASE,
+        )
         const val MODEL_LABEL = "phone tools"
         const val MAX_CALL_TOKENS = 96
         const val PLAIN = "You are a precise helper. Answer briefly. Do not think out loud."

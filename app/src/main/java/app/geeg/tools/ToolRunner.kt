@@ -55,6 +55,22 @@ class ToolRunner(
         return gate(checked, request)
     }
 
+    private val history = ArrayDeque<Pair<Long, ToolCall>>()
+
+    /** Tools that ran and worked in the last [withinMillis], oldest first (for "save that as a routine"). */
+    fun recentCalls(withinMillis: Long = 10 * 60 * 1000L, max: Int = 6): List<ToolCall> = synchronized(history) {
+        val from = now() - withinMillis
+        history.filter { it.first >= from }.map { it.second }.takeLast(max)
+    }
+
+    private fun remember(call: ToolCall, result: ToolResult) {
+        if (!result.ok || call.tool == "routine.run") return
+        synchronized(history) {
+            history.addLast(now() to call)
+            while (history.size > 20) history.removeFirst()
+        }
+    }
+
     private suspend fun gate(call: ToolCall, request: String): Outcome {
         val tool = registry[call.tool] ?: return Outcome.NotATool
         val risky = tool.tier(call.args) == Tier.C || (request.isNotBlank() && RiskyAction.needsConfirm(request) && tool.tier(call.args) != Tier.A)
@@ -86,6 +102,7 @@ class ToolRunner(
             ToolResult.failed("That didn't work.")
         }
         runCatching { onRan(call, result, (System.nanoTime() - start) / 1_000_000) }
+        remember(call, result)
         return result
     }
 

@@ -40,3 +40,9 @@ summary ("turn the day into lasting facts") is left for later, off the critical 
 brought up once: "home" = the phone is on Wi-Fi at cfg's next message; "next time we talk" = the next
 message at least 2 min later. With Smart conversation the model says it first; on code answers it is
 appended. No background trigger yet (a Wi-Fi-connect notification is a later option). "show my plans".
+
+## D — reusable workflows (2026-12-15)
+"Save that as a routine called movie night" turns the tools that worked in the last 10 minutes (up to
+6) into cfg's own routine, kept in files/routines.tsv; "run my movie night routine" replays it through
+the same safety gate (tier C steps still ask). Built on the existing Routines tool rather than PR 2's
+LearningLog, which is not wired into the app; no second store.
