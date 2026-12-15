@@ -43,4 +43,13 @@ class SafeAndMeasurableTest {
         assertTrue(lines.size in 500..600)
         assertTrue(lines.last().contains("t.699"))
     }
+
+    @Test
+    fun smallTalkNeverGoesToAModelPickedTool() = runTest {
+        var asked = 0
+        val runner = ToolRunner(ToolRegistry(listOf(Stuck())), ToolRules()) { _, _ -> asked++; """{"tool":"time.now","args":{}}""" }
+        assertEquals(ToolRunner.Outcome.NotATool, runner.handle("how was your day"))
+        assertEquals(ToolRunner.Outcome.NotATool, runner.handle("hey geeg, how's it going today"))
+        assertEquals(0, asked)
+    }
 }

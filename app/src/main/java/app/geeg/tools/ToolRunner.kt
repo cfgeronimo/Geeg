@@ -45,7 +45,7 @@ class ToolRunner(
                 return if (RiskyAction.isYes(request)) Outcome.Ran(call, execute(call)) else Outcome.Cancelled()
             }
         }
-        val call = rules.matches(request).firstNotNullOfOrNull(registry::check) ?: (if (useModel) viaModel(request) else null) ?: return Outcome.NotATool
+        val call = rules.matches(request).firstNotNullOfOrNull(registry::check) ?: (if (useModel && !SMALL_TALK.containsMatchIn(request.trim())) viaModel(request) else null) ?: return Outcome.NotATool
         return gate(call, request)
     }
 
@@ -128,6 +128,12 @@ class ToolRunner(
 
     companion object {
         const val TOOL_TIMEOUT_MILLIS = 20_000L
+
+        /** Chat, not a tool request, even with words like "day" or "time" in it. */
+        private val SMALL_TALK = Regex(
+            """^(?:hey |hi |yo |so )?(?:geeg,? )?(?:how (?:are|r) (?:you|u)|how'?s it going|how'?s (?:your|the) day|how was (?:your|ur) (?:day|night|weekend|morning)|what'?s up|how have you been|what are you up to|did you have a good (?:day|time))\b""",
+            RegexOption.IGNORE_CASE,
+        )
         /** How long a read-back question stays open (2026-12-15 audit, critical fix C1). */
         const val CONFIRM_WINDOW_MILLIS = 60_000L
     }
