@@ -1,0 +1,17 @@
+=== taskset c0 ./llama-bench -m /data/media/0/Android/data/app.geeg/files/models/Huihui-Qwen3.5-4B-abliterated.Q4_K_M.gguf -p 128 -n 64 -t 2 -r 2 (Thermal Status: 3) cpu6=2208000
+| model                          |       size |     params | backend    | threads |            test |                  t/s |
+| qwen35 4B Q4_K - Medium        |   2.51 GiB |     4.21 B | CPU        |       2 |           pp128 |          3.03 ± 0.01 |
+| qwen35 4B Q4_K - Medium        |   2.51 GiB |     4.21 B | CPU        |       2 |            tg64 |          2.80 ± 0.03 |
+=== ./llama-bench -m /data/media/0/Android/data/app.geeg/files/models/Huihui-Qwen3.5-4B-abliterated.Q4_K_M.gguf -p 128 -n 64 -t 2 -r 2 (Thermal Status: 3) cpu6=2208000
+| model                          |       size |     params | backend    | threads |            test |                  t/s |
+| qwen35 4B Q4_K - Medium        |   2.51 GiB |     4.21 B | CPU        |       2 |           pp128 |          2.90 ± 0.22 |
+| qwen35 4B Q4_K - Medium        |   2.51 GiB |     4.21 B | CPU        |       2 |            tg64 |          1.72 ± 0.36 |
+=== ./llama-bench -m /data/media/0/Android/data/app.geeg/files/models/Huihui-Qwen3.5-4B-abliterated.Q4_K_M.gguf -p 128 -n 64 -t 4 -r 2 (Thermal Status: 3) cpu6=2208000
+| model                          |       size |     params | backend    | threads |            test |                  t/s |
+| qwen35 4B Q4_K - Medium        |   2.51 GiB |     4.21 B | CPU        |       4 |           pp128 |          2.69 ± 0.02 |
+| qwen35 4B Q4_K - Medium        |   2.51 GiB |     4.21 B | CPU        |       4 |            tg64 |          1.72 ± 1.84 |
+=== ./llama-bench -m /data/media/0/Android/data/app.geeg/files/models/Huihui-Qwen3.5-4B-abliterated.Q4_K_M.gguf -p 128 -n 64 -t 6 -r 2 (Thermal Status: 3) cpu6=2208000
+| model                          |       size |     params | backend    | threads |            test |                  t/s |
+| qwen35 4B Q4_K - Medium        |   2.51 GiB |     4.21 B | CPU        |       6 |           pp128 |          2.91 ± 0.00 |
+| qwen35 4B Q4_K - Medium        |   2.51 GiB |     4.21 B | CPU        |       6 |            tg64 |          3.32 ± 0.02 |
+BENCH_DONE
