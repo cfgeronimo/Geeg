@@ -559,3 +559,10 @@ recommended order are in [TOOLS.md](TOOLS.md). It's research only, with nothing 
 ## Architecture audit and revised plan (2026-12-15)
 
 An audit of the code as built, with a revised, prioritised plan that works around the work in progress (benchmark, PR 1 update, PR 3): `GEEG_ARCHITECTURE_AUDIT.md`, `GEEG_INFRASTRUCTURE_IMPROVEMENTS.md`, `GEEG_DEVELOPMENT_ROADMAP.md`, `GEEG_TESTING_MATRIX.md`, `GEEG_TECHNICAL_DECISIONS.md`. Nothing above is removed or renumbered; the new items point back at these phases.
+
+## Conversation and project memory (cfg's spec, 2026-12-15 13:32)
+
+Status: built in `app.geeg.mind`, switches "Smart conversation" and "Projects and memory" (off by default).
+Covers: persona and clarification rules, short context from notes / project / older turns, projects with
+tasks and decisions, "where were we". Not yet: agentic multi-step workflows, laptop project work (waits
+for the laptop expansion), embeddings search (keyword match for now).

@@ -71,6 +71,8 @@ fun SettingsRoute(viewModel: SettingsViewModel, onBack: () -> Unit) {
         onResetToday = viewModel::resetToday,
         onPickPhoneModel = viewModel::pickPhoneModel,
         onPhoneTools = viewModel::setPhoneTools,
+        onSmartConversation = viewModel::setSmartConversation,
+        onProjectsMemory = viewModel::setProjectsMemory,
     )
 }
 
@@ -101,6 +103,8 @@ fun SettingsScreen(
     onResetToday: (Provider) -> Unit = {},
     onPickPhoneModel: (PhoneModel) -> Unit = {},
     onPhoneTools: (Boolean) -> Unit = {},
+    onSmartConversation: (Boolean) -> Unit = {},
+    onProjectsMemory: (Boolean) -> Unit = {},
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -132,6 +136,8 @@ fun SettingsScreen(
         ) {
             PhoneModelCard(state.phone, onPickPhoneModel)
             PhoneToolsCard(state.phoneTools, onPhoneTools)
+            SwitchCard(R.string.smart_conversation_title, R.string.smart_conversation_detail, state.smartConversation, onSmartConversation)
+            SwitchCard(R.string.projects_memory_title, R.string.projects_memory_detail, state.projectsMemory, onProjectsMemory)
             state.cards.forEach { card ->
                 ProviderCardView(
                     card = card,
@@ -247,7 +253,11 @@ private fun ProviderCardView(
 }
 
 @Composable
-private fun PhoneToolsCard(on: Boolean, onChange: (Boolean) -> Unit) {
+private fun PhoneToolsCard(on: Boolean, onChange: (Boolean) -> Unit) =
+    SwitchCard(R.string.phone_tools_title, R.string.phone_tools_detail, on, onChange)
+
+@Composable
+private fun SwitchCard(@androidx.annotation.StringRes title: Int, @androidx.annotation.StringRes detail: Int, on: Boolean, onChange: (Boolean) -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -261,9 +271,9 @@ private fun PhoneToolsCard(on: Boolean, onChange: (Boolean) -> Unit) {
                 .padding(16.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.phone_tools_title), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    stringResource(R.string.phone_tools_detail),
+                    stringResource(detail),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )

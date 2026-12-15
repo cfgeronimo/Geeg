@@ -67,7 +67,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
                 Provider.CLAUDE to ClaudeClient(),
                 Provider.CHATGPT to ChatGptClient(),
                 Provider.DEEPSEEK to DeepSeekClient(),
-                Provider.ON_PHONE to OnPhoneClient(phoneEngine, phoneModels),
+                Provider.ON_PHONE to OnPhoneClient(phoneEngine, phoneModels) { mindLayer.system(it) },
                 Provider.LAPTOP to LaptopClient(homeNetwork),
             ),
             keys = keys,
@@ -100,5 +100,27 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     /** The conversation the chat and the voice call share, on the phone only. */
     val conversation = app.geeg.conversation.ConversationStore(java.io.File(appContext.filesDir, "conversation.jsonl"))
 
-    val callBrain = PhoneCallBrain(phoneEngine, phoneModels, settingsStore, router)
+    val callBrain = PhoneCallBrain(
+        phoneEngine, phoneModels, settingsStore, router,
+        system = { mindLayer.system(it, app.geeg.call.CALL_RULES) },
+        direct = { mindLayer.answer(it) },
+    )
+
+    /** Projects and memory, and Geeg's persona (`app.geeg.mind`); both switches off by default. */
+    val mindLayer by lazy {
+        app.geeg.mind.MindLayer(
+            app.geeg.mind.Mind(app.geeg.mind.SqliteProjects(appContext), app.geeg.tools.SqliteNotes(appContext)),
+            assistSettings,
+        )
+    }
+
+    /** The chat's way in: project requests first (when switched on), then the tools, then the router. */
+    suspend fun chatSend(conversation: List<app.geeg.providers.ChatMessage>, pick: Provider?): app.geeg.router.RouteResult {
+        if (pick == null || pick == Provider.ON_PHONE) {
+            mindLayer.answer(conversation)?.let {
+                return app.geeg.router.RouteResult.Answered(it, Provider.ON_PHONE, "Geeg memory (on phone)", emptyList())
+            }
+        }
+        return phoneTools.send(conversation, pick)
+    }
 }

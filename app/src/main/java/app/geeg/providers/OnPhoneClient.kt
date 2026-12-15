@@ -16,6 +16,8 @@ import kotlin.coroutines.coroutineContext
 class OnPhoneClient(
     private val engine: LocalEngine,
     private val files: PhoneModelFiles,
+    /** The system messages for a conversation: the plain local prompt unless "Smart conversation" is on. */
+    private val system: suspend (List<ChatMessage>) -> List<String> = { listOf(LOCAL_SYSTEM_PROMPT) },
 ) : ChatClient {
 
     override suspend fun complete(model: String, messages: List<ChatMessage>, apiKey: ApiKey): ProviderResult {
@@ -25,7 +27,7 @@ class OnPhoneClient(
                 ProviderResult.Failure.Kind.UNAVAILABLE,
                 "${phoneModel.displayName} is not on the phone yet",
             )
-        val prompt = listOf("system" to LOCAL_SYSTEM_PROMPT) + recent(messages).map { roleOf(it) to it.text }
+        val prompt = system(messages).map { "system" to it } + recent(messages).map { roleOf(it) to it.text }
         val answer = try {
             val stream = coroutineContext[AnswerStream]
             if (stream == null) {

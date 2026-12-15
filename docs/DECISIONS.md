@@ -117,3 +117,15 @@
 - Turn end: 0.8 s of silence after speech (recognizer endpoint rule). Call answers are capped at 200
   tokens and told to be 1–3 spoken sentences.
 - First version runs while the call screen is open (screen kept on), not in a background service yet.
+
+## 2026-12-15 — Conversation and project memory (cfg's 13:32 spec, `app.geeg.mind`)
+
+- Two new Settings switches, both off by default: "Smart conversation" (one shared persona plus a short
+  "keep in mind" context) and "Projects and memory" (projects, tasks, decisions, "where were we").
+- Project requests are answered by code from SQLite on the phone (`geeg_projects.db`), not by the
+  model: exact, instant, and nothing invented. Labelled "Geeg memory (on phone)". Anything code does not
+  recognise goes on to the phone tools and the model as before.
+- The persona prompt keeps the command list first and unchanged; the context (matching notes, current
+  project and open tasks, older requests) goes in a second system message, so the phone's cached prompt
+  start stays valid. Same rules for chat and the voice call.
+- Still phone-only, no cloud escalation; permissions stay in code (tier C confirms unchanged).

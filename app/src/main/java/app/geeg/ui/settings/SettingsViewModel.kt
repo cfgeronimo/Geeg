@@ -66,7 +66,7 @@ class SettingsViewModel(
         }
         assist?.let { store ->
             viewModelScope.launch {
-                store.settings.collect { a -> _state.update { it.copy(phoneTools = a.phoneTools) } }
+                store.settings.collect { a -> _state.update { it.copy(phoneTools = a.phoneTools, smartConversation = a.smartConversation, projectsMemory = a.projectsMemory) } }
             }
         }
         viewModelScope.launch {
@@ -132,6 +132,18 @@ class SettingsViewModel(
             store.set(store.get().copy(phoneTools = on))
             withContext(io) { onPhoneToolsChanged(on) }
         }
+    }
+
+    /** Turns Geeg's persona and memory context on or off. */
+    fun setSmartConversation(on: Boolean) {
+        val store = assist ?: return
+        viewModelScope.launch { store.set(store.get().copy(smartConversation = on)) }
+    }
+
+    /** Turns project and memory commands on or off. */
+    fun setProjectsMemory(on: Boolean) {
+        val store = assist ?: return
+        viewModelScope.launch { store.set(store.get().copy(projectsMemory = on)) }
     }
 
     fun resetToday(provider: Provider) {

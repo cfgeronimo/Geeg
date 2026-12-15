@@ -13,6 +13,10 @@ data class SettingsUiState(
     val phone: PhoneModelState = PhoneModelState(),
     /** The "Phone tools" switch (`app.geeg.tools`). Off by default. */
     val phoneTools: Boolean = false,
+    /** "Smart conversation" (`app.geeg.mind`): persona and memory context. Off by default. */
+    val smartConversation: Boolean = false,
+    /** "Projects and memory" (`app.geeg.mind`). Off by default. */
+    val projectsMemory: Boolean = false,
 )
 
 /** The model on the phone: which one Geeg uses, and which files are there. */
