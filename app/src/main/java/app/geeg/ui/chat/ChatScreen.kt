@@ -149,7 +149,7 @@ fun ChatScreen(
             if (state.items.isEmpty()) {
                 Greeting()
             } else {
-                MessageList(state.items, state.sending, onRetry, onOpenSettings)
+                MessageList(state.items, state.sending, state.streaming, onRetry, onOpenSettings)
             }
         }
     }
@@ -217,11 +217,12 @@ private fun Greeting() {
 private fun MessageList(
     items: List<ChatItem>,
     sending: Boolean,
+    streaming: String,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val listState = rememberLazyListState()
-    LaunchedEffect(items.size, sending) {
+    LaunchedEffect(items.size, sending, streaming.length / 80) {
         val rows = items.size + if (sending) 1 else 0
         if (rows > 0) listState.animateScrollToItem(rows - 1)
     }
@@ -239,7 +240,14 @@ private fun MessageList(
             }
         }
         if (sending) {
-            item(key = "thinking") { ThinkingRow() }
+            // The answer appears word by word as the phone model writes it.
+            item(key = "thinking") {
+                if (streaming.isEmpty()) {
+                    ThinkingRow()
+                } else {
+                    SelectionContainer { Text(text = streaming, style = GeegText.Assistant) }
+                }
+            }
         }
     }
 }

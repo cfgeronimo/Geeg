@@ -7,6 +7,7 @@ import app.geeg.local.LocalText
 import app.geeg.local.PhoneModel
 import app.geeg.local.PhoneModelFiles
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.coroutines.coroutineContext
 
 /**
  * The abliterated model running on the phone itself. [model] is a [PhoneModel] id; the key is
@@ -26,7 +27,12 @@ class OnPhoneClient(
             )
         val prompt = listOf("system" to LOCAL_SYSTEM_PROMPT) + recent(messages).map { roleOf(it) to it.text }
         val answer = try {
-            engine.chat(file, prompt, MAX_ANSWER_TOKENS)
+            val stream = coroutineContext[AnswerStream]
+            if (stream == null) {
+                engine.chat(file, prompt, MAX_ANSWER_TOKENS)
+            } else {
+                engine.chatStream(file, prompt, MAX_ANSWER_TOKENS, stream.onText)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: IllegalStateException) {

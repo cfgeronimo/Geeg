@@ -8,6 +8,8 @@ data class ChatUiState(
     val items: List<ChatItem> = emptyList(),
     val pick: Provider? = null,
     val sending: Boolean = false,
+    /** The answer so far while the phone model writes it; empty when not streaming. */
+    val streaming: String = "",
     val spentTodayMicros: Long = 0,
 )
 

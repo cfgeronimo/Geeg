@@ -6,6 +6,11 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.geeg.AppContainer
+import app.geeg.conversation.Channel
+import app.geeg.conversation.ConversationStore
+import app.geeg.conversation.Line
+import app.geeg.local.LocalText
+import app.geeg.providers.AnswerStream
 import app.geeg.providers.ChatMessage
 import app.geeg.providers.Provider
 import app.geeg.router.RouteResult
@@ -20,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The chat screen's view of the model router. */
 fun interface ChatRouter {
@@ -33,6 +39,8 @@ fun interface ChatRouter {
 class ChatViewModel(
     private val router: ChatRouter,
     spentTodayMicros: Flow<Long>,
+    /** The history shared with the voice call; null keeps the chat in memory only. */
+    private val conversation: ConversationStore? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ChatUiState())
@@ -41,10 +49,30 @@ class ChatViewModel(
     private var call: Job? = null
     private var nextId = 0L
 
+    /** Ids of shared-history lines already shown, so call turns are added once. */
+    private val shownLines = mutableSetOf<Long>()
+
+    /** False only while the saved history is first loaded into the screen. */
+    private var started = false
+
     init {
         viewModelScope.launch {
             spentTodayMicros.collect { micros -> _state.update { it.copy(spentTodayMicros = micros) } }
         }
+        conversation?.let { store ->
+            viewModelScope.launch {
+                store.current.collect { lines ->
+                    val fresh = lines.filter { it.id !in shownLines }
+                    if (lines.isEmpty() && shownLines.isNotEmpty()) shownLines.clear()
+                    if (fresh.isEmpty()) return@collect
+                    shownLines += fresh.map { it.id }
+                    // Lines this screen wrote itself are already on screen; the call's are added here.
+                    val fromCall = fresh.filter { it.channel == Channel.CALL || !started }.map(::itemOfLine)
+                    if (fromCall.isNotEmpty()) _state.update { it.copy(items = it.items.withoutProblem() + fromCall) }
+                }
+            }
+        }
+        started = true
     }
 
     /** Sets the model chip. Null is Auto. */
@@ -56,6 +84,7 @@ class ChatViewModel(
         val message = text.trim()
         if (message.isEmpty() || _state.value.sending) return
         _state.update { it.copy(items = it.items.withoutProblem() + ChatItem.User(newId(), message)) }
+        remember(ChatMessage(ChatMessage.Role.USER, message))
         ask()
     }
 
@@ -76,16 +105,35 @@ class ChatViewModel(
     fun newChat() {
         call?.cancel()
         call = null
-        _state.update { it.copy(items = emptyList(), sending = false) }
+        conversation?.newConversation()
+        _state.update { it.copy(items = emptyList(), sending = false, streaming = "") }
+    }
+
+    private fun remember(message: ChatMessage) {
+        conversation?.add(message, Channel.CHAT)?.let { shownLines += it.id }
+    }
+
+    private fun itemOfLine(line: Line): ChatItem = when (line.message.role) {
+        ChatMessage.Role.USER -> ChatItem.User(newId(), line.message.text)
+        ChatMessage.Role.ASSISTANT -> ChatItem.Answer(
+            newId(), line.message.text, Provider.ON_PHONE, if (line.channel == Channel.CALL) "voice call" else "", emptyList(),
+        )
     }
 
     private fun ask() {
-        val conversation = _state.value.items.mapNotNull(::messageOf)
+        val messages = _state.value.items.mapNotNull(::messageOf)
         val pick = _state.value.pick
         _state.update { it.copy(sending = true) }
+        val written = StringBuilder()
+        val stream = AnswerStream { piece ->
+            val text = synchronized(written) { written.append(piece).toString() }
+            // A command line is run, not shown, so it is never streamed onto the screen.
+            val shown = LocalText.clean(text)
+            if (!shown.trimStart('`', '*', ' ').startsWith("CMD")) _state.update { it.copy(streaming = shown) }
+        }
         call = viewModelScope.launch {
             val item = try {
-                itemOf(router.send(conversation, pick))
+                itemOf(withContext(stream) { router.send(messages, pick) })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -98,7 +146,8 @@ class ChatViewModel(
 
     private fun finish(item: ChatItem) {
         call = null
-        _state.update { it.copy(items = it.items + item, sending = false) }
+        if (item is ChatItem.Answer) remember(ChatMessage(ChatMessage.Role.ASSISTANT, item.text))
+        _state.update { it.copy(items = it.items + item, sending = false, streaming = "") }
     }
 
     private fun itemOf(result: RouteResult): ChatItem = when (result) {
@@ -124,6 +173,7 @@ class ChatViewModel(
                 ChatViewModel(
                     router = { conversation, pick -> container.phoneTools.send(conversation, pick) },
                     spentTodayMicros = container.spendStore.today.map { it.values.sum() },
+                    conversation = container.conversation,
                 )
             }
         }

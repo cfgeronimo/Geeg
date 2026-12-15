@@ -431,6 +431,11 @@ Geeg already has a chat screen (bubbles, typing box, model picker). What this ph
 - The phone model by default; a paid model only when cfg picks one for a message.
 - Tests: streaming into the bubble, stop mid-answer, history shared between call and chat, restart
   keeps the history.
+- Status (Dec 15): first version written. Answers stream from the phone model into the chat
+  (`AnswerStream`); command lines are run, never shown. The chat and the call share one history in
+  `conversation.jsonl` in the app's private storage (`ConversationStore`); "New chat" starts a fresh
+  conversation and keeps the old one on file for memory. Remove: delete `app.geeg.conversation`
+  and the `conversation` parameter of `ChatViewModel`.
 
 ### Phase 12b — Get the most out of the model on the N30
 

@@ -65,11 +65,15 @@ class CallSession(
     private val brain: CallBrain,
     private val commands: CommandRunner,
     private val scope: CoroutineScope,
+    /** Earlier lines of the shared conversation, so the call carries on from the chat. */
+    seed: List<ChatMessage> = emptyList(),
+    /** Called with each line the call adds, to keep the shared history. */
+    private val onRemember: (ChatMessage) -> Unit = {},
 ) {
     private val _state = MutableStateFlow(CallState())
     val state: StateFlow<CallState> = _state.asStateFlow()
 
-    private val _history = mutableListOf<ChatMessage>()
+    private val _history = seed.takeLast(MAX_TURNS).toMutableList()
     val history: List<ChatMessage> get() = synchronized(_history) { _history.toList() }
 
     private var turn: Job? = null
@@ -184,6 +188,7 @@ class CallSession(
     }
 
     private fun remember(message: ChatMessage) {
+        runCatching { onRemember(message) }
         synchronized(_history) {
             _history += message
             while (_history.size > MAX_TURNS) _history.removeAt(0)

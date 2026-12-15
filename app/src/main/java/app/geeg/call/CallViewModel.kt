@@ -88,6 +88,8 @@ class CallViewModel(
                     brain = container.callBrain,
                     commands = container.commandRunner,
                     scope = this,
+                    seed = container.conversation.current.value.map { it.message },
+                    onRemember = { container.conversation.add(it, app.geeg.conversation.Channel.CALL) },
                 )
                 update { copy(active = true, problem = null) }
                 launch { session.state.collectLatest { call -> update { copy(active = true, call = call) } } }

@@ -97,5 +97,8 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     val callModels = CallModels(File(appContext.getExternalFilesDir(null), "call"))
 
     /** The call answers with the same phone model, streamed. */
+    /** The conversation the chat and the voice call share, on the phone only. */
+    val conversation = app.geeg.conversation.ConversationStore(java.io.File(appContext.filesDir, "conversation.jsonl"))
+
     val callBrain = PhoneCallBrain(phoneEngine, phoneModels, settingsStore, router)
 }
