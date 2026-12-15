@@ -32,6 +32,8 @@ interface MemoryStore {
     fun forgetNote(noteId: Long)
     /** Removes one item. Only Geeg's own lessons are removed without asking (by [Reflection]). */
     fun forget(id: Long)
+    /** cfg edits an item from the Memory screen. */
+    fun update(id: Long, category: MemoryCategory, text: String)
 
     fun list(category: MemoryCategory, limit: Int = 5): List<MemoryItem> =
         all().filter { it.category == category }.sortedByDescending { it.at }.take(limit)
@@ -108,6 +110,9 @@ class MemoryItems : MemoryStore {
     }
     override fun forget(id: Long) {
         items.removeAll { it.first.id == id }
+    }
+    override fun update(id: Long, category: MemoryCategory, text: String) {
+        items.replaceAll { (m, n) -> (if (m.id == id) m.copy(category = category, text = text) else m) to n }
     }
 }
 
@@ -211,5 +216,14 @@ class SqliteMemory(
 
     override fun forget(id: Long) {
         writableDatabase.delete("memory", "id = ?", arrayOf(id.toString()))
+    }
+
+    override fun update(id: Long, category: MemoryCategory, text: String) {
+        writableDatabase.update(
+            "memory",
+            ContentValues().apply { put("category", category.name); put("text", text) },
+            "id = ?",
+            arrayOf(id.toString()),
+        )
     }
 }

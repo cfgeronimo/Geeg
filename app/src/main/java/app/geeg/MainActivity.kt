@@ -24,6 +24,9 @@ class MainActivity : ComponentActivity() {
                 chatViewModelFactory = ChatViewModel.factory(container),
                 settingsViewModelFactory = SettingsViewModel.factory(container),
                 callViewModelFactory = CallViewModel.factory(this, container),
+                memoryViewModelFactory = app.geeg.ui.mind.MemoryViewModel.factory(container),
+                projectsViewModelFactory = app.geeg.ui.mind.ProjectsViewModel.factory(container),
+                projectFile = { id, name -> java.io.File(container.projectFolder(id), name) },
             )
         }
     }

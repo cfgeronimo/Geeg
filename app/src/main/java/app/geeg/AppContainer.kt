@@ -119,10 +119,16 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         },
     )
 
+    /** Projects, their tasks and decisions (SQLite on the phone). */
+    val projects by lazy { app.geeg.mind.SqliteProjects(appContext) }
+
+    /** Each project's files: `files/projects/<id>/`. */
+    fun projectFolder(id: Long) = File(appContext.filesDir, "projects/$id").apply { mkdirs() }
+
     /** Projects and memory, and Geeg's persona (`app.geeg.mind`); both switches off by default. */
     val mindLayer by lazy {
         app.geeg.mind.MindLayer(
-            app.geeg.mind.Mind(app.geeg.mind.SqliteProjects(appContext), plainNotes, memory = memory),
+            app.geeg.mind.Mind(projects, plainNotes, memory = memory, files = { id -> projectFolder(id).list()?.sorted().orEmpty() }),
             assistSettings,
             lessons = app.geeg.mind.Lessons(memory),
             memory = memory,

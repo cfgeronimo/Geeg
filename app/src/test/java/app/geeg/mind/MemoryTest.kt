@@ -93,4 +93,17 @@ class MemoryTest {
         assertTrue(Playbook.sectionFor("research the best NAS for media")!!.startsWith("Research"))
         assertTrue(Playbook.sectionFor("compare the pixel and the oneplus")!!.startsWith("Comparing"))
     }
+
+    @Test
+    fun projectFilesAndLinksForTheChat() {
+        val mind = Mind(MemoryProjects(), null, { 1L }, MemoryItems(), files = { listOf("plan v2.pdf", "photo.jpg") })
+        mind.handle("start a project called garage shelves")
+        assertEquals(
+            "Garage shelves has 2 files: [plan v2.pdf](geeg://file/1/plan%20v2.pdf), [photo.jpg](geeg://file/1/photo.jpg).",
+            mind.handle("show the files for garage shelves"),
+        )
+        assertTrue(mind.handle("open garage shelves files")!!.startsWith("Garage shelves has 2 files"))
+        assertEquals("[Open Garage shelves](geeg://project/1)", mind.linkFor("Back on Garage shelves."))
+        assertEquals(null, mind.linkFor("It's sunny."))
+    }
 }

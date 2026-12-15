@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -89,9 +90,14 @@ private val ReadingWidth = 720.dp
 private const val MICROS_PER_CENT = Usd.MICROS_PER_DOLLAR / 100
 
 @Composable
-fun ChatRoute(viewModel: ChatViewModel, onOpenSettings: () -> Unit, onStartCall: (() -> Unit)? = null) {
+fun ChatRoute(
+    viewModel: ChatViewModel,
+    onOpenSettings: () -> Unit,
+    onStartCall: (() -> Unit)? = null,
+    onOpenLink: ((String) -> Unit)? = null,
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    ChatScreen(
+    androidx.compose.runtime.CompositionLocalProvider(LocalOpenLink provides onOpenLink) { ChatScreen(
         state = state,
         onSend = viewModel::send,
         onStop = viewModel::stop,
@@ -102,8 +108,13 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenSettings: () -> Unit, onStartCall:
         onStartCall = onStartCall,
         onCarryOn = viewModel::carryOn,
         onSomethingElse = viewModel::somethingElse,
-    )
+    ) }
 }
+
+/** Opens a geeg:// link from an answer or the menu (memory, projects, a project, a project file). */
+val LocalOpenLink = androidx.compose.runtime.staticCompositionLocalOf<((String) -> Unit)?> { null }
+
+private val GEEG_LINK = Regex("""\[([^\]]+)]\((geeg://[^)\s]+)\)""")
 
 /** Phase 15: "Where was I" when Geeg opens on an older conversation. */
 @Composable
@@ -205,6 +216,16 @@ private fun ChatTopBar(
             IconButton(onClick = onOpenSettings) {
                 Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings_title))
             }
+            LocalOpenLink.current?.let { open ->
+                var menu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+                IconButton(onClick = { menu = true }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "More")
+                }
+                androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Memory") }, onClick = { menu = false; open("geeg://memory") })
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Projects") }, onClick = { menu = false; open("geeg://projects") })
+                }
+            }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
     )
@@ -302,9 +323,19 @@ private fun UserBubble(item: ChatItem.User) {
 
 @Composable
 private fun AnswerRow(item: ChatItem.Answer) {
+    val links = GEEG_LINK.findAll(item.text).map { it.groupValues[1] to it.groupValues[2] }.toList()
+    val shown = item.text.replace(GEEG_LINK) { it.groupValues[1] }
+    val open = LocalOpenLink.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SelectionContainer {
-            Text(text = item.text, style = GeegText.Assistant)
+            Text(text = shown, style = GeegText.Assistant)
+        }
+        if (open != null && links.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                links.take(3).forEach { (title, link) ->
+                    androidx.compose.material3.AssistChip(onClick = { open(link) }, label = { Text(title) })
+                }
+            }
         }
         Text(
             text = answerCaption(item),

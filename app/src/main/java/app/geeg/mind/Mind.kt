@@ -15,6 +15,8 @@ class Mind(
     private val now: () -> Long = System::currentTimeMillis,
     /** Sorted memory (MIND_SPEC M3); when set, it is searched instead of the plain notes. */
     private val memory: MemoryStore? = null,
+    /** The names of a project's files (files/projects/<id>/). */
+    private val files: (Long) -> List<String> = { emptyList() },
 ) {
     /** The project being talked about: set by name, else the most recently touched one. */
     private var currentId: Long? = null
@@ -33,6 +35,7 @@ class Mind(
     fun handle(text: String, lastAnswer: String? = null): String? {
         val t = text.trim().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
         memoryRequest(t, lastAnswer)?.let { return it }
+        filesRequest(t)?.let { return it }
         Regex("^(start|create|make|new|open)( a)?( new)? project( called| named)? (.+)$", RegexOption.IGNORE_CASE).find(t)?.let {
             val name = it.groupValues[5].trim()
             find(name)?.takeIf { p -> norm(p.name) == norm(name) }?.let { p -> return "You already have ${p.name}. I'll keep working in it." .also { currentId = p.id } }
@@ -79,6 +82,24 @@ class Mind(
             return status(p, lead = "We were working on ${p.name}.")
         }
         return null
+    }
+
+    /** "show the files for garage shelves" / "open garage shelves files": names with links to open them. */
+    private fun filesRequest(t: String): String? {
+        val name = FILES_FOR.find(t)?.groupValues?.get(1) ?: FILES_OF.find(t)?.groupValues?.get(1) ?: return null
+        val p = find(name) ?: return null
+        currentId = p.id
+        val list = files(p.id)
+        if (list.isEmpty()) return "${p.name} has no files yet. Add them on its project page."
+        return "${p.name} has ${list.size} file${if (list.size == 1) "" else "s"}: " +
+            list.take(5).joinToString(", ") { "[$it](geeg://file/${p.id}/${java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20")})" } + "."
+    }
+
+    /** A link to the project a reply is about, for the chat to show as a button; null if none. */
+    fun linkFor(reply: String): String? {
+        if (reply.contains("geeg://")) return null
+        val p = current() ?: return null
+        return if (reply.contains(p.name)) "[Open ${p.name}](geeg://project/${p.id})" else null
     }
 
     /** "what do you know about me", "show my scripts", "save that as a doc". */
@@ -179,6 +200,11 @@ class Mind(
         val older = conversation.dropLast(recentTurns).filter { it.role == ChatMessage.Role.USER }.takeLast(3)
         if (older.isNotEmpty()) lines += "Earlier in this conversation cfg asked: " + older.joinToString("; ") { it.text.take(80) }
         return lines.takeIf { it.isNotEmpty() }?.joinToString("\n")
+    }
+
+    private companion object {
+        val FILES_FOR = Regex("^(?:show|open|list|get)(?: me)? (?:the |my )?(?:files|documents|project files) (?:for|in|of|on) (?:the )?(.+?)(?: project)?$", RegexOption.IGNORE_CASE)
+        val FILES_OF = Regex("^(?:show|open|list)(?: me)? (?:the |my )?(.+?) (?:project )?(?:files|documents)$", RegexOption.IGNORE_CASE)
     }
 
     private fun norm(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()

@@ -40,9 +40,16 @@ class MindLayer(
             }
         }
         intentions?.capture(latest)?.let { return it }
-        val reply = synchronized(mind) { mind.handle(latest, lastAnswer) } ?: return null
+        val handled = synchronized(mind) { mind.handle(latest, lastAnswer)?.let { r -> r to mind.linkFor(r) } } ?: return null
+        val (reply, link) = handled
+        val memoryLink = when {
+            reply.startsWith("Your projects") -> "\n[Open projects](geeg://projects)"
+            reply.startsWith("Here's what I know") || reply.startsWith("Your ") -> "\n[Open memory](geeg://memory)"
+            else -> ""
+        }
         val due = intentions?.due().orEmpty()
-        return if (due.isEmpty()) reply else "$reply Also, you asked me to remind you: ${due.joinToString("; ")}."
+        val withDue = if (due.isEmpty()) reply else "$reply Also, you asked me to remind you: ${due.joinToString("; ")}."
+        return withDue + (link?.let { "\n$it" } ?: memoryLink)
     }
 
     /** The system messages for the phone model: [extraRules] are added after the base prompt. */
