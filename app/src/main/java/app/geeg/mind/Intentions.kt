@@ -36,7 +36,7 @@ class Intentions(
     private companion object {
         const val HOME = "When home: "
         const val NEXT = "Next time we talk: "
-        const val WHEN = "(when i (?:get|am|'m) home|when i'?m back home|when i get back home|next time (?:we talk|i talk to you|i call you|i open the chat|we chat))"
+        const val WHEN = "(when i(?: get| am|'m) home|when i'?m back home|when i get back home|next time (?:we talk|i talk to you|i call you|i open the chat|we chat))"
         val FORWARD = Regex("^remind me (?:to )?(.+?) $WHEN$", RegexOption.IGNORE_CASE)
         val BACKWARD = Regex("^$WHEN,? remind me (?:to )?(.+)$", RegexOption.IGNORE_CASE)
     }
