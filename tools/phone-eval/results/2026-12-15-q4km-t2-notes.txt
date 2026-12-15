@@ -1,0 +1,16 @@
+Eval run 2026-12-15 on the OnePlus N30 (de55e241), model Huihui-Qwen3.5-4B-abliterated.Q4_K_M.gguf
+read in place. llama-server built from b13298 with armv8.2-a+dotprod+fp16 (as the app):
+  llama-server -m <model> -c 4096 -t 2 -np 1 -cram 0 --jinja --port 8092 --host 127.0.0.1
+Thermal Status 0 before and after; cpu6 at 2208000 after; battery 31 C. Server RSS 3.6-4.0 GB,
+phone MemAvailable 1.7-2.1 GB during the run.
+
+Summary: commands 18/20, instructions 7/10, reasoning 5/10, multistep 3/5, memory 3/3,
+conversation recall ok after 5 turns. Command first word median 1.5 s. Writes 4.1-4.3 tok/s
+(about 3.5 words/s), reads 10-14 tok/s.
+
+Settings that do NOT work on this phone:
+- Default llama-server prompt cache (--cache-ram 8192 MiB) and 4 slots: the server grew to 5.6 GB
+  (3.5 GB swapped) after ~5 minutes, and speed fell to about 1 tok/s. Use -cram 0 -np 1.
+- -lm mmap+mlock (model locked in RAM): system_server hung for 203 s and the watchdog restarted
+  Android (the phone came back by itself). Do not lock the model.
+- -t 4 or more: the slow cores hold the fast ones back (see llama-bench-3-dotprod.txt).

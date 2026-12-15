@@ -578,3 +578,6 @@ projects such as Dicio and Aide are ideas only).
 - **Screen control (wave 4 tools, PokeClaw's pattern).** Tap by the button's words (code finds the
   button, never x/y), type, scroll, back, home; one step per request. Taps that send, pay, delete,
   call, install or post are tier C (clear yes first). Uses the existing accessibility service.
+## Architecture audit and revised plan (2026-12-15)
+
+An audit of the code as built, with a revised, prioritised plan that works around the work in progress (benchmark, PR 1 update, PR 3): `GEEG_ARCHITECTURE_AUDIT.md`, `GEEG_INFRASTRUCTURE_IMPROVEMENTS.md`, `GEEG_DEVELOPMENT_ROADMAP.md`, `GEEG_TESTING_MATRIX.md`, `GEEG_TECHNICAL_DECISIONS.md`. Nothing above is removed or renumbered; the new items point back at these phases.

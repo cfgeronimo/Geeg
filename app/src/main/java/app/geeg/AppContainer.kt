@@ -34,7 +34,7 @@ import java.time.Clock
 /** The app's long-lived objects, built once by hand. [cipher] is replaceable for JVM tests. */
 class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
 
-    private val appContext = context.applicationContext
+    val appContext: Context = context.applicationContext
 
     val apiKeyStore = ApiKeyStore(appContext, cipher)
 

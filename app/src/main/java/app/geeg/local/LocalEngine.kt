@@ -96,6 +96,27 @@ class LlamaEngine(
 
     companion object {
         const val CONTEXT_TOKENS = 4096
-        const val THREADS = 4
+
+        /** Threads for the phone model: one per fast core, read from the phone when it starts. */
+        val THREADS: Int by lazy { fastCoreThreads(readCoreCapacities()) }
+
+        private fun readCoreCapacities(): List<Int> =
+            (0 until Runtime.getRuntime().availableProcessors()).mapNotNull { cpu ->
+                runCatching {
+                    File("/sys/devices/system/cpu/cpu$cpu/cpu_capacity").readText().trim().toInt()
+                }.getOrNull()
+            }
     }
+}
+
+/**
+ * How many threads to give the model, given each core's capacity (0..1024). Only the fast cores
+ * help: on the OnePlus N30 (two fast, six slow) 2 threads read 13 tokens/s and 4 threads only 6.5,
+ * because the slow cores hold the fast ones back. Counts the cores within 80% of the fastest,
+ * between 2 and 4. When the capacities are unknown, 2.
+ */
+internal fun fastCoreThreads(capacities: List<Int>): Int {
+    val top = capacities.maxOrNull() ?: return 2
+    if (top <= 0) return 2
+    return capacities.count { it * 5 >= top * 4 }.coerceIn(2, 4)
 }

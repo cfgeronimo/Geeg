@@ -1,0 +1,12 @@
+llama-bench built from the app's llama.cpp (b13298) with the app's CPU flags
+(GGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16). OnePlus N30 de55e241, Thermal Status 0, cpu6 at 2208000.
+Model read in place: Huihui-Qwen3.5-4B-abliterated.Q4_K_M.gguf. -p 128 -n 64 -r 2. Tokens per second.
+
+setting                          pp128          tg64
+-t 2 pinned to cpu6-7 (c0)       13.50 ± 0.09   4.24 ± 0.02
+-t 2 unpinned                    13.18 ± 0.10   4.10 ± 0.15
+-t 2 pinned, -fa 1               12.85 ± 0.50   4.19 ± 0.08
+-t 4 unpinned                     6.49 ± 0.05   (stopped: far slower)
+
+The earlier runs (llama-bench-2.txt) used a build without dotprod and are not representative.
+Conclusion: only the two fast cores help; the app now uses one thread per fast core (2 on the N30).
