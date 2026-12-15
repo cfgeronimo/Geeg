@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.location.Geocoder
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -29,7 +30,12 @@ class AndroidFiles(private val context: Context) : Files {
     private val root get() = Environment.getExternalStorageDirectory()
     private val folders = listOf("Download", "Documents", "Pictures", "DCIM", "Music", "Movies", "Recordings")
 
-    private fun access(): Boolean = Environment.isExternalStorageManager() || (RootShell.allFiles() && Environment.isExternalStorageManager())
+    /** Android 11+ needs "all files" access; older versions read shared storage directly. */
+    private fun access(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Environment.isExternalStorageManager() || (RootShell.allFiles() && Environment.isExternalStorageManager())
+    } else {
+        true
+    }
 
     override fun find(query: String, limit: Int): List<FileHit> {
         if (!access()) return emptyList()
