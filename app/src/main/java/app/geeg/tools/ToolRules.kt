@@ -127,6 +127,9 @@ class ToolRules {
         rule("""^(how do (you|i) say|translate) (.+?) (in|into|to) ([a-z]+)\??$""") {
             ToolCall("translate", mapOf("text" to it.groupValues[3].trim('"', '\''), "language" to it.groupValues[5]))
         },
+        // Pokémon GO events (phase 13)
+        rule("""^(what('?s| is| are) (on |happening )?(in )?|any )?(pok[eé]mon go|pogo)( events?)?( (today|this week|on))?\??$""") { ToolCall("pogo.events") },
+        rule("""^(morning briefing|brief me|my briefing|daily briefing)$""") { ToolCall("routine.run", mapOf("name" to "good morning")) },
         // Routines
         rule("""^(good ?night|good ?morning|i'?m (leaving|home)|run (my )?(.+) routine)$""") {
             val name = it.groupValues[4].ifBlank { it.groupValues[1] }

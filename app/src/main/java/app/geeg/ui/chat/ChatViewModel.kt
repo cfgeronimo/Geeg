@@ -41,6 +41,7 @@ class ChatViewModel(
     spentTodayMicros: Flow<Long>,
     /** The history shared with the voice call; null keeps the chat in memory only. */
     private val conversation: ConversationStore? = null,
+    private val now: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ChatUiState())
@@ -66,6 +67,7 @@ class ChatViewModel(
                     if (lines.isEmpty() && shownLines.isNotEmpty()) shownLines.clear()
                     if (fresh.isEmpty()) return@collect
                     shownLines += fresh.map { it.id }
+                    if (!started) offerResume(lines)
                     // Lines this screen wrote itself are already on screen; the call's are added here.
                     val fromCall = fresh.filter { it.channel == Channel.CALL || !started }.map(::itemOfLine)
                     if (fromCall.isNotEmpty()) _state.update { it.copy(items = it.items.withoutProblem() + fromCall) }
@@ -83,7 +85,7 @@ class ChatViewModel(
     fun send(text: String) {
         val message = text.trim()
         if (message.isEmpty() || _state.value.sending) return
-        _state.update { it.copy(items = it.items.withoutProblem() + ChatItem.User(newId(), message)) }
+        _state.update { it.copy(items = it.items.withoutProblem() + ChatItem.User(newId(), message), resume = null) }
         remember(ChatMessage(ChatMessage.Role.USER, message))
         ask()
     }
@@ -107,6 +109,24 @@ class ChatViewModel(
         call = null
         conversation?.newConversation()
         _state.update { it.copy(items = emptyList(), sending = false, streaming = "") }
+    }
+
+    /** "Carry on": keep the earlier conversation and hide the card. */
+    fun carryOn() {
+        _state.update { it.copy(resume = null) }
+    }
+
+    /** "Something else": start fresh; the old conversation stays on file. */
+    fun somethingElse() {
+        newChat()
+        _state.update { it.copy(resume = null) }
+    }
+
+    private fun offerResume(lines: List<Line>) {
+        val last = lines.lastOrNull() ?: return
+        if (now() - last.atMillis < RESUME_AFTER_MILLIS) return
+        val topic = lines.lastOrNull { it.message.role == ChatMessage.Role.USER }?.message?.text ?: return
+        _state.update { it.copy(resume = topic) }
     }
 
     private fun remember(message: ChatMessage) {
@@ -168,6 +188,9 @@ class ChatViewModel(
     private fun newId(): Long = nextId++
 
     companion object {
+        /** A conversation idle this long counts as something to come back to. */
+        const val RESUME_AFTER_MILLIS = 30 * 60 * 1000L
+
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ChatViewModel(

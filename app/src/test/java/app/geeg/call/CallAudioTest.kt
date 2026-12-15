@@ -32,4 +32,14 @@ class CallAudioTest {
     fun wordsIgnoreCaseAndPunctuation() {
         assertEquals(listOf("it's", "sunny", "today"), CallWords.of("It's SUNNY, today!"))
     }
+
+    @Test
+    fun misheardNameAtTheStartBecomesGeeg() {
+        assertEquals("Hey Geeg, play Hey Jude", CallWords.fixName("Hey Jig, play Hey Jude"))
+        assertEquals("Hey Geeg play music", CallWords.fixName("Hey Jeeg play music"))
+        assertEquals("Geeg, what time is it", CallWords.fixName("P J, what time is it"))
+        // Only at the start: a word elsewhere is left alone.
+        assertEquals("dance a jig with me", CallWords.fixName("dance a jig with me"))
+        assertEquals("geek culture is fun", CallWords.fixName("geek culture is fun"))
+    }
 }

@@ -10,6 +10,8 @@ data class ChatUiState(
     val sending: Boolean = false,
     /** The answer so far while the phone model writes it; empty when not streaming. */
     val streaming: String = "",
+    /** Phase 15 "where was I": what cfg last asked, shown when Geeg opens on an older conversation. */
+    val resume: String? = null,
     val spentTodayMicros: Long = 0,
 )
 
