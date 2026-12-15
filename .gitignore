@@ -43,3 +43,6 @@ google-services.json
 laptop/geeg-hub/token.txt
 __pycache__/
 third_party/*.aar
+
+# Local diagnostics (phone logs, dumps); never committed
+diag/
