@@ -81,7 +81,24 @@ def message(text: str):
         print(text)
 
 
+def hide_child_consoles():
+    """The service runs under pythonw (no console), so every console program it starts (adb for the
+    phone temperature check every 30 s, adb for Load) would pop up its own Command Prompt window.
+    Start them all with CREATE_NO_WINDOW instead."""
+    if os.name != "nt" or getattr(subprocess.Popen, "_geeg_hidden", False):
+        return
+    orig = subprocess.Popen.__init__
+
+    def init(self, *args, **kw):
+        kw["creationflags"] = kw.get("creationflags", 0) | 0x08000000  # CREATE_NO_WINDOW
+        orig(self, *args, **kw)
+
+    subprocess.Popen.__init__ = init
+    subprocess.Popen._geeg_hidden = True
+
+
 def run_server(conf: dict) -> int:
+    hide_child_consoles()
     LOG.parent.mkdir(parents=True, exist_ok=True)
     if sys.stdout is None or sys.executable.lower().endswith("pythonw.exe"):
         log = open(LOG, "a", buffering=1, encoding="utf-8")

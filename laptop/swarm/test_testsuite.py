@@ -117,6 +117,26 @@ class LauncherTest(unittest.TestCase):
         self.assertNotEqual(c1["swarm_token"], c1["phone_token"])
         self.assertEqual(c1["host"], "192.168.1.7")
 
+    def test_hide_child_consoles_adds_no_window_flag(self):
+        import importlib.util
+        import subprocess
+        from importlib.machinery import SourceFileLoader
+        loader = SourceFileLoader("geeglaptop2", str(Path(__file__).parent / "GeegLaptop.pyw"))
+        m = importlib.util.module_from_spec(importlib.util.spec_from_loader("geeglaptop2", loader))
+        loader.exec_module(m)
+        seen = {}
+        orig = subprocess.Popen.__init__
+        try:
+            subprocess.Popen.__init__ = lambda self, *a, **kw: seen.update(kw)
+            with mock.patch.object(m.os, "name", "nt"):
+                m.hide_child_consoles()
+            subprocess.Popen(["x"], creationflags=0x10)
+            self.assertEqual(seen["creationflags"], 0x10 | 0x08000000)
+        finally:
+            subprocess.Popen.__init__ = orig
+            if hasattr(subprocess.Popen, "_geeg_hidden"):
+                del subprocess.Popen._geeg_hidden
+
 
 if __name__ == "__main__":
     unittest.main()
