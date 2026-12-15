@@ -11,6 +11,7 @@ class SentenceChunkerTest {
         val chunker = SentenceChunker()
         assertEquals(emptyList<String>(), chunker.add("The capital of Fra"))
         assertEquals(listOf("The capital of France is Paris."), chunker.add("nce is Paris. It is"))
+        assertEquals(emptyList<String>(), chunker.add(" lovely."))
         assertEquals("It is lovely.", chunker.finish())
     }
 

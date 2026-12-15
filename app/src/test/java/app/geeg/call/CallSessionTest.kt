@@ -6,7 +6,6 @@ import app.geeg.providers.ChatMessage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -52,7 +51,7 @@ class CallSessionTest {
         call.start()
         runCurrent()
         heard.emit(Heard.Final("what is the capital of france"))
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(listOf("Paris is the capital.", "It is in France."), said)
         assertEquals(CallPhase.LISTENING, call.state.value.phase)
@@ -74,7 +73,7 @@ class CallSessionTest {
         call.start()
         runCurrent()
         heard.emit(Heard.Final("play hey jude"))
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(listOf(CommandName.SPOTIFY_PLAY), ran)
         assertEquals(listOf("Playing “Hey Jude” on Spotify."), said)
@@ -116,7 +115,7 @@ class CallSessionTest {
         heard.emit(Heard.Final("first"))
         runCurrent()
         heard.emit(Heard.Final("second"))
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(2, calls)
         assertEquals(listOf("Sure."), said.take(1))
