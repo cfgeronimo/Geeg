@@ -643,3 +643,16 @@ not fit the laptop with 16 GB RAM; skip until more RAM. Total download for the l
    work for the swarm yet.
 4. Then the swarm: phase 17 on one phone of each kind (P1, P2, P5, P7) before the rest → 18 → 19 →
    20 → 21 → 22 → 23.
+
+### Swarm tuning and split model (2026-12-15)
+
+- All 8 workers serve (P3, P4, P6, P8 set up; P8 picked 2B Q8_0, 4B is 3.3 t/s). `tune.py` turns
+  each phone into a compute box: 24–56 apps disabled, animations/radios/scanning off, no suspend,
+  no Doze, big cores kept online and llama-server pinned at nice -10, charge held at 40–80 %
+  (OnePlus, Pixels). Undo file per phone. Gains 1–5 % in short benches; the bigger fix is that idle
+  phones no longer lose half their big cores (core_ctl). P7 moved to 4B Q4_K_M (5.7 t/s, faster
+  than IQ4_XS on ARM). Heat is the limit: a small fan per phone is the next speedup.
+- One model across phones (llama.cpp RPC) is slower than one phone or the laptop: 9B 1.5 t/s on one
+  phone, 1.8 on two (USB), 0.95 on Wi-Fi, 1.4 on four; 27B 2.3 t/s on the laptop, 0.54 with phones
+  added. Swarm design stays one task per phone, big models on the laptop (`laptop/swarm/results/split-model.md`).
+- Kept on the phones on purpose: Play services, Play Store, location and the owner's own apps.

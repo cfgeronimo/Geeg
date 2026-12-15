@@ -131,3 +131,15 @@
   Gemma 4 26B skipped (does not fit 16 GB RAM).
 - Every phone gets a boot-image backup before its first root change; the laptop keeps the last good
   Geeg APK for a one-command rollback.
+
+## 2026-12-15 — Worker tuning and no model splitting across phones
+
+- Workers are tuned by `laptop/swarm/tune.py` + a second `service.d` script (`geeg-tune.sh`), never
+  by uninstalling or flashing: apps are disabled with `pm disable-user`, every change has a line in
+  the phone's `undo.sh` (copy on the laptop). Thermal throttling and battery protection stay on.
+- Play services, Play Store, location and the owner's own apps stay enabled: Pokémon GO and its
+  helpers on every worker need them.
+- mmap stays (no-mmap measured the same); mlock only where > 1 GB stays free after load.
+- llama.cpp RPC split was measured and rejected for daily use: splitting by layers is never faster
+  than the slowest phone, and Wi-Fi halves it. One task per phone; 9B/27B run on the laptop.
+  distributed-llama (tensor parallel) is the only candidate worth a later look.
