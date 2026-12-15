@@ -94,7 +94,7 @@ class Mind(
             if (about.isEmpty()) return "Nothing yet. Tell me \"remember that …\" and I'll keep it, sorted."
             return "Here's what I know: " + about.joinToString("; ") { it.text } + "."
         }
-        Regex("^(?:show|list|read)(?: me)? (?:my|all|the)? ?(facts|preferences|people|persons|scripts|docs|events|notes)$", RegexOption.IGNORE_CASE).find(t)?.let {
+        Regex("^(?:show|list|read)(?: me)? (?:my|all|the)? ?(facts|preferences|people|persons|scripts|docs|events|notes|plans|lessons)$", RegexOption.IGNORE_CASE).find(t)?.let {
             val category = MemoryCategory.named(it.groupValues[1]) ?: return null
             if (category == MemoryCategory.NOTE) return null // the notes tool lists notes
             val items = m.list(category, 5)

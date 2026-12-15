@@ -9,7 +9,7 @@ import app.geeg.tools.NotesStore
 
 /** The kinds of things Geeg keeps (MIND_SPEC M3). Projects, tasks and decisions live in [ProjectStore]. */
 enum class MemoryCategory(val spoken: String) {
-    SELF("about me"), FACT("fact"), PREFERENCE("preference"), PERSON("person"), SCRIPT("script"), DOC("doc"), EVENT("event"), NOTE("note"), LESSON("lesson");
+    SELF("about me"), FACT("fact"), PREFERENCE("preference"), PERSON("person"), SCRIPT("script"), DOC("doc"), EVENT("event"), NOTE("note"), LESSON("lesson"), PLAN("plan");
 
     companion object {
         fun named(word: String): MemoryCategory? {

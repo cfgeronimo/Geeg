@@ -126,6 +126,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
             assistSettings,
             lessons = app.geeg.mind.Lessons(memory),
             memory = memory,
+            intentions = app.geeg.mind.Intentions(memory, atHome = { homeNetwork.onWifi() }),
         )
     }
 

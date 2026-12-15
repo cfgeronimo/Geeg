@@ -17,6 +17,7 @@ class MindLayer(
     private val now: () -> Long = System::currentTimeMillis,
     private val lessons: Lessons? = null,
     private val memory: MemoryStore? = null,
+    private val intentions: Intentions? = null,
 ) {
     private var reflectedDay = -1L
 
@@ -38,7 +39,10 @@ class MindLayer(
                 Reflection.run(memory, now())
             }
         }
-        return synchronized(mind) { mind.handle(latest, lastAnswer) }
+        intentions?.capture(latest)?.let { return it }
+        val reply = synchronized(mind) { mind.handle(latest, lastAnswer) } ?: return null
+        val due = intentions?.due().orEmpty()
+        return if (due.isEmpty()) reply else "$reply Also, you asked me to remind you: ${due.joinToString("; ")}."
     }
 
     /** The system messages for the phone model: [extraRules] are added after the base prompt. */
@@ -47,7 +51,9 @@ class MindLayer(
         val base = (if (s.smartConversation) Persona.PROMPT else LOCAL_SYSTEM_PROMPT) +
             (if (extraRules.isEmpty()) "" else "\n$extraRules")
         if (!s.smartConversation) return listOf(base)
-        val lines = listOfNotNull(synchronized(mind) { mind.context(conversation) }) +
+        val due = if (conversation.isNotEmpty() && s.projectsMemory) intentions?.due().orEmpty() else emptyList()
+        val lines = due.map { "First, in one short sentence, remind cfg (they asked you to): $it" } +
+            listOfNotNull(synchronized(mind) { mind.context(conversation) }) +
             cues.lines(conversation, now(), call = extraRules.isNotEmpty())
         return listOf(base, "Keep in mind (don't read this out):\n" + lines.joinToString("\n"))
     }

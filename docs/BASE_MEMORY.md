@@ -34,3 +34,9 @@ Geeg ("no, I said …", "that's wrong", "actually …") or a tool fails for a re
 keyword like any memory. Once a day (first message of the day) a code-only reflection merges identical
 lessons and drops unused lessons older than 30 days; cfg's own items are never touched. A model-written
 summary ("turn the day into lasting facts") is left for later, off the critical path.
+
+## C — "remind me when …" (2026-12-15)
+"Remind me to X when I get home" / "next time we talk, remind me to X" become `plan` items. They are
+brought up once: "home" = the phone is on Wi-Fi at cfg's next message; "next time we talk" = the next
+message at least 2 min later. With Smart conversation the model says it first; on code answers it is
+appended. No background trigger yet (a Wi-Fi-connect notification is a later option). "show my plans".
