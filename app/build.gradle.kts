@@ -1,3 +1,7 @@
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -51,8 +55,8 @@ val fetchSoniqoSpeech by tasks.registering {
                 }
                 return out
             }
-            java.util.zip.ZipFile(soniqoRaw).use { zip ->
-                java.util.zip.ZipOutputStream(soniqoAar.outputStream()).use { out ->
+            ZipFile(soniqoRaw).use { zip ->
+                ZipOutputStream(soniqoAar.outputStream()).use { out ->
                     for (entry in zip.entries()) {
                         val name = entry.name
                         if (name.startsWith("jni/") && !name.startsWith("jni/arm64-v8a/") && name != "jni/") continue
@@ -61,7 +65,7 @@ val fetchSoniqoSpeech by tasks.registering {
                         var outName = name
                         if (name.endsWith(".so")) bytes = bytes.swapName()
                         if (name.endsWith("/libonnxruntime.so")) outName = name.replace("libonnxruntime.so", "libonnxrt_sq_x.so")
-                        out.putNextEntry(java.util.zip.ZipEntry(outName))
+                        out.putNextEntry(ZipEntry(outName))
                         out.write(bytes)
                         out.closeEntry()
                     }
