@@ -131,8 +131,9 @@ object Seed {
         }
         .toList()
 
-    fun load(context: Context): List<Pair<MemoryCategory, String>> =
-        runCatching { context.assets.open("mind/seed_v1.tsv").bufferedReader().use { parse(it.readText()) } }.getOrDefault(emptyList())
+    /** Pack [version] (1, 2, …) from `assets/mind/seed_v<version>.tsv`. */
+    fun load(context: Context, version: Int): List<Pair<MemoryCategory, String>> =
+        runCatching { context.assets.open("mind/seed_v$version.tsv").bufferedReader().use { parse(it.readText()) } }.getOrDefault(emptyList())
 }
 
 /**
@@ -142,8 +143,9 @@ object Seed {
 class SqliteMemory(
     context: Context,
     private val existing: NotesStore?,
-    private val seed: () -> List<Pair<MemoryCategory, String>> = { Seed.load(context) },
-) : SQLiteOpenHelper(context, "geeg_memory.db", null, 2), MemoryStore {
+    /** The starter pack by version; each database version adds one pack. */
+    private val seed: (Int) -> List<Pair<MemoryCategory, String>> = { Seed.load(context, it) },
+) : SQLiteOpenHelper(context, "geeg_memory.db", null, 3), MemoryStore {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -153,20 +155,22 @@ class SqliteMemory(
         runCatching { existing?.recent(Int.MAX_VALUE) }.getOrNull().orEmpty().forEach { note: Note ->
             db.insert("memory", null, row(MemoryText.categorize(note.text), note.text, note.savedAt, note.id))
         }
-        addSeed(db)
+        addSeed(db, 1)
+        addSeed(db, 2)
     }
 
-    /** v1 had no starter pack: add the column and the pack, keep every row. */
+    /** Keeps every row: v2 added the source column and pack 1, v3 adds pack 2. */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             db.execSQL("ALTER TABLE memory ADD COLUMN source TEXT NOT NULL DEFAULT 'cfg'")
-            addSeed(db)
+            addSeed(db, 1)
         }
+        if (oldVersion < 3) addSeed(db, 2)
     }
 
-    private fun addSeed(db: SQLiteDatabase) {
+    private fun addSeed(db: SQLiteDatabase, version: Int) {
         val at = System.currentTimeMillis()
-        runCatching { seed() }.getOrDefault(emptyList()).forEach { (category, text) ->
+        runCatching { seed(version) }.getOrDefault(emptyList()).forEach { (category, text) ->
             db.insert("memory", null, row(category, text, at, null).apply { put("source", "seed") })
         }
     }

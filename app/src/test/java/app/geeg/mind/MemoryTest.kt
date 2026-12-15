@@ -82,4 +82,15 @@ class MemoryTest {
         assertTrue(context, context.contains("(doc) Learning something new"))
         assertTrue(context, context.contains("About cfg:"))
     }
+
+    @Test
+    fun packTwoAndThePlaybookCoverThinking() {
+        val pack = Seed.parse(java.io.File("src/main/assets/mind/seed_v2.tsv").readText())
+        assertEquals(7, pack.size)
+        assertTrue(pack.all { it.first == MemoryCategory.DOC })
+        assertTrue(Playbook.sectionFor("what's 15 percent of 80")!!.startsWith("Numbers"))
+        assertTrue(Playbook.sectionFor("why is the sky blue")!!.startsWith("Why/how"))
+        assertTrue(Playbook.sectionFor("research the best NAS for media")!!.startsWith("Research"))
+        assertTrue(Playbook.sectionFor("compare the pixel and the oneplus")!!.startsWith("Comparing"))
+    }
 }

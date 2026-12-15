@@ -18,3 +18,12 @@ Next, for learning new facts offline (not built yet):
 - **Nightly reflection:** turn the day's notes into 1 to 3 lasting facts (Generative Agents).
 
 Rules: no cloud, nothing leaves the phone, and old notes are never deleted. Seed items can be replaced in a v2 pack, which needs a database version bump.
+
+## v2 additions (2026-12-15, cfg picked "A now, B to D after")
+seed_v2.tsv adds 7 DOC items: checking an answer (Chain-of-Verification), stepping back (step-back
+prompting), solving with numbers (Plan-and-Solve), researching, Fermi estimates, the goal behind the
+ask, when to suggest (Proactive Agent). The playbook gains "Numbers", "Why/how" and "Research"
+sections; the persona gains one line (check facts once, at most one suggestion). Loaded at
+geeg_memory.db v3. Kept only if the phone eval holds. Next: B lessons learned (with nightly reflection),
+C "remind me when…" triggers, D reusable workflows in LearningLog. Research: BASE_MEMORY_RESEARCH_thinking.md
+in project files.

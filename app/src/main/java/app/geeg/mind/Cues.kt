@@ -12,6 +12,12 @@ object Playbook {
     const val BASE = "Working through a task: know the goal, take the steps in order, check the result, then say what happened in one line."
 
     private val sections = listOf(
+        Regex("""\b(calculate|how (much|many|long)|percent|total|average|divided|times|plus|minus|split)\b|\d+\s*[-+*/x]\s*\d+""") to
+            "Numbers: list the numbers given, plan the steps, work them out one at a time, then check the result a second way.",
+        Regex("""^(why|how (does|do|did|come|can))\b""") to
+            "Why/how: first name the general principle behind it in one line, then apply it to this case.",
+        Regex("""\b(research|look into|find out|what'?s the best|best way to)\b""") to
+            "Research: split it into two or three smaller questions, answer each, compare, then give the answer with how sure you are and what's unknown.",
         Regex("""\b(plan|organi[sz]e|schedule|roadmap|steps? (for|to)|project)\b""") to
             "Planning: name the goal, list at most three next steps, say which one comes first and why.",
         Regex("""\b(broken|not working|doesn'?t work|error|crash(es|ed)?|fix|bug|stuck|won'?t (start|turn|load|connect))\b""") to
@@ -20,7 +26,7 @@ object Playbook {
             "Buying: say the best pick for cfg's need first, one alternative, and what would change the choice. No invented prices.",
         Regex("""\b(write|draft|reply to|text|message|email|word(ing)?)\b""") to
             "Writing for cfg: match cfg's casual voice, keep it short, give the text ready to send; sending always needs cfg's yes.",
-        Regex("""\b(compare|vs\.?|versus|better|difference|research|pros and cons|which (one|is))\b""") to
+        Regex("""\b(compare|vs\.?|versus|better|difference|pros and cons|which (one|is))\b""") to
             "Comparing: give the verdict first, then the one or two differences that matter. Say when you're unsure or facts may be out of date.",
     )
 
