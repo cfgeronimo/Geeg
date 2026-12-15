@@ -84,6 +84,10 @@ class Mind(
     /** "what do you know about me", "show my scripts", "save that as a doc". */
     private fun memoryRequest(t: String, lastAnswer: String?): String? {
         val m = memory ?: return null
+        if (Regex("^(?:who are you|what can you do|what are you|tell me about yourself)$", RegexOption.IGNORE_CASE).matches(t)) {
+            val self = m.list(MemoryCategory.SELF, 3).sortedBy { it.id }
+            if (self.isNotEmpty()) return self.joinToString(" ") { it.text }
+        }
         if (Regex("^what (?:do you|else do you) know about me$", RegexOption.IGNORE_CASE).matches(t)) {
             val about = listOf(MemoryCategory.FACT, MemoryCategory.PREFERENCE, MemoryCategory.PERSON, MemoryCategory.EVENT)
                 .flatMap { m.list(it, 3) }.take(8)

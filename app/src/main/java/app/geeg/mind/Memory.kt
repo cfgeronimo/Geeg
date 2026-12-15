@@ -9,7 +9,7 @@ import app.geeg.tools.NotesStore
 
 /** The kinds of things Geeg keeps (MIND_SPEC M3). Projects, tasks and decisions live in [ProjectStore]. */
 enum class MemoryCategory(val spoken: String) {
-    FACT("fact"), PREFERENCE("preference"), PERSON("person"), SCRIPT("script"), DOC("doc"), EVENT("event"), NOTE("note");
+    SELF("about me"), FACT("fact"), PREFERENCE("preference"), PERSON("person"), SCRIPT("script"), DOC("doc"), EVENT("event"), NOTE("note");
 
     companion object {
         fun named(word: String): MemoryCategory? {
@@ -118,21 +118,58 @@ class FiledNotes(private val notes: NotesStore, private val memory: MemoryStore)
     override fun delete(id: Long): Boolean = notes.delete(id).also { if (it) runCatching { memory.forgetNote(id) } }
 }
 
-/** SQLite on the phone (`geeg_memory.db`). On first open it files a copy of every existing note; notes are never deleted. */
-class SqliteMemory(context: Context, private val existing: NotesStore?) :
-    SQLiteOpenHelper(context, "geeg_memory.db", null, 1), MemoryStore {
+/** Geeg's starter memory (docs/BASE_MEMORY.md): `CATEGORY<TAB>text` lines, `#` for comments. */
+object Seed {
+    fun parse(text: String): List<Pair<MemoryCategory, String>> = text.lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("#") }
+        .mapNotNull { line ->
+            val parts = line.split('\t', limit = 2)
+            val category = parts.getOrNull(0)?.let { runCatching { MemoryCategory.valueOf(it) }.getOrNull() }
+            val body = parts.getOrNull(1)?.trim()
+            if (category == null || body.isNullOrEmpty()) null else category to body
+        }
+        .toList()
+
+    fun load(context: Context): List<Pair<MemoryCategory, String>> =
+        runCatching { context.assets.open("mind/seed_v1.tsv").bufferedReader().use { parse(it.readText()) } }.getOrDefault(emptyList())
+}
+
+/**
+ * SQLite on the phone (`geeg_memory.db`). On first open it files a copy of every existing note
+ * (notes are never deleted) and the starter pack, marked "seed".
+ */
+class SqliteMemory(
+    context: Context,
+    private val existing: NotesStore?,
+    private val seed: () -> List<Pair<MemoryCategory, String>> = { Seed.load(context) },
+) : SQLiteOpenHelper(context, "geeg_memory.db", null, 2), MemoryStore {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE memory (id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL, text TEXT NOT NULL, " +
-                "at INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, note_id INTEGER)",
+                "at INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, note_id INTEGER, source TEXT NOT NULL DEFAULT 'cfg')",
         )
         runCatching { existing?.recent(Int.MAX_VALUE) }.getOrNull().orEmpty().forEach { note: Note ->
             db.insert("memory", null, row(MemoryText.categorize(note.text), note.text, note.savedAt, note.id))
         }
+        addSeed(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    /** v1 had no starter pack: add the column and the pack, keep every row. */
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE memory ADD COLUMN source TEXT NOT NULL DEFAULT 'cfg'")
+            addSeed(db)
+        }
+    }
+
+    private fun addSeed(db: SQLiteDatabase) {
+        val at = System.currentTimeMillis()
+        runCatching { seed() }.getOrDefault(emptyList()).forEach { (category, text) ->
+            db.insert("memory", null, row(category, text, at, null).apply { put("source", "seed") })
+        }
+    }
 
     private fun row(category: MemoryCategory, text: String, at: Long, noteId: Long?) = ContentValues().apply {
         put("category", category.name)

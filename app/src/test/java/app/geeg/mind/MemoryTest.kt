@@ -66,4 +66,20 @@ class MemoryTest {
         val context = mind.context(listOf(app.geeg.providers.ChatMessage(app.geeg.providers.ChatMessage.Role.USER, "hey")))!!
         assertTrue(context, context.contains("About cfg: I work nights; I love spicy ramen"))
     }
+
+    @Test
+    fun theStarterPackParsesAndAnswersWhoGeegIs() {
+        val pack = Seed.parse(java.io.File("src/main/assets/mind/seed_v1.tsv").readText())
+        assertTrue(pack.size >= 25)
+        assertTrue(pack.any { it.first == MemoryCategory.SELF } && pack.any { it.first == MemoryCategory.DOC })
+        assertEquals(emptyList<Pair<MemoryCategory, String>>(), Seed.parse("# comment\nNOPE\tx\nFACT\t\n"))
+
+        val memory = MemoryItems()
+        pack.forEach { (c, t) -> memory.add(c, t, 1) }
+        val mind = Mind(MemoryProjects(), null, { 10L }, memory)
+        assertTrue(mind.handle("who are you")!!.startsWith("I'm Geeg"))
+        val context = mind.context(listOf(app.geeg.providers.ChatMessage(app.geeg.providers.ChatMessage.Role.USER, "how do I learn something new fast")))!!
+        assertTrue(context, context.contains("(doc) Learning something new"))
+        assertTrue(context, context.contains("About cfg:"))
+    }
 }

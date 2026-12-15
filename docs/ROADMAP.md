@@ -579,3 +579,6 @@ M5 cfg's voice (word fixes, then a voice-sample screen, then a Moonshine fine-tu
 kept only if WER drops). Build after the conversational call, before the swarm.
 
 ## What is next, exact order with sources (2026-12-15 20:45Z): see docs/NEXT_STEPS.md
+
+## Base memory starter pack (2026-12-15): see docs/BASE_MEMORY.md
+Built: seed_v1 (self, about cfg, 22 learning/thinking how-tos) loaded into geeg_memory.db. Next: Kiwix offline lookup, nightly reflection.

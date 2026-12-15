@@ -1,0 +1,20 @@
+# Geeg's base memory (starter pack v1, 2026-12-15)
+
+cfg asked on 2026-12-15 at 20:44Z for "base memory … for growth and learning new things", organised into its memory and drawn from open sources. The pack is in `app/src/main/assets/mind/seed_v1.tsv`. It is loaded once into `geeg_memory.db` and marked `seed`. Seed items rank like everything else, and cfg can forget any of them by voice.
+
+| Group | Category | What it gives Geeg |
+|---|---|---|
+| Who Geeg is | `self` (new) | What it is, what it can do, its limits and its rules. Answers "who are you" and "what can you do". |
+| About cfg | fact, preference | Names, time zone, media setup and taste in answers, taken from what cfg has told us. The top items are always given to the model as core memory (the Letta/MemGPT core-memory idea). |
+| How to learn and think | doc | Short how-tos for learning, checking sources, review, explaining, tasks, fixing, deciding, planning, estimating, writing, asking and honesty. They're found by keyword when a request fits. |
+
+Where the know-how comes from. These are public, well-known methods, rewritten in our own words, with no copied text:
+- **Memory design:** Generative Agents (memory stream, reflection): https://arxiv.org/pdf/2304.03442v2. Letta/MemGPT (core memory plus archive): https://github.com/ifuryst/letta
+- **How to learn:** the Feynman technique (explain simply), spaced repetition / the Leitner system (review after a day, a week, a month), and source checks such as lateral reading and the CRAAP test (who, how recent, a second source, purpose).
+- **Commonsense if-then knowledge for later:** ATOMIC 2020 (https://github.com/allenai/comet-atomic-2020/, https://arxiv.org/abs/2010.05953v2) and ConceptNet. Both are too big for the phone as they are. They are only useful as a lookup if a small subset turns out to help in the eval.
+
+Next, for learning new facts offline (not built yet):
+- **Kiwix ZIM:** Simple English Wikipedia, read on the phone (https://github.com/kiwix/kiwix-android). A "look it up" tool would search the ZIM and save the useful parts as `doc` items. Before building it, check the ZIM size against the N30's free storage, and check that libkiwix's Android bindings work next to llama.cpp.
+- **Nightly reflection:** turn the day's notes into 1 to 3 lasting facts (Generative Agents).
+
+Rules: no cloud, nothing leaves the phone, and old notes are never deleted. Seed items can be replaced in a v2 pack, which needs a database version bump.
