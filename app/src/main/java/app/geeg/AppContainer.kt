@@ -73,7 +73,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
             keys = keys,
             models = StoredModels(settingsStore),
             spend = GuardedSpend(SpendGuard(settingsStore, spendStore)),
-            policy = RoutePolicy.PhoneFirst,
+            policy = RoutePolicy.PhoneOnly,
         ),
         commands = commandRunner,
     )

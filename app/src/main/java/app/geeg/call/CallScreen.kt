@@ -7,14 +7,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -52,14 +55,18 @@ fun CallRoute(viewModel: CallViewModel, onEnd: () -> Unit) {
             viewModel.end()
         }
     }
-    CallScreen(state, onEnd = {
-        viewModel.end()
-        onEnd()
-    })
+    CallScreen(
+        state,
+        onEnd = {
+            viewModel.end()
+            onEnd()
+        },
+        onKokoro = viewModel::useKokoro,
+    )
 }
 
 @Composable
-fun CallScreen(state: CallUiState, onEnd: () -> Unit) {
+fun CallScreen(state: CallUiState, onEnd: () -> Unit, onKokoro: (Boolean) -> Unit = {}) {
     Column(
         Modifier
             .fillMaxSize()
@@ -93,5 +100,17 @@ fun CallScreen(state: CallUiState, onEnd: () -> Unit) {
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
             modifier = Modifier.heightIn(min = 56.dp),
         ) { Text(stringResource(R.string.call_end)) }
+        if (state.kokoroAvailable) {
+            Spacer(Modifier.height(24.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.call_kokoro),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(12.dp))
+                Switch(checked = state.kokoro, onCheckedChange = onKokoro)
+            }
+        }
     }
 }

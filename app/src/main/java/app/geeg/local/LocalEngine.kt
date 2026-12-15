@@ -26,6 +26,12 @@ fun interface LocalEngine {
         maxTokens: Int,
         onText: (String) -> Unit,
     ): String = chat(model, messages, maxTokens).also(onText)
+
+    /**
+     * Loads [model] and reads the start of [messages] (all but the last), so the next answer that
+     * begins the same way starts sooner. Does nothing where an engine cannot do that.
+     */
+    suspend fun warmUp(model: File, messages: List<Pair<String, String>>) = Unit
 }
 
 /**
@@ -52,6 +58,10 @@ class LlamaEngine(
         llama.chatStreaming(messages.map { it.first }, messages.map { it.second }, maxTokens, onText)
     }
 
+    override suspend fun warmUp(model: File, messages: List<Pair<String, String>>) {
+        withModel(model) { llama -> llama.chat(messages.map { it.first }, messages.map { it.second }, 0) }
+    }
+
     private suspend fun withModel(model: File, block: (LlamaModel) -> String): String =
         lock.withLock {
             withContext(dispatcher) {
@@ -75,7 +85,11 @@ class LlamaEngine(
     private fun modelFor(file: File): LlamaModel {
         loaded?.let { (path, llama) -> if (path == file) return llama else llama.close() }
         loaded = null
+        val start = System.nanoTime()
         val llama = LlamaModel.load(file.absolutePath, contextTokens, threads)
+        runCatching {
+            android.util.Log.i("GeegCall", "model ${file.name} loaded in ${(System.nanoTime() - start) / 1_000_000} ms")
+        }
         loaded = file to llama
         return llama
     }

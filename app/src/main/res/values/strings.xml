@@ -68,4 +68,5 @@
     <string name="call_thinking">Thinking</string>
     <string name="call_speaking">Speaking. Talk to interrupt.</string>
     <string name="call_end">End call</string>
+    <string name="call_kokoro">Kokoro voice (nicer, slower), from the next call</string>
 </resources>

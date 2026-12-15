@@ -33,5 +33,14 @@ fun interface RoutePolicy {
             }
             if (pick == null) auto else listOf(pick) + (auto - pick)
         }
+    
+        /**
+         * Dec 15, cfg: "built just to be on the phone" for now. Auto uses only the model on the
+         * phone: no laptop step-up and no paid model. A hand pick (a paid model, or the laptop
+         * later) goes first, with the phone as the fallback. [PhoneFirst] stays for the laptop phase.
+         */
+        val PhoneOnly = RoutePolicy { _, pick ->
+            if (pick == null || pick == ON_PHONE) listOf(ON_PHONE) else listOf(pick, ON_PHONE)
+        }
     }
 }

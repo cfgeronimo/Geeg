@@ -17,10 +17,11 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
 
 /**
- * Geeg's voice: Kokoro when its files are there, else Piper, played on the call audio path so the
- * echo canceller can remove it from the microphone.
+ * Geeg's voice: Piper (fast) or, when cfg picks it, Kokoro (nicer, slower), played on the call
+ * audio path so the echo canceller can remove it from the microphone.
  */
-class SherpaMouth(models: CallModels) : Mouth {
+class SherpaMouth(models: CallModels, wantKokoro: Boolean = false) : Mouth {
+    private val kokoro = models.useKokoro(wantKokoro)
     private val tts: OfflineTts
     private val speakerId: Int
     private val track: AudioTrack
@@ -31,7 +32,7 @@ class SherpaMouth(models: CallModels) : Mouth {
 
     init {
         // sherpa-onnx 1.13.8's getOfflineTtsConfig has no defaults, so the configs are built directly.
-        val modelConfig = if (models.hasKokoro) {
+        val modelConfig = if (kokoro) {
             val dir = models.kokoroDir
             // The multi-language Kokoro 1.0 reads English words from its US lexicon when it has one.
             val lexicon = File(dir, "lexicon-us-en.txt").takeIf { it.isFile }?.path ?: ""
@@ -59,7 +60,8 @@ class SherpaMouth(models: CallModels) : Mouth {
         }
         val config = OfflineTtsConfig(model = modelConfig)
         tts = OfflineTts(config = config)
-        speakerId = if (models.hasKokoro) KOKORO_AF_HEART else 0
+        speakerId = if (kokoro) KOKORO_AF_HEART else 0
+        CallLog.info("voice: ${if (kokoro) "kokoro" else "piper"}, ${tts.sampleRate()} Hz")
         val rate = tts.sampleRate()
         track = AudioTrack.Builder()
             .setAudioAttributes(
@@ -84,8 +86,14 @@ class SherpaMouth(models: CallModels) : Mouth {
         stopped.set(false)
         withContext(Dispatchers.Default) {
             track.play()
+            val start = System.nanoTime()
+            var first = true
             tts.generateWithCallback(text, sid = speakerId, speed = 1.05f) { samples ->
                 if (stopped.get()) return@generateWithCallback 0
+                if (first) {
+                    first = false
+                    CallLog.info("voice: first audio after ${CallLog.since(start)} ms for ${text.length} chars")
+                }
                 track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
                 written += samples.size
                 1

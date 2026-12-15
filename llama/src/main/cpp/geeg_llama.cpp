@@ -2,6 +2,7 @@
 #include <jni.h>
 #include <android/log.h>
 
+#include <algorithm>
 #include <atomic>
 #include <string>
 #include <vector>
@@ -18,6 +19,10 @@ struct Session {
     llama_sampler * smpl = nullptr;
     llama_batch_ext * batch = nullptr;
     std::atomic<bool> cancelled{false};
+    // The model's memory after reading the start of the last conversation (the system prompt and
+    // the earlier turns), so the next turn only has to read what is new.
+    std::vector<llama_token> snapTokens;
+    std::vector<uint8_t> snapState;
 };
 
 void throwIllegalState(JNIEnv * env, const char * message) {
@@ -43,15 +48,18 @@ void setTokens(llama_batch_ext * batch, const llama_token * tokens, int32_t coun
 }
 
 // Formats the conversation with the model's own chat template, or ChatML if it has none we know.
-bool format(const llama_model * model, const std::vector<llama_chat_message> & messages, std::string & out) {
+bool format(const llama_model * model, const std::vector<llama_chat_message> & messages, std::string & out,
+            bool addAssistant = true) {
     const char * candidates[2] = {llama_model_chat_template(model, nullptr), "chatml"};
     for (const char * tmpl : candidates) {
         if (tmpl == nullptr) continue;
         std::vector<char> buf(4096);
-        int32_t n = llama_chat_apply_template(tmpl, messages.data(), messages.size(), true, buf.data(), buf.size());
+        int32_t n = llama_chat_apply_template(tmpl, messages.data(), messages.size(), addAssistant, buf.data(),
+                                              buf.size());
         if (n > static_cast<int32_t>(buf.size())) {
             buf.resize(n);
-            n = llama_chat_apply_template(tmpl, messages.data(), messages.size(), true, buf.data(), buf.size());
+            n = llama_chat_apply_template(tmpl, messages.data(), messages.size(), addAssistant, buf.data(),
+                                          buf.size());
         }
         if (n >= 0) {
             out.assign(buf.data(), n);
@@ -95,6 +103,21 @@ Java_app_geeg_llama_LlamaNative_load(JNIEnv * env, jobject, jstring path, jint n
     llama_sampler_chain_add(s->smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
     s->batch = llama_batch_ext_init(s->ctx);
     return reinterpret_cast<jlong>(s);
+}
+
+// How many leading [tokens] are exactly the conversation's first [keep] messages, or 0.
+int32_t prefixTokens(const llama_model * model, const std::vector<llama_chat_message> & messages, size_t keep,
+                     const std::string & prompt, const std::vector<llama_token> & tokens) {
+    if (keep == 0 || keep >= messages.size()) return 0;
+    std::vector<llama_chat_message> head(messages.begin(), messages.begin() + keep);
+    std::string text;
+    if (!format(model, head, text, false) || text.empty() || prompt.compare(0, text.size(), text) != 0) return 0;
+    const llama_vocab * vocab = llama_model_get_vocab(model);
+    const int32_t n = -llama_tokenize(vocab, text.c_str(), text.size(), nullptr, 0, true, true);
+    if (n <= 0 || n >= static_cast<int32_t>(tokens.size())) return 0;
+    std::vector<llama_token> own(n);
+    if (llama_tokenize(vocab, text.c_str(), text.size(), own.data(), own.size(), true, true) < 0) return 0;
+    return std::equal(own.begin(), own.end(), tokens.begin()) ? n : 0;
 }
 
 // Length of the longest prefix of [text] that does not end inside a UTF-8 character.
@@ -177,16 +200,49 @@ static jbyteArray generate(JNIEnv * env, jlong handle, jobjectArray roles, jobje
         return nullptr;
     }
 
-    llama_memory_clear(llama_get_memory(s->ctx), true);
+    llama_memory_t memory = llama_get_memory(s->ctx);
+    llama_memory_clear(memory, true);
     llama_sampler_reset(s->smpl);
+
+    // Start from the saved memory when this conversation begins with what it read last time.
+    int32_t start = 0;
+    const auto & snap = s->snapTokens;
+    if (!snap.empty() && snap.size() < tokens.size() && std::equal(snap.begin(), snap.end(), tokens.begin())) {
+        if (llama_state_seq_set_data(s->ctx, s->snapState.data(), s->snapState.size(), 0) > 0) {
+            start = static_cast<int32_t>(snap.size());
+        } else {
+            llama_memory_clear(memory, true);
+        }
+    }
+    // Read up to the start of the newest message, then save that for the next turn. The longest
+    // start that formats the same way wins: all earlier turns, else just the system prompt.
+    int32_t mark = prefixTokens(s->model, messages, messages.size() - 1, prompt, tokens);
+    if (mark == 0) mark = prefixTokens(s->model, messages, 1, prompt, tokens);
+    if (mark > start) {
+        setTokens(s->batch, tokens.data() + start, mark - start, start);
+        if (llama_process(s->ctx, LLAMA_PROCESS_TYPE_DECODE, s->batch) != 0) {
+            throwIllegalState(env, "The model stopped with an error");
+            return nullptr;
+        }
+        const size_t size = llama_state_seq_get_size(s->ctx, 0);
+        s->snapState.resize(size);
+        if (size > 0 && llama_state_seq_get_data(s->ctx, s->snapState.data(), size, 0) == size) {
+            s->snapTokens.assign(tokens.begin(), tokens.begin() + mark);
+        } else {
+            s->snapTokens.clear();
+            s->snapState.clear();
+        }
+        start = mark;
+    }
+    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "prompt %d tokens, %d already read", needed, start);
 
     std::string answer;
     std::string pending;
-    const llama_token * next = tokens.data();
-    int32_t nextCount = needed;
-    llama_pos pos = 0;
+    const llama_token * next = tokens.data() + start;
+    int32_t nextCount = needed - start;
+    llama_pos pos = start;
     llama_token token;
-    for (int32_t produced = 0; produced < maxTokens && !s->cancelled.load(); ++produced) {
+    for (int32_t produced = 0; produced < maxTokens && nextCount > 0 && !s->cancelled.load(); ++produced) {
         setTokens(s->batch, next, nextCount, pos);
         if (llama_process(s->ctx, LLAMA_PROCESS_TYPE_DECODE, s->batch) != 0) {
             throwIllegalState(env, "The model stopped with an error");

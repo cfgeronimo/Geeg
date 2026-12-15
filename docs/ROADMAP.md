@@ -411,3 +411,45 @@ Each is its own package, can be switched off in Settings, and nothing goes on th
 - One tap or "carry on" resumes it; "something else" clears it. Stored only on the phone.
 - Tests: the resume card picks the latest open item; nothing shows when there is none.
 - Remove: switch off, delete `app.geeg.resume`.
+
+## Dec 15 additions (evening)
+
+### Phone only for now
+
+cfg, Dec 15: "I want it built just to be on the phone, at this current build state. We'll expand
+to the laptop afterwards." Auto routing now uses only the model on the phone (`RoutePolicy.PhoneOnly`).
+The laptop step-up (`RoutePolicy.PhoneFirst`, `LaptopClient`, geeg-hub) stays in the code, switched
+off, for the laptop phase later. Paid models are used only when cfg picks one by hand.
+
+### Phase 12a — Text chat with Geeg (high priority, next to phase 12)
+
+Geeg already has a chat screen (bubbles, typing box, model picker). What this phase adds:
+
+- Answers stream word by word from the phone's Qwen model, like the call, instead of arriving whole.
+- One conversation history shared by the chat, the voice call and memory: a call shows up in the
+  chat afterwards and the chat carries on from it. Stored on the phone only (SQLite).
+- The phone model by default; a paid model only when cfg picks one for a message.
+- Tests: streaming into the bubble, stop mid-answer, history shared between call and chat, restart
+  keeps the history.
+
+### Phase 12b — Get the most out of the model on the N30
+
+After the voice-call fixes, measure Qwen 4B on the N30 alone, then tune one thing at a time and keep
+only what is faster or better: quantisation (Q4_K_M vs Q4_0 / IQ4 with ARM repacking), threads (big
+cores only vs all), context size and KV cache type, flash attention, GPU (Adreno 619 via OpenCL) or
+NPU offload, memory use. Report prompt and answer tokens per second for each. Then try the largest
+model the phone runs well. Changing settings to test is fine; swapping the model on the phone or
+copying a new model file needs cfg's yes first.
+
+### Phase 12 fixes after cfg's first live call (Dec 15)
+
+- No reply was spoken: any voice activity (cfg's own trailing words, the room, echo) counted as an
+  interruption, even while Geeg was still thinking, so every answer was cancelled before its first
+  sentence. Now only recognised words that are not Geeg's own echo interrupt, and a failing turn
+  says so instead of going silent.
+- Hearing: the first speech model was trained on read audiobooks only. Calls now cut speech into
+  utterances with the VAD and recognise each one with a stronger offline model (Parakeet TDT 0.6B,
+  or Moonshine base if memory is tight), with quiet-speech gain and no noise suppressor.
+- Delay: the model is loaded and the call prompt is read when the call starts, and each turn reuses
+  what the model already read; the voice is Piper by default (Kokoro is a switch on the call screen).
+- Every step logs its timing under `adb logcat -s GeegCall` for live testing.

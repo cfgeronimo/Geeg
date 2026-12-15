@@ -4,6 +4,7 @@ import app.geeg.commands.CommandParser
 import app.geeg.commands.CommandRunner
 import app.geeg.local.LocalText
 import app.geeg.providers.ChatMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -41,6 +42,9 @@ interface Mouth {
 /** Answers a turn, giving the text to [onText] while it is written. Returns the whole answer. */
 fun interface CallBrain {
     suspend fun reply(history: List<ChatMessage>, onText: (String) -> Unit): String
+
+    /** Gets ready to answer (loads the model, reads the call prompt) while cfg starts talking. */
+    suspend fun warmUp() = Unit
 }
 
 enum class CallPhase { LISTENING, THINKING, SPEAKING }
@@ -72,15 +76,42 @@ class CallSession(
 
     fun start(): Job = scope.launch { ears.hear().collect(::onHeard) }
 
+    /** Everything Geeg has written for the current turn, to tell its own echo from cfg's words. */
+    private val answer = StringBuilder()
+
     private fun onHeard(heard: Heard) {
+        val busy = _state.value.phase != CallPhase.LISTENING
         when (heard) {
-            Heard.SpeechStarted -> if (_state.value.phase != CallPhase.LISTENING) bargeIn()
-            is Heard.Partial -> _state.update { it.copy(heard = heard.text) }
+            // Voice activity alone never interrupts: a cough, the TV or Geeg's own echo would cut
+            // every answer off. Only recognised words that are not Geeg's own do.
+            Heard.SpeechStarted -> Unit
+            is Heard.Partial -> if (!busy) {
+                _state.update { it.copy(heard = heard.text) }
+            } else if (isCfgTalking(heard.text, minWords = 2)) {
+                bargeIn()
+                _state.update { it.copy(heard = heard.text) }
+            }
             is Heard.Final -> if (heard.text.isNotBlank()) {
-                if (_state.value.phase != CallPhase.LISTENING) bargeIn()
+                if (busy) {
+                    if (!isCfgTalking(heard.text, minWords = 1)) return
+                    bargeIn()
+                }
                 startTurn(heard.text.trim())
             }
         }
+    }
+
+    /**
+     * True when [text] has at least [minWords] words and is not mostly words Geeg itself is saying
+     * (the echo canceller on the speaker is good, not perfect).
+     */
+    private fun isCfgTalking(text: String, minWords: Int): Boolean {
+        val words = CallWords.of(text)
+        if (words.size < minWords) return false
+        if (_state.value.phase != CallPhase.SPEAKING) return true
+        val own = CallWords.of(synchronized(answer) { answer.toString() }).toSet()
+        val echoed = words.count { it in own }
+        return echoed * 10 < words.size * 6
     }
 
     private fun bargeIn() {
@@ -92,6 +123,7 @@ class CallSession(
 
     private fun startTurn(text: String) {
         remember(ChatMessage(ChatMessage.Role.USER, text))
+        synchronized(answer) { answer.setLength(0) }
         _state.value = CallState(CallPhase.THINKING, heard = text)
         val pieces = Channel<String>(Channel.UNLIMITED)
         val spoken = StringBuilder()
@@ -109,6 +141,7 @@ class CallSession(
                 val head = StringBuilder()
                 var isCommand: Boolean? = null
                 val full = brain.reply(history) { piece ->
+                    synchronized(answer) { answer.append(piece) }
                     when (isCommand) {
                         // Hold the first characters back until it is clear whether this is a CMD line.
                         null -> {
@@ -132,6 +165,14 @@ class CallSession(
                 }
                 pieces.close()
                 speaker.join()
+                _state.update { it.copy(phase = CallPhase.LISTENING) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A failing model or voice must not end the call silently: say so and keep listening.
+                CallLog.problem("turn failed", e)
+                speaker.cancel()
+                runCatching { mouth.say("Sorry, something went wrong on my side.") }
                 _state.update { it.copy(phase = CallPhase.LISTENING) }
             } finally {
                 pieces.close()
