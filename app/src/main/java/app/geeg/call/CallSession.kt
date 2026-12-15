@@ -92,7 +92,14 @@ class CallSession(
             _state.update { it.copy(phase = CallPhase.SPEAKING, heard = "", said = hello) }
             turn = launch {
                 mouth.say(hello)
-                _state.update { it.copy(phase = CallPhase.LISTENING, said = hello) }
+                // The greeting stays on screen as the first line of the transcript (not in the model's history).
+                _state.update {
+                    it.copy(
+                        phase = CallPhase.LISTENING,
+                        said = hello,
+                        lines = (it.lines + ChatMessage(ChatMessage.Role.ASSISTANT, hello)).takeLast(MAX_LINES),
+                    )
+                }
             }
         }
         ears.hear().collect(::onHeard)

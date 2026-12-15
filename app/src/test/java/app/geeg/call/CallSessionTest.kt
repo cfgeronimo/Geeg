@@ -203,6 +203,8 @@ class CallSessionTest {
         assertEquals(listOf("Hey los."), said)
         assertEquals(CallPhase.LISTENING, call.state.value.phase)
         assertTrue(call.history.isEmpty())
+        // The greeting stays on screen as the first transcript line after the first turn.
+        assertEquals(listOf("Hey los."), call.state.value.lines.map { it.text })
     }
 
     @Test

@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -93,9 +94,12 @@ fun CallScreen(state: CallUiState, onEnd: () -> Unit, onKokoro: (Boolean) -> Uni
         val last = call.lines.size + live.size
         if (last > 0) listState.animateScrollToItem(last - 1)
     }
+    // A Surface gives the text its light-on-dark colour, and the bars' padding keeps the pill clear of the status bar.
+    androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
     Column(
         Modifier
             .fillMaxSize()
+            .systemBarsPadding()
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         StatusPill(state)
@@ -128,6 +132,7 @@ fun CallScreen(state: CallUiState, onEnd: () -> Unit, onKokoro: (Boolean) -> Uni
             ) { Text(stringResource(R.string.call_end)) }
         }
     }
+    }
 }
 
 /** What is happening right now, after the finished lines: cfg's words as they come, "Thinking", Geeg's words as spoken. */
@@ -152,7 +157,8 @@ private fun StatusPill(state: CallUiState) {
         state.problem != null -> state.problem
         !state.active -> stringResource(R.string.call_starting)
         state.call.phase == CallPhase.LISTENING -> stringResource(R.string.call_listening)
-        state.call.phase == CallPhase.THINKING -> stringResource(R.string.call_thinking)
+        // Before the first word of an answer the transcript shows "Thinking", so the pill says it too.
+        state.call.phase == CallPhase.THINKING || state.call.said.isEmpty() -> stringResource(R.string.call_thinking)
         else -> stringResource(R.string.call_speaking)
     }
     val pulse = rememberInfiniteTransition(label = "pulse")
@@ -165,7 +171,7 @@ private fun StatusPill(state: CallUiState) {
     val color = when (state.call.phase) {
         CallPhase.LISTENING -> MaterialTheme.colorScheme.primary
         CallPhase.THINKING -> MaterialTheme.colorScheme.tertiary
-        CallPhase.SPEAKING -> MaterialTheme.colorScheme.secondary
+        CallPhase.SPEAKING -> if (state.call.said.isEmpty()) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,

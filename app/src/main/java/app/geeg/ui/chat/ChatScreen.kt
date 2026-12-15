@@ -116,6 +116,20 @@ val LocalOpenLink = androidx.compose.runtime.staticCompositionLocalOf<((String) 
 
 private val GEEG_LINK = Regex("""\[([^\]]+)]\((geeg://[^)\s]+)\)""")
 
+/**
+ * The text an answer shows and its link chips. A link alone on its own line becomes only a chip
+ * (otherwise "Open Garage shelves" shows twice); a link inside a sentence keeps its label in the text.
+ */
+internal fun answerText(text: String): Pair<String, List<Pair<String, String>>> {
+    val links = GEEG_LINK.findAll(text).map { it.groupValues[1] to it.groupValues[2] }.toList()
+    val shown = text.lines()
+        .filterNot { line -> line.isNotBlank() && GEEG_LINK.replace(line, "").isBlank() }
+        .joinToString("\n")
+        .replace(GEEG_LINK) { it.groupValues[1] }
+        .trimEnd()
+    return shown to links
+}
+
 /** Phase 15: "Where was I" when Geeg opens on an older conversation. */
 @Composable
 private fun ResumeCard(topic: String, onCarryOn: () -> Unit, onSomethingElse: () -> Unit) {
@@ -323,8 +337,7 @@ private fun UserBubble(item: ChatItem.User) {
 
 @Composable
 private fun AnswerRow(item: ChatItem.Answer) {
-    val links = GEEG_LINK.findAll(item.text).map { it.groupValues[1] to it.groupValues[2] }.toList()
-    val shown = item.text.replace(GEEG_LINK) { it.groupValues[1] }
+    val (shown, links) = answerText(item.text)
     val open = LocalOpenLink.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SelectionContainer {
