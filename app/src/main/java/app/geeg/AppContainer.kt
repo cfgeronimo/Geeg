@@ -45,7 +45,9 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         Clock.systemDefaultZone(),
     )
 
+    // Created by the app at start, so it owns the folder before any adb copy into it.
     val phoneModels: PhoneModelFiles = AppPhoneModelFiles(File(appContext.getExternalFilesDir(null), "models"))
+        .also { it.folder }
 
     private val homeNetwork = WifiHomeNetwork(appContext)
 

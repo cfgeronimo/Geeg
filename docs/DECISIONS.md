@@ -95,3 +95,10 @@
 - The laptop llama-server uses port 8091 (8081 is qBittorrent).
 - Memory lives on the phone only (SQLite + FTS5 + sqlite-vec). Health and money details are kept out unless asked.
 - Command tiers A/B/C. Tier C (calls, texts, mail, deletes, money, installs) always asks, even for learned habits.
+
+## 2026-12-15 — Copying a model file onto the phone
+
+- Under `Android/data`, an app can only open folders it owns. A folder that adb creates belongs to
+  adb's user (uid 2000), so Geeg could not see a model copied that way. Geeg now creates its
+  `models` folder when it starts. A file copied with adb still belongs to uid 2000, so every copy ends with
+  (root): `chown -R <geeg uid>:<gid of files/> .../Android/data/app.geeg/files/models && restorecon -R .../app.geeg`.
