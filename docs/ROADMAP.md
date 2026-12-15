@@ -546,3 +546,26 @@ What the Huihui Qwen3.5 4B can and can't do as Geeg's only brain on the phone: [
 
 The full tool list, reliability on a 4B, costs, offline status, thinking-mode cost and the
 recommended order are in [TOOLS.md](TOOLS.md). It's research only, with nothing built.
+
+## Borrowed from open-source assistants (cfg, 2026-12-15)
+
+cfg asked what already exists like Geeg and to build the useful parts in, local to the N30. Nothing
+out there matches Geeg as a whole; these parts were taken (Apache/MIT only; GPL or unlicensed
+projects such as Dicio and Aide are ideas only).
+
+- **speech-android hearing (soniqo, Apache-2.0), a call switch, off by default.** Parakeet-EOU 120M
+  streaming speech-to-text plus Smart Turn end-of-turn (`SoniqoEars`). Its files (~500 MB) download
+  once from Hugging Face, then it runs offline. Its ONNX Runtime clashes with sherpa-onnx's, so the
+  build patches its copy (`fetchSoniqoSpeech`). Needs Kotlin 2.3. **Hearing test** (`HearingTestActivity`,
+  adb + root): the same clips through Geeg's hearing and speech-android's (CPU and NNAPI), word error
+  rate and end-of-turn delay. Whichever wins becomes the default. Remove: switch off, delete
+  `SoniqoEars`, the task and its AAR line.
+- **Assistant button.** Geeg answers `ASSIST`/`VOICE_COMMAND`, so once picked as the digital
+  assistant app (Settings > Apps > Default apps), a long-press on power opens a call. (Idea from Aether.)
+- **Phase 3 wake word, built.** "Hey Geeg" with sherpa-onnx's keyword spotter (3.3M zipformer,
+  Apache-2.0) instead of a trained openWakeWord model: it needs no training and no second ONNX
+  Runtime. An openWakeWord model can replace it if it wakes by mistake or misses. Switch in Settings,
+  off by default. Files (~6 MB) in `<app files>/wakeword/`.
+- **Screen control (wave 4 tools, PokeClaw's pattern).** Tap by the button's words (code finds the
+  button, never x/y), type, scroll, back, home; one step per request. Taps that send, pay, delete,
+  call, install or post are tier C (clear yes first). Uses the existing accessibility service.

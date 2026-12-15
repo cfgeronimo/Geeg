@@ -57,7 +57,7 @@ class PhoneTools(
             location = AndroidLocation(context),
             termux = AndroidTermux(context),
             translator = { text, language -> askPlain("Translate into $language. Reply with the translation only.\n\n$text", 160) },
-        ),
+        ) + Wave4.tools(AndroidScreenControl()),
     )
 
     val runner = ToolRunner(registry, ToolRules(), ::askModel).also { routines.runner = it }
