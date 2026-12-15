@@ -35,6 +35,8 @@ class SettingsViewModel(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val phoneModels: PhoneModelFiles = PhoneModelFiles.None,
     private val assist: AssistSettingsStore? = null,
+    /** Runs root grants for the new switch state (grants follow switches). */
+    private val onPhoneToolsChanged: (Boolean) -> Unit = {},
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SettingsUiState())
@@ -125,7 +127,10 @@ class SettingsViewModel(
     /** Turns the phone tools on or off. */
     fun setPhoneTools(on: Boolean) {
         val store = assist ?: return
-        viewModelScope.launch { store.set(store.get().copy(phoneTools = on)) }
+        viewModelScope.launch {
+            store.set(store.get().copy(phoneTools = on))
+            onPhoneToolsChanged(on)
+        }
     }
 
     fun resetToday(provider: Provider) {
@@ -151,6 +156,9 @@ class SettingsViewModel(
                     spend = container.spendStore,
                     phoneModels = container.phoneModels,
                     assist = container.assistSettings,
+                    onPhoneToolsChanged = { on ->
+                        Thread({ runCatching { app.geeg.RootGrants.apply(container.appContext, on) } }, "geeg-root-grants").start()
+                    },
                 )
             }
         }

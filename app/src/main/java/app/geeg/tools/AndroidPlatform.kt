@@ -25,12 +25,19 @@ import java.util.concurrent.TimeUnit
 object RootShell {
     private val packageName = Regex("""^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$""")
 
-    fun run(command: String): Boolean = try {
-        val p = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
-        p.inputStream.close()
-        p.waitFor(5, TimeUnit.SECONDS) && p.exitValue() == 0
-    } catch (e: Exception) {
-        false
+    fun run(command: String, timeoutSeconds: Long = 5): Boolean {
+        var p: Process? = null
+        return try {
+            p = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+            p.inputStream.close()
+            val done = p.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+            // A step that overruns is stopped, not left running behind a "failed".
+            if (!done) p.destroyForcibly()
+            done && p.exitValue() == 0
+        } catch (e: Exception) {
+            p?.destroyForcibly()
+            false
+        }
     }
 
     fun forceStop(pkg: String): Boolean = packageName.matches(pkg) && run("am force-stop $pkg")
