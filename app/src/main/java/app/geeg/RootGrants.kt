@@ -44,7 +44,15 @@ object RootGrants {
         }
         return info.requestedPermissions.orEmpty().filter { name ->
             val runtime = runCatching {
-                pm.getPermissionInfo(name, 0).protection == android.content.pm.PermissionInfo.PROTECTION_DANGEROUS
+                val permission = pm.getPermissionInfo(name, 0)
+                // PermissionInfo.protection is API 28; before that the base type is in protectionLevel.
+                val base = if (Build.VERSION.SDK_INT >= 28) {
+                    permission.protection
+                } else {
+                    @Suppress("DEPRECATION")
+                    permission.protectionLevel and android.content.pm.PermissionInfo.PROTECTION_MASK_BASE
+                }
+                base == android.content.pm.PermissionInfo.PROTECTION_DANGEROUS
             }.getOrDefault(false)
             runtime && context.checkSelfPermission(name) != PackageManager.PERMISSION_GRANTED
         }
