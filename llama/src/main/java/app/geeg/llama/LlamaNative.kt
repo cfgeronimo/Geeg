@@ -8,8 +8,21 @@ internal object LlamaNative {
 
     external fun load(path: String, nCtx: Int, nThreads: Int): Long
     external fun chat(handle: Long, roles: Array<String>, texts: Array<String>, maxTokens: Int): ByteArray
+    external fun chatStream(
+        handle: Long,
+        roles: Array<String>,
+        texts: Array<String>,
+        maxTokens: Int,
+        sink: PieceSink,
+    ): ByteArray
+
     external fun cancel(handle: Long)
     external fun free(handle: Long)
+}
+
+/** Receives the answer's text as it is written, as UTF-8. Returns false to stop. */
+fun interface PieceSink {
+    fun onPiece(utf8: ByteArray): Boolean
 }
 
 /**
@@ -22,6 +35,17 @@ class LlamaModel private constructor(private var handle: Long) : AutoCloseable {
         check(handle != 0L) { "model is closed" }
         val bytes = LlamaNative.chat(handle, roles.toTypedArray(), texts.toTypedArray(), maxTokens)
         return bytes.toString(Charsets.UTF_8)
+    }
+
+    /** As [chat], and gives each new piece of text to [onText] while it is written. */
+    fun chatStreaming(roles: List<String>, texts: List<String>, maxTokens: Int, onText: (String) -> Unit): String {
+        check(handle != 0L) { "model is closed" }
+        val sink = PieceSink { bytes ->
+            onText(bytes.toString(Charsets.UTF_8))
+            true
+        }
+        return LlamaNative.chatStream(handle, roles.toTypedArray(), texts.toTypedArray(), maxTokens, sink)
+            .toString(Charsets.UTF_8)
     }
 
     fun cancel() {

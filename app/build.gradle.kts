@@ -5,6 +5,21 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// The sherpa-onnx Android library, fetched once from its GitHub release into third_party/ (not in git).
+val sherpaVersion = "1.13.8"
+val sherpaAar = rootProject.file("third_party/sherpa-onnx-$sherpaVersion.aar")
+val fetchSherpaOnnx by tasks.registering {
+    outputs.file(sherpaAar)
+    doLast {
+        if (!sherpaAar.isFile) {
+            sherpaAar.parentFile.mkdirs()
+            val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$sherpaVersion/sherpa-onnx-$sherpaVersion.aar"
+            java.net.URI(url).toURL().openStream().use { input -> sherpaAar.outputStream().use { input.copyTo(it) } }
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(fetchSherpaOnnx) }
+
 android {
     namespace = "app.geeg"
     compileSdk = 35
@@ -32,6 +47,10 @@ android {
     buildFeatures {
         compose = true
     }
+    packaging {
+        // Both llama.cpp and sherpa-onnx bring the C++ runtime.
+        jniLibs { pickFirsts += "**/libc++_shared.so" }
+    }
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
@@ -53,6 +72,8 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
     implementation(project(":llama"))
+    // sherpa-onnx (speech recognition, VAD, voices) is not on Maven Central; see the task below.
+    implementation(files(sherpaAar))
     implementation(libs.anthropic.java)
     implementation(libs.openai.java)
     debugImplementation(libs.compose.ui.tooling)

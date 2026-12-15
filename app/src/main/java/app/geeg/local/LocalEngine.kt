@@ -18,6 +18,14 @@ fun interface LocalEngine {
      * [IllegalStateException] when the model cannot load or answer. Cancelling stops the model.
      */
     suspend fun chat(model: File, messages: List<Pair<String, String>>, maxTokens: Int): String
+
+    /** As [chat], and gives each new piece of text to [onText] while it is written. */
+    suspend fun chatStream(
+        model: File,
+        messages: List<Pair<String, String>>,
+        maxTokens: Int,
+        onText: (String) -> Unit,
+    ): String = chat(model, messages, maxTokens).also(onText)
 }
 
 /**
@@ -33,6 +41,18 @@ class LlamaEngine(
     private var loaded: Pair<File, LlamaModel>? = null
 
     override suspend fun chat(model: File, messages: List<Pair<String, String>>, maxTokens: Int): String =
+        withModel(model) { llama -> llama.chat(messages.map { it.first }, messages.map { it.second }, maxTokens) }
+
+    override suspend fun chatStream(
+        model: File,
+        messages: List<Pair<String, String>>,
+        maxTokens: Int,
+        onText: (String) -> Unit,
+    ): String = withModel(model) { llama ->
+        llama.chatStreaming(messages.map { it.first }, messages.map { it.second }, maxTokens, onText)
+    }
+
+    private suspend fun withModel(model: File, block: (LlamaModel) -> String): String =
         lock.withLock {
             withContext(dispatcher) {
                 val llama = modelFor(model)
@@ -45,7 +65,7 @@ class LlamaEngine(
                     }
                 }
                 try {
-                    llama.chat(messages.map { it.first }, messages.map { it.second }, maxTokens)
+                    block(llama)
                 } finally {
                     watcher.cancel()
                 }

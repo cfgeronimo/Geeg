@@ -62,4 +62,10 @@
     <string name="phone_model_present">On the phone (about %1$s GB)</string>
     <string name="phone_model_missing">Not on the phone yet (about %1$s GB)</string>
     <string name="phone_model_folder">Model files go in: %1$s</string>
+    <string name="call_start">Start a voice call</string>
+    <string name="call_starting">Starting the call…</string>
+    <string name="call_listening">Listening</string>
+    <string name="call_thinking">Thinking</string>
+    <string name="call_speaking">Speaking. Talk to interrupt.</string>
+    <string name="call_end">End call</string>
 </resources>

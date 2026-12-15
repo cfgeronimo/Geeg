@@ -3,6 +3,8 @@ package app.geeg
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
+import app.geeg.call.CallModels
+import app.geeg.call.PhoneCallBrain
 import app.geeg.commands.CommandingRouter
 import app.geeg.commands.HubCommandRunner
 import app.geeg.keys.ApiKeyStore
@@ -53,6 +55,11 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
 
     private val keys = StoredKeys(apiKeyStore)
 
+    /** Runs Geeg's fixed commands through the laptop hub. */
+    val commandRunner = HubCommandRunner(homeNetwork, token = { keys.keyFor(Provider.LAPTOP) })
+
+    private val phoneEngine = LlamaEngine()
+
     /** The chat's router: phone first, laptop on home Wi-Fi, then the cloud; plus fixed commands. */
     val router = CommandingRouter(
         models = ModelRouter(
@@ -60,7 +67,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
                 Provider.CLAUDE to ClaudeClient(),
                 Provider.CHATGPT to ChatGptClient(),
                 Provider.DEEPSEEK to DeepSeekClient(),
-                Provider.ON_PHONE to OnPhoneClient(LlamaEngine(), phoneModels),
+                Provider.ON_PHONE to OnPhoneClient(phoneEngine, phoneModels),
                 Provider.LAPTOP to LaptopClient(homeNetwork),
             ),
             keys = keys,
@@ -68,6 +75,12 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
             spend = GuardedSpend(SpendGuard(settingsStore, spendStore)),
             policy = RoutePolicy.PhoneFirst,
         ),
-        commands = HubCommandRunner(homeNetwork, token = { keys.keyFor(Provider.LAPTOP) }),
+        commands = commandRunner,
     )
+
+    /** Speech files for the live voice call. */
+    val callModels = CallModels(File(appContext.getExternalFilesDir(null), "call"))
+
+    /** The call answers with the same phone model, streamed. */
+    val callBrain = PhoneCallBrain(phoneEngine, phoneModels, settingsStore, router)
 }

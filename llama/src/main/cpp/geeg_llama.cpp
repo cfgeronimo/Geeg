@@ -61,8 +61,6 @@ bool format(const llama_model * model, const std::vector<llama_chat_message> & m
     return false;
 }
 
-}  // namespace
-
 extern "C" JNIEXPORT jlong JNICALL
 Java_app_geeg_llama_LlamaNative_load(JNIEnv * env, jobject, jstring path, jint nCtx, jint nThreads) {
     llama_log_set([](ggml_log_level level, const char * text, void *) {
@@ -99,11 +97,43 @@ Java_app_geeg_llama_LlamaNative_load(JNIEnv * env, jobject, jstring path, jint n
     return reinterpret_cast<jlong>(s);
 }
 
-// roles and texts have the same length. Returns the answer as UTF-8 bytes.
-extern "C" JNIEXPORT jbyteArray JNICALL
-Java_app_geeg_llama_LlamaNative_chat(JNIEnv * env, jobject, jlong handle, jobjectArray roles,
-                                      jobjectArray texts, jint maxTokens) {
+// Length of the longest prefix of [text] that does not end inside a UTF-8 character.
+size_t completeUtf8(const std::string & text) {
+    size_t end = text.size();
+    size_t back = 0;
+    while (back < 4 && back < end) {
+        const auto c = static_cast<unsigned char>(text[end - 1 - back]);
+        if ((c & 0xC0) != 0x80) {  // a lead byte or ASCII
+            size_t need = (c < 0x80) ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 1;
+            return (back + 1 >= need) ? end : end - 1 - back;
+        }
+        ++back;
+    }
+    return end;
+}
+
+// Hands finished text to the Kotlin sink. Returns false when the sink asks to stop.
+bool emit(JNIEnv * env, jobject sink, jmethodID onPiece, std::string & pending) {
+    const size_t ready = completeUtf8(pending);
+    if (ready == 0) return true;
+    jbyteArray bytes = env->NewByteArray(static_cast<jsize>(ready));
+    env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(ready), reinterpret_cast<const jbyte *>(pending.data()));
+    const jboolean more = env->CallBooleanMethod(sink, onPiece, bytes);
+    env->DeleteLocalRef(bytes);
+    pending.erase(0, ready);
+    return !env->ExceptionCheck() && more;
+}
+
+}  // namespace
+
+static jbyteArray generate(JNIEnv * env, jlong handle, jobjectArray roles, jobjectArray texts, jint maxTokens,
+                           jobject sink) {
     auto * s = reinterpret_cast<Session *>(handle);
+    jmethodID onPiece = nullptr;
+    if (sink != nullptr) {
+        onPiece = env->GetMethodID(env->GetObjectClass(sink), "onPiece", "([B)Z");
+        if (onPiece == nullptr) return nullptr;
+    }
     s->cancelled = false;
 
     const jsize count = env->GetArrayLength(roles);
@@ -151,6 +181,7 @@ Java_app_geeg_llama_LlamaNative_chat(JNIEnv * env, jobject, jlong handle, jobjec
     llama_sampler_reset(s->smpl);
 
     std::string answer;
+    std::string pending;
     const llama_token * next = tokens.data();
     int32_t nextCount = needed;
     llama_pos pos = 0;
@@ -166,15 +197,37 @@ Java_app_geeg_llama_LlamaNative_chat(JNIEnv * env, jobject, jlong handle, jobjec
         if (llama_vocab_is_eog(vocab, token)) break;
         char piece[256];
         const int32_t n = llama_token_to_piece(vocab, token, piece, sizeof(piece), 0, false);
-        if (n > 0) answer.append(piece, n);
+        if (n > 0) {
+            answer.append(piece, n);
+            if (sink != nullptr) {
+                pending.append(piece, n);
+                if (!emit(env, sink, onPiece, pending)) break;
+            }
+        }
         next = &token;
         nextCount = 1;
     }
 
+    if (env->ExceptionCheck()) return nullptr;
     jbyteArray out = env->NewByteArray(static_cast<jsize>(answer.size()));
     env->SetByteArrayRegion(out, 0, static_cast<jsize>(answer.size()),
                             reinterpret_cast<const jbyte *>(answer.data()));
     return out;
+}
+
+// roles and texts have the same length. Returns the whole answer as UTF-8 bytes.
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_app_geeg_llama_LlamaNative_chat(JNIEnv * env, jobject, jlong handle, jobjectArray roles,
+                                      jobjectArray texts, jint maxTokens) {
+    return generate(env, handle, roles, texts, maxTokens, nullptr);
+}
+
+// As chat, and also hands each finished piece of text to sink.onPiece(byte[]) as it is written.
+// The sink returns false to stop early.
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_app_geeg_llama_LlamaNative_chatStream(JNIEnv * env, jobject, jlong handle, jobjectArray roles,
+                                            jobjectArray texts, jint maxTokens, jobject sink) {
+    return generate(env, handle, roles, texts, maxTokens, sink);
 }
 
 extern "C" JNIEXPORT void JNICALL

@@ -302,6 +302,9 @@ tests green, change by adding, and nothing onto the N30 without asking cfg first
 
 ## Phase 12 — Live voice call, like a phone call with Geeg
 
+**Priority (2026-12-15, cfg): high, built next, before phases 3–11.** Status: first version written,
+awaiting the laptop build and tests, then cfg's live test on the N30.
+
 cfg wants a hands-free call, as good as possible: speak, hear the answer, and cut in mid-sentence.
 Local and free by default. Research of 2026-12-15. Speeds marked *estimate* must be measured on
 the N30.

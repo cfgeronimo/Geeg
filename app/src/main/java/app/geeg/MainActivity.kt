@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import app.geeg.call.CallViewModel
 import app.geeg.ui.GeegApp
 import app.geeg.ui.chat.ChatViewModel
 import app.geeg.ui.settings.SettingsViewModel
@@ -22,6 +23,7 @@ class MainActivity : ComponentActivity() {
             GeegApp(
                 chatViewModelFactory = ChatViewModel.factory(container),
                 settingsViewModelFactory = SettingsViewModel.factory(container),
+                callViewModelFactory = CallViewModel.factory(this, container),
             )
         }
     }

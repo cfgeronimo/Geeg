@@ -8,17 +8,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.geeg.call.CallRoute
 import app.geeg.ui.chat.ChatRoute
 import app.geeg.ui.settings.SettingsRoute
 import app.geeg.ui.theme.GeegTheme
 
-private enum class Screen { CHAT, SETTINGS }
+private enum class Screen { CHAT, SETTINGS, CALL }
 
 /** The whole app: the chat, and Settings on top of it. The chat keeps its conversation meanwhile. */
 @Composable
 fun GeegApp(
     chatViewModelFactory: ViewModelProvider.Factory,
     settingsViewModelFactory: ViewModelProvider.Factory,
+    callViewModelFactory: ViewModelProvider.Factory? = null,
 ) {
     var screen by rememberSaveable { mutableStateOf(Screen.CHAT) }
     GeegTheme {
@@ -26,6 +28,7 @@ fun GeegApp(
             Screen.CHAT -> ChatRoute(
                 viewModel = viewModel(factory = chatViewModelFactory),
                 onOpenSettings = { screen = Screen.SETTINGS },
+                onStartCall = callViewModelFactory?.let { { screen = Screen.CALL } },
             )
             Screen.SETTINGS -> {
                 BackHandler { screen = Screen.CHAT }
@@ -33,6 +36,12 @@ fun GeegApp(
                     viewModel = viewModel(factory = settingsViewModelFactory),
                     onBack = { screen = Screen.CHAT },
                 )
+            }
+            Screen.CALL -> {
+                BackHandler { screen = Screen.CHAT }
+                if (callViewModelFactory != null) {
+                    CallRoute(viewModel = viewModel(factory = callViewModelFactory), onEnd = { screen = Screen.CHAT })
+                }
             }
         }
     }

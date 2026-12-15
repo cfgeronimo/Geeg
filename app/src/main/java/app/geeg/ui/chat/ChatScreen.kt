@@ -34,6 +34,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Settings
@@ -88,7 +89,7 @@ private val ReadingWidth = 720.dp
 private const val MICROS_PER_CENT = Usd.MICROS_PER_DOLLAR / 100
 
 @Composable
-fun ChatRoute(viewModel: ChatViewModel, onOpenSettings: () -> Unit) {
+fun ChatRoute(viewModel: ChatViewModel, onOpenSettings: () -> Unit, onStartCall: (() -> Unit)? = null) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     ChatScreen(
         state = state,
@@ -98,6 +99,7 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenSettings: () -> Unit) {
         onNewChat = viewModel::newChat,
         onPick = viewModel::pick,
         onOpenSettings = onOpenSettings,
+        onStartCall = onStartCall,
     )
 }
 
@@ -110,6 +112,7 @@ fun ChatScreen(
     onNewChat: () -> Unit,
     onPick: (Provider?) -> Unit,
     onOpenSettings: () -> Unit,
+    onStartCall: (() -> Unit)? = null,
 ) {
     var draft by rememberSaveable { mutableStateOf("") }
     Scaffold(
@@ -121,6 +124,7 @@ fun ChatScreen(
                 canStartNewChat = state.items.isNotEmpty(),
                 onNewChat = onNewChat,
                 onOpenSettings = onOpenSettings,
+                onStartCall = onStartCall,
             )
         },
         bottomBar = {
@@ -158,11 +162,17 @@ private fun ChatTopBar(
     canStartNewChat: Boolean,
     onNewChat: () -> Unit,
     onOpenSettings: () -> Unit,
+    onStartCall: (() -> Unit)?,
 ) {
     TopAppBar(
         title = { Text(AppInfo.NAME) },
         actions = {
             SpentToday(spentTodayMicros)
+            if (onStartCall != null) {
+                IconButton(onClick = onStartCall) {
+                    Icon(Icons.Filled.Call, contentDescription = stringResource(R.string.call_start))
+                }
+            }
             IconButton(onClick = onNewChat, enabled = canStartNewChat) {
                 Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_chat))
             }

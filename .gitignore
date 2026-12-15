@@ -42,3 +42,4 @@ google-services.json
 # Geeg hub secret and caches
 laptop/geeg-hub/token.txt
 __pycache__/
+third_party/*.aar
