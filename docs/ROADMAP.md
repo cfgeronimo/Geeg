@@ -435,3 +435,10 @@ a yes, how it learns, and its tests; SPEC.md now makes that a rule. New there: *
 (25 by default, named if asked), from a music-taste memory seeded by Spotify Liked Songs and top
 artists and kept up to date by plays, skips and asks. The logic is built in `app.geeg.playlist`
 (off); connecting to cfg's Spotify account waits for cfg's yes.
+
+### Phone or laptop task routing (cfg, 2026-12-15)
+
+Rules are in SPEC.md ("Task routing rules"), and the logic is in COMMANDS.md section 14. Built as
+`TaskPlacement`, `RoutingMemory` and `LaptopQueue` (off). Next: wire them into the chat and the
+phase 6 hand-off, with a "waiting for the laptop" list on screen. Termux for phone scripts is
+optional and needs cfg's yes to install.

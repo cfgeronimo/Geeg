@@ -199,3 +199,21 @@ same seven parts: **how it reads the request**, **how it decides**, **its source
 when something fails**, **what needs cfg's yes**, **how it learns**, and **its tests**. The logic
 that decides lives in plain Kotlin with JVM tests, behind a Settings switch that starts off. A
 learned shortcut never skips a confirmation.
+
+## Task routing rules: phone or laptop (cfg, 2026-12-15)
+
+Before a task runs, `TaskPlacement` (in `app.geeg.assist`, switch off by default) picks the machine.
+The model router still picks the model inside it. Full logic: `docs/COMMANDS.md`, section 14.
+
+- **Phone:** quick answers, phone settings, opening apps, small scripts (Termux), anything offline.
+- **Laptop:** coding and app builds, big-model thinking, long research, media-server jobs.
+- **Laptop off or away from home:** builds and media jobs are queued (Wake-on-LAN tried once when
+  home). Thinking and research get a short phone version, and cfg can queue the full one. Queued
+  tasks run oldest first when the laptop is back, and expire after 24 h (cfg is told).
+- **Low battery** (under 20%, not charging): heavy phone work moves to the laptop if it can be reached.
+- **Results come back** as a short spoken line plus the full result on screen. Long jobs finish with a
+  notification.
+- **Yes rules don't change with the machine:** tier C asks wherever it runs. A queued risky task asks
+  again when it runs, and an earlier yes does not carry over.
+- **Learning:** "do that on the laptop" or "do it on the phone" counts double, and a failure counts
+  toward the other machine. Two net votes flip the default for that kind of job. Votes can be wiped.

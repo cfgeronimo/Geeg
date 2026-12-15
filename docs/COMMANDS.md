@@ -174,3 +174,33 @@ Turn-taking, barge-in and end-of-speech timing belong there. It reuses `SpokenRe
 - **Needs yes:** no.
 - **Learns:** items cfg says "skip" for drop off after asking once.
 - **Status:** planned.
+
+## 14. Phone or laptop: where a task runs (new)
+
+- **Reads:** `TaskPlacement.classify`: kind of job from the words (build/code, research, plan, media,
+  script, open app, phone setting, quick answer; offline when there is no network). "Open the app" is
+  opening an app, but "build an app" is a build.
+- **Decides:** `TaskPlacement.place`. Light jobs stay on the phone and heavy ones go to the laptop.
+  What `RoutingMemory` learned comes before the defaults, and low battery moves light model work to
+  the laptop when it can be reached.
+- **Source:** phone model, Termux or Android for phone jobs. For laptop jobs it is geeg-hub on
+  192.168.1.7, the laptop model on :8091, and Claude Code in an allow-listed folder.
+- **Fallbacks:** laptop off → builds and media jobs are queued (`LaptopQueue`), with Wake-on-LAN once
+  when home. Thinking and research → a short phone version ("say 'do the full one later' to queue it").
+  A queued task older than 24 h is dropped and cfg is told.
+- **Needs yes:** unchanged by placement. A queued risky task asks again when it runs. A new Termux
+  script is shown and needs a yes once, and after that the saved script runs without asking.
+- **Learns:** corrections count ±2, failures ±1, and a net 2 flips the default for that kind of job.
+  This shows in "what I learned" and can be wiped.
+- **Results:** a one-line spoken result. The full output goes on screen, or into a notification for
+  long laptop jobs (build done, APK path, research report).
+- **Tests:** `TaskPlacementTest` (classify, place, laptop off, low battery, learning, queue).
+- **Status:** logic built (off); not wired into the chat or the call yet.
+
+### Termux on the phone (option)
+
+Small scripts (rename files, batch tasks, quick Python) can run on the N30 through Termux's
+`RUN_COMMAND` intent. That needs Termux from F-Droid, `allow-external-apps=true` and Geeg holding
+`com.termux.permission.RUN_COMMAND`. Scripts live in one folder Geeg owns, and model-written code
+never runs unseen. App builds stay on the laptop, because Gradle and the Android SDK are too heavy for
+the phone. Installing Termux needs cfg's yes.
