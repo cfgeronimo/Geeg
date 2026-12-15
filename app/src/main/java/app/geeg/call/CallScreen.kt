@@ -1,6 +1,26 @@
 package app.geeg.call
 
 import android.Manifest
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import app.geeg.providers.ChatMessage
 import android.content.pm.PackageManager
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -28,7 +48,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -67,50 +86,142 @@ fun CallRoute(viewModel: CallViewModel, onEnd: () -> Unit) {
 
 @Composable
 fun CallScreen(state: CallUiState, onEnd: () -> Unit, onKokoro: (Boolean) -> Unit = {}) {
+    val call = state.call
+    val listState = rememberLazyListState()
+    val live = liveItems(state)
+    LaunchedEffect(call.lines.size, call.said.length, call.phase, call.heard) {
+        val last = call.lines.size + live.size
+        if (last > 0) listState.animateScrollToItem(last - 1)
+    }
     Column(
         Modifier
             .fillMaxSize()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+            .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
-        val status = when {
-            state.problem != null -> state.problem
-            !state.active -> stringResource(R.string.call_starting)
-            state.call.phase == CallPhase.LISTENING -> stringResource(R.string.call_listening)
-            state.call.phase == CallPhase.THINKING -> stringResource(R.string.call_thinking)
-            else -> stringResource(R.string.call_speaking)
+        StatusPill(state)
+        Spacer(Modifier.height(12.dp))
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(call.lines.size) { i -> TranscriptLine(call.lines[i]) }
+            items(live.size) { i -> live[i]() }
         }
-        Text(status, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(24.dp))
-        if (state.call.heard.isNotEmpty()) {
-            Text(
-                state.call.heard,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(16.dp))
-        }
-        if (state.call.said.isNotEmpty()) {
-            Text(state.call.said, fontFamily = FontFamily.Serif, textAlign = TextAlign.Center)
-        }
-        Spacer(Modifier.height(48.dp))
-        Button(
-            onClick = onEnd,
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-            modifier = Modifier.heightIn(min = 56.dp),
-        ) { Text(stringResource(R.string.call_end)) }
-        if (state.kokoroAvailable) {
-            Spacer(Modifier.height(24.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            if (state.kokoroAvailable) {
                 Text(
                     stringResource(R.string.call_kokoro),
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.width(12.dp))
                 Switch(checked = state.kokoro, onCheckedChange = onKokoro)
+                Spacer(Modifier.width(12.dp))
+            } else {
+                Spacer(Modifier.weight(1f))
             }
+            Button(
+                onClick = onEnd,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.heightIn(min = 56.dp),
+            ) { Text(stringResource(R.string.call_end)) }
+        }
+    }
+}
+
+/** What is happening right now, after the finished lines: cfg's words as they come, "Thinking", Geeg's words as spoken. */
+private fun liveItems(state: CallUiState): List<@Composable () -> Unit> {
+    val call = state.call
+    val out = ArrayList<@Composable () -> Unit>()
+    val lastUser = call.lines.lastOrNull { it.role == ChatMessage.Role.USER }?.text
+    when (call.phase) {
+        CallPhase.LISTENING -> {
+            if (call.lines.isEmpty() && call.said.isNotEmpty()) out += { GeegLine(call.said) }
+            if (call.heard.isNotEmpty() && call.heard != lastUser) out += { UserLine(call.heard, partial = true) }
+        }
+        CallPhase.THINKING -> out += { ThinkingLine() }
+        CallPhase.SPEAKING -> out += { if (call.said.isEmpty()) ThinkingLine() else GeegLine(call.said) }
+    }
+    return out
+}
+
+@Composable
+private fun StatusPill(state: CallUiState) {
+    val text = when {
+        state.problem != null -> state.problem
+        !state.active -> stringResource(R.string.call_starting)
+        state.call.phase == CallPhase.LISTENING -> stringResource(R.string.call_listening)
+        state.call.phase == CallPhase.THINKING -> stringResource(R.string.call_thinking)
+        else -> stringResource(R.string.call_speaking)
+    }
+    val pulse = rememberInfiniteTransition(label = "pulse")
+    val alpha by pulse.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
+        label = "dot",
+    )
+    val color = when (state.call.phase) {
+        CallPhase.LISTENING -> MaterialTheme.colorScheme.primary
+        CallPhase.THINKING -> MaterialTheme.colorScheme.tertiary
+        CallPhase.SPEAKING -> MaterialTheme.colorScheme.secondary
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Box(Modifier.size(10.dp).alpha(if (state.problem == null) alpha else 1f).clip(CircleShape).background(color))
+        Spacer(Modifier.width(10.dp))
+        Text(text, style = MaterialTheme.typography.titleSmall)
+    }
+}
+
+@Composable
+private fun TranscriptLine(message: ChatMessage) =
+    if (message.role == ChatMessage.Role.USER) UserLine(message.text, partial = false) else GeegLine(message.text)
+
+@Composable
+private fun UserLine(text: String, partial: Boolean) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Text(
+            text,
+            color = if (partial) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier
+                .widthIn(max = 300.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(if (partial) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primaryContainer)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        )
+    }
+}
+
+@Composable
+private fun GeegLine(text: String) {
+    Text(text, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.fillMaxWidth())
+}
+
+/** "Thinking" with three dots that fade in turn, like the chat apps cfg compared Geeg with. */
+@Composable
+private fun ThinkingLine() {
+    val t = rememberInfiniteTransition(label = "thinking")
+    val step by t.animateFloat(0f, 3f, infiniteRepeatable(tween(1200)), label = "step")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.call_thinking), color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = FontFamily.Serif)
+        Spacer(Modifier.width(6.dp))
+        repeat(3) { i ->
+            Box(
+                Modifier
+                    .padding(horizontal = 2.dp)
+                    .size(6.dp)
+                    .alpha(if (step.toInt() == i) 1f else 0.3f)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.onSurfaceVariant),
+            )
         }
     }
 }

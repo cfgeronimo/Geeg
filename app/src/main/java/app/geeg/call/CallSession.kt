@@ -53,6 +53,8 @@ data class CallState(
     val phase: CallPhase = CallPhase.LISTENING,
     val heard: String = "",
     val said: String = "",
+    /** This call's finished turns, oldest first, for the live transcript. */
+    val lines: List<ChatMessage> = emptyList(),
 )
 
 /**
@@ -87,7 +89,7 @@ class CallSession(
     fun start(): Job = scope.launch {
         greeting?.let { hello ->
             synchronized(answer) { answer.setLength(0); answer.append(hello) }
-            _state.value = CallState(CallPhase.SPEAKING)
+            _state.update { it.copy(phase = CallPhase.SPEAKING, heard = "", said = hello) }
             turn = launch {
                 mouth.say(hello)
                 _state.update { it.copy(phase = CallPhase.LISTENING, said = hello) }
@@ -144,7 +146,7 @@ class CallSession(
     private fun startTurn(text: String) {
         if (GOODBYE.matches(text.trim().lowercase())) {
             remember(ChatMessage(ChatMessage.Role.USER, text))
-            _state.value = CallState(CallPhase.SPEAKING, heard = text, said = BYE)
+            _state.update { it.copy(phase = CallPhase.SPEAKING, heard = text, said = BYE) }
             turn = scope.launch {
                 runCatching { mouth.say(BYE) }
                 remember(ChatMessage(ChatMessage.Role.ASSISTANT, BYE))
@@ -154,7 +156,7 @@ class CallSession(
         }
         remember(ChatMessage(ChatMessage.Role.USER, text))
         synchronized(answer) { answer.setLength(0) }
-        _state.value = CallState(CallPhase.THINKING, heard = text)
+        _state.update { it.copy(phase = CallPhase.THINKING, heard = text, said = "") }
         val pieces = Channel<String>(Channel.UNLIMITED)
         val spoken = StringBuilder()
         turn = scope.launch {
@@ -230,6 +232,7 @@ class CallSession(
 
     private fun remember(message: ChatMessage) {
         runCatching { onRemember(message) }
+        _state.update { it.copy(lines = (it.lines + message).takeLast(MAX_LINES)) }
         synchronized(_history) {
             _history += message
             while (_history.size > MAX_TURNS) _history.removeAt(0)
@@ -240,6 +243,7 @@ class CallSession(
 
     private companion object {
         const val MAX_TURNS = 20
+        const val MAX_LINES = 60
         const val FILLER_MARK = "\u0000"
         const val BYE = "Okay, talk soon."
         val FILLERS = listOf("Mm, one sec.", "Let me think.", "Okay, hang on.", "Hmm, good question.")
