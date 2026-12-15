@@ -107,3 +107,30 @@ Each tool gets its full write-up in COMMANDS.md (the seven parts) before it is b
 "Only for harder questions. And when researching." Thinking is **off** for commands, tool calls,
 chat and calls, and **on** for harder questions and for research (web search plus reading). This
 replaces the "Always think" switch idea above. The budgets above still cap how long it thinks.
+
+## Build status (2026-12-15)
+
+All 22 tool kinds are built in `app.geeg.tools`, as 38 tool actions behind one Settings switch,
+**Phone tools**, which is off by default. They run phone-only.
+
+- **Wave 1:** time, days until, calculator, unit conversion, timers, alarms, open and close apps,
+  Wi-Fi, Bluetooth, flashlight, Do Not Disturb, airplane mode, brightness, volume, media keys,
+  what's playing, clipboard, battery, storage, network, routines ("goodnight", "good morning").
+- **Wave 2:** Spotify play (app intent; queue and playlist wait for the Spotify link), web search
+  (DuckDuckGo, cached), weather (Open-Meteo, cached 30 min), calendar read and add, calls and texts
+  (**always confirm**, never guess between two contacts), notifications read, reply (confirm) and
+  clear, notes (SQLite on the phone; forget asks first).
+- **Wave 3:** find and open files, reading text in the newest photo or screenshot (ML Kit,
+  on-device), reading the screen (accessibility service, read only), directions, "where am I",
+  saved Termux scripts by name only, and offline translation by the phone model.
+- **How a request runs:** a pending yes or no is answered first. Then the rule table handles most
+  everyday phrases with no model. If nothing matches, the phone model sees one group's tools and
+  writes a JSON call that code checks. Tier C asks first. Anything that isn't a tool goes to the
+  chat model.
+- **Root is used only through fixed commands** (`RootShell`): to grant Geeg's own permissions, run
+  `svc`, `cmd`, `appops` and `settings` for toggles, and enable the notification listener and the
+  screen reader. Nothing built from speech or the model reaches the shell.
+- **Not yet:** the llama.cpp JSON grammar (the reply is parsed and checked instead), and the
+  thinking budget, because the phone engine has no thinking switch yet and the Huihui model was
+  tuned for non-thinking. Photo descriptions (no vision model) and the Spotify account link (needs
+  cfg's yes) also wait.
