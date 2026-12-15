@@ -577,3 +577,5 @@ M1 playbook knowledge, M2 personality that grows (bounded, logged, resettable), 
 in one SQLite store (merges with "Safe and measurable"), M4 conversation signals and follow-ups,
 M5 cfg's voice (word fixes, then a voice-sample screen, then a Moonshine fine-tune on the laptop, each
 kept only if WER drops). Build after the conversational call, before the swarm.
+
+## What is next, exact order with sources (2026-12-15 20:45Z): see docs/NEXT_STEPS.md
