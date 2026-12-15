@@ -4,6 +4,8 @@
   py provision.py inspect  P1|all     facts -> C:\\Geeg\\workers\\<ID>\\inspect.json
   py provision.py identity P1|all     permanent /data/geeg/worker.json on the phone (never rewritten)
   py provision.py backup   P1|all     boot partition image -> C:\\Geeg\\backups\\<ID>\\ (+ sha256)
+  py provision.py push-bin P1|all     llama-server + llama-bench -> /data/geeg/bin (sha256 checked)
+  py provision.py push-model P1 F     C:\\Models\\library\\F -> /data/geeg/models/F (sha256 checked)
 
 The OnePlus N30 (serial de55e241) is never touched: every command refuses it.
 """
@@ -298,6 +300,58 @@ def cmd_backup(wid: str, w: dict) -> dict:
     return meta
 
 
+MODELS_DIR = Path(os.environ.get("GEEG_MODELS", r"C:\Models\library"))
+
+
+def cpu_build(w: dict) -> str:
+    """SD835 OnePlus 5/5T have no dotprod (Cortex-A73 based); the newer phones do."""
+    return "armv8a" if "A50" in w["model"] else "dotprod"
+
+
+def local_sha256(path: Path) -> str:
+    cache_file = GEEG_ROOT / "sha256-cache.json"
+    cache = json.loads(cache_file.read_text()) if cache_file.exists() else {}
+    key = f"{path}|{path.stat().st_size}|{int(path.stat().st_mtime)}"
+    if key not in cache:
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        cache[key] = h.hexdigest()
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text(json.dumps(cache, indent=1))
+    return cache[key]
+
+
+def push_root_file(s: str, src: Path, dest: str, mode: str = "600") -> str:
+    """Push src to a root-only path, verify sha256 on the phone. Skips if already identical."""
+    want = local_sha256(src)
+    have = su(s, f"sha256sum {dest} 2>/dev/null", check=False).split()
+    if have and have[0] == want:
+        return "already there"
+    tmp = f"/data/local/tmp/geeg-{src.name}"
+    adb(s, "push", str(src), tmp, timeout=1800)
+    su(s, f"mkdir -p {dest.rsplit('/', 1)[0]} && mv {tmp} {dest} && chmod {mode} {dest}")
+    got = su(s, f"sha256sum {dest}").split()[0]
+    if got != want:
+        su(s, f"rm -f {dest}", check=False)
+        raise RuntimeError(f"sha256 mismatch for {dest}: {got} != {want}")
+    return "pushed, sha256 ok"
+
+
+def cmd_push_bin(wid: str, w: dict) -> dict:
+    b = cpu_build(w)
+    out = {}
+    for t in ("llama-server", "llama-bench"):
+        out[t] = push_root_file(w["serial"], HERE / "bin" / f"{t}-{b}", f"/data/geeg/bin/{t}", "700")
+    return {"id": wid, "build": b, **out}
+
+
+def cmd_push_model(wid: str, w: dict, name: str) -> dict:
+    return {"id": wid, "model": name,
+            "result": push_root_file(w["serial"], MODELS_DIR / name, f"/data/geeg/models/{name}", "600")}
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__)
@@ -306,7 +360,12 @@ def main(argv: list[str]) -> int:
     if cmd == "map":
         print(json.dumps(cmd_map(), indent=2))
         return 0
-    fn = {"inspect": cmd_inspect, "identity": cmd_identity, "backup": cmd_backup}[cmd]
+    if cmd == "push-model":  # push-model P2 file.gguf
+        wid = argv[1]
+        print(json.dumps(cmd_push_model(wid, load_workers()[wid], argv[2])))
+        return 0
+    fn = {"inspect": cmd_inspect, "identity": cmd_identity, "backup": cmd_backup,
+          "push-bin": cmd_push_bin}[cmd]
     rc = 0
     for wid, w in targets(argv[1] if len(argv) > 1 else "all"):
         try:

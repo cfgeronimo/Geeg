@@ -1,0 +1,428 @@
+"""Geeg swarm coordinator (roadmap phase 18, first cut). Standard library + sqlite3 only.
+
+Home network only: it listens on the laptop's LAN address (never 0.0.0.0) and every call but
+GET /health needs  Authorization: Bearer <GEEG_SWARM_TOKEN>.
+
+  workers   read from C:\\Geeg\\workers\\<ID>\\{worker.json,inspect.json} (written by provision.py);
+            each worker's llama-server /health is polled every 10 s (last_seen, healthy).
+  tasks     SQLite queue that survives restarts. A task is one chat completion sent to one worker.
+
+API
+  GET  /health                       {"service": "geeg-swarm"}  (no token)
+  GET  /workers                      registry with last_seen / healthy
+  POST /tasks                        {"prompt": "..."} or {"messages": [...]}, optional
+                                     "worker": "P2", "max_tokens": 256, "max_attempts": 3,
+                                     "needs_approval": true, "verify": true
+  GET  /tasks[?state=queued]         newest first (max 200)
+  GET  /tasks/<id>
+  POST /tasks/<id>/<action>          approve | verify | reject | pause | resume | cancel | retry
+
+Run:  set GEEG_SWARM_TOKEN=<long random text> & py coordinator.py
+Stop: Ctrl+C (running tasks go back to the queue on the next start).
+"""
+from __future__ import annotations
+
+import hmac
+import json
+import os
+import sqlite3
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HOST = os.environ.get("GEEG_SWARM_HOST", "192.168.1.7")
+PORT = int(os.environ.get("GEEG_SWARM_PORT", "8770"))
+GEEG_ROOT = Path(os.environ.get("GEEG_ROOT", r"C:\Geeg"))
+WORKER_PORT = 8092
+HEARTBEAT_S = 10
+STALE_S = 35          # a worker not seen for this long is unhealthy
+TASK_TIMEOUT_S = 600
+MAX_BODY = 1_000_000
+
+STATES = ("pending", "queued", "assigned", "running", "completed", "failed", "paused",
+          "cancelled", "awaiting_approval", "awaiting_verification")
+FINAL = {"completed", "failed", "cancelled"}
+# state -> states it may move to
+ALLOWED = {
+    "pending": {"queued", "awaiting_approval", "cancelled"},
+    "awaiting_approval": {"queued", "cancelled"},
+    "queued": {"assigned", "paused", "cancelled"},
+    "assigned": {"running", "queued", "paused", "cancelled"},
+    "running": {"completed", "awaiting_verification", "queued", "failed", "cancelled"},
+    "awaiting_verification": {"completed", "queued", "failed", "cancelled"},
+    "paused": {"queued", "cancelled"},
+    "failed": {"queued"},          # manual retry
+    "completed": set(),
+    "cancelled": set(),
+}
+ACTIONS = {  # action -> (allowed from, to)
+    "approve": ({"awaiting_approval"}, "queued"),
+    "verify": ({"awaiting_verification"}, "completed"),
+    "reject": ({"awaiting_verification"}, "failed"),
+    "pause": ({"queued", "assigned"}, "paused"),
+    "resume": ({"paused"}, "queued"),
+    "cancel": (set(STATES) - FINAL, "cancelled"),
+    "retry": ({"failed"}, "queued"),
+}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS workers (
+  id TEXT PRIMARY KEY, serial TEXT, ip TEXT, port INTEGER, token TEXT, ram_gb INTEGER,
+  model TEXT, last_seen REAL, healthy INTEGER DEFAULT 0, last_error TEXT);
+CREATE TABLE IF NOT EXISTS tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, updated REAL, state TEXT NOT NULL,
+  request TEXT NOT NULL, want_worker TEXT, worker TEXT, attempts INTEGER DEFAULT 0,
+  max_attempts INTEGER DEFAULT 3, not_before REAL DEFAULT 0, verify INTEGER DEFAULT 0,
+  result TEXT, error TEXT);
+CREATE TABLE IF NOT EXISTS task_events (
+  task_id INTEGER, at REAL, from_state TEXT, to_state TEXT, note TEXT);
+CREATE INDEX IF NOT EXISTS tasks_state ON tasks(state);
+"""
+
+
+class Store:
+    """All SQLite access. One connection guarded by a lock (the coordinator is small)."""
+
+    def __init__(self, path: str | Path):
+        self.db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.lock = threading.RLock()
+        with self.lock:
+            self.db.execute("PRAGMA journal_mode=WAL")
+            self.db.executescript(SCHEMA)
+
+    # ---- workers ----
+    def upsert_worker(self, w: dict):
+        with self.lock:
+            self.db.execute(
+                "INSERT INTO workers(id, serial, ip, port, token, ram_gb, model) VALUES(?,?,?,?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET serial=excluded.serial, ip=excluded.ip, port=excluded.port, "
+                "token=excluded.token, ram_gb=excluded.ram_gb, model=excluded.model",
+                (w["id"], w.get("serial"), w.get("ip"), w.get("port", WORKER_PORT), w.get("token"),
+                 w.get("ram_gb"), w.get("model")))
+
+    def workers(self, with_token: bool = False) -> list[dict]:
+        with self.lock:
+            rows = [dict(r) for r in self.db.execute("SELECT * FROM workers ORDER BY id")]
+        if not with_token:
+            for r in rows:
+                r.pop("token", None)
+        return rows
+
+    def mark_seen(self, wid: str, ok: bool, err: str | None = None, now: float | None = None):
+        now = now or time.time()
+        with self.lock:
+            if ok:
+                self.db.execute("UPDATE workers SET last_seen=?, healthy=1, last_error=NULL WHERE id=?", (now, wid))
+            else:
+                self.db.execute("UPDATE workers SET healthy=0, last_error=? WHERE id=?", (err, wid))
+
+    # ---- tasks ----
+    def add_task(self, request: dict, want_worker: str | None = None, max_attempts: int = 3,
+                 needs_approval: bool = False, verify: bool = False) -> int:
+        now = time.time()
+        with self.lock:
+            cur = self.db.execute(
+                "INSERT INTO tasks(created, updated, state, request, want_worker, max_attempts, verify) "
+                "VALUES(?,?,?,?,?,?,?)", (now, now, "pending", json.dumps(request), want_worker,
+                                          max_attempts, int(verify)))
+            tid = cur.lastrowid
+            self._event(tid, None, "pending", "created")
+            self.transition(tid, "awaiting_approval" if needs_approval else "queued")
+        return tid
+
+    def get(self, tid: int) -> dict | None:
+        with self.lock:
+            r = self.db.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone()
+        return self._out(r) if r else None
+
+    def list(self, state: str | None = None, limit: int = 200) -> list[dict]:
+        with self.lock:
+            if state:
+                rows = self.db.execute("SELECT * FROM tasks WHERE state=? ORDER BY id DESC LIMIT ?", (state, limit))
+            else:
+                rows = self.db.execute("SELECT * FROM tasks ORDER BY id DESC LIMIT ?", (limit,))
+            return [self._out(r) for r in rows]
+
+    def events(self, tid: int) -> list[dict]:
+        with self.lock:
+            return [dict(r) for r in self.db.execute(
+                "SELECT at, from_state, to_state, note FROM task_events WHERE task_id=? ORDER BY rowid", (tid,))]
+
+    def transition(self, tid: int, to: str, note: str = "", expect: set | None = None, **fields) -> bool:
+        """Move a task to `to` if allowed (and if its state is in `expect`, when given). Returns success."""
+        with self.lock:
+            r = self.db.execute("SELECT state FROM tasks WHERE id=?", (tid,)).fetchone()
+            if not r:
+                return False
+            cur = r["state"]
+            if (expect is not None and cur not in expect) or to not in ALLOWED[cur]:
+                return False
+            sets = ", ".join(f"{k}=?" for k in fields)
+            self.db.execute(f"UPDATE tasks SET state=?, updated=?{', ' + sets if sets else ''} WHERE id=?",
+                            (to, time.time(), *fields.values(), tid))
+            self._event(tid, cur, to, note)
+            return True
+
+    def recover(self) -> int:
+        """After a restart: work that was in flight goes back to the queue."""
+        n = 0
+        with self.lock:
+            for r in self.db.execute("SELECT id FROM tasks WHERE state IN ('assigned','running')").fetchall():
+                n += self.transition(r["id"], "queued", "coordinator restarted", worker=None)
+        return n
+
+    def next_queued(self, now: float) -> list[dict]:
+        with self.lock:
+            return [self._out(r) for r in self.db.execute(
+                "SELECT * FROM tasks WHERE state='queued' AND not_before<=? ORDER BY id", (now,))]
+
+    def busy_workers(self) -> set[str]:
+        with self.lock:
+            return {r["worker"] for r in self.db.execute(
+                "SELECT worker FROM tasks WHERE state IN ('assigned','running') AND worker IS NOT NULL")}
+
+    def _event(self, tid, frm, to, note):
+        self.db.execute("INSERT INTO task_events VALUES(?,?,?,?,?)", (tid, time.time(), frm, to, note))
+
+    @staticmethod
+    def _out(r) -> dict:
+        d = dict(r)
+        d["request"] = json.loads(d["request"])
+        d["verify"] = bool(d["verify"])
+        return d
+
+
+# ---------- workers on disk ----------
+
+def load_worker_files(root: Path = GEEG_ROOT) -> list[dict]:
+    out = []
+    for d in sorted((root / "workers").glob("P*")):
+        try:
+            ident = json.loads((d / "worker.json").read_text())
+            insp = json.loads((d / "inspect.json").read_text())
+        except (OSError, ValueError):
+            continue
+        out.append({"id": ident["id"], "serial": ident["serial"], "token": ident["token"],
+                    "ip": insp.get("wifi_ip"), "port": WORKER_PORT,
+                    "ram_gb": round(insp["mem"]["MemTotal"] / 1048576),
+                    "model": (json.loads((d / "serve.json").read_text()).get("model")
+                              if (d / "serve.json").exists() else None)})
+    return out
+
+
+# ---------- talking to a worker ----------
+
+def http_json(url: str, token: str | None, body: dict | None = None, timeout: float = 5) -> dict:
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method="POST" if data else "GET")
+    req.add_header("Content-Type", "application/json")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read() or b"{}")
+
+
+def worker_url(w: dict) -> str:
+    return f"http://{w['ip']}:{w['port'] or WORKER_PORT}"
+
+
+def heartbeat_once(store: Store, fetch=http_json):
+    for w in store.workers(with_token=True):
+        if not w["ip"]:
+            store.mark_seen(w["id"], False, "no Wi-Fi address")
+            continue
+        try:
+            h = fetch(worker_url(w) + "/health", w["token"], timeout=4)
+            store.mark_seen(w["id"], h.get("status") == "ok", None if h.get("status") == "ok" else json.dumps(h))
+        except (OSError, ValueError) as e:
+            store.mark_seen(w["id"], False, str(e)[:200])
+
+
+def is_available(w: dict, now: float) -> bool:
+    return bool(w["healthy"]) and w["last_seen"] is not None and now - w["last_seen"] < STALE_S
+
+
+def build_chat_request(req: dict) -> dict:
+    msgs = req.get("messages") or [{"role": "user", "content": req["prompt"]}]
+    body = {"messages": msgs, "max_tokens": int(req.get("max_tokens", 256)), "stream": False}
+    for k in ("temperature", "top_p", "stop"):
+        if k in req:
+            body[k] = req[k]
+    return body
+
+
+class Dispatcher:
+    """Moves queued tasks onto free healthy workers, one task per worker at a time."""
+
+    def __init__(self, store: Store, fetch=http_json, backoff_s: float = 15):
+        self.store, self.fetch, self.backoff_s = store, fetch, backoff_s
+
+    def tick(self, now: float | None = None) -> list[threading.Thread]:
+        now = now or time.time()
+        workers = {w["id"]: w for w in self.store.workers(with_token=True)}
+        busy = self.store.busy_workers()
+        started = []
+        for t in self.store.next_queued(now):
+            free = [w for wid, w in workers.items() if wid not in busy and is_available(w, now)
+                    and (not t["want_worker"] or wid == t["want_worker"])]
+            if not free:
+                continue
+            w = max(free, key=lambda w: w["ram_gb"] or 0) if not t["want_worker"] else free[0]
+            if not self.store.transition(t["id"], "assigned", w["id"], expect={"queued"}, worker=w["id"]):
+                continue
+            busy.add(w["id"])
+            th = threading.Thread(target=self.run, args=(t, w), daemon=True)
+            th.start()
+            started.append(th)
+        return started
+
+    def run(self, t: dict, w: dict):
+        tid = t["id"]
+        if not self.store.transition(tid, "running", expect={"assigned"}, attempts=t["attempts"] + 1):
+            return  # paused or cancelled meanwhile
+        try:
+            res = self.fetch(worker_url(w) + "/v1/chat/completions", w["token"],
+                             build_chat_request(t["request"]), timeout=TASK_TIMEOUT_S)
+            text = res["choices"][0]["message"]["content"]
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+            self.fail(tid, t["attempts"] + 1, t["max_attempts"], f"{w['id']}: {e}"[:500])
+            return
+        result = json.dumps({"text": text, "usage": res.get("usage"), "timings": res.get("timings"),
+                             "worker": w["id"]})
+        to = "awaiting_verification" if t["verify"] else "completed"
+        self.store.transition(tid, to, w["id"], expect={"running"}, result=result, error=None)
+
+    def fail(self, tid: int, attempts: int, max_attempts: int, err: str):
+        if attempts < max_attempts:
+            self.store.transition(tid, "queued", "retry: " + err, expect={"running"}, worker=None, error=err,
+                                  not_before=time.time() + self.backoff_s * attempts)
+        else:
+            self.store.transition(tid, "failed", err, expect={"running"}, error=err)
+
+
+# ---------- HTTP API ----------
+
+def make_handler(store: Store, token: str):
+    class H(BaseHTTPRequestHandler):
+        server_version = "geeg-swarm"
+
+        def log_message(self, *a):
+            pass
+
+        def send(self, code: int, obj):
+            b = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def authed(self) -> bool:
+            got = self.headers.get("Authorization", "")
+            if hmac.compare_digest(got.encode(), f"Bearer {token}".encode()):
+                return True
+            self.send(401, {"error": "unauthorized"})
+            return False
+
+        def path_parts(self):
+            p, _, q = self.path.partition("?")
+            return [x for x in p.split("/") if x], dict(kv.partition("=")[::2] for kv in q.split("&") if kv)
+
+        def do_GET(self):
+            parts, q = self.path_parts()
+            if parts == ["health"]:
+                return self.send(200, {"service": "geeg-swarm"})
+            if not self.authed():
+                return
+            if parts == ["workers"]:
+                now = time.time()
+                return self.send(200, [dict(w, available=is_available(w, now)) for w in store.workers()])
+            if parts == ["tasks"]:
+                st = q.get("state")
+                if st and st not in STATES:
+                    return self.send(400, {"error": "unknown state"})
+                return self.send(200, store.list(st))
+            if len(parts) == 2 and parts[0] == "tasks" and parts[1].isdigit():
+                t = store.get(int(parts[1]))
+                return self.send(200, dict(t, events=store.events(t["id"]))) if t else self.send(404, {"error": "no such task"})
+            self.send(404, {"error": "not found"})
+
+        def do_POST(self):
+            parts, _ = self.path_parts()
+            if not self.authed():
+                return
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_BODY:
+                return self.send(413, {"error": "too large"})
+            try:
+                body = json.loads(self.rfile.read(n) or b"{}")
+            except ValueError:
+                return self.send(400, {"error": "bad json"})
+            if parts == ["tasks"]:
+                if not isinstance(body, dict) or not (isinstance(body.get("prompt"), str)
+                                                      or isinstance(body.get("messages"), list)):
+                    return self.send(400, {"error": "need prompt or messages"})
+                want = body.get("worker")
+                if want and want not in {w["id"] for w in store.workers()}:
+                    return self.send(400, {"error": "unknown worker"})
+                tid = store.add_task({k: body[k] for k in ("prompt", "messages", "max_tokens", "temperature",
+                                                           "top_p", "stop") if k in body},
+                                     want, int(body.get("max_attempts", 3)),
+                                     bool(body.get("needs_approval")), bool(body.get("verify")))
+                return self.send(201, store.get(tid))
+            if len(parts) == 3 and parts[0] == "tasks" and parts[1].isdigit() and parts[2] in ACTIONS:
+                frm, to = ACTIONS[parts[2]]
+                tid = int(parts[1])
+                if not store.get(tid):
+                    return self.send(404, {"error": "no such task"})
+                extra = {"worker": None, "not_before": 0} if to == "queued" else {}
+                if store.transition(tid, to, parts[2], expect=frm, **extra):
+                    return self.send(200, store.get(tid))
+                return self.send(409, {"error": f"cannot {parts[2]} a task that is {store.get(tid)['state']}"})
+            self.send(404, {"error": "not found"})
+
+    return H
+
+
+def loop(fn, every: float, stop: threading.Event):
+    while not stop.is_set():
+        try:
+            fn()
+        except Exception as e:  # keep the coordinator alive; log and continue
+            print("loop error:", e, file=sys.stderr)
+        stop.wait(every)
+
+
+def main() -> int:
+    token = os.environ.get("GEEG_SWARM_TOKEN", "")
+    if len(token) < 24:
+        print("set GEEG_SWARM_TOKEN to at least 24 random characters", file=sys.stderr)
+        return 2
+    if HOST in ("0.0.0.0", "::", ""):
+        print("refusing to listen on every interface; set GEEG_SWARM_HOST to the LAN address", file=sys.stderr)
+        return 2
+    store = Store(GEEG_ROOT / "swarm.db")
+    for w in load_worker_files():
+        store.upsert_worker(w)
+    print(f"recovered {store.recover()} in-flight task(s)")
+    stop = threading.Event()
+    disp = Dispatcher(store)
+    threading.Thread(target=loop, args=(lambda: heartbeat_once(store), HEARTBEAT_S, stop), daemon=True).start()
+    threading.Thread(target=loop, args=(disp.tick, 1, stop), daemon=True).start()
+    srv = ThreadingHTTPServer((HOST, PORT), make_handler(store, token))
+    print(f"geeg-swarm on http://{HOST}:{PORT}  workers: {[w['id'] for w in store.workers()]}")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    stop.set()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,222 @@
+import json
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import coordinator as c
+
+TOKEN = "s" * 32
+WTOKEN = "w" * 32
+
+
+class FakeWorker(BaseHTTPRequestHandler):
+    fail_next = 0
+    seen_auth = []
+
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, obj):
+        b = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        self._send(200, {"status": "ok"})
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        FakeWorker.seen_auth.append(self.headers.get("Authorization"))
+        if FakeWorker.fail_next > 0:
+            FakeWorker.fail_next -= 1
+            return self._send(500, {"error": "boom"})
+        self._send(200, {"choices": [{"message": {"content": "echo:" + body["messages"][-1]["content"]}}],
+                         "usage": {"completion_tokens": 3}})
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = Path(self.tmp.name) / "swarm.db"
+        self.store = c.Store(self.db)
+
+    def tearDown(self):
+        self.store.db.close()
+        self.tmp.cleanup()
+
+
+class StateTest(Base):
+    def test_every_state_has_rules_and_final_states_are_dead_ends(self):
+        self.assertEqual(set(c.ALLOWED), set(c.STATES))
+        self.assertEqual(c.ALLOWED["completed"], set())
+        self.assertEqual(c.ALLOWED["cancelled"], set())
+
+    def test_new_task_is_queued_or_awaits_approval(self):
+        a = self.store.add_task({"prompt": "x"})
+        b = self.store.add_task({"prompt": "y"}, needs_approval=True)
+        self.assertEqual(self.store.get(a)["state"], "queued")
+        self.assertEqual(self.store.get(b)["state"], "awaiting_approval")
+        self.assertEqual([e["to_state"] for e in self.store.events(a)], ["pending", "queued"])
+
+    def test_illegal_transition_refused(self):
+        t = self.store.add_task({"prompt": "x"})
+        self.assertFalse(self.store.transition(t, "completed"))
+        self.assertTrue(self.store.transition(t, "cancelled"))
+        self.assertFalse(self.store.transition(t, "queued"))
+
+    def test_restart_requeues_in_flight_work(self):
+        t = self.store.add_task({"prompt": "x"})
+        self.store.transition(t, "assigned", worker="P2")
+        self.store.transition(t, "running")
+        self.store.db.close()
+        self.store = c.Store(self.db)  # "restart"
+        self.assertEqual(self.store.recover(), 1)
+        got = self.store.get(t)
+        self.assertEqual((got["state"], got["worker"]), ("queued", None))
+
+
+class DispatchTest(Base):
+    def setUp(self):
+        super().setUp()
+        FakeWorker.fail_next = 0
+        FakeWorker.seen_auth = []
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeWorker)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.store.upsert_worker({"id": "P2", "serial": "s", "ip": "127.0.0.1",
+                                  "port": self.srv.server_address[1], "token": WTOKEN, "ram_gb": 6})
+        self.store.upsert_worker({"id": "P9", "serial": "x", "ip": "127.0.0.2", "port": 9, "token": "t", "ram_gb": 8})
+        self.disp = c.Dispatcher(self.store, backoff_s=0)
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        super().tearDown()
+
+    def run_all(self, rounds=5):
+        for _ in range(rounds):
+            for th in self.disp.tick():
+                th.join(10)
+
+    def test_heartbeat_marks_alive_and_dead(self):
+        c.heartbeat_once(self.store, fetch=lambda url, tok, **kw: (_ for _ in ()).throw(OSError("down"))
+                         if "127.0.0.2" in url else c.http_json(url, tok, **kw))
+        ws = {w["id"]: w for w in self.store.workers()}
+        self.assertTrue(ws["P2"]["healthy"])
+        self.assertIsNotNone(ws["P2"]["last_seen"])
+        self.assertFalse(ws["P9"]["healthy"])
+        self.assertIn("down", ws["P9"]["last_error"])
+        self.assertNotIn("token", ws["P2"])
+
+    def test_task_runs_on_healthy_worker_and_result_is_stored(self):
+        self.store.mark_seen("P2", True)
+        t = self.store.add_task({"prompt": "hello"})
+        self.run_all()
+        got = self.store.get(t)
+        self.assertEqual(got["state"], "completed")
+        self.assertEqual(json.loads(got["result"])["text"], "echo:hello")
+        self.assertEqual(got["worker"], "P2")
+        self.assertEqual(FakeWorker.seen_auth, [f"Bearer {WTOKEN}"])
+
+    def test_no_healthy_worker_keeps_task_queued(self):
+        t = self.store.add_task({"prompt": "hello"})
+        self.run_all()
+        self.assertEqual(self.store.get(t)["state"], "queued")
+
+    def test_stale_worker_not_used(self):
+        self.store.mark_seen("P2", True, now=time.time() - c.STALE_S - 1)
+        t = self.store.add_task({"prompt": "hello"})
+        self.run_all()
+        self.assertEqual(self.store.get(t)["state"], "queued")
+
+    def test_retry_then_success(self):
+        self.store.mark_seen("P2", True)
+        FakeWorker.fail_next = 1
+        t = self.store.add_task({"prompt": "hi"}, max_attempts=3)
+        self.run_all()
+        got = self.store.get(t)
+        self.assertEqual((got["state"], got["attempts"]), ("completed", 2))
+
+    def test_gives_up_after_max_attempts(self):
+        self.store.mark_seen("P2", True)
+        FakeWorker.fail_next = 10
+        t = self.store.add_task({"prompt": "hi"}, max_attempts=2)
+        self.run_all()
+        got = self.store.get(t)
+        self.assertEqual((got["state"], got["attempts"]), ("failed", 2))
+        self.assertIn("500", got["error"])
+
+    def test_verify_flag_waits_for_verification(self):
+        self.store.mark_seen("P2", True)
+        t = self.store.add_task({"prompt": "hi"}, verify=True)
+        self.run_all()
+        self.assertEqual(self.store.get(t)["state"], "awaiting_verification")
+
+    def test_pinned_worker_only(self):
+        self.store.mark_seen("P2", True)
+        t = self.store.add_task({"prompt": "hi"}, want_worker="P9")
+        self.run_all()
+        self.assertEqual(self.store.get(t)["state"], "queued")
+
+
+class ApiTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.store.upsert_worker({"id": "P2", "ip": "127.0.0.1", "token": WTOKEN, "ram_gb": 6})
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), c.make_handler(self.store, TOKEN))
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        super().tearDown()
+
+    def call(self, path, body=None, token=TOKEN):
+        req = urllib.request.Request(self.url + path, data=json.dumps(body).encode() if body is not None else None,
+                                     method="POST" if body is not None else "GET")
+        if token:
+            req.add_header("Authorization", f"Bearer {token}")
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def test_health_open_everything_else_needs_token(self):
+        self.assertEqual(self.call("/health", token=None), (200, {"service": "geeg-swarm"}))
+        self.assertEqual(self.call("/workers", token=None)[0], 401)
+        self.assertEqual(self.call("/tasks", {"prompt": "x"}, token="wrong")[0], 401)
+
+    def test_workers_hide_tokens(self):
+        code, ws = self.call("/workers")
+        self.assertEqual(code, 200)
+        self.assertNotIn("token", ws[0])
+        self.assertFalse(ws[0]["available"])
+
+    def test_create_approve_cancel_flow(self):
+        code, t = self.call("/tasks", {"prompt": "x", "needs_approval": True, "worker": "P2"})
+        self.assertEqual((code, t["state"]), (201, "awaiting_approval"))
+        code, t = self.call(f"/tasks/{t['id']}/approve", {})
+        self.assertEqual((code, t["state"]), (200, "queued"))
+        self.assertEqual(self.call(f"/tasks/{t['id']}/verify", {})[0], 409)
+        code, t = self.call(f"/tasks/{t['id']}/cancel", {})
+        self.assertEqual(t["state"], "cancelled")
+        code, got = self.call(f"/tasks/{t['id']}")
+        self.assertEqual([e["to_state"] for e in got["events"]], ["pending", "awaiting_approval", "queued", "cancelled"])
+
+    def test_bad_requests(self):
+        self.assertEqual(self.call("/tasks", {"nope": 1})[0], 400)
+        self.assertEqual(self.call("/tasks", {"prompt": "x", "worker": "P99"})[0], 400)
+        self.assertEqual(self.call("/tasks?state=bogus")[0], 400)
+        self.assertEqual(self.call("/tasks/999")[0], 404)
+
+
+if __name__ == "__main__":
+    unittest.main()
