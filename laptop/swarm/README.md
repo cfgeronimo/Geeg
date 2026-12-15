@@ -15,6 +15,8 @@ Laptop-side tools for the eight rooted worker phones. Home network only. The One
 | `vault.py` | 5 TB drive storage (`D:\Geeg`): compacted chats (searchable), backups, shared persona |
 | `experiments.py`, `experiments-seed.json` | Model trials per task kind and phone; promote winners, retire losers |
 | `cloud.py` | Paid models, only when cfg names one |
+| `GeegLaptop.pyw`, `install.ps1` | The Windows app: Start menu/desktop shortcut, service at sign-in, Edge app window |
+| `testsuite.py`, `swap.py` | Experiments run from the app: test sets per kind with grading; load a trial model on a phone |
 | `desktop.html` | Geeg Desktop page served at `/` |
 | `results/` | Bench numbers (`bench-raw.jsonl`) and picks (`first-bench.md`) |
 
@@ -70,4 +72,4 @@ In-flight tasks return to the queue when the coordinator restarts.
 
 Run `py laptop_app.py` instead of `coordinator.py` (same database and API, plus the laptop app; never both).
 
-Tests: `py -m unittest test_provision test_coordinator test_laptop_app test_vault_experiments`
+Tests: `py -m unittest test_provision test_coordinator test_laptop_app test_vault_experiments test_testsuite`

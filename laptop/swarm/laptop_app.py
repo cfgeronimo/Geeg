@@ -31,6 +31,9 @@ Extra API (on top of coordinator.py's):
   GET|POST /experiments, POST /experiments/<id>/<trial|promoted|retired>,
   POST /experiments/evaluate {"kind"}, GET /experiments/swaps
   GET  /cloud                  which paid models have keys (used only when cfg names one: "cloud": "claude")
+  GET|POST /tests              test runs; POST {"exp_id", "worker"} or {"all": true}; GET /tests/suites
+  POST /experiments/<id>/load {"worker"}   load that trial model on a phone (provision push-model + serve)
+  GET  /pair                   what the N30 needs to connect (address + phone token)
 
 Tokens: GEEG_SWARM_TOKEN opens everything. GEEG_PHONE_TOKEN (optional, for the N30) opens only
 /handoff and /v1. Home network only, like coordinator.py.
@@ -50,6 +53,8 @@ from pathlib import Path
 
 import cloud
 import coordinator as c
+import swap
+from testsuite import SUITES, TestRunner
 from experiments import Experiments
 from learner import DEFAULT_KIND, MIN_MODEL_B, Learner, model_key
 from vault import Vault
@@ -155,9 +160,9 @@ class LearningDispatcher(c.Dispatcher):
                 self.learner.record_speed(w["id"], model, json.loads(after["result"]).get("timings"))
             except ValueError:
                 pass
-            if after["state"] == "completed":
+            if after["state"] == "completed" and not t["request"].get("test_run"):
                 self.learner.record_quality(kind, model, True, 0.5)   # finished, nobody checked it
-        elif after.get("state") in ("queued", "failed"):
+        elif after.get("state") in ("queued", "failed") and not t["request"].get("test_run"):
             self.learner.record_quality(kind, model, False, 0.5)      # error or timeout on this worker
 
 
@@ -356,7 +361,7 @@ def with_persona(msgs: list[dict], vault: Vault | None) -> list[dict]:
 
 
 def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, phone_token: str = "",
-                     vault: Vault | None = None, exps: Experiments | None = None):
+                     vault: Vault | None = None, exps: Experiments | None = None, tests: TestRunner | None = None):
     Base = c.make_handler(store, token)
     cloud_lock = threading.Lock()   # one paid request at a time
     page = (HERE / "desktop.html").read_bytes() if (HERE / "desktop.html").exists() else b"<h1>Geeg</h1>"
@@ -396,6 +401,15 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
 
         def do_GET(self):
             parts, q = self.path_parts()
+            if parts == ["health"]:
+                return self.send(200, {"service": "geeg-laptop"})
+            if parts == ["pair"]:
+                return self.gate(False) and self.send(200, {"url": f"http://{c.HOST}:{c.PORT}", "phone_token": phone_token,
+                                                            "note": "Enter these in Geeg on the N30 when the laptop is switched on there."})
+            if parts == ["tests"] and tests:
+                return self.gate(False) and self.send(200, {"runs": tests.list(), "loads": swap.STATUS})
+            if parts == ["tests", "suites"]:
+                return self.gate(False) and self.send(200, {k: len(v) for k, v in SUITES.items()})
             if parts == [] or parts == ["desktop"]:
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -495,10 +509,31 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                     return self.send(201, exps.add(b["kind"], b["model"], b.get("worker"), str(b.get("note", ""))))
                 if parts == ["experiments", "evaluate"]:
                     return self.send(200, exps.evaluate(str(b.get("kind", ""))))
+                if len(parts) == 3 and parts[1].isdigit() and parts[2] == "load":
+                    e = next((x for x in exps.list() if x["id"] == int(parts[1])), None)
+                    wid = str(b.get("worker") or (e or {}).get("worker") or "")
+                    if not e or not wid:
+                        return self.send(400, {"error": "need an experiment and a phone"})
+                    try:
+                        return self.send(202, swap.load_async(store, wid, e["model"]))
+                    except ValueError as err:
+                        return self.send(400, {"error": str(err)})
                 if len(parts) == 3 and parts[1].isdigit():
                     ok = exps.set_state(int(parts[1]), parts[2], b.get("note"))
                     return self.send(200 if ok else 400, {"ok": ok})
                 return self.send(404, {"error": "not found"})
+            if parts == ["tests"] and tests:
+                if not self.gate(False):
+                    return
+                b = self.body()
+                if b is None:
+                    return
+                try:
+                    if b.get("all"):
+                        return self.send(201, tests.start_all())
+                    return self.send(201, tests.start(int(b.get("exp_id", 0)), str(b.get("worker", ""))))
+                except ValueError as err:
+                    return self.send(400, {"error": str(err)})
             if parts == ["handoff"]:
                 if not self.gate(True):
                     return
@@ -692,6 +727,7 @@ def main() -> int:
     jobs = Jobs(store, learner)
     vault = Vault()
     exps = Experiments(store.db, store.lock, learner)
+    tests = TestRunner(store, learner, exps)
     print(f"experiments seeded: {exps.seed(HERE / 'experiments-seed.json')}")
     print(f"storage: {vault.usage()}")
     print(f"recovered {store.recover()} in-flight task(s)")
@@ -700,9 +736,10 @@ def main() -> int:
     threading.Thread(target=c.loop, args=(lambda: c.heartbeat_once(store), c.HEARTBEAT_S, stop), daemon=True).start()
     threading.Thread(target=c.loop, args=(disp.tick, 1, stop), daemon=True).start()
     threading.Thread(target=c.loop, args=(jobs.tick, 1, stop), daemon=True).start()
+    threading.Thread(target=c.loop, args=(tests.tick, 2, stop), daemon=True).start()
     if os.environ.get("GEEG_HEAT", "1") == "1":
         threading.Thread(target=c.loop, args=(lambda: heat_once(store, learner), HEAT_EVERY_S, stop), daemon=True).start()
-    srv = ThreadingHTTPServer((c.HOST, c.PORT), make_app_handler(store, learner, jobs, token, phone_token, vault, exps))
+    srv = ThreadingHTTPServer((c.HOST, c.PORT), make_app_handler(store, learner, jobs, token, phone_token, vault, exps, tests))
     print(f"Geeg laptop on http://{c.HOST}:{c.PORT}  workers: {[w['id'] for w in store.workers()]}")
     try:
         srv.serve_forever()

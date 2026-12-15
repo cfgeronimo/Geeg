@@ -114,6 +114,32 @@ seeded as laptop trials against the Qwen3.5 27B already in `C:\Models\library`, 
 choose. A MoE such as [Qwen3.5-35B-A3B abliterated](https://huggingface.co/noctrex/Huihui-Qwen3.5-35B-A3B-abliterated-MXFP4_MOE-GGUF)
 would be faster per token but its files are ~18 GB+, past what 16 GB RAM can hold; skip until more RAM.
 
+## The Windows app: Geeg Laptop
+
+`laptop/swarm/GeegLaptop.pyw` + `install.ps1`. Install once, from `laptop\swarm`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1      # -NoAutostart to skip start-with-Windows, -Uninstall to remove
+```
+
+That adds **Geeg Laptop** to the Start menu and desktop, and a "Geeg Laptop service" shortcut in
+Startup. Opening it starts the service if needed (pythonw, no console; log in
+`C:\Geeg\logs\laptop-app.log`) and shows the app as its own Edge app window. Tokens are created once
+in `C:\Geeg\laptop.json`; the window signs itself in. `GeegLaptop.pyw --stop` stops the service.
+It replaces `coordinator.py`: if that is still running on 8770 the app says so instead of starting.
+
+### Running experiments from the app
+
+Experiments page:
+- **Load** puts a trial's model on the chosen phone (copies it from `C:\Models\library` if missing,
+  sha256 checked, then restarts that phone's llama-server with its usual threads and cores). It asks
+  first. Never the N30; the laptop's own model (L1) is changed by hand.
+- **Run test** sends that kind's test set (`testsuite.py`: 1–5 prompts per kind with automatic checks:
+  exact numbers, required words, valid JSON, length) to that phone, grades the answers, and feeds each
+  pass/fail into the learner. Speed is recorded from the same runs. Results show per prompt.
+- **Test every trial that's loaded** starts one run per phone for trials already loaded.
+- After each run the kind is evaluated: with 20+ results each, the best is promoted, clear losers retired.
+
 ## Run
 
 ```powershell
@@ -124,7 +150,7 @@ py laptop_app.py          # http://192.168.1.7:8770
 
 Options: `GEEG_LAPTOP_WORKER=0` (don't use the laptop's own model), `GEEG_LAPTOP_MODEL_URL`
 (default `http://127.0.0.1:8091`), `GEEG_LAPTOP_MODEL`, `GEEG_LAPTOP_MODEL_TOKEN`, `GEEG_HEAT=0`.
-Tests: `py -m unittest test_provision test_coordinator test_laptop_app test_vault_experiments` (60 pass in the cloud).
+Tests: `py -m unittest test_provision test_coordinator test_laptop_app test_vault_experiments test_testsuite` (68 pass in the cloud).
 Storage: `GEEG_STORE` (default `D:\Geeg`).
 
 ## Research used

@@ -86,8 +86,11 @@
     </div>
     <button class="primary" id="eadd">Add trial</button>
     <button class="primary" id="eeval">Pick winner for this kind</button>
+    <button class="primary" id="erunall">Test every trial that's loaded</button>
     <p id="emsg" class="mute"></p>
-    <table><thead><tr><th>#</th><th>Kind</th><th>Phone</th><th>Model</th><th>State</th><th>Results</th><th>Mean</th><th>Note</th></tr></thead><tbody id="et"></tbody></table>
+    <table><thead><tr><th>#</th><th>Kind</th><th>Phone</th><th>Model</th><th>State</th><th>Results</th><th>Mean</th><th>Note</th><th>Phone to use</th><th></th></tr></thead><tbody id="et"></tbody></table>
+    <h2 style="font-size:15px">Test runs</h2>
+    <table><thead><tr><th>#</th><th>Kind</th><th>Phone</th><th>Model</th><th>State</th><th>Passed</th><th>Gen t/s</th><th>Answers</th></tr></thead><tbody id="tr"></tbody></table>
     <h2 style="font-size:15px">Load next, to finish trials</h2>
     <table><thead><tr><th>Phone</th><th>Load</th><th>For</th><th>Results so far</th></tr></thead><tbody id="es"></tbody></table>
   </section>
@@ -100,6 +103,8 @@
     <input id="teach" placeholder="When I say 'the drive' I mean the 5 TB drive">
     <button class="primary" id="pteach">Teach</button>
     <ul id="lessons"></ul>
+    <h2 style="font-size:15px">Connect the N30</h2>
+    <p id="pair" class="mute"></p>
     <h2 style="font-size:15px">Storage</h2>
     <p id="disk" class="mute"></p>
     <label for="cq">Search saved chats</label>
@@ -121,6 +126,9 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[ch]));
 const cut = (s, n) => { s = String(s ?? ""); return s.length > n ? s.slice(0, n) + "…" : s; };
 let page = "workers";
+let WORKERS = [];
+const m = location.hash.match(/[#&]t=([^&]+)/);
+if (m) { localStorage.geegToken = decodeURIComponent(m[1]); history.replaceState(null, "", location.pathname); }
 for (const k of KINDS) { $("kind").add(new Option(k, k)); $("skind").add(new Option(k, k)); $("ekind").add(new Option(k, k)); }
 $("kind").value = "LONG_RESEARCH";
 
@@ -163,12 +171,33 @@ async function refresh() {
         <td>${r.tg_tps?.toFixed(1) ?? ""}</td><td>${r.n}</td><td>${r.temp_c ?? ""}</td></tr>`).join("");
     }
     else if (page === "experiments") {
-      const [es, sw] = await Promise.all([api("/experiments"), api("/experiments/swaps")]);
+      const [es, sw, tr, ws] = await Promise.all([api("/experiments"), api("/experiments/swaps"), api("/tests"), api("/workers")]);
+      WORKERS = ws;
+      const phones = e => ws.filter(w => !e.worker || w.id === e.worker);
+      const loaded = (e, w) => (w.model || "").replace(/\.gguf$/, "").split(/[\\/]/).pop() === e.model;
       $("et").innerHTML = es.map(e => `<tr><td>${e.id}</td><td>${esc(e.kind)}</td><td>${esc(e.worker || "any")}</td><td>${esc(e.model)}</td>
-        <td class="${e.state === "promoted" ? "ok" : e.state === "retired" ? "mute" : ""}">${esc(e.state)}</td><td>${e.tries}</td><td>${e.mean}</td><td>${esc(e.note || "")}</td></tr>`).join("");
+        <td class="${e.state === "promoted" ? "ok" : e.state === "retired" ? "mute" : ""}">${esc(e.state)}</td><td>${e.tries}</td><td>${e.mean}</td><td>${esc(e.note || "")}</td>
+        <td><select id="ew${e.id}" aria-label="Phone for trial ${e.id}">${phones(e).map(w => `<option value="${esc(w.id)}">${esc(w.id)}${loaded(e, w) ? " (loaded)" : ""}</option>`).join("")}</select></td>
+        <td>${e.state === "retired" ? "" : `<button data-run="${e.id}">Run test</button> <button data-load="${e.id}">Load</button>`}</td></tr>`).join("");
+      $("tr").innerHTML = tr.runs.map(r => `<tr><td>${r.id}</td><td>${esc(r.kind)}</td><td>${esc(r.worker)}</td><td>${esc(r.model)}</td>
+        <td>${esc(r.state)}</td><td>${r.state === "done" ? `${r.passed}/${r.total}` : ""}</td><td>${r.tg_tps ? r.tg_tps.toFixed(1) : ""}</td>
+        <td>${(r.results || []).map(x => `<div class="${x.ok ? "ok" : "bad"}" title="${esc(x.answer)}">${x.ok ? "pass" : "fail"}: ${esc(cut(x.prompt, 50))}</div>`).join("")}</td></tr>`).join("");
+      const loads = Object.entries(tr.loads || {});
+      if (loads.length) $("emsg").textContent = loads.map(([w, s]) => `${w}: ${s.state} ${s.model}${s.error ? " (" + s.error + ")" : ""}`).join(" · ");
+      for (const b of document.querySelectorAll("[data-run]")) b.onclick = async () => {
+        const r = await fetch("/tests", { method: "POST", headers: { "Authorization": "Bearer " + localStorage.geegToken, "Content-Type": "application/json" },
+          body: JSON.stringify({ exp_id: +b.dataset.run, worker: $("ew" + b.dataset.run).value }) });
+        const j = await r.json(); $("emsg").textContent = r.ok ? `Test run ${j.id} started on ${j.worker}.` : j.error; refresh(); };
+      for (const b of document.querySelectorAll("[data-load]")) b.onclick = async () => {
+        const w = $("ew" + b.dataset.load).value;
+        if (!confirm(`Load this model on ${w}? Its model server restarts and any task on it is retried.`)) return;
+        const r = await fetch(`/experiments/${b.dataset.load}/load`, { method: "POST", headers: { "Authorization": "Bearer " + localStorage.geegToken, "Content-Type": "application/json" },
+          body: JSON.stringify({ worker: w }) });
+        const j = await r.json(); $("emsg").textContent = r.ok ? `Loading on ${w}…` : j.error; refresh(); };
       $("es").innerHTML = sw.map(x => `<tr><td>${esc(x.worker)}</td><td>${esc(x.load)}</td><td>${esc(x.for)}</td><td>${x.tries}</td></tr>`).join("");
     } else if (page === "geeg") {
-      const [p, st, ch] = await Promise.all([api("/persona"), api("/storage"), api("/archive/chats?q=" + encodeURIComponent($("cq").value))]);
+      const [p, st, ch, pr] = await Promise.all([api("/persona"), api("/storage"), api("/archive/chats?q=" + encodeURIComponent($("cq").value)), api("/pair")]);
+      $("pair").textContent = pr.phone_token ? `Address ${pr.url} · phone key ${pr.phone_token}. ${pr.note}` : "No phone key set.";
       if (document.activeElement !== $("style")) $("style").value = p.style;
       $("lessons").innerHTML = p.lessons.map(l => `<li>${esc(l)}</li>`).join("") || "<li class='mute'>Nothing taught yet.</li>";
       $("disk").textContent = `${st.root}: ${st.free_gb} GB free of ${st.total_gb} GB, ${st.backups.length} backups kept`;
@@ -201,13 +230,17 @@ $("eeval").onclick = async () => {
   refresh();
 };
 $("psave").onclick = async () => { await api("/persona", { style: $("style").value }); refresh(); };
+$("erunall").onclick = async () => {
+  const r = await api("/tests", { all: true });
+  $("emsg").textContent = Array.isArray(r) ? `${r.length} test run(s) started.` : r.error; refresh();
+};
 $("pteach").onclick = async () => { if ($("teach").value.trim()) { await api("/persona", { teach: $("teach").value }); $("teach").value = ""; refresh(); } };
 $("cq").oninput = () => refresh();
 $("save").onclick = () => { localStorage.geegToken = $("tok").value; $("login").hidden = true; refresh(); };
 $("kind").onchange = refresh;
 for (const b of document.querySelectorAll("nav button")) b.onclick = () => show(b.dataset.p);
 if (!localStorage.geegToken) $("login").hidden = false;
-refresh(); setInterval(() => { if (!["send","geeg","experiments"].includes(page)) refresh(); }, 5000);
+refresh(); setInterval(() => { if (!["send","geeg"].includes(page) && !document.activeElement?.matches("select,input")) refresh(); }, 5000);
 </script>
 </body>
 </html>
