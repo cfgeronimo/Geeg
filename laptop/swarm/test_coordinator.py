@@ -283,8 +283,9 @@ class ForwardTest(unittest.TestCase):
 
 class HeatTest(Base):
     def test_parse_vitals_units(self):
-        self.assertEqual(c.parse_vitals("45300 312 812000\n"), {"cpu_c": 45.3, "batt_c": 31.2, "mem_mb": 792})
-        self.assertEqual(c.parse_vitals("452 300 100")["cpu_c"], 45.2)  # tenths
+        self.assertEqual(c.parse_vitals("c=45300 b=312 m=812000\n"), {"cpu_c": 45.3, "batt_c": 31.2, "mem_mb": 792})
+        self.assertEqual(c.parse_vitals("c=452 b=300 m=100")["cpu_c"], 45.2)  # tenths
+        self.assertEqual(c.parse_vitals("c=0 b= m=4674308"), {"mem_mb": 4564})  # unreadable values left out
         self.assertEqual(c.parse_vitals(""), {})
 
     def test_cooling_has_hysteresis(self):

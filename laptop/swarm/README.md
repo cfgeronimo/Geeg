@@ -119,7 +119,7 @@ Undo on a phone: `rm /data/adb/service.d/geeg-agent.sh`, `pm uninstall com.termu
 
 The coordinator reads each phone's hottest thermal zone, battery temperature and free RAM over USB every 30 s. A
 phone over 85 °C CPU, 42 °C battery or under 400 MB free is "cooling" and gets no new task until it is 10 °C under
-those limits (and has the RAM back). New tasks go to the coolest free phone, then the one with the most RAM. On the
+the CPU limit and 3 °C under the battery limit (and has the RAM back). New tasks go to the coolest free phone, then the one with the most RAM. On the
 phone itself the worker's memory guard stops the model server for 5 min if free RAM stays under 300 MB for 30 s.
 
 ## Coordinator

@@ -188,6 +188,29 @@ def research(run: Run, task: dict) -> dict:
 CODE_RE = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.S)
 
 
+def tidy_code(code: str, max_asserts: int = 8) -> str:
+    """Small models run past the token limit and pile up asserts: drop a cut-off tail (only while the code
+    doesn't parse, at most 12 lines) and keep the first few top-level asserts."""
+    import ast
+    lines = code.splitlines()
+    for _ in range(12):
+        try:
+            ast.parse("\n".join(lines))
+            break
+        except SyntaxError:
+            if len(lines) < 3:
+                break
+            lines.pop()
+    out, n = [], 0
+    for ln in lines:
+        if ln.startswith("assert "):
+            n += 1
+            if n > max_asserts:
+                continue
+        out.append(ln)
+    return "\n".join(out)
+
+
 def coding(run: Run, task: dict, cwd: Path) -> dict:
     sys_msg = ("You write one complete Python 3 script. It must include tests: plain `assert` statements "
                "that run when the script runs, and print 'ALL TESTS PASSED' at the end. Standard library only. "
@@ -198,9 +221,10 @@ def coding(run: Run, task: dict, cwd: Path) -> dict:
     tries = 3 if task["template"] == "write-test-fix" else 1
     code, rc, out = "", 1, ""
     for i in range(tries):
-        reply = run.llm(msgs, max_tokens=800, temperature=0.2)
+        reply = run.llm(msgs, max_tokens=1000, temperature=0.2)
         m = CODE_RE.search(reply)
         code = (m.group(1) if m else re.sub(r"^\s*```(?:python|py)?\s*\n?|```\s*$", "", reply)).strip()
+        code = tidy_code(code)
         if "ALL TESTS PASSED" not in code:  # small models forget it; it only prints if every assert above passed
             code += '\nprint("ALL TESTS PASSED")\n'
         rc, out = run_python(run, code, cwd)
@@ -209,8 +233,50 @@ def coding(run: Run, task: dict, cwd: Path) -> dict:
         msgs += [{"role": "assistant", "content": reply},
                  {"role": "user", "content": f"It failed (exit {rc}). Output:\n{out[-1500:]}\nFix it: the code, or the test if its expected value is wrong. Same rules."}]
     passed = rc == 0 and "ALL TESTS PASSED" in out and "assert" in code
+    hidden = (task.get("extra") or {}).get("hidden_tests")
+    if hidden:  # tests the model never saw: they decide `verified`
+        (cwd / "test_hidden.py").write_text("from main import *\n" + hidden + "\nprint('HIDDEN PASSED')\n")
+        run.tool("run_hidden_tests", f"{hidden.count('assert')} asserts")
+        try:
+            p = subprocess.run([sys.executable, "test_hidden.py"], cwd=cwd, capture_output=True, text=True, timeout=60)
+            hrc, hout = p.returncode, (p.stdout + p.stderr)[-1500:]
+        except subprocess.TimeoutExpired:
+            hrc, hout = 124, "timeout"
+        out += f"\n--- hidden tests: exit {hrc}\n{hout}"
+        passed = hrc == 0 and "HIDDEN PASSED" in hout
     return {"ok": rc == 0, "verified": passed, "result": f"exit {rc}\n{out[-2000:]}",
             "files": [{"name": "main.py", "text": code[:20000]}], "check": "tests ran and passed" if passed else "tests failed"}
+
+
+def reasoning(run: Run, task: dict) -> dict:
+    think = task["template"] == "think"
+    msgs = [{"role": "system", "content": "Solve the problem. Be careful and check your work. "
+             "End with one line: 'ANSWER: <answer>'."}, {"role": "user", "content": task["prompt"]}]
+    r = post(CONF["llm"] + "/v1/chat/completions",
+             {"messages": msgs, "max_tokens": 2500 if think else 700, "temperature": 0.2,
+              "chat_template_kwargs": {"enable_thinking": think}}, CONF["token"], timeout=1500)
+    t = r.get("timings", {})
+    run.prompt_tokens += int(t.get("prompt_n", 0)); run.gen_tokens += int(t.get("predicted_n", 0))
+    run.gen_time += float(t.get("predicted_ms", 0)) / 1000
+    ans = r["choices"][0]["message"].get("content") or ""
+    m = re.findall(r"ANSWER:\s*(.+)", ans)
+    return {"ok": bool(m), "verified": False, "result": ans[-3000:], "answer": m[-1].strip() if m else ""}
+
+
+def multistep(run: Run, task: dict, cwd: Path) -> dict:
+    """search -> read -> write and run a script with what was found -> summary with the source."""
+    found = research(run, dict(task, template="search-read-cite"))
+    if not found.get("sources"):
+        return found
+    code_task = dict(task, template="write-test-fix", prompt=(
+        f"{task['prompt']}\n\nWhat the web search found:\n{found['result'][:1500]}\n\n"
+        "Write the script this task asks for, using these facts. Print the final result on a line 'RESULT: ...'."))
+    code = coding(run, code_task, cwd)
+    m = re.findall(r"RESULT:\s*(.+)", code["result"])
+    summary = (f"{found['result'][:1500]}\n\nScript result: {m[-1] if m else '(none)'}\n"
+               + "\n".join(f"[{s['n']}] {s['url']}" for s in found["sources"]))
+    return {"ok": code["ok"], "verified": bool(found["verified"] and code["ok"] and m), "result": summary,
+            "sources": found["sources"], "files": code.get("files"), "answer": m[-1].strip() if m else ""}
 
 
 def shell_task(run: Run, task: dict, cwd: Path) -> dict:
@@ -254,6 +320,10 @@ def work(task: dict) -> dict:
             out = research(run, task)
         elif task["type"] == "coding":
             out = coding(run, task, cwd)
+        elif task["type"] == "reasoning":
+            out = reasoning(run, task)
+        elif task["type"] == "multistep":
+            out = multistep(run, task, cwd)
         else:
             out = shell_task(run, task, cwd)
     except Exception as e:  # report, never die

@@ -25,6 +25,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -300,34 +301,38 @@ def heartbeat_once(store: Store, fetch=http_json, forward=ensure_forwards):
 
 
 # Heat and memory limits for handing out work. A phone over a limit is "cooling": it gets no new task until
-# it is COOL_DROP_C under the temperature limits again (and has the free RAM back), so it doesn't flap.
-HOT_CPU_C, HOT_BATT_C, MIN_FREE_MB, COOL_DROP_C = 85.0, 42.0, 400, 10.0
+# it is COOL_DROP_C under the CPU limit and BATT_DROP_C under the battery limit again (and has the free RAM back),
+# so it doesn't flap. The battery drop is small: a phone at rest sits at 30-35 C.
+HOT_CPU_C, HOT_BATT_C, MIN_FREE_MB, COOL_DROP_C, BATT_DROP_C = 85.0, 42.0, 400, 10.0, 3.0
 VITALS_EVERY_S = 30
-VITALS_CMD = ("M=0; for z in /sys/class/thermal/thermal_zone*/temp; do v=$(cat $z 2>/dev/null); "
+# run as root (all workers are rooted): some phones hide thermal zones or the battery from the shell user.
+# Labelled, so a value that can't be read doesn't shift the others.
+VITALS_CMD = ("su -c 'M=0; for z in /sys/class/thermal/thermal_zone*/temp; do v=$(cat $z 2>/dev/null); "
               "[ -n \"$v\" ] && [ \"$v\" -gt \"$M\" ] 2>/dev/null && M=$v; done; "
-              "echo $M $(cat /sys/class/power_supply/battery/temp) "
-              "$(sed -n 's/^MemAvailable: *\\([0-9]*\\).*/\\1/p' /proc/meminfo)")
+              "echo c=$M b=$(cat /sys/class/power_supply/battery/temp 2>/dev/null) "
+              "m=$(sed -n \"s/^MemAvailable: *\\([0-9]*\\).*/\\1/p\" /proc/meminfo)'")
 
 
 def is_cooling(v: dict, was_cooling: bool) -> bool:
     cpu, batt, mem = v.get("cpu_c"), v.get("batt_c"), v.get("mem_mb")
-    drop = COOL_DROP_C if was_cooling else 0.0
-    hot = (cpu is not None and cpu > HOT_CPU_C - drop) or (batt is not None and batt > HOT_BATT_C - drop)
+    cd, bd = (COOL_DROP_C, BATT_DROP_C) if was_cooling else (0.0, 0.0)
+    hot = (cpu is not None and cpu > HOT_CPU_C - cd) or (batt is not None and batt > HOT_BATT_C - bd)
     return hot or (mem is not None and mem < MIN_FREE_MB)
 
 
 def parse_vitals(out: str) -> dict:
-    """`cpu_raw batt_raw memavail_kb` -> degrees C and MB. Kernels give m°C, d°C or °C."""
+    """`c=<cpu> b=<battery> m=<MemAvailable kB>` -> degrees C and MB. Kernels give m°C, d°C or °C for zones;
+    the battery driver gives tenths of a degree."""
     def deg(x: int) -> float:
         return x / 1000 if x > 1000 else x / 10 if x > 150 else float(x)
-    parts = [int(p) for p in out.split() if p.lstrip("-").isdigit()]
+    f = dict(re.findall(r"([cbm])=(-?\d+)", out or ""))
     v = {}
-    if len(parts) > 0 and parts[0] > 0:
-        v["cpu_c"] = round(deg(parts[0]), 1)
-    if len(parts) > 1:
-        v["batt_c"] = round(parts[1] / 10, 1)  # the battery driver always gives tenths of a degree
-    if len(parts) > 2:
-        v["mem_mb"] = parts[2] // 1024
+    if int(f.get("c", 0)) > 0:
+        v["cpu_c"] = round(deg(int(f["c"])), 1)
+    if "b" in f:
+        v["batt_c"] = round(int(f["b"]) / 10, 1)
+    if "m" in f:
+        v["mem_mb"] = int(f["m"]) // 1024
     return v
 
 

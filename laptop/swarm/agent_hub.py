@@ -29,6 +29,8 @@ TEMPLATES = {
     "research": ["search-read-cite", "snippets-cite"],
     "coding": ["write-test-fix", "write-run"],
     "shell": ["direct"],
+    "reasoning": ["direct", "think"],
+    "multistep": ["search-code-cite"],
 }
 EXPLORE = 0.1
 ARCHIVE = Path(os.environ.get("GEEG_ARCHIVE", r"D:\Geeg\archive"))
@@ -37,7 +39,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS agent_tasks (
   id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, updated REAL, type TEXT, prompt TEXT,
   want_worker TEXT, root INTEGER DEFAULT 0, state TEXT, worker TEXT, model TEXT, template TEXT,
-  result TEXT, verified INTEGER);
+  result TEXT, verified INTEGER, extra TEXT);
 CREATE TABLE IF NOT EXISTS agent_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, task INTEGER, worker TEXT, type TEXT, model TEXT,
   template TEXT, tools TEXT, prompt_tokens INTEGER, gen_tokens INTEGER, gen_tps REAL, seconds REAL,
@@ -52,6 +54,8 @@ class AgentHub:
         self.db, self.lock, self.workers, self.archive, self.rng = db, lock, workers, archive, rng
         with self.lock:
             self.db.executescript(SCHEMA)
+            if "extra" not in {r[1] for r in self.db.execute("PRAGMA table_info(agent_tasks)")}:
+                self.db.execute("ALTER TABLE agent_tasks ADD COLUMN extra TEXT")
 
     # ---- auth ----
     def worker_for(self, wid: str, auth_header: str) -> dict | None:
@@ -65,13 +69,17 @@ class AgentHub:
     def submit(self, body: dict) -> dict:
         t = body.get("type")
         if t not in TEMPLATES or not isinstance(body.get("prompt"), str) or not body["prompt"].strip():
-            raise ValueError("need type research|coding|shell and a prompt")
+            raise ValueError("need type " + "|".join(TEMPLATES) + " and a prompt")
+        extra = body.get("extra") or {}
+        if not isinstance(extra, dict) or (extra.get("template") and extra["template"] not in TEMPLATES[t]):
+            raise ValueError("extra must be an object; extra.template one of " + ",".join(TEMPLATES[t]))
         now = time.time()
         with self.lock:
             cur = self.db.execute(
-                "INSERT INTO agent_tasks (created, updated, type, prompt, want_worker, root, state) "
-                "VALUES (?,?,?,?,?,?, 'pending')",
-                (now, now, t, body["prompt"][:20000], body.get("worker"), int(bool(body.get("root")))))
+                "INSERT INTO agent_tasks (created, updated, type, prompt, want_worker, root, state, extra) "
+                "VALUES (?,?,?,?,?,?, 'pending', ?)",
+                (now, now, t, body["prompt"][:20000], body.get("worker"), int(bool(body.get("root"))),
+                 json.dumps(extra)[:50000]))
         return {"id": cur.lastrowid}
 
     def task(self, tid: int) -> dict | None:
@@ -134,11 +142,12 @@ class AgentHub:
                 self.db.execute("UPDATE agent_tasks SET state='pending', worker=NULL WHERE state='running' "
                                 "AND updated < ?", (now - 900,))
                 return {}
-            tpl = self.choose_template(w["id"], r["type"], w.get("model"))
+            extra = json.loads(r["extra"] or "{}")
+            tpl = extra.get("template") or self.choose_template(w["id"], r["type"], w.get("model"))
             self.db.execute("UPDATE agent_tasks SET state='running', worker=?, model=?, template=?, updated=? "
                             "WHERE id=?", (w["id"], w.get("model"), tpl, now, r["id"]))
         return {"task": r["id"], "type": r["type"], "prompt": r["prompt"], "template": tpl,
-                "root": bool(r["root"]), "model": w.get("model")}
+                "root": bool(r["root"]), "model": w.get("model"), "extra": extra}
 
     def result(self, w: dict, body: dict) -> dict:
         tid = int(body.get("task") or 0)
