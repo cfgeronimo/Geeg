@@ -106,6 +106,12 @@ class Formatting(unittest.TestCase):
         self.assertEqual(d.say_hub({"ok": 1, "kind": "CHAT", "route": "direct", "worker": "L1", "seconds": 2.0, "text": "x"})[0],
                          "n30     request OK kind=chat route=direct worker=L1 dur=2.0s")
 
+    def test_device_titles(self):
+        phones = d.phone_names()
+        self.assertEqual(d.device_title("P3", "Huihui-Qwen3.5-2B-abliterated.Q8_0", phones), "P3 · OnePlus 5T · Qwen3.5-2B Q8_0")
+        self.assertEqual(d.device_title("P5", None, phones), "P5 · Moto G 5G 2024")
+        self.assertEqual(d.device_title("L1", "Huihui-Qwen3.5-9B-abliterated.Q4_K_M"), "L1 · Laptop GTX 1660 Ti · Qwen3.5-9B Q4_K_M")
+
     def test_tokens_and_no_emojis(self):
         self.assertEqual(d.tok_words({"prompt": 1240, "completion": 310}), " tokens_in=1240 tokens_out=310")
         self.assertEqual(d.tok_words(None), "")
@@ -249,6 +255,9 @@ class FakeDiscord:
                     return 404, {}, b'{"message": "Unknown Message"}'
                 m.update(body)
                 out = m
+            elif method == "POST" and p[3:] == ["bulk-delete"]:
+                self.messages[p[1]] = [m for m in msgs if m["id"] not in body["messages"]]
+                return 204, {}, b""
             elif method == "DELETE":
                 self.messages[p[1]] = [m for m in msgs if m["id"] != p[3]]
                 return 204, {}, b""
@@ -302,7 +311,7 @@ class BridgeTest(unittest.TestCase):
         for key, (n, typ, _) in d.LAYOUT.items():
             self.assertEqual(names.get(n), typ, n)
         threads_ = [t["name"] for t in self.dc.threads]
-        self.assertIn("N30 log (Geeg's phone)", threads_)
+        self.assertIn("N30 · OnePlus N30", threads_)
         for w in self.ids:
             self.assertTrue(any(w in t for t in threads_), w)
         before_threads = len(self.dc.threads)
@@ -451,6 +460,41 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(len(self.dc.channels), n + 1)
         self.assertIsNotNone(old["parent_id"])
         self.assertTrue(any(c["name"] == "pogo-chat" for c in self.b.server_map()))
+
+    def test_tidy_clears_only_the_bots_old_posts_and_empty_categories(self):
+        con = self.b.ch("laptop-console")
+        self.b.dc.post(con, "```ansi\n[04:57:29] laptop model finished\n```")                  # format 1
+        self.b.dc.post(con, None, [{"title": "🖥️ Laptop", "description": "`04:58` ✍️ started"}])  # format 2
+        new = self.b.dc.post(con, d.code_chunks(d.console_lines([(time.time(), "laptop  service started", "ok")]))[0])
+        self.dc.say(con, "cfg's own note")
+        empty = {"id": self.dc.nid(), "name": "Live", "type": 4}
+        tickets = {"id": self.dc.nid(), "name": "private-tickets", "type": 4}
+        used = {"id": self.dc.nid(), "name": "📦 POGOBOX", "type": 4}
+        self.dc.channels += [empty, tickets, used, {"id": self.dc.nid(), "name": "rentals", "type": 0, "parent_id": used["id"]}]
+        p1 = self.dc.thread("P1")
+        self.b.dc.post(p1, "```ansi\n[04:57:29] eval ✓ c1\n```")
+        r = self.b.tidy()
+        self.assertEqual(r["messages"], 3)
+        left = [m.get("content") for m in self.dc.messages[con]]
+        self.assertEqual(len(left), 2)
+        self.assertIn("cfg's own note", left)
+        self.assertEqual(self.dc.messages[con][0]["id"], new["id"])
+        self.assertEqual([m["id"] for m in self.dc.messages[p1]], [p1])      # the thread's first card stays
+        self.assertEqual(r["categories"], ["Live"])
+        names = [c["name"] for c in self.dc.channels]
+        self.assertIn("private-tickets", names)
+        self.assertIn("📦 POGOBOX", names)
+        self.assertIn(d.CATEGORY, names)
+        self.assertEqual(self.b.state["log_format"], d.LOG_FORMAT)
+
+    def test_threads_follow_the_model(self):
+        p1 = self.dc.thread("P1")
+        self.b.retitle([{"id": "P1", "model": "Huihui-Qwen3.5-2B-abliterated.Q8_0"}])
+        t = next(t for t in self.dc.threads if t["id"] == p1)
+        self.assertEqual(t["name"], "P1 · OnePlus 5T · Qwen3.5-2B Q8_0")
+        n = len([c for c in self.dc.calls if c[0] == "PATCH"])
+        self.b.retitle([{"id": "P1", "model": "Huihui-Qwen3.5-2B-abliterated.Q8_0"}])
+        self.assertEqual(len([c for c in self.dc.calls if c[0] == "PATCH"]), n)      # no rename when nothing changed
 
     def test_rate_limit_is_waited_out(self):
         self.dc.limited = True

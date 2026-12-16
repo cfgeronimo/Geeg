@@ -74,7 +74,36 @@ LAYOUT = {
 }
 OLD_NAMES = {"geeg-status": "geeg-status", "laptop-console": "laptop-console", "steer": "steer", "geeg-dev": "geeg-dev"}
 OBSOLETE = re.compile(r"^(device-[a-z0-9]+|geeg-docs|batch-reports)$")      # text channels of the first layout (Dec 16)
-DEVICE_TITLE = {"N30": "N30 log (Geeg's phone)", "L1": "L1 log (laptop model)"}
+# cfg (13:20Z), a standing rule for the Geeg bot: when its format changes, it tidies what the old format left. The bridge
+# deletes only its OWN messages in its log channels (never anyone else's), and removes a category only when it is empty.
+LOG_FORMAT = 3                     # 1 ansi words, 2 plain-word cards, 3 standard log lines (time LEVEL source event k=v)
+LOG_LINE = re.compile(r"^```ansi\n(\x1b\[[\d;]*m)?\d\d:\d\d:\d\d(\x1b\[0m)? (\x1b\[[\d;]*m)?(INFO|WARN|ERROR)")
+KEEP_EMPTY = ("private-tickets",)  # the ticket bot fills this one when a ticket opens
+# cfg (13:20Z): a device thread is named "<console id> · <phone> · <model>", e.g. "P3 · OnePlus 5T · Qwen3.5-2B Q8_0"
+PHONE_NAMES = {"ONEPLUS A5010": "OnePlus 5T", "ONEPLUS A5000": "OnePlus 5", "moto g 5G - 2024": "Moto G 5G 2024",
+               "Pixel 4": "Pixel 4", "Pixel 4a": "Pixel 4a", "CPH2513": "OnePlus N30"}
+FIXED_PHONES = {"N30": "OnePlus N30", "L1": "Laptop GTX 1660 Ti"}
+
+
+def short_model(m: str | None) -> str:
+    """'Huihui-Qwen3.5-2B-abliterated.Q8_0' -> 'Qwen3.5-2B Q8_0'."""
+    if not m or m == "?":
+        return ""
+    m = re.sub(r"(?i)^(huihui-|mradermacher[_-])", "", str(m).replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".gguf"))
+    m = re.sub(r"(?i)[-_.]?abliterated", "", m)
+    m = re.sub(r"(?i)[-.](i1-)?((I?Q\d\w*)|(F16|BF16))$", lambda x: " " + x.group(0).strip("-."), m)
+    return m[:48]
+
+
+def phone_names(path: Path | None = None) -> dict:
+    """Console id -> phone name, from workers.json (the permanent worker list)."""
+    w = (load_json(path or HERE / "workers.json", {}) or {}).get("workers") or {}
+    return {k: PHONE_NAMES.get(v.get("model"), v.get("model") or "") for k, v in w.items()}
+
+
+def device_title(wid: str, model: str | None = None, phones: dict | None = None) -> str:
+    phone = FIXED_PHONES.get(wid.upper()) or (phones or {}).get(wid) or ("Cloud model" if wid.upper().startswith("C") else "Worker phone")
+    return " · ".join(x for x in (wid, phone, short_model(model)) if x)[:100]
 
 # the N30's tier C rule (triage.CONFIRM): a command that does one of these asks first
 RISKY = re.compile(r"(^|[.;!?]\s*|\b(and|then|please|can you|could you|go ahead and)\s+)"
@@ -877,20 +906,12 @@ class Bridge:
         chans = {k: v for k, v in chans.items() if k in LAYOUT}
         self.state.update(channels=chans, category=cat["id"])
         self.save()
-        titles = self.state.setdefault("thread_titles", {})
         for wid in ["N30"] + [w for w in device_ids if w.upper() != "N30"]:
-            want = DEVICE_TITLE.get(wid.upper(), f"{wid} log (worker phone)")
-            tid = (self.state.get("threads") or {}).get(f"dev:{wid}")
-            if tid and titles.get(tid) != want:      # an older title (with emojis) becomes the plain one
-                try:
-                    self.dc.call("PATCH", f"/channels/{tid}", {"name": want})
-                    titles[tid] = want
-                except HttpError:
-                    pass
-            self.thread_for(f"dev:{wid}", "devices", DEVICE_TITLE.get(wid.upper(), f"{wid} log (worker phone)"),
-                            [{"title": DEVICE_TITLE.get(wid.upper(), f"{wid} log (worker phone)"), "color": BLUE,
-                              "description": f"Everything **{wid}** does lands in this thread: task changes, test-farm and eval lines."
+            self.thread_for(f"dev:{wid}", "devices", self.title(wid),
+                            [{"title": self.title(wid), "color": BLUE,
+                              "description": f"Log of {wid}: task changes, test-farm and eval lines. Format: time LEVEL source event key=value."
                               + ("\nThe N30 shows where each request went, never what was asked." if wid.upper() == "N30" else "")}])
+        self.retitle()
         return {"category": cat["id"], "made": made, "renamed": renamed, "removed": removed, "channels": len(chans)}
 
     def server_map(self) -> list[dict]:
@@ -920,6 +941,33 @@ class Bridge:
                     self.dc.call("PATCH", f"/channels/{c['id']}", {"parent_id": cat["id"], "lock_permissions": False})
                     moved.append(f"{n} → {cat_name}")
         return {"made": made, "moved": moved, "missing": missing}
+
+    def title(self, wid: str) -> str:
+        if not hasattr(self, "_phones"):
+            self._phones = phone_names()
+        return device_title(wid, (self.state.get("models") or {}).get(wid), self._phones)
+
+    def retitle(self, devices: list[dict] | None = None) -> list[str]:
+        """Device threads follow their phone and model: renamed when the model changes (rare, so Discord's 2 renames
+        per 10 minutes is never in the way). Returns the new titles."""
+        if devices is not None:
+            self.state["models"] = {d["id"]: d.get("model") for d in devices if d.get("id")}
+        titles = self.state.setdefault("thread_titles", {})
+        out = []
+        for key, tid in (self.state.get("threads") or {}).items():
+            want = self.title(key.split(":", 1)[1])
+            if titles.get(tid) != want:
+                try:
+                    self.dc.call("PATCH", f"/channels/{tid}", {"name": want})
+                    self.dc.edit(tid, tid, None, [{"title": want, "color": BLUE, "description":
+                                 f"Log of {key.split(':', 1)[1]}: task changes, test-farm and eval lines. "
+                                 "Format: time LEVEL source event key=value."}])
+                    titles[tid] = want
+                    out.append(want)
+                except HttpError:
+                    pass
+        self.save()
+        return out
 
     def thread_for(self, key: str, forum: str, title: str, first: list[dict] | None = None) -> str | None:
         """A forum post (a thread) kept by key: made once with a first card, found again by its id after that."""
@@ -952,6 +1000,8 @@ class Bridge:
                 tokens = (self.app.call("GET", f"/tokens?since={day:.0f}") or {}).get("groups")
             except (HttpError, OSError):
                 tokens = None
+        if devices:
+            self.retitle(devices)
         row, age = last_trace_row()
         msgs = {"health": [health_embed(row, up, age, tokens)], "board": [board_embed(devices)]}
         ids = self.state.setdefault("panel", {})
@@ -971,6 +1021,67 @@ class Bridge:
         self.save()
 
     # ---------- logs
+    def own_messages(self, chan: str, me: str, limit: int = 2000) -> list[dict]:
+        """The bot's own messages in a channel or thread, newest first (pages of 100)."""
+        out, before = [], None
+        while len(out) < limit:
+            page = self.dc.call("GET", f"/channels/{chan}/messages?limit=100" + (f"&before={before}" if before else "")) or []
+            if not page:
+                break
+            out += [m for m in page if str((m.get("author") or {}).get("id")) == me]
+            before = page[-1]["id"]
+            if len(page) < 100:
+                break
+        return out
+
+    def delete_many(self, chan: str, ids: list[str]) -> int:
+        """Bulk delete for messages under 14 days old (2 to 100 at a time), one by one for the rest."""
+        young = [i for i in ids if (time.time() * 1000 - ((int(i) >> 22) + 1420070400000)) < 13.5 * 86400 * 1000]
+        old = [i for i in ids if i not in young]
+        n = 0
+        for k in range(0, len(young), 100):
+            part = young[k:k + 100]
+            if len(part) == 1:
+                old += part
+                continue
+            self.dc.call("POST", f"/channels/{chan}/messages/bulk-delete", {"messages": part})
+            n += len(part)
+        for i in old:
+            try:
+                self.dc.call("DELETE", f"/channels/{chan}/messages/{i}")
+                n += 1
+            except HttpError:
+                pass
+        return n
+
+    def tidy(self) -> dict:
+        """Clears what older formats left: the bot's own log posts that are not standard log lines, old thread titles and
+        first cards, and empty categories (not ticket ones). Nothing written by a person or another bot is touched."""
+        me = str((self.dc.call("GET", "/users/@me") or {}).get("id"))
+        out = {"messages": 0, "categories": []}
+        logs = [self.ch("laptop-console")] + list((self.state.get("threads") or {}).values())
+        for chan in [c for c in logs if c]:
+            stale = [m["id"] for m in self.own_messages(chan, me)
+                     if m["id"] != chan and not LOG_LINE.match(m.get("content") or "")]      # a thread's first card stays
+            out["messages"] += self.delete_many(chan, stale) if stale else 0
+        for key, tid in (self.state.get("threads") or {}).items():      # first cards with the plain title
+            wid = key.split(":", 1)[1]
+            title = self.title(wid)
+            try:
+                self.dc.edit(tid, tid, None, [{"title": title, "color": BLUE, "description":
+                             f"Log of {wid}: task changes, test-farm and eval lines. Format: time LEVEL source event key=value."}])
+            except HttpError:
+                pass
+        chans = self.dc.call("GET", f"/guilds/{self.cfg['guild_id']}/channels") or []
+        used = {c.get("parent_id") for c in chans if c.get("type") != 4}
+        for c in chans:
+            if c.get("type") == 4 and c["id"] not in used and c["name"].lower() not in KEEP_EMPTY and c["id"] != self.state.get("category"):
+                self.dc.call("DELETE", f"/channels/{c['id']}")
+                out["categories"].append(c["name"])
+        self.state["log_format"] = LOG_FORMAT
+        self.save()
+        return out
+
     def post_lines(self, chan: str | None, lines: list[str]) -> int:
         if not chan or not lines:
             return 0
@@ -1018,7 +1129,7 @@ class Bridge:
             return sent
         for d in devices:
             wid = str(d.get("id"))
-            chan = self.thread_for(f"dev:{wid}", "devices", DEVICE_TITLE.get(wid.upper(), f"{wid} log (worker phone)"))
+            chan = self.thread_for(f"dev:{wid}", "devices", self.title(wid))
             if not chan:
                 continue
             fk, lk = f"feed:{wid}", f"log:{wid}"
@@ -1042,7 +1153,7 @@ class Bridge:
                 cur[fk] = max(r["id"] for r in feed)
             if log:
                 cur[lk] = max(r["at"] for r in log)
-        chan = self.thread_for("dev:N30", "devices", DEVICE_TITLE["N30"])
+        chan = self.thread_for("dev:N30", "devices", self.title("N30"))
         if chan:
             try:
                 rows = (self.app.call("GET", "/hub/log?limit=50&source=n30") or {}).get("rows") or []
@@ -1300,6 +1411,11 @@ class Bridge:
     # ---------- the loop
     def loop(self, stop: threading.Event | None = None):
         stop = stop or threading.Event()
+        if self.state.get("log_format") != LOG_FORMAT:      # a new format: tidy the old one's posts first (cfg's rule)
+            try:
+                print("tidied:", self.tidy(), flush=True)
+            except Exception as e:
+                print("tidy failed:", clean(str(e), 300), flush=True)
         last = {"panel": 0.0, "logs": 0.0, "steer": 0.0}
         while not stop.is_set():
             now = time.time()
@@ -1389,7 +1505,7 @@ def make(root: Path | None = None) -> Bridge:
 def main(argv=None) -> int:
     import argparse
     ap = argparse.ArgumentParser(description="Geeg on Discord: live panel, device logs, docs, reports, steering.")
-    ap.add_argument("what", choices=["run", "setup", "docs", "post", "map", "organize"])
+    ap.add_argument("what", choices=["run", "setup", "docs", "post", "map", "organize", "tidy"])
     ap.add_argument("file", nargs="?")
     ap.add_argument("channel", nargs="?")
     ap.add_argument("--branch", default=os.environ.get("GEEG_DOCS_BRANCH") or "claude/project-thread-5m2v38",
@@ -1399,6 +1515,8 @@ def main(argv=None) -> int:
     if a.what == "setup":
         ids = [d["id"] for d in b.app.call("GET", "/devices") or []]
         print(b.setup(ids))
+    elif a.what == "tidy":
+        print(b.tidy())
     elif a.what == "map":
         for c in b.server_map():
             print(c["type"], repr(c["category"]), repr(c["name"]))
