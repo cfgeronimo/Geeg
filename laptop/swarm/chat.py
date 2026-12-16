@@ -28,6 +28,7 @@ import cloud
 import crashlog
 import heavy
 import lessons
+from hub import HELPERS
 import recall as recall_mod
 import screen
 import coordinator as c
@@ -472,7 +473,7 @@ class ChatEngine:
             route = self.hub.route(text, want)
             hid = self.hub.log(str(opts.get("source") or "desktop"), text, route, ref=f"chat:{cid}")
             emit("route", route)
-            if route["tool"] in ("calculator", "clock"):
+            if route["tool"] in HELPERS:
                 helper = self.hub.run_helper(route["tool"], text)
                 emit("step", {"text": "Using the " + route["tool"]})
             elif route["tool"] == "web":
@@ -537,7 +538,7 @@ class ChatEngine:
             # device, and climbs only when the check fails. The top level on hand streams as before.
             if (self.ladder is not None and want == "auto" and not raw and not pictured and route is not None and not web
                     and route["route"] in ("direct", "worker") and route["product"] == "answer"
-                    and route["tool"] in (None, "calculator", "clock")):
+                    and route["tool"] in (None, *HELPERS)):
                 diff = ladder_mod.difficulty(text, route["kind"], route.get("est_parts") or 1)
                 personal = bool(used["files"]) or bool(conv.get("project")) or bool(recalled)
                 # anything of cfg's in the prompt (the memory block is there on nearly every turn): the answer may quote

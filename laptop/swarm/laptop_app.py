@@ -83,7 +83,7 @@ from chat import ChatEngine
 from helm import Helm
 from relay import Relays
 from triage import Triage
-from hub import Hub
+from hub import HELPERS, Hub
 from mind import Mind
 
 HERE = Path(__file__).resolve().parent
@@ -1266,7 +1266,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                     v = {"id": "m0", "state": "completed", "progress": "completed", "worker": "Media", "text": mr["text"], "error": None,
                          "final": True}
                     hub.finish(hid, worker="Media", model="media", seconds=mr["seconds"], ok=mr["ok"])
-                extra = hub.run_helper(d["tool"], text) if d["tool"] in ("calculator", "clock") else None
+                extra = hub.run_helper(d["tool"], text) if d["tool"] in HELPERS else None
                 if extra:      # inside the user's own message, so the phone's system text and the chat template stay as they are
                     i = max((k for k, m in enumerate(msgs) if isinstance(m, dict) and m.get("role") == "user"), default=None)
                     if i is not None and isinstance(msgs[i].get("content"), str):
@@ -1274,7 +1274,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                         msgs[i] = {**msgs[i], "content": msgs[i]["content"] + "\n\n(Tool result, exact, use it as it is: " + extra + ")"}
             g = b.get("geeg") if isinstance(b.get("geeg"), dict) else {}
             if (v is None and local and model == "geeg-auto" and hub and engine is not None and getattr(engine, "ladder", None) is not None
-                    and d["route"] == "direct" and d["product"] == "answer" and d["tool"] in (None, "calculator", "clock")):
+                    and d["route"] == "direct" and d["product"] == "answer" and d["tool"] in (None, *HELPERS)):
                 # smallest first for the N30's hand-offs too: the laptop model answers, another device checks, Claude only
                 # when that fails. No worker phone here: the phone's own messages can carry cfg's memory.
                 diff = g["difficulty"] if isinstance(g.get("difficulty"), int) and 0 <= g["difficulty"] <= 3 else \

@@ -19,8 +19,11 @@ from __future__ import annotations
 import ast
 import json
 import operator
+import datetime
 import re
 import time
+
+import codetools
 
 ROUTES = ("direct", "tool", "worker", "swarm")
 PRODUCTS = ("answer", "document", "code", "spreadsheet", "image")
@@ -34,6 +37,7 @@ CODE = re.compile(r"\b(write|build|create|make|code|implement|program)\b.{0,60}(
                   r"command[- ]line tool|library|bot|game|website|web page|api|parser|unit ?tests?)\b|\b\w+\([\w\s,=*:]*\))"
                   r"|\b(write|build|create|make|code|implement)\b.{0,80}\bin (python|javascript|typescript|rust|go|java|c\+\+|c#|bash)\b(?! style)",
                   re.I | re.S)
+HELPERS = ("calculator", "clock", "units", "dates", "count")      # tools that run in code and hand the model an exact line
 CALC = re.compile(r"^\s*(what(?:'s| is)|calculate|compute|how much is|work out|solve)?\s*[:,]?\s*([-+(]?\s*\d[\d\s.,]*(?:\s*(?:[-+*/x×÷^%]|\*\*|plus|minus|times|"
                   r"multiplied by|divided by|over|to the power of|percent of|% of)\s*[-+(]?\s*\d[\d\s.,)]*)+)\s*\??\s*$", re.I)
 CLOCK = re.compile(r"\b(what(?:'s| is) the (time|date)|what time is it|what day is it|today'?s date|what(?:'s| is) today)\b", re.I)
@@ -152,6 +156,8 @@ class Hub:
         m = CALC.match(text)
         if m and calculate(m.group(2)) is not None:
             d.update(route="tool", tool="calculator", why="exact arithmetic")
+        elif codetools.which(text):      # before the clock: "what day is March 3" is date arithmetic, not the time now
+            d.update(route="tool", tool=codetools.which(text), why="computed in code, exactly")
         elif CLOCK.search(text) and len(text) < 80:
             d.update(route="tool", tool="clock", why="the laptop's clock knows")
         elif self.media_parse is not None and self.media_parse(text):
@@ -176,6 +182,10 @@ class Hub:
             return f"Calculator: {m.group(2).strip()} = {v}" if v is not None else None
         if tool == "clock":
             return "Laptop clock: " + time.strftime("%A, %B %d, %Y, %I:%M %p", time.localtime(self.now()))
+        if tool == "dates":
+            return codetools.dates(text, datetime.date.fromtimestamp(self.now()))
+        if tool in codetools.TOOLS:
+            return codetools.TOOLS[tool](text)
         return None
 
     # ---------- the one log ----------

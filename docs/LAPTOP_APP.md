@@ -556,3 +556,11 @@ llama-server with `--reranking` on the processor, `127.0.0.1:8093`, `GEEG_RERANK
 question against each match and puts them in order, so the phone gets the two that really answer. Matches keep the
 scores of the places they move to. It has 2.5 s (`GEEG_RERANK_TIMEOUT`); slow or down, the order stays as it was and
 it is not asked again for a minute. The chat models are unchanged.
+
+## Code tools (codetools.py)
+
+Besides the calculator and the clock, the hub answers three more kinds of request in code and hands the model one
+exact line to word: unit conversions ("5 miles to km", "72 F in C"), date arithmetic ("how many days until March 3",
+"what day is March 3, 2027", "the date 3 weeks from now") and counting ("how many r's in strawberry", words in a
+quoted text). The ladder's check then insists that the exact result is in the answer. Only plain requests are taken;
+anything else goes to a model as before.
