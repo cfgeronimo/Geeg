@@ -136,7 +136,8 @@ def score_routes(got: list[tuple]) -> dict:
                           "got": f"{d.get('route')}{'/' + d['tool'] if d.get('tool') else ''}{f' L{d.get("level")}' if lv is not None else ''}",
                           "why": d.get("why")})
         if len(g) > 5:
-            cases.append({"id": g[5], "pass": not bad})
+            got_s = f"{d.get('route')}{'/' + d['tool'] if d.get('tool') else ''} L{d.get('level')}"
+            cases.append({"id": g[5], "pass": not bad, "answer": got_s, "why": d.get("why")})
     n = len(got)
     return {"right": n - len(wrong), "of": n, "rate": round((n - len(wrong)) / n, 3) if n else None, "wrong": wrong, "cases": cases}
 
@@ -193,7 +194,7 @@ def research_one(app: App, log, c: dict, limit_s: float) -> dict:
     within = secs <= (c.get("expect") or {}).get("done_within_s", 180)
     out = {"case": c["id"], "ok": last.get("state") == "done", "job": jid, "state": last.get("state"), "seconds": secs,
            "parts": len(parts), "workers": sorted({p.get("worker") for p in parts if p.get("worker")}), "words": len(answer.split()),
-           "within_3_min": within, "facts_missing": facts["missing"], "progress": last.get("progress")}
+           "within_3_min": within, "facts_missing": facts["missing"], "progress": last.get("progress"), "answer": answer[:4000]}
     out["pass"] = out["ok"] and within and facts["ok"]
     log(f"research {c['id']}: job {jid} {out['state']} in {secs} s, {out['parts']} parts, facts missing {len(facts['missing'])}")
     return out
@@ -225,7 +226,7 @@ def run_firstword(app: App, log) -> dict:
             first, total, ans = app.first_word(c["say"], messages=c.get("turns"))
             lim = (c.get("expect") or {}).get("first_word_s_max", 5)
             rows.append({"case": c["id"], "check": c.get("check"), "first_s": first, "total_s": total, "words": len(ans.split()),
-                         "pass": first is not None and first <= lim})
+                         "pass": first is not None and first <= lim, "answer": ans[:2000]})
         except (OSError, ValueError) as e:
             rows.append({"case": c["id"], "error": str(e)[:160], "pass": False})
     firsts = sorted(r["first_s"] for r in rows if r.get("first_s") is not None)
@@ -400,12 +401,43 @@ def wait_free(limit_s: float, log, holder=None, sleep=time.sleep, now=time.time)
         sleep(10)
 
 
+def results_rows(r: dict) -> list[dict]:
+    """One line per case in the swarm's results format (evalloop/runs/<batch>-laptop/results.jsonl), scored there with
+    --cases laptop/cases.jsonl. "fixed" is this script's own check; "cause" says what failed."""
+    rows = []
+    for c in (r.get("route") or {}).get("cases") or []:
+        rows.append({"case": c["id"], "trial": 1, "phone": "L-app", "answer": c.get("answer", ""), "ms": None, "fixed": c["pass"],
+                     "cause": None if c["pass"] else "wrong route, tool or ladder level", "error": None})
+    for x in (r.get("research") or {}).get("runs") or []:
+        cause = None if x.get("pass") else (x.get("error") or (f"job {x.get('state')}" if not x.get("ok") else
+                 "over 180 s" if not x.get("within_3_min") else "missing " + ", ".join(x.get("facts_missing") or [])))
+        rows.append({"case": x["case"], "trial": 1, "phone": "L-app", "answer": x.get("answer", ""),
+                     "ms": int(x.get("seconds", 0) * 1000), "fixed": bool(x.get("pass")), "cause": cause, "error": x.get("error")})
+    for x in (r.get("firstword") or {}).get("runs") or []:
+        rows.append({"case": x["case"], "trial": 1, "phone": "L-app", "answer": x.get("answer", ""),
+                     "ms": int((x.get("total_s") or 0) * 1000), "first_token_ms": int(x["first_s"] * 1000) if x.get("first_s") is not None else None,
+                     "fixed": bool(x.get("pass")), "cause": None if x.get("pass") else ("no answer" if x.get("error") else "first word over 5 s"),
+                     "error": x.get("error")})
+    for c in (r.get("steer") or {}).get("cases") or []:
+        if "pass" in c:
+            rows.append({"case": c["id"], "trial": 1, "phone": "L-app", "answer": "", "ms": None, "fixed": c["pass"],
+                         "cause": None if c["pass"] else "steering check failed", "error": None})
+    for k in ("route", "research", "firstword", "steer"):      # a step that did not run: its cases say so
+        if (r.get(k) or {}).get("error"):
+            kind = {"route": "laptop_route", "research": "laptop_research", "firstword": "laptop_firstword", "steer": "laptop_steer"}[k]
+            done = {x["case"] for x in rows}
+            rows += [{"case": c["id"], "trial": 1, "phone": "L-app", "answer": "", "ms": None, "fixed": False, "cause": "no answer",
+                      "error": r[k]["error"]} for c in load_cases(kind) if c["id"] not in done]
+    return rows
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--batch", type=int, required=True)
     ap.add_argument("--url", default="http://127.0.0.1:8770")
     ap.add_argument("--only", default="route,memory,firstword,research,steer")
     ap.add_argument("--phone")
+    ap.add_argument("--run", help="the eval run's name for evalloop/runs/<run>-laptop (default: the batch number)")
     ap.add_argument("--lock-wait", type=int, default=900, help="seconds to wait for another program's heavy job")
     a = ap.parse_args(argv)
     keys = json.loads(CFG.read_text(encoding="utf-8")) if CFG.exists() else {}
@@ -442,6 +474,9 @@ def main(argv=None) -> int:
     out = HERE / "results" / f"batch{a.batch}_laptop.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(r, indent=1), encoding="utf-8")
+    run_dir = HERE.parent.parent / "evalloop" / "runs" / f"{a.run or a.batch}-laptop"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "results.jsonl").write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in results_rows(r)), encoding="utf-8")
     text = report(a.batch, r)
     print(text)
     outbox = Path(os.environ.get("GEEG_DISCORD_OUTBOX") or r"C:\Geeg\discord\outbox")

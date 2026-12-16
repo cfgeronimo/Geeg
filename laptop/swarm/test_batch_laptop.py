@@ -55,6 +55,19 @@ class BatchTest(unittest.TestCase):
         self.assertTrue(b.facts_found("Since 1983 the Metre uses the Speed of Light, 299,792,458 m/s.", e)["ok"])
         self.assertEqual(b.facts_found("It uses light.", e)["missing"], ["299792458", "1983", "one of speed of light", "one of metre/meter"])
 
+    def test_results_lines_in_the_swarm_format(self):
+        r = {"route": {"cases": [{"id": "laptop-route-01", "pass": True, "answer": "direct L0"}]},
+             "research": {"runs": [{"case": "laptop-research-01", "ok": True, "pass": False, "within_3_min": True,
+                                    "facts_missing": ["Fresnel"], "seconds": 40.5, "answer": "a lens"}]},
+             "firstword": {"error": "not run: eval loop held the laptop"}}
+        rows = b.results_rows(r)
+        self.assertEqual(rows[0]["phone"], "L-app")
+        self.assertEqual((rows[1]["fixed"], rows[1]["cause"], rows[1]["ms"]), (False, "missing Fresnel", 40500))
+        fw = [x for x in rows if x["case"].startswith("laptop-firstword")]
+        self.assertEqual(len(fw), len(b.load_cases("laptop_firstword")))
+        self.assertTrue(all(x["cause"] == "no answer" and x["error"] for x in fw))
+        self.assertEqual(set(rows[0]), {"case", "trial", "phone", "answer", "ms", "fixed", "cause", "error"})
+
     def test_no_made_up_case_looks_personal(self):
         import screen
         texts = [t for t, _, _ in b.ROUTE_CASES] + [c["say"] for k in ("laptop_route", "laptop_research", "laptop_firstword", "laptop_steer")
