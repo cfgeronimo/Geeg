@@ -869,5 +869,18 @@ class CheckTest(unittest.TestCase):
             hub.check({"answer": "x"}, "P2")
 
 
+class TidyCodeTest(unittest.TestCase):
+    def test_curly_quotes_and_mid_file_errors_keep_the_code(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).parent / "worker-agent"))
+        import agent
+        code = "def fizzbuzz(n):\n    return [\u2019x\u2019]\nassert fizzbuzz(1)\n"
+        self.assertIn("def fizzbuzz", agent.tidy_code(code))
+        self.assertIn("'x'", agent.tidy_code(code))
+        broken = "def f(:\n    pass\n" + "x = 1\n" * 10
+        self.assertEqual(agent.tidy_code(broken), broken)              # not cut down to nothing
+        self.assertEqual(agent.tidy_code("def f():\n    return 1\nx = (\n"), "def f():\n    return 1")
+
+
 if __name__ == "__main__":
     unittest.main()

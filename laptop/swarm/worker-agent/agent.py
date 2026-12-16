@@ -144,7 +144,8 @@ def llm_post(body: dict, timeout: float = 900, wait_s: float = 600) -> dict:
         try:
             return post(CONF["llm"] + "/v1/chat/completions", body, CONF["token"], timeout=timeout)
         except urllib.error.URLError as e:
-            if isinstance(e, urllib.error.HTTPError) or time.time() > end:
+            # down (memory guard, cooling) or 503 while the model loads: wait; any other HTTP error is real
+            if (isinstance(e, urllib.error.HTTPError) and e.code != 503) or time.time() > end:
                 raise
             time.sleep(20)
 
@@ -311,18 +312,22 @@ CODE_RE = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.S)
 
 
 def tidy_code(code: str, max_asserts: int = 8) -> str:
-    """Small models run past the token limit and pile up asserts: drop a cut-off tail (only while the code
-    doesn't parse, at most 12 lines) and keep the first few top-level asserts."""
+    """Small models type curly quotes, run past the token limit and pile up asserts: straighten the quotes, drop a
+    cut-off tail (only when the syntax error is in the last lines, at most 12) and keep the first few top-level
+    asserts. Code that still doesn't parse is returned whole, so the error reaches the fix step."""
     import ast
+    code = code.translate(str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'}))
     lines = code.splitlines()
     for _ in range(12):
         try:
             ast.parse("\n".join(lines))
             break
-        except SyntaxError:
-            if len(lines) < 3:
-                break
+        except SyntaxError as e:
+            if len(lines) < 3 or (e.lineno or 0) < len(lines) - 2:  # an error mid-file is not a cut-off tail
+                return code
             lines.pop()
+    else:
+        return code
     out, n = [], 0
     for ln in lines:
         if ln.startswith("assert "):
