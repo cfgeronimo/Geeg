@@ -64,6 +64,7 @@ TEXT, FORUM = 0, 15
 # steering, and three forums whose posts are threads: one per device, one per doc, one per batch report.
 LAYOUT = {
     "start-here": ("👋・start-here", TEXT, "What Geeg is, where everything lives, and how to read it."),
+    "updates": ("📣・updates", TEXT, "Release notes for each Geeg update, posted once it is complete and pushed."),
     "geeg-status": ("📊・status", TEXT, "Live: the laptop's health and every device, edited in place every 15 s."),
     "laptop-console": ("🖥️・laptop-console", TEXT, "The laptop's event log as it happens."),
     "steer": ("🧭・steer", TEXT, "Steer Geeg and the devices. Type `help`. Only cfg's account is obeyed."),
@@ -703,6 +704,8 @@ def held_reason(path: Path) -> str | None:
         return None
     if name.startswith("report"):
         return None if FULL_REPORT_RX.search(text) else "not a full batch report (no Verdict)"
+    if name.startswith("update"):      # release notes for #updates (cfg 21:47Z), posted whole
+        return None
     if REQUEST_TEXT_RX.search(text):
         return "asks cfg for a yes or an answer: ask it in chat"
     return None
@@ -1284,7 +1287,8 @@ class Bridge:
     def post_file(self, path: Path, channel: str | None = None) -> int:
         md = clean(path.read_text(encoding="utf-8"), 200000, personal_ok=True, fences_ok=True)
         name = path.name.lower()
-        target = channel or ("reports" if name.startswith("report") else "geeg-dev" if name.startswith("dev") else "docs")
+        target = channel or ("reports" if name.startswith("report") else "geeg-dev" if name.startswith("dev")
+                             else "updates" if name.startswith("update") else "docs")
         if not self.ch(target):
             raise RuntimeError(f"no {target} channel yet: run setup")
         title = next((ln.lstrip("#").strip() for ln in md.splitlines() if ln.startswith("# ")), path.stem)

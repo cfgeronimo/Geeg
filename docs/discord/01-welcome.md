@@ -10,6 +10,7 @@
 - <#steer> · talk to Geeg or steer a device (type `help`)
 - <#devices> · one thread per device: N30, L1 and P1 to P8
 - <#docs> · one thread per doc, as cards
+- <#updates> · release notes for each Geeg update, once it is complete and pushed
 - <#reports> · one thread per test batch report
 - <#geeg-dev> · pull requests, commits and build news
 

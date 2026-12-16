@@ -568,7 +568,10 @@ class BridgeTest(unittest.TestCase):
         (out / "request-q8.md").write_text("Use the paid key?", encoding="utf-8")
         (out / "dev-q9.md").write_text("Loop paused. Reply `yes q9` or `no q9`.", encoding="utf-8")
         (out / "dev-pr7.md").write_text("PR 7 opened: Discord hub", encoding="utf-8")
-        self.assertEqual(self.b.drain_outbox(), 2)
+        (out / "update-0.5.md").write_text("# Geeg 0.5 beta\nWhat's new\n## Phone\nFaster answers", encoding="utf-8")
+        self.assertEqual(self.b.drain_outbox(), 3)
+        upd = self.dc.posted(self.b.ch("updates"))[0]["embeds"]
+        self.assertEqual(upd[0]["title"], "Geeg 0.5 beta")
         rep = self.dc.posted(self.dc.thread("Batch 2"))[0]
         self.assertEqual(rep["embeds"][0]["title"], "🧪 Batch 2")
         self.assertIn("PR 7", self.dc.posted(self.b.ch("geeg-dev"))[0]["embeds"][0]["description"])
