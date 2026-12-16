@@ -368,6 +368,32 @@
    "phone_log": "not in run.json",
    "picks": {}
   },
+  "P5": {
+   "app_cases": [
+    37,
+    39,
+    0
+   ],
+   "area": {},
+   "first_try_pass": null,
+   "level": {},
+   "median_s": null,
+   "phone_log": "not in run.json",
+   "picks": {}
+  },
+  "P6": {
+   "app_cases": [
+    37,
+    39,
+    0
+   ],
+   "area": {},
+   "first_try_pass": null,
+   "level": {},
+   "median_s": null,
+   "phone_log": "not in run.json",
+   "picks": {}
+  },
   "P7": {
    "area": {
     "coding": {
@@ -430,6 +456,19 @@
     }
    },
    "median_s": 34.4,
+   "phone_log": "not in run.json",
+   "picks": {}
+  },
+  "P8": {
+   "app_cases": [
+    37,
+    39,
+    0
+   ],
+   "area": {},
+   "first_try_pass": null,
+   "level": {},
+   "median_s": null,
    "phone_log": "not in run.json",
    "picks": {}
   }
