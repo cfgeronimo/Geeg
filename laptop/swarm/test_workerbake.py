@@ -121,3 +121,19 @@ class WorkerBakeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChunkedTest(unittest.TestCase):
+    def test_one_model_per_chunk_and_stop_between(self):
+        import workerbake as wb
+        phones = [("P1", {"ram_gb": 8, "model": "OnePlus 5T"}), ("P5", {"ram_gb": 4, "model": "moto g"})]
+        cases = [{"id": f"{a}-{i}", "area": a, "say": "made-up"} for a in ("chat", "tasks") for i in range(30)]
+        calls, answers = [], iter([None, None, "someone waits"])
+        out = wb.chunked(phones, cases, 40, stop=lambda: next(answers),
+                         run_=lambda here, pick, ms: calls.append(([w for w, _ in here], len(pick), ms)) or [],
+                         log=lambda m: None)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0], (["P1", "P5"], 40, ["Huihui-Qwen3.5-0.8B-abliterated.Q8_0.gguf"]))
+        self.assertEqual(out["stopped"], "someone waits")
+        self.assertTrue(out["left"])
+        self.assertEqual({c["area"] for c in wb.spread(cases, 40)}, {"chat", "tasks"})

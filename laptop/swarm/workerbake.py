@@ -268,6 +268,62 @@ def run(phones: list[tuple[str, dict]], cases: list[dict], models: list[str] | N
     return out
 
 
+def spread(cases: list[dict], n: int) -> list[dict]:
+    """n cases taken round-robin across areas (same input, same pick)."""
+    by: dict[str, list[dict]] = {}
+    for c in sorted(cases, key=lambda c: c["id"]):
+        by.setdefault(c.get("area") or "chat", []).append(c)
+    out, i = [], 0
+    while len(out) < n and any(i < len(v) for v in by.values()):
+        out += [v[i] for v in by.values() if i < len(v)]
+        i += 1
+    return out[:n]
+
+
+def someone_else_waiting(me: str = "swarm-thread") -> str | None:
+    """A reason to stop at a chunk boundary: another job waits for heavy.lock, or the phones are held by another
+    process (the run thread's quick check or batch)."""
+    import heavylock
+    import os
+    import testfarm as tf
+    try:
+        w = json.loads(heavylock.WAIT.read_text())
+        if w.get("who") != me and time.time() - float(w.get("at", 0)) < heavylock.WAIT_STALE_S:
+            return f"{w.get('who')} is waiting for heavy.lock ({w.get('what')})"
+    except (OSError, ValueError):
+        pass
+    try:
+        h = json.loads((tf.FARM / "hold.json").read_text())
+        if h.get("ids") and h.get("pid") != os.getpid():
+            return f"phones held by another run (pid {h.get('pid')})"
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def chunked(phones: list[tuple[str, dict]], cases: list[dict], per: int = 40, stop=someone_else_waiting,
+            run_=None, log=print) -> dict:
+    """The bake-off in chunks: one model x `per` cases on every phone it fits, side by side. Every chunk ends with
+    each phone back on its own model (run() restores it); between chunks it stops if another job waits."""
+    run_ = run_ or run
+    pick = spread(cases, per)
+    models = []
+    for wid, w in phones:
+        for m in fits(int(w.get("ram_gb") or 4), w.get("model") or wid):
+            if m not in models:
+                models.append(m)
+    done, lines = [], []
+    for m in models:
+        why = stop()
+        if why:
+            return {"chunks_done": done, "stopped": why, "lines": lines, "left": [x for x in models if x not in done]}
+        here = [(wid, w) for wid, w in phones if m in fits(int(w.get("ram_gb") or 4), w.get("model") or wid)]
+        log(f"chunk {len(done) + 1}/{len(models)}: {m} on {','.join(w for w, _ in here)}")
+        lines += run_(here, pick, [m])
+        done.append(m)
+    return {"chunks_done": done, "stopped": None, "lines": lines, "left": []}
+
+
 def main(argv: list[str]) -> int:
     import argparse
     import provision as p
@@ -277,6 +333,7 @@ def main(argv: list[str]) -> int:
     a.add_argument("--phones", default="P1,P2,P3,P4,P5,P6,P7")
     a.add_argument("--models", default="all")
     a.add_argument("--sets", default="dev")
+    a.add_argument("--chunk", type=int, default=0, help="chunks of one model x N cases; stop between if others wait")
     o = a.parse_args(argv)
     ws = p.load_workers()
     live = {ph["id"]: ph for ph in tf.Phones().list()}
@@ -284,6 +341,9 @@ def main(argv: list[str]) -> int:
             and tf.eligible(live[wid]) in (None, "busy") and (live[wid].get("batt_level") or 0) >= 20
             and ws[wid]["serial"] != "de55e241"]
     cases = single_turn(ef.load_bank(), tuple(o.sets.split(",")))
+    if o.chunk:  # no long heavy.lock: model copies go over Wi-Fi, the phones answer on their own
+        print(json.dumps(chunked(pick, cases, o.chunk)))
+        return 0
     from heavylock import heavy
     with heavy("model bake-off at the worker servers"):
         out = run(pick, cases, None if o.models == "all" else o.models.split(","))
