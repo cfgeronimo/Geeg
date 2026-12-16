@@ -62,7 +62,8 @@ def raw(tests, fail=(), skip=()):
         c, m = t.split("#")
         head = f"INSTRUMENTATION_STATUS: class={c}\nINSTRUMENTATION_STATUS: test={m}\n"
         code = -2 if t in fail else -4 if t in skip else 0
-        out.append(head + "INSTRUMENTATION_STATUS_CODE: 1\n" + head + f"INSTRUMENTATION_STATUS_CODE: {code}\n")
+        stack = "INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: made-up\n\tat a.B.x(B.kt:9)\n" if code == -2 else ""
+        out.append(head + "INSTRUMENTATION_STATUS_CODE: 1\n" + head + stack + f"INSTRUMENTATION_STATUS_CODE: {code}\n")
     return "".join(out) + "INSTRUMENTATION_RESULT: stream=\nINSTRUMENTATION_CODE: -1\n"
 
 
@@ -156,7 +157,8 @@ class FarmTest(unittest.TestCase):
         fake = FakePhones([phone(i) for i in range(1, 4)], instr=BAD_INSTR)
         rep = self.go(fake)
         self.assertFalse(rep["green"])
-        self.assertIn("app.geeg.farm.FarmSmokeTest#seededFailure", sum((s["failed"] for s in rep["shards"]), []))
+        self.assertTrue(any(f.startswith("app.geeg.farm.FarmSmokeTest#seededFailure: java.lang.AssertionError")
+                            for s in rep["shards"] for f in s["failed"]))
         ok, why = tf.gate(rep["commit"], str(self.apk), str(self.tapk), farm=self.farm)
         self.assertFalse(ok)
         old, tf.FARM = tf.FARM, self.farm
@@ -256,7 +258,8 @@ class FarmTest(unittest.TestCase):
 
     def test_raw_output_counts_skips_and_failures(self):
         out = raw(["a.B#x", "a.B#y", "a.B#z"], fail={"a.B#y"}, skip={"a.B#z"})
-        self.assertEqual(tf.parse_raw(out), (False, 2, ["a.B#y"], ["a.B#z"]))
+        self.assertEqual(tf.parse_raw(out),
+                         (False, 2, ["a.B#y: java.lang.AssertionError: made-up | at a.B.x(B.kt:9)"], ["a.B#z"]))
         listing = raw(["a.B#x", "a.C#y"])
         self.assertEqual(tf.listed_tests(listing), ["a.B#x", "a.C#y"])
 
