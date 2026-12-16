@@ -89,6 +89,7 @@ CREATE INDEX IF NOT EXISTS tasks_state ON tasks(state);
 CREATE TABLE IF NOT EXISTS battery_log (
   worker TEXT, at REAL, health TEXT, status INTEGER, level INTEGER, temp_c REAL, voltage_mv INTEGER,
   charge_counter INTEGER, cycles INTEGER, flagged INTEGER, why TEXT);
+CREATE TABLE IF NOT EXISTS battery_watch (worker TEXT, at REAL, temp_c REAL, busy INTEGER);
 """
 
 
@@ -104,7 +105,9 @@ class Store:
             self.db.executescript(SCHEMA)
             have = {r[1] for r in self.db.execute("PRAGMA table_info(workers)")}
             for col, typ in (("cpu_c", "REAL"), ("batt_c", "REAL"), ("mem_mb", "INTEGER"),
-                             ("cooling", "INTEGER DEFAULT 0"), ("vitals_at", "REAL"), ("battery_flag", "TEXT")):
+                             ("cooling", "INTEGER DEFAULT 0"), ("vitals_at", "REAL"), ("battery_flag", "TEXT"),
+                             ("duty", "TEXT"), ("batt_level", "INTEGER"), ("batt_mv", "INTEGER"),
+                             ("low_batt", "INTEGER DEFAULT 0")):
                 if col not in have:  # databases made before heat-aware routing
                     self.db.execute(f"ALTER TABLE workers ADD COLUMN {col} {typ}")
 
@@ -112,11 +115,11 @@ class Store:
     def upsert_worker(self, w: dict):
         with self.lock:
             self.db.execute(
-                "INSERT INTO workers(id, serial, ip, port, token, ram_gb, model) VALUES(?,?,?,?,?,?,?) "
+                "INSERT INTO workers(id, serial, ip, port, token, ram_gb, model, duty) VALUES(?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(id) DO UPDATE SET serial=excluded.serial, ip=excluded.ip, port=excluded.port, "
-                "token=excluded.token, ram_gb=excluded.ram_gb, model=excluded.model",
+                "token=excluded.token, ram_gb=excluded.ram_gb, model=excluded.model, duty=excluded.duty",
                 (w["id"], w.get("serial"), w.get("ip"), w.get("port", WORKER_PORT), w.get("token"),
-                 w.get("ram_gb"), w.get("model")))
+                 w.get("ram_gb"), w.get("model"), w.get("duty")))
 
     def workers(self, with_token: bool = False) -> list[dict]:
         with self.lock:
@@ -137,10 +140,13 @@ class Store:
     def set_vitals(self, wid: str, v: dict, now: float | None = None):
         """Store a phone's temperatures and free RAM, and work out whether it must cool down first."""
         with self.lock:
-            row = self.db.execute("SELECT cooling FROM workers WHERE id=?", (wid,)).fetchone()
+            row = self.db.execute("SELECT cooling, low_batt FROM workers WHERE id=?", (wid,)).fetchone()
             cooling = is_cooling(v, bool(row and row["cooling"]))
-            self.db.execute("UPDATE workers SET cpu_c=?, batt_c=?, mem_mb=?, cooling=?, vitals_at=? WHERE id=?",
-                            (v.get("cpu_c"), v.get("batt_c"), v.get("mem_mb"), int(cooling), now or time.time(), wid))
+            low = is_low_battery(v, bool(row and row["low_batt"]))
+            self.db.execute("UPDATE workers SET cpu_c=?, batt_c=?, mem_mb=?, cooling=?, vitals_at=?, batt_level=?, "
+                            "batt_mv=?, low_batt=? WHERE id=?",
+                            (v.get("cpu_c"), v.get("batt_c"), v.get("mem_mb"), int(cooling), now or time.time(),
+                             v.get("level"), v.get("batt_mv"), int(low), wid))
         return cooling
 
     # ---- tasks ----
@@ -234,8 +240,9 @@ def load_worker_files(root: Path = GEEG_ROOT) -> list[dict]:
         out.append({"id": ident["id"], "serial": ident["serial"], "token": ident["token"],
                     "ip": "127.0.0.1" if usb else insp.get("wifi_ip"), "port": usb or WORKER_PORT,
                     "ram_gb": round(insp["mem"]["MemTotal"] / 1048576),
-                    "model": (json.loads((d / "serve.json").read_text()).get("model")
-                              if (d / "serve.json").exists() else None)})
+                    "model": serve.get("model"),
+                    # "light": one job, then a long rest (P8: worn battery, cfg 2026-12-16)
+                    "duty": serve.get("duty")})
     return out
 
 
@@ -307,6 +314,17 @@ def heartbeat_once(store: Store, fetch=http_json, forward=ensure_forwards):
 # 85 C CPU or 45 C battery, or under 400 MB free, is "cooling" and gets no new task until it is under 70 C CPU and
 # 40 C battery again (and has the RAM back), so it doesn't flap.
 HOT_CPU_C, HOT_BATT_C, COOL_CPU_C, COOL_BATT_C, MIN_FREE_MB = 85.0, 45.0, 70.0, 40.0, 400
+# Phones keep charging, but one about to die gets no work: under 20% or 3.5 V it is skipped until it is back over 35%.
+LOW_PCT, LOW_MV, BACK_PCT = 20, 3500, 35
+
+
+def is_low_battery(v: dict, was_low: bool) -> bool:
+    lvl, mv = v.get("level"), v.get("batt_mv")
+    if mv is not None and mv < LOW_MV:
+        return True
+    if lvl is None:
+        return was_low
+    return lvl < (BACK_PCT if was_low else LOW_PCT)
 VITALS_EVERY_S = 30
 # run as root (all workers are rooted): some phones hide thermal zones or the battery from the shell user.
 # Labelled, so a value that can't be read doesn't shift the others.
@@ -314,6 +332,8 @@ VITALS_CMD = ("su -c 'M=0; for z in /sys/class/thermal/thermal_zone*; do case $(
               "*lmh*|*limit*|*ibat*|*vbat*|*soc*|battery) continue ;; esac; v=$(cat $z/temp 2>/dev/null); "
               "[ -n \"$v\" ] && [ \"$v\" -gt \"$M\" ] 2>/dev/null && M=$v; done; "
               "echo c=$M b=$(cat /sys/class/power_supply/battery/temp 2>/dev/null) "
+              "l=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null) "
+              "v=$(cat /sys/class/power_supply/battery/voltage_now 2>/dev/null) "
               "m=$(sed -n \"s/^MemAvailable: *\\([0-9]*\\).*/\\1/p\" /proc/meminfo)'")
 
 
@@ -329,7 +349,7 @@ def parse_vitals(out: str) -> dict:
     the battery driver gives tenths of a degree."""
     def deg(x: int) -> float:
         return x / 1000 if x > 1000 else x / 10 if x > 150 else float(x)
-    f = dict(re.findall(r"([cbm])=(-?\d+)", out or ""))
+    f = dict(re.findall(r"\b([cbmlv])=(-?\d+)", out or ""))
     v = {}
     if int(f.get("c", 0)) > 0:
         v["cpu_c"] = round(deg(int(f["c"])), 1)
@@ -337,6 +357,11 @@ def parse_vitals(out: str) -> dict:
         v["batt_c"] = round(int(f["b"]) / 10, 1)
     if "m" in f:
         v["mem_mb"] = int(f["m"]) // 1024
+    if "l" in f:
+        v["level"] = int(f["l"])
+    if "v" in f and int(f["v"]) > 0:
+        x = int(f["v"])
+        v["batt_mv"] = x // 1000 if x > 100000 else x  # µV or mV
     return v
 
 
@@ -346,8 +371,43 @@ def read_vitals(serial: str, run=subprocess.run) -> dict:
     return parse_vitals(r.stdout) if r.returncode == 0 else {}
 
 
-def vitals_once(store, read=read_vitals) -> dict:
+IDLE_RISE_C, IDLE_WINDOW_S = 3.0, 600
+
+
+def running_now(store) -> set:
+    busy = set(store.busy_workers())
+    with store.lock:
+        if store.db.execute("SELECT 1 FROM sqlite_master WHERE name='agent_tasks'").fetchone():
+            busy |= {r[0] for r in store.db.execute("SELECT worker FROM agent_tasks WHERE state='running'")}
+    return busy
+
+
+def watch_light_duty(store, w: dict, v: dict, busy: set, stop, now: float) -> str | None:
+    """Light-duty phones (worn battery): log battery temperature every reading; if it climbs 3 C or more over
+    10 min while the phone does nothing, stop its worker and flag it for cfg."""
+    if v.get("batt_c") is None:
+        return None
+    with store.lock:
+        store.db.execute("INSERT INTO battery_watch VALUES (?,?,?,?)", (w["id"], now, v["batt_c"], int(w["id"] in busy)))
+        rows = store.db.execute("SELECT temp_c, busy FROM battery_watch WHERE worker=? AND at>=? ORDER BY at",
+                                (w["id"], now - IDLE_WINDOW_S)).fetchall()
+        store.db.execute("DELETE FROM battery_watch WHERE at < ?", (now - 7 * 86400,))
+    if len(rows) < 3 or any(r[1] for r in rows):
+        return None
+    if rows[-1][0] - min(r[0] for r in rows) >= IDLE_RISE_C:
+        why = f"battery warming while idle: {min(r[0] for r in rows)} -> {rows[-1][0]} C"
+        with store.lock:
+            store.db.execute("UPDATE workers SET battery_flag=? WHERE id=?", (why, w["id"]))
+        stop(w["serial"])
+        return why
+    return None
+
+
+def vitals_once(store, read=read_vitals, stop=None, now: float | None = None) -> dict:
     out = {}
+    now = now or time.time()
+    stop = stop or stop_worker
+    busy = running_now(store)
     for w in store.workers():
         if not w.get("serial"):
             continue
@@ -356,7 +416,9 @@ def vitals_once(store, read=read_vitals) -> dict:
         except (OSError, subprocess.SubprocessError):
             continue
         if v:
-            out[w["id"]] = store.set_vitals(w["id"], v)
+            out[w["id"]] = store.set_vitals(w["id"], v, now=now)
+            if w.get("duty") == "light":
+                watch_light_duty(store, w, v, busy, stop, now)
     return out
 
 
@@ -380,13 +442,17 @@ def parse_battery(out: str) -> dict:
     return b
 
 
+STOP_HEALTH = {"OVERHEAT", "OVER_VOLTAGE"}   # a worn ("DEAD") battery keeps working, by cfg's call 2026-12-16
+
+
 def battery_problem(b: dict) -> str | None:
-    if b.get("health") and b["health"] != "GOOD":
+    """A reason to stop the phone's worker and flag it for cfg, or None."""
+    if b.get("health") in STOP_HEALTH:
         return f"health {b['health']}"
     if b.get("temp_c") is not None and b["temp_c"] >= BATT_STOP_C:
         return f"battery {b['temp_c']} C"
     v = b.get("voltage_mv")
-    if v and not VOLT_MIN_MV <= v <= VOLT_MAX_MV:
+    if v and v > VOLT_MAX_MV:
         return f"voltage {v} mV"
     return None
 
@@ -438,7 +504,7 @@ def battery_report(store) -> list[dict]:
 
 def is_available(w: dict, now: float) -> bool:
     return (bool(w["healthy"]) and w["last_seen"] is not None and now - w["last_seen"] < STALE_S
-            and not w.get("cooling") and not w.get("battery_flag"))
+            and not w.get("cooling") and not w.get("battery_flag") and not w.get("low_batt"))
 
 
 def build_chat_request(req: dict) -> dict:
@@ -628,7 +694,31 @@ def loop(fn, every: float, stop: threading.Event):
         stop.wait(every)
 
 
+def wipe_work_memory(which: str, run=subprocess.run) -> dict:
+    """`py coordinator.py wipe-work-memory P3|all`: forget what the phone(s) learned, on the laptop and the phone."""
+    from agent_hub import workmem
+    store = Store(os.environ.get("GEEG_SWARM_DB") or GEEG_ROOT / "swarm.db")
+    wm = workmem.WorkMemory(os.environ.get("GEEG_SWARM_DB") or GEEG_ROOT / "swarm.db")
+    out = {}
+    for w in store.workers():
+        if which not in ("all", w["id"]):
+            continue
+        out[w["id"]] = {"laptop_items": wm.wipe(w["id"])}
+        if w.get("serial"):
+            r = run([ADB, "-s", w["serial"], "shell", "su -c 'rm -f /data/data/com.termux/files/home/geeg/work_memory.db'"],
+                    capture_output=True, text=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            out[w["id"]]["phone"] = "wiped" if r.returncode == 0 else (r.stderr or r.stdout).strip()[:200]
+    if which == "all":
+        out["rest"] = wm.wipe()
+    wm.close()
+    store.db.close()
+    return out
+
+
 def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "wipe-work-memory":
+        print(json.dumps(wipe_work_memory(sys.argv[2] if len(sys.argv) > 2 else "all"), indent=2))
+        return 0
     token = os.environ.get("GEEG_SWARM_TOKEN", "")
     if len(token) < 24:
         print("set GEEG_SWARM_TOKEN to at least 24 random characters", file=sys.stderr)
@@ -647,7 +737,8 @@ def main() -> int:
     threading.Thread(target=loop, args=(lambda: vitals_once(store), VITALS_EVERY_S, stop), daemon=True).start()
     threading.Thread(target=loop, args=(lambda: battery_once(store), BATTERY_EVERY_S, stop), daemon=True).start()
     threading.Thread(target=loop, args=(disp.tick, 1, stop), daemon=True).start()
-    hub = AgentHub(store.db, store.lock, lambda: store.workers(with_token=True), other_busy=store.busy_workers)
+    hub = AgentHub(store.db, store.lock, lambda: store.workers(with_token=True), other_busy=store.busy_workers,
+                   workmem_path=os.environ.get("GEEG_SWARM_DB") or GEEG_ROOT / "swarm.db")
     hub_ref["hub"] = hub
     srv = ThreadingHTTPServer((HOST, PORT), make_handler(store, token, hub))
     if HOST != "127.0.0.1":  # phones reach the coordinator over USB: adb reverse -> laptop 127.0.0.1

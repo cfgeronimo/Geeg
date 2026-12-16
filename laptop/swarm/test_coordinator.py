@@ -356,8 +356,9 @@ class GuardsTest(unittest.TestCase):
             "playbook": {"text": "private plan", "tags": ["personal"]}}})
         p = self.hub.next_for(self.ws[0])
         dump = json.dumps(p)
-        for bad in ("mother", "someone", "abc", "diary", "private plan", "memory", "contacts", "n30_key"):
+        for bad in ("mother", "someone", "abc", "diary", "private plan", "contacts", "n30_key"):
             self.assertNotIn(bad, dump)
+        self.assertEqual(p["extra"]["memory"], [])
         self.assertEqual(p["extra"]["files"], [{"name": "data.csv", "text": "1,2"}])
         with self.assertRaises(ValueError):
             self.hub.submit({"type": "research", "prompt": "x", "tags": ["personal"]})
@@ -406,8 +407,37 @@ class BatteryTest(Base):
         self.assertEqual((b["health"], b["temp_c"], b["voltage_mv"], b["cycles"]), ("GOOD", 27.5, 4441, 1))
         self.assertIsNone(c.battery_problem(b))
         self.assertEqual(c.battery_problem(dict(b, health="OVERHEAT")), "health OVERHEAT")
+        self.assertEqual(c.battery_problem(dict(b, health="OVER_VOLTAGE")), "health OVER_VOLTAGE")
+        self.assertIsNone(c.battery_problem(dict(b, health="DEAD")))      # worn: keeps working (cfg)
         self.assertEqual(c.battery_problem(dict(b, temp_c=50.0)), "battery 50.0 C")
-        self.assertEqual(c.battery_problem(dict(b, voltage_mv=3100)), "voltage 3100 mV")
+        self.assertIsNone(c.battery_problem(dict(b, voltage_mv=3100)))   # low: skipped, not stopped
+        self.assertEqual(c.battery_problem(dict(b, voltage_mv=4600)), "voltage 4600 mV")
+
+    def test_low_battery_skipped_until_35_percent(self):
+        self.assertTrue(c.is_low_battery({"level": 19}, False))
+        self.assertFalse(c.is_low_battery({"level": 25}, False))
+        self.assertTrue(c.is_low_battery({"level": 30}, True))
+        self.assertFalse(c.is_low_battery({"level": 36, "batt_mv": 3800}, True))
+        self.assertTrue(c.is_low_battery({"level": 100, "batt_mv": 3330}, False))   # P1's stuck gauge
+        now = time.time()
+        self.store.upsert_worker({"id": "P2", "serial": "P2", "ip": "127.0.0.1", "token": "t", "ram_gb": 6})
+        self.store.mark_seen("P2", True, now=now)
+        self.store.set_vitals("P2", {"cpu_c": 30, "batt_c": 25, "level": 3, "batt_mv": 3700}, now=now)
+        w = {x["id"]: x for x in self.store.workers()}
+        self.assertFalse(c.is_available(w["P2"], now))
+        self.assertEqual(c.parse_vitals("c=37000 b=270 m=1000 l=55 v=3810000"),
+                         {"cpu_c": 37.0, "batt_c": 27.0, "mem_mb": 0, "level": 55, "batt_mv": 3810})
+
+    def test_light_duty_flags_battery_warming_while_idle(self):
+        self.store.upsert_worker({"id": "P8", "serial": "P8", "ip": "127.0.0.1", "token": "t", "ram_gb": 6,
+                                  "duty": "light"})
+        stopped = []
+        t0 = time.time()
+        for i, temp in enumerate((30.0, 30.5, 31.5, 33.2)):
+            c.vitals_once(self.store, read=lambda s, t=temp: {"cpu_c": 40, "batt_c": t}, stop=stopped.append,
+                          now=t0 + 60 * i)
+        self.assertEqual(stopped, ["P8"])
+        self.assertIn("warming while idle", self.store.workers()[0]["battery_flag"])
 
     def test_failing_battery_stops_and_flags_worker(self):
         now = time.time()
@@ -415,7 +445,7 @@ class BatteryTest(Base):
             self.store.upsert_worker({"id": wid, "serial": wid, "ip": "127.0.0.1", "token": "t", "ram_gb": 6})
             self.store.mark_seen(wid, True, now=now)
         stopped = []
-        bad = self.MOTO.replace("health: 2", "health: 3")
+        bad = self.MOTO.replace("health: 2", "health: 3")   # OVERHEAT
         got = c.battery_once(self.store, read=lambda s: c.parse_battery(bad if s == "P2" else self.MOTO),
                              stop=stopped.append, now=now)
         self.assertEqual(got, {"P2": "health OVERHEAT"})
@@ -424,6 +454,136 @@ class BatteryTest(Base):
         self.assertTrue(c.is_available(w["P1"], now))
         self.assertFalse(c.is_available(w["P2"], now))
         self.assertEqual(len(c.battery_report(self.store)), 2)
+
+
+class WorkMemoryTest(unittest.TestCase):
+    """Work memory: personal filter, sharing between phones through the laptop, fixes and sources reused."""
+
+    def setUp(self):
+        import sqlite3, sys
+        sys.path.insert(0, str(Path(__file__).parent / "worker-agent"))
+        import agent_hub as ah
+        import workmem
+        self.ah, self.workmem = ah, workmem
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.ws = [{"id": f"P{i}", "token": "t", "model": "m"} for i in (1, 2)]
+        self.hub = ah.AgentHub(self.db, threading.RLock(), lambda: self.ws, archive=None, rng=lambda: 0.99,
+                               workmem_path=Path(self.tmp.name) / "swarm.db")
+
+    def tearDown(self):
+        self.hub.wm.close()
+        self.tmp.cleanup()
+
+    def test_personal_filter(self):
+        wm = self.workmem
+        keep = {"kind": "fix", "text": "use sorted() before merging intervals"}
+        drop = [{"kind": "note", "text": "mail cfg at someone@example.com"},
+                {"kind": "note", "text": "call 555-123-4567 first"},
+                {"kind": "note", "text": "lives at 12 Oak Street"},
+                {"kind": "note", "text": "ask Dana about it"},
+                {"kind": "fix", "text": "fine", "tags": ["personal"]},
+                {"kind": "contact", "text": "not a work kind"}]
+        self.assertEqual([i["text"] for i in wm.scrub([keep, *drop], deny_names=("Dana",))], [keep["text"]])
+        self.hub.wm.deny = ("Dana",)
+        self.hub.submit({"type": "coding", "prompt": "merge intervals"})
+        self.hub.next_for(self.ws[0])
+        self.hub.result(self.ws[0], {"task": 1, "ok": True, "verified": True, "memory": [keep, *drop]})
+        self.assertEqual(self.hub.wm.count(), 1)
+
+    def test_fix_learned_on_one_phone_helps_another(self):
+        import sys
+        import agent
+        agent.CONF = {"llm": "x", "token": "t"}
+        agent.WM_PATH = Path(self.tmp.name) / "phone.db"
+        prompt = "Write a function roman_to_int(s) that converts a Roman numeral to an integer. Test it."
+        good = "def roman_to_int(s):\n    v={'I':1,'V':5,'X':10}\n    t=0\n    for a,b in zip(s,s[1:]+' '):\n" \
+               "        t += -v[a] if b in v and v[b]>v[a] else v[a]\n    return t\nassert roman_to_int('IV')==4\n"
+        bad = "def roman_to_int(s):\n    v={'I':1,'V':5,'X':10}\n    return sum(v[c] for c in s)\nassert roman_to_int('IV')==4\n"
+        hidden = "assert roman_to_int('IX') == 9"
+
+        def run_job(phone, fixes_on_retry):
+            calls = []
+
+            def fake_llm(self, msgs, max_tokens=700, temperature=0.3):
+                calls.append(msgs)
+                knows = "-v[a]" in json.dumps(msgs)          # P1's passing code reached the prompt
+                retry = len(calls) > 1 and fixes_on_retry
+                return "```python\n" + (good if knows or retry else bad) + "```"
+            agent.Run.llm = fake_llm
+            p = self.hub.next_for(phone)
+            cwd = Path(self.tmp.name) / f"w{p['task']}"
+            cwd.mkdir()
+            out = agent.coding(agent.Run(), p, cwd)
+            self.hub.result(phone, {"task": p["task"], "ok": out["ok"], "verified": out["verified"],
+                                    "memory": out.get("memory")})
+            return out, len(calls)
+
+        # P2 alone, with nothing learned yet, fails this kind of task
+        self.hub.submit({"type": "coding", "prompt": prompt, "worker": "P2",
+                         "extra": {"hidden_tests": hidden, "template": "write-run"}})
+        out, _ = run_job(self.ws[1], fixes_on_retry=False)
+        self.assertFalse(out["verified"])
+        # P1 fails first, fixes it, and the fix is saved (subtract when a smaller numeral comes first)
+        self.hub.submit({"type": "coding", "prompt": prompt, "worker": "P1",
+                         "extra": {"hidden_tests": hidden, "template": "write-test-fix"}})
+        out, n = run_job(self.ws[0], fixes_on_retry=True)
+        self.assertTrue(out["verified"])
+        self.assertGreater(n, 1)
+        self.assertTrue(any(m["kind"] == "fix" for m in out["memory"]))
+        # P2 gets the same kind of task again: its packet carries P1's fix, and now it passes first time
+        self.hub.submit({"type": "coding", "prompt": prompt, "worker": "P2",
+                         "extra": {"hidden_tests": hidden, "template": "write-run"}})
+        out, n = run_job(self.ws[1], fixes_on_retry=False)
+        self.assertTrue(out["verified"])
+        self.assertEqual(n, 1)
+
+    def test_research_reuses_checked_source(self):
+        import agent
+        agent.CONF = {"llm": "x", "token": "t"}
+        agent.WM_PATH = Path(self.tmp.name) / "phone2.db"
+        url = "https://en.wikipedia.org/wiki/ARM_Cortex-A73"
+        searched, read = [], []
+        agent.web_search = lambda run, q, n=5: searched.append(q) or [
+            {"title": "Cortex-A73", "url": url, "snippet": "s"}, {"title": "Other", "url": "https://b.example/x", "snippet": "s"}]
+        agent.read_page = lambda run, u, limit=1800, q="": read.append(u) or ("text about the core " * 30)
+        agent.Run.llm = lambda self, msgs, max_tokens=700, temperature=0.3: \
+            "Cortex-A73 query" if max_tokens <= 24 else "It was announced in 2016 [1][2].\nSources: [1] [2]"
+        self.hub.submit({"type": "research", "prompt": "When was the Cortex-A73 announced?", "worker": "P1",
+                         "extra": {"template": "search-read-cite"}})
+        p = self.hub.next_for(self.ws[0])
+        out = agent.research(agent.Run(), p)
+        self.hub.result(self.ws[0], {"task": p["task"], "ok": True, "verified": out["verified"], "memory": out["memory"]})
+        self.assertTrue(any(m["kind"] == "source" and m["key"] == url for m in out["memory"]))
+        # another phone, another research job on the same subject: the checked source comes in its packet
+        agent.web_search = lambda run, q, n=5: []   # search finds nothing this time
+        read.clear()
+        self.hub.submit({"type": "research", "prompt": "Which phones used the Cortex-A73?", "worker": "P2",
+                         "extra": {"template": "search-read-cite"}})
+        p = self.hub.next_for(self.ws[1])
+        self.assertTrue(any(m.get("key") == url for m in p["extra"]["memory"]))
+        out = agent.research(agent.Run(), p)
+        self.assertIn(url, read)
+        self.assertIn(url, [s["url"] for s in out["sources"]])
+
+
+class LightDutyTest(unittest.TestCase):
+    def test_light_duty_phone_rests_after_each_job(self):
+        import sqlite3
+        import agent_hub as ah
+        db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        w = {"id": "P8", "token": "t", "model": "m", "duty": "light"}
+        hub = ah.AgentHub(db, threading.RLock(), lambda: [w], archive=None, rng=lambda: 0.99)
+        for _ in range(2):
+            hub.submit({"type": "shell", "prompt": "true"})
+        p = hub.next_for(w)
+        hub.result(w, {"task": p["task"], "ok": True, "verified": True})
+        self.assertEqual(hub.next_for(w), {})                      # resting
+        hub.last_done["P8"] -= ah.LIGHT_REST_S + 1
+        self.assertTrue(hub.next_for(w))
+        self.assertEqual(hub.next_for(dict(w, low_batt=1, duty=None)), {})
 
 
 if __name__ == "__main__":

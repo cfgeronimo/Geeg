@@ -27,7 +27,37 @@ from pathlib import Path
 HOME = Path.home()
 _CF = HOME / "geeg" / "agent.json"
 CONF = json.loads(_CF.read_text()) if _CF.exists() else {}  # empty only in tests
-COOLING_FLAG = Path("/data/geeg/cooling")  # set by the phone's watchdog (geeg-worker.sh) when it is too hot
+COOLING_FLAG = Path("/data/geeg/cooling")
+WM_PATH = HOME / "geeg" / "work_memory.db"  # this phone's work memory (workmem.py); the laptop keeps all phones'
+
+
+def memory_for(task: dict, kinds, query: str, limit: int = 4) -> list[dict]:
+    """What this phone and (through the packet) the other phones learned that fits this job."""
+    import workmem
+    items = list((task.get("extra") or {}).get("memory") or [])
+    wm = workmem.WorkMemory(WM_PATH)
+    try:
+        items += wm.search(query, kinds, limit)
+    finally:
+        wm.close()
+    seen, out = set(), []
+    for it in workmem.scrub(items):
+        k = (it["kind"], it["text"][:200], it["key"])
+        if k not in seen and it["kind"] in kinds:
+            seen.add(k)
+            out.append(it)
+    return out[:6]
+
+
+def remember(items: list[dict]) -> list[dict]:
+    import workmem
+    items = workmem.scrub(items)
+    wm = workmem.WorkMemory(WM_PATH)
+    try:
+        wm.add(items, origin=CONF.get("id", ""))
+    finally:
+        wm.close()
+    return items  # sent to the laptop with the result  # set by the phone's watchdog (geeg-worker.sh) when it is too hot
 WORK = HOME / "work"
 DB = HOME / "geeg" / "log.db"
 UA = "Mozilla/5.0 (Linux; Android 10) geeg-worker"
@@ -170,7 +200,11 @@ def research(run: Run, task: dict) -> dict:
     q = task["prompt"]
     query = run.llm([{"role": "user", "content": f"Write one short web search query (max 8 words) for: {q}\nOnly the query."}],
                     max_tokens=24).strip().strip('"').splitlines()[0][:120] or q[:120]
-    hits = web_search(run, query, 6)
+    known = [m for m in memory_for(task, ("source",), q + " " + query) if m["key"].startswith("http")]
+    if known:
+        run.tool("work_memory", f"{len(known)} checked sources")
+    hits = [{"title": m["topic"], "url": m["key"], "snippet": m["text"][:300]} for m in known]
+    hits += [h for h in web_search(run, query, 6) if h["url"] not in {k["key"] for k in known}]
     sources = []
     if task["template"] == "search-read-cite":
         for h in hits:
@@ -195,7 +229,14 @@ def research(run: Run, task: dict) -> dict:
                    {"role": "user", "content": f"Task: {q}\n\nSources:\n{ctx}"}], max_tokens=600)
     body = re.split(r"(?im)^\W*sources\W*$|\bSources:", ans)[0]  # the list at the end is not a citation
     cited = {int(n) for n in re.findall(r"\[(\d+)\]", body) if 0 < int(n) <= len(sources)}
-    return {"ok": bool(ans.strip()), "verified": len(cited) >= 2, "result": ans,
+    learned = []
+    if len(cited) >= 2:  # sources that backed a verified answer
+        day = time.strftime("%Y-%m-%d")
+        learned = [{"kind": "source", "key": sources[n - 1]["url"], "topic": sources[n - 1]["title"][:200],
+                    "text": f"Checked {day} for: {q[:200]}. Cited in a verified answer."} for n in sorted(cited)]
+        learned.append({"kind": "finding", "topic": q[:200], "text": body.strip()[:1500]})
+        learned = remember(learned)
+    return {"ok": bool(ans.strip()), "verified": len(cited) >= 2, "result": ans, "memory": learned,
             "sources": [{"n": i, "title": s["title"], "url": s["url"]} for i, s in enumerate(sources, 1)],
             "check": f"{len(cited)} of {len(sources)} sources cited"}
 
@@ -232,8 +273,14 @@ def coding(run: Run, task: dict, cwd: Path) -> dict:
                "Keep it short: under 50 lines, at most 6 asserts, no long docstrings. "
                "Assert only small cases you can check by hand (short inputs, short expected values); never type long expected lists. "
                "Reply with one ```python code block and nothing else.")
+    notes = memory_for(task, ("fix", "pattern", "note", "lesson"), task["prompt"])
+    if notes:
+        run.tool("work_memory", f"{len(notes)} items")
+        sys_msg += "\n\nNotes from earlier jobs that passed their tests (use them if they fit):\n" + "\n---\n".join(
+            f"[{n['kind']}] {n['topic']}\n{n['text'][:1200]}" for n in notes)
     msgs = [{"role": "system", "content": sys_msg}, {"role": "user", "content": task["prompt"]}]
     tries = 3 if task["template"] == "write-test-fix" else 1
+    first_err = ""
     code, rc, out = "", 1, ""
     for i in range(tries):
         reply = run.llm(msgs, max_tokens=1000, temperature=0.2)
@@ -245,6 +292,7 @@ def coding(run: Run, task: dict, cwd: Path) -> dict:
         rc, out = run_python(run, code, cwd)
         if rc == 0 and "ALL TESTS PASSED" in out:
             break
+        first_err = first_err or (out.strip().splitlines() or [""])[-1][:300]
         msgs += [{"role": "assistant", "content": reply},
                  {"role": "user", "content": f"It failed (exit {rc}). Output:\n{out[-1500:]}\nFix it: the code, or the test if its expected value is wrong. Same rules."}]
     passed = rc == 0 and "ALL TESTS PASSED" in out and "assert" in code
@@ -259,7 +307,16 @@ def coding(run: Run, task: dict, cwd: Path) -> dict:
             hrc, hout = 124, "timeout"
         out += f"\n--- hidden tests: exit {hrc}\n{hout}"
         passed = hrc == 0 and "HIDDEN PASSED" in hout
-    return {"ok": rc == 0, "verified": passed, "result": f"exit {rc}\n{out[-2000:]}",
+    learned = []
+    if passed:  # only what passed its tests is worth remembering
+        topic = task["prompt"][:150]
+        if first_err:
+            learned.append({"kind": "fix", "topic": topic,
+                            "text": f"First attempt failed with: {first_err}\nThis passed:\n{code[:1500]}"})
+        else:
+            learned.append({"kind": "pattern", "topic": topic, "text": f"This passed:\n{code[:1500]}"})
+        learned = remember(learned)
+    return {"ok": rc == 0, "verified": passed, "result": f"exit {rc}\n{out[-2000:]}", "memory": learned,
             "files": [{"name": "main.py", "text": code[:20000]}], "check": "tests ran and passed" if passed else "tests failed"}
 
 

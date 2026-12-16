@@ -18,6 +18,7 @@ from __future__ import annotations
 import datetime as _dt
 import hmac
 import json
+import sys
 import os
 import random
 import sqlite3
@@ -37,6 +38,7 @@ EXPLORE = 0.1
 # while the cap is reached a phone that just finished rests REST_S before its next job, so the work rotates.
 MAX_BUSY = int(os.environ.get("GEEG_MAX_BUSY", "5"))
 REST_S = float(os.environ.get("GEEG_REST_S", "60"))
+LIGHT_REST_S = float(os.environ.get("GEEG_LIGHT_REST_S", "600"))  # "light" duty phones: one job, then 10 min off
 ARCHIVE = Path(os.environ.get("GEEG_ARCHIVE", r"D:\Geeg\archive"))
 
 SCHEMA = """
@@ -54,7 +56,9 @@ CREATE INDEX IF NOT EXISTS agent_tasks_state ON agent_tasks(state);
 
 # A job reaches a worker phone as a task-scoped packet: the task, one playbook section and task files. Nothing
 # personal (memory items, contacts, mail, N30 keys) ever goes to a worker; only these fields pass.
-PACKET_EXTRA = ("hidden_tests", "template", "suite", "playbook", "files")
+PACKET_EXTRA = ("hidden_tests", "template", "suite", "playbook", "files", "memory")
+MEMORY_KINDS = {"coding": ("fix", "pattern", "note", "lesson"), "research": ("source", "finding", "question"),
+                "multistep": ("source", "finding", "fix", "pattern")}
 PERSONAL_TAGS = {"personal", "private", "contact", "contacts", "mail", "email", "memory", "key", "secret", "n30"}
 
 
@@ -74,6 +78,8 @@ def build_packet(task: dict, extra: dict) -> dict:
             v = [f for f in v if isinstance(f, dict) and not is_personal(f)
                  and set(f) <= {"name", "text", "tags"}]
             v = [{"name": str(f.get("name", ""))[:200], "text": str(f.get("text", ""))[:100000]} for f in v]
+        elif k == "memory":  # work memory only, scrubbed again on the way out
+            v = workmem.scrub([m for m in v if not is_personal(m)])
         elif k == "playbook":
             if is_personal(v):
                 continue
@@ -83,13 +89,25 @@ def build_packet(task: dict, extra: dict) -> dict:
             "root": bool(task["root"]), "model": task.get("model"), "extra": x}
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "worker-agent"))
+import workmem  # noqa: E402  (shared with the phones)
+
+
+def deny_names(root: Path = Path(os.environ.get("GEEG_ROOT", r"C:\Geeg"))) -> tuple:
+    """Names that must never go into work memory, one per line in C:\\Geeg\\deny_names.txt (laptop only)."""
+    f = root / "deny_names.txt"
+    return tuple(l.strip() for l in f.read_text(encoding="utf-8").splitlines() if l.strip()) if f.exists() else ()
+
+
 class AgentHub:
     def __init__(self, db: sqlite3.Connection, lock: threading.RLock, workers=lambda: [],
                  archive: Path | None = ARCHIVE, rng=random.random, other_busy=lambda: set(),
-                 max_busy: int = MAX_BUSY, rest_s: float = REST_S):
+                 max_busy: int = MAX_BUSY, rest_s: float = REST_S, workmem_path=None):
         self.db, self.lock, self.workers, self.archive, self.rng = db, lock, workers, archive, rng
         self.other_busy, self.max_busy, self.rest_s = other_busy, max_busy, rest_s
         self.last_done: dict[str, float] = {}
+        # the laptop's combined work memory from all phones (work_memory table in the coordinator's database)
+        self.wm = workmem.WorkMemory(workmem_path, deny_names=deny_names()) if workmem_path else None
         with self.lock:
             self.db.executescript(SCHEMA)
             if "extra" not in {r[1] for r in self.db.execute("PRAGMA table_info(agent_tasks)")}:
@@ -187,7 +205,9 @@ class AgentHub:
     # ---- phone side ----
     def next_for(self, w: dict) -> dict:
         now = time.time()
-        if w.get("cooling") or w.get("battery_flag") or not self.may_start(w["id"], now):
+        if w.get("cooling") or w.get("battery_flag") or w.get("low_batt") or not self.may_start(w["id"], now):
+            return {}
+        if w.get("duty") == "light" and now - self.last_done.get(w["id"], 0) < LIGHT_REST_S:
             return {}
         with self.lock:
             r = self.db.execute(
@@ -199,6 +219,8 @@ class AgentHub:
                                 "AND updated < ?", (now - 900,))
                 return {}
             extra = json.loads(r["extra"] or "{}")
+            if self.wm and r["type"] in MEMORY_KINDS:  # what any phone learned that fits this job
+                extra["memory"] = self.wm.search(r["prompt"], MEMORY_KINDS[r["type"]], limit=4)
             tpl = extra.get("template") or self.choose_template(w["id"], r["type"], w.get("model"))
             self.db.execute("UPDATE agent_tasks SET state='running', worker=?, model=?, template=?, updated=? "
                             "WHERE id=?", (w["id"], w.get("model"), tpl, now, r["id"]))
@@ -209,6 +231,8 @@ class AgentHub:
         tid = int(body.get("task") or 0)
         now = time.time()
         self.last_done[w["id"]] = now
+        if self.wm and body.get("memory"):
+            self.wm.add(body["memory"], origin=w["id"])  # scrubbed again here (deny list is laptop-only)
         with self.lock:
             r = self.db.execute("SELECT * FROM agent_tasks WHERE id=? AND worker=?", (tid, w["id"])).fetchone()
             if not r:
