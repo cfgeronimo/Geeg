@@ -126,7 +126,10 @@ class LearnerTest(unittest.TestCase):
         n = l.seed_bench(Path(__file__).parent / "results" / "bench-raw.jsonl")
         self.assertGreater(n, 0)
         sp = l.speed("P5", "Huihui-Qwen3.5-2B-abliterated.Q4_K_M")
-        self.assertAlmostEqual(sp["tg_tps"], 8.76)
+        rows = [json.loads(x) for x in (Path(__file__).parent / "results" / "bench-raw.jsonl").read_text().splitlines()]
+        best = max(r["tg64_tps"] for r in rows if r["id"] == "P5" and r.get("tg64_tps")
+                   and r["model"] == "Huihui-Qwen3.5-2B-abliterated.Q4_K_M.gguf")
+        self.assertAlmostEqual(sp["tg_tps"], best)
         self.assertEqual(sp["n"], 0)
 
 
