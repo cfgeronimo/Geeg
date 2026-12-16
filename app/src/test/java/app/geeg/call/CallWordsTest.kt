@@ -26,4 +26,12 @@ class CallWordsTest {
         assertEquals("Open Spotify", CallWords.tidy("Open spot a fy"))
         assertEquals("Play it on Jellyfin", CallWords.tidy("Play it on jelly fin"))
     }
+
+    @org.junit.Test
+    fun aClippedFirstWordIsPutBack() {
+        assertEquals("What time is it?", CallWords.tidy("Time is it?"))
+        assertEquals("What's the weather today", CallWords.tidy("weather today"))
+        // Only at the start of a line.
+        assertEquals("I asked what time is it", CallWords.tidy("I asked what time is it"))
+    }
 }

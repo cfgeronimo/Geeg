@@ -23,6 +23,9 @@ object CallWords {
         Regex("\\bpok[eé]mon\\b", RegexOption.IGNORE_CASE) to "Pokémon",
         Regex("\\bspot ?a ?fy\\b|\\bspotted fly\\b", RegexOption.IGNORE_CASE) to "Spotify",
         Regex("\\bjelly ?fin\\b", RegexOption.IGNORE_CASE) to "Jellyfin",
+        // The first word of a line is sometimes cut off before the recogniser hears it (health check, Dec 16).
+        Regex("^\\s*time is it\\b", RegexOption.IGNORE_CASE) to "What time is it",
+        Regex("^\\s*(?:the )?weather (?:like )?(today|tomorrow|tonight)\\b", RegexOption.IGNORE_CASE) to "What's the weather \$1",
     )
 
     /**
