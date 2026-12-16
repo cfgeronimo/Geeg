@@ -62,7 +62,14 @@ class MindLayer(
             return emptyList()
         }
         val hits = runCatching { search(question) }.getOrDefault(emptyList())
-        val depth = if (look == LaptopRecall.Look.DEEP) LaptopRecall.Depth.DEEP else LaptopRecall.depthFor(question, hits)
+        // Asked to look again: always deep. Otherwise the matches decide; a sure reranker beats the sorter's guess.
+        val fromHits = LaptopRecall.depthFor(question, hits)
+        val depth = when {
+            again || forceDeep -> LaptopRecall.Depth.DEEP
+            fromHits == LaptopRecall.Depth.ONE -> fromHits
+            look == LaptopRecall.Look.DEEP -> LaptopRecall.Depth.DEEP
+            else -> fromHits
+        }
         lastMemoryQuestion = question
         lastDepth = depth
         val line = LaptopRecall.line(hits, depth) ?: return emptyList()
@@ -82,7 +89,7 @@ class MindLayer(
 
     /** The answer to [question] says Geeg doesn't know, after only a quick look: one deeper look is worth it. */
     fun deeperWouldHelp(question: String, answer: String): Boolean =
-        lastDepth == LaptopRecall.Depth.SHORT && lastMemoryQuestion == question && LaptopRecall.soundsUnsure(answer)
+        lastDepth != null && lastDepth != LaptopRecall.Depth.DEEP && lastMemoryQuestion == question && LaptopRecall.soundsUnsure(answer)
 
     /** Runs [again] once with the look forced deep. */
     suspend fun <T> deeper(again: suspend () -> T): T {

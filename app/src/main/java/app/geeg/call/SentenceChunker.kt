@@ -22,7 +22,8 @@ class SentenceChunker(
         while (i < pending.length) {
             val c = pending[i]
             val next = pending.getOrNull(i + 1)
-            val endsSentence = (c == '.' || c == '!' || c == '?') && next != null && next.isWhitespace()
+            val endsSentence = (c == '.' || c == '!' || c == '?') && next != null && next.isWhitespace() &&
+                !(c == '.' && isAbbreviation(pending, start, i))
             val endsLine = c == '\n'
             val longClause = (c == ',' || c == ';' || c == ':') && next != null && next.isWhitespace() &&
                 words(pending, start, i) >= (if (emitted == 0) firstMinWords else minWordsBeforeComma)
@@ -39,6 +40,14 @@ class SentenceChunker(
     /** The rest, once the model has finished. */
     fun finish(): String? = clean(pending.toString()).also { pending.clear() }
 
+    /** "Dr. Lee", "e.g. this", "J. Smith": the full stop at [dot] belongs to a short form, not the end of a sentence. */
+    private fun isAbbreviation(text: CharSequence, from: Int, dot: Int): Boolean {
+        var w = dot
+        while (w > from && !text[w - 1].isWhitespace()) w--
+        val word = text.subSequence(w, dot).toString().trimStart('(', '"', '\'').lowercase()
+        return word in abbreviations || (word.length == 1 && word[0].isLetter() && word != "i" && word != "a")
+    }
+
     private fun words(text: CharSequence, from: Int, to: Int): Int =
         text.subSequence(from, to).split(' ', '\n').count { it.isNotBlank() }
 
@@ -52,6 +61,10 @@ class SentenceChunker(
     }
 
     private companion object {
+        val abbreviations = setOf(
+            "dr", "mr", "mrs", "ms", "prof", "st", "mt", "vs", "e.g", "i.e", "approx", "jr", "sr", "gen", "col", "sgt", "lt",
+            "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec", "inc", "ltd", "co", "fig", "est",
+        )
         val markdown = Regex("""[*_`#>]+""")
         val listMark = Regex("""^\s*(?:[-•]|\d+[.)])\s+""")
     }
