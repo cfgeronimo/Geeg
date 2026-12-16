@@ -396,3 +396,13 @@ left out for it). Claude runs it once per big build only, because it uses plan u
 - In a chat, a "one worker" job goes to a phone only when the brain is busy. A free brain answers it itself (4 s
   against 50 s on a phone). The hub log still records the route as worker, with the reason.
 - A swarm job that fails or runs out of time keeps its card (what each part did) with the saved message.
+
+## Films, music and HomeHub by voice
+
+`media.py` (docs/COMMANDS.md section 15). `media.parse` is a fixed rule table; the hub routes a match as tool
+`media`, and the chat turn, `/v1` hand-offs from the N30 and `POST /commands` ({"name", "arg"} or {"text"}; same
+shape as the old geeg-hub) run it without a model: `movie.*` through `C:\Tools\movie-play\movie.py`, `spotify.play`
+through `C:\Tools\spotify-play\play.py`, each as a fixed argument list with a time limit, and `hub.status` /
+`hub.home` as GETs to HomeHub on 127.0.0.1:8080. Only play controls and reads exist. `GET /media/suggest` gives one
+line the phone may offer ("You're 40 min into Alien"); the same line is handed to the brain when cfg talks about
+what to watch. Settings has the two switches (`media.on`, `media.suggest`).

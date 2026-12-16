@@ -26,11 +26,12 @@ import urllib.parse
 
 import cloud
 import l1ctl
+import media as media_mod
 import coordinator as c
 from learner import MIN_MODEL_B, model_key
 from mind import CATEGORIES
 
-PREFIXES = ("mind", "chat", "knobs", "models", "arena", "devices", "helm", "providers", "laptop", "image")
+PREFIXES = ("mind", "chat", "knobs", "models", "arena", "devices", "helm", "providers", "laptop", "image", "media", "commands")
 
 
 def wants(parts: list[str]) -> bool:
@@ -76,6 +77,30 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
                 return send(200, helm.set(b.get("on") if "on" in b else None, b.get("model"),
                                            b.get("args") if isinstance(b.get("args"), list) else None, b.get("handover_at")))
             return send(200, helm.status())
+
+        # ---------- films, music and HomeHub (docs/COMMANDS.md section 15) ----------
+        med = getattr(ctx.get("engine"), "media", None)
+        if parts and parts[0] in ("media", "commands") and med is None:
+            return send(404, {"error": "media is not set up"})
+        if parts == ["media"]:
+            if method == "POST":
+                if not h.gate(False):
+                    return
+                return send(200, med.set(b))
+            return send(200, med.status())
+        if parts == ["media", "suggest"]:      # one line the phone may offer ("You're 40 min into Alien"), or ""
+            return send(200, {"text": med.suggest()})
+        if parts == ["commands"] and method == "POST":      # the phone's fixed commands: {"name", "arg"} or {"text": what cfg said}
+            cmd = (str(b.get("name") or ""), b.get("arg")) if b.get("name") else media_mod.parse(str(b.get("text") or ""))
+            if not cmd or cmd[0] not in media_mod.COMMANDS:
+                return send(400, {"ok": False, "error": "unknown command"})
+            r = med.run(cmd[0], str(cmd[1]) if cmd[1] is not None else None)
+            hub = ctx.get("hub")
+            if hub is not None:
+                hid = hub.log("n30" if h.auth_level() == "phone" else "desktop", str(b.get("text") or " ".join(x for x in cmd if x)),
+                              {"route": "tool", "tool": "media", "product": "answer", "kind": "QUICK_ANSWER"}, ref="commands")
+                hub.finish(hid, worker="Media", model="media", seconds=r["seconds"], ok=r["ok"])
+            return send(200, {"ok": r["ok"], "output": r["text"], "command": r["command"]})
 
         # ---------- the image maker ----------
         if parts == ["image"]:

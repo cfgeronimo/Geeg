@@ -96,6 +96,7 @@ def product_of(text: str) -> str:
 
 
 class Hub:
+    media_parse = None      # media.parse once the laptop app wires it: films, music and HomeHub commands need no model
     def __init__(self, db, lock, triage=None, devices=None, fits=None, now=time.time):
         """triage: Triage (direct or swarm). devices() -> [{id, up, busy, hot, held, size_b}] for the phones.
         fits(kind, device) -> bool: big enough for that kind."""
@@ -151,6 +152,8 @@ class Hub:
             d.update(route="tool", tool="calculator", why="exact arithmetic")
         elif CLOCK.search(text) and len(text) < 80:
             d.update(route="tool", tool="clock", why="the laptop's clock knows")
+        elif self.media_parse is not None and self.media_parse(text):
+            d.update(route="tool", tool="media", product="answer", why="a film, music or media server command")
         elif only_helpers:
             return False
         elif d["product"] == "image":

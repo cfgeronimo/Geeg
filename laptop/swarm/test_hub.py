@@ -170,6 +170,22 @@ class HubWiringTest(unittest.TestCase):
         self.assertIn(f"![draw a red bicycle](geeg://product/{p['folder']}/picture.png)", self.m.conversation(self.cid)["messages"][-1]["content"])
         self.assertEqual(self.hub.recent()[0]["ok"], 1)
 
+    def test_media_commands_run_without_a_model(self):
+        import media
+        from test_media import FakeRun, R
+        run = FakeRun(R(0, 'Playing "Alien" (1979) on the Apple TV.\n'), R(1, "", "Error: Spotify can't see your phone.\n"))
+        self.hub.media_parse = media.parse
+        self.e.media = media.Media(run=run, fetch=lambda url, timeout=6: {}, python="py")
+        n = len(self.fs.bodies)
+        meta = self.e.turn(self.cid, "Hey Geeg, play the movie Alien", {}, lambda ev, d: None)
+        self.assertEqual((meta["route"]["tool"], meta["worker"], meta["media"]), ("media", "Media", {"command": "movie.play", "ok": True}))
+        self.assertEqual(self.m.conversation(self.cid)["messages"][-1]["content"], 'Playing "Alien" (1979) on the Apple TV.')
+        meta = self.e.turn(self.cid, "play Redbone by Childish Gambino", {"model": "L1"}, lambda ev, d: None)      # also with a model picked
+        self.assertIn("Open Spotify on your iPhone", self.m.conversation(self.cid)["messages"][-1]["content"])
+        self.assertEqual(len(self.fs.bodies), n)                                    # no model was asked
+        self.assertEqual([r["ok"] for r in self.hub.recent()[:2]], [0, 1])
+        self.assertEqual(self.hub.route("How do I play chess?")["tool"], None)
+
     def test_a_slow_part_moves_to_the_strongest_model(self):
         import time
         jobs = a.Jobs(self.s, self.l)

@@ -37,7 +37,7 @@ Buying: say the best pick for cfg's need first, one alternative, and what would 
 ## writing
 when: \b(write|draft|reply to|text|message|email|word(ing)?)\b
 work: writing, summarize, document
-Writing for cfg: match cfg's casual voice, keep it short, give the text ready to send; never send it without asking cfg first.
+Writing for cfg: match cfg's casual voice, keep it short, give the finished text.
 
 ## comparing
 when: \b(compare|vs\.?|versus|better|difference|pros and cons|which (one|is))\b

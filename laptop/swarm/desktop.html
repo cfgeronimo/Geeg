@@ -299,6 +299,9 @@
     <h2>Laptop model</h2>
     <p class="sub">The laptop's own model (worker L1). It answers when Claude is off or unavailable, and plans and merges swarm jobs. Stopping it frees the graphics memory; which model it runs doesn't change here.</p>
     <div class="row" style="align-items:center"><div style="flex:0 0 auto"><button class="btn" id="l1btn"></button></div><div id="l1state" class="mute"></div></div>
+    <h2>Films, music and the media server</h2>
+    <p class="sub">Say or type "play the movie Alien", "pause the movie", "play Redbone by Childish Gambino", "what was I watching" or "is the media server up", here or to Geeg on your phone. Films play on the Apple TV, music on your iPhone's Spotify. Geeg can only play, pause and look: it can't change or delete anything on the media server.</p>
+    <div class="row" style="align-items:center"><div style="flex:0 0 auto"><button class="btn" id="medbtn"></button> <button class="btn" id="medsug"></button></div><div id="medstate" class="mute"></div></div>
     <h2>Pictures</h2>
     <p class="sub">A local image model draws pictures on this laptop; nothing leaves it. The graphics card can't hold it and the laptop model together, so the laptop model steps aside while a picture is drawn and comes back after.</p>
     <div class="row" style="align-items:center"><div style="flex:0 0 auto"><button class="btn" id="imgbtn"></button></div><div id="imgstate" class="mute"></div></div>
@@ -721,6 +724,15 @@ async function loadImage() {
   $("imgbtn").textContent = m.on ? "Switch pictures off" : "Switch pictures on"; $("imgbtn").dataset.on = m.on ? "" : "1"; $("imgbtn").disabled = !!m.missing.length;
 }
 $("imgbtn").onclick = async () => { try { await api("/image", { on: !!$("imgbtn").dataset.on }); loadImage(); } catch (e) { toast(e.message); } };
+async function loadMedia() {
+  const m = await api("/media");
+  $("medstate").textContent = [m.movie_tool ? "" : "The film tool isn't installed.", m.spotify_tool ? "" : "The Spotify tool isn't installed.",
+    m.last && m.last.at ? `Last: ${m.last.text}` : ""].filter(Boolean).join(" ");
+  $("medbtn").textContent = m.on ? "Switch media control off" : "Switch media control on"; $("medbtn").dataset.on = m.on ? "" : "1";
+  $("medsug").textContent = m.suggest ? "Stop suggesting from my media" : "Suggest from my media"; $("medsug").dataset.on = m.suggest ? "" : "1";
+}
+$("medbtn").onclick = async () => { try { await api("/media", { on: !!$("medbtn").dataset.on }); loadMedia(); } catch (e) { toast(e.message); } };
+$("medsug").onclick = async () => { try { await api("/media", { suggest: !!$("medsug").dataset.on }); loadMedia(); } catch (e) { toast(e.message); } };
 let HELM = null;
 async function loadHelm() {
   const h = await api("/helm"); HELM = h;
@@ -831,7 +843,7 @@ $("go").onclick = async () => {
   } catch (e) { $("out").textContent = "Couldn't send it: " + e.message; }
 };
 async function loadSettings() {
-  loadHelm().catch(() => {}); loadProviders().catch(() => {}); loadL1().catch(() => {}); loadImage().catch(() => {});
+  loadHelm().catch(() => {}); loadProviders().catch(() => {}); loadL1().catch(() => {}); loadImage().catch(() => {}); loadMedia().catch(() => {});
   const [st, ch, pr, cl] = await Promise.all([api("/storage"), api("/archive/chats?q=" + encodeURIComponent($("cq").value)), api("/pair"), api("/cloud")]);
   if (pr.phone_token) { $("pair").innerHTML = `Address ${esc(pr.url)} · phone key <span id="pkey">hidden</span> <button class="btn small" id="pkshow">Show</button> <button class="btn small" id="pkcopy">Copy</button><br>${esc(pr.note)}`;
     $("pkshow").onclick = () => { const on = $("pkey").textContent === "hidden"; $("pkey").textContent = on ? pr.phone_token : "hidden"; $("pkshow").textContent = on ? "Hide" : "Show"; };

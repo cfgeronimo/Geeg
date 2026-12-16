@@ -67,6 +67,8 @@ import products
 import l1ctl
 from imagegen import Images
 from memsync import Sync
+import media as media_mod
+from media import Media
 from chat import ChatEngine
 from helm import Helm
 from relay import Relays
@@ -728,7 +730,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                      hub: Hub | None = None):
     helm = getattr(engine, "helm", None)
     mctx = {"mind": mind, "engine": engine, "learner": learner, "store": store, "tests": tests, "helm": helm,
-            "relays": getattr(engine, "relays", None), "sync": getattr(engine, "sync", None)}
+            "relays": getattr(engine, "relays", None), "sync": getattr(engine, "sync", None), "hub": hub}
     Base = c.make_handler(store, token)
     cloud_lock = threading.Lock()   # one paid request at a time
     page = (HERE / "desktop.html").read_bytes() if (HERE / "desktop.html").exists() else b"<h1>Geeg</h1>"
@@ -1066,6 +1068,11 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                     else:
                         jobs.cancel(jid)
                         hub.finish(hid, note="the swarm ran long; the brain answered alone")
+                if d["tool"] == "media" and getattr(engine, "media", None) is not None:      # said on the phone: done here, no model
+                    mr = engine.media.run(*media_mod.parse(text))
+                    v = {"id": "m0", "state": "completed", "progress": "completed", "worker": "Media", "text": mr["text"], "error": None,
+                         "final": True}
+                    hub.finish(hid, worker="Media", model="media", seconds=mr["seconds"], ok=mr["ok"])
                 extra = hub.run_helper(d["tool"], text) if d["tool"] in ("calculator", "clock") else None
                 if extra:      # inside the user's own message, so the phone's system text and the chat template stay as they are
                     i = max((k for k, m in enumerate(msgs) if isinstance(m, dict) and m.get("role") == "user"), default=None)
@@ -1230,6 +1237,7 @@ def main() -> int:
     engine = ChatEngine(mind, vault, learner, store, classify, helm=helm)
     engine.products_root = vault.root
     engine.sync = Sync(mind)
+    engine.media = Media(lambda: mind.setting("media", {}), lambda d: mind.set_setting("media", d))
 
     was_held = []
 
@@ -1281,6 +1289,7 @@ def main() -> int:
                     or learner.swarm_loses("research" if kind == "LONG_RESEARCH" else kind))
     hub = Hub(store.db, store.lock, triage, lambda: phone_state(store, learner), lambda kind, d: learner.fits(kind, d))
     threading.Thread(target=c.loop, args=(lambda: hub.settle(lambda ref: handoff_view(store, jobs, ref)), 3, stop), daemon=True).start()
+    hub.media_parse = media_mod.parse      # films, music and HomeHub commands are a tool, not a question for a model
     engine.jobs, engine.triage, engine.hub = jobs, triage, hub
     disp.helm = helm
     handler = make_app_handler(store, learner, jobs, token, phone_token, vault, exps, tests,

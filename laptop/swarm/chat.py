@@ -26,6 +26,7 @@ from pathlib import Path
 
 import cloud
 import coordinator as c
+import media as media_mod
 import products
 from learner import model_key
 
@@ -174,6 +175,7 @@ class JobFailed(RuntimeError):
 IMAGE_PROMPT = ("Turn the request into one prompt for an image model. 40 to 80 words, one paragraph: the subject first, then the "
                 "setting, style, lighting, colours and framing. If words must appear in the picture, put them in quotes. Describe only "
                 "what is seen. Reply with the prompt alone.")
+WATCHING = re.compile(r"\b(bored|movie night|something to watch|what to watch|watch (something|tonight|a movie|a film)|film tonight|tv tonight)\b", re.I)
 WIDE = re.compile(r"\b(wide|landscape|banner|desktop wallpaper|16:9|panoram\w+)\b", re.I)
 TALL = re.compile(r"\b(tall|portrait|poster|phone wallpaper|lock ?screen|9:16|vertical)\b", re.I)
 
@@ -184,6 +186,7 @@ class ChatEngine:
         self.helm = helm
         self.jobs = self.triage = self.hub = None      # laptop_app sets these: swarm jobs from chat, and who decides
         self.sleep = time.sleep
+        self.media = None              # media.Media: films, music and HomeHub by voice
         self.sync = None               # memsync.Sync once set: with a phone linked the laptop only suggests
         self.images = None             # imagegen.Images when a local image model is installed
         self.products_root = None      # where finished documents, sheets and code projects are kept (the vault)
@@ -257,6 +260,10 @@ class ChatEngine:
             if hits:
                 parts.append("Possibly relevant project files:\n" + "\n".join(
                     f"- {f['name']} (geeg://file/{f['file_id']}): …{f['snip']}…" for f in hits))
+        if self.media is not None and WATCHING.search(text):
+            tip = self.media.suggest()
+            if tip:      # offered once, as one line, only when cfg is talking about what to watch
+                parts.append("From cfg's media server (mention it in one line if it fits, otherwise leave it): " + tip)
         if conv.get("summary"):
             parts.append("Earlier in this chat (summary): " + conv["summary"])
         if web:
@@ -370,6 +377,15 @@ class ChatEngine:
                 st = self.helm.status() if self.helm else {}
                 raise RuntimeError("Claude isn't ready: " + (st.get("last_error") or (
                     "the Claude app isn't installed on this laptop" if not st.get("installed") else "switch it on in Settings")))
+            if route and route["tool"] == "media" and self.media is not None:      # a film, music or media server command: no model
+                cmd = media_mod.parse(text)
+                emit("step", {"text": {"movie": "Talking to the Apple TV", "spotify": "Talking to Spotify", "hub": "Asking the media server"}[cmd[0].split(".")[0]]})
+                r = self.media.run(*cmd)
+                answer.append(r["text"])
+                emit("token", {"text": r["text"]})
+                meta.update(model="media", worker="Media", media={"command": r["command"], "ok": r["ok"]})
+                if not r["ok"]:
+                    meta["media_failed"] = True
             if route and route["tool"] == "image":
                 if self.images is None or not self.images.ready() or self.products_root is None:
                     raise RuntimeError("I can't make pictures on the laptop yet. The image maker isn't installed."
@@ -477,7 +493,7 @@ class ChatEngine:
         meta["stopped"] = stop.is_set()
         if hid:
             self.hub.finish(hid, worker=meta.get("worker"), model=meta.get("model"), seconds=meta["seconds"],
-                            ok=bool(answer) and not meta.get("error") and (meta.get("product") or {}).get("ok", True), **({"note": meta["error"][:200]} if meta.get("error") else {}))
+                            ok=bool(answer) and not meta.get("error") and (meta.get("product") or {}).get("ok", True) and not meta.get("media_failed"), **({"note": meta["error"][:200]} if meta.get("error") else {}))
         if steps:
             meta["steps"] = steps[-30:]
         if "reasoning" in marks:
