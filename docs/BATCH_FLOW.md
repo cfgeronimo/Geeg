@@ -1,7 +1,7 @@
 # Batch Flow Process Test
 
 This is the process Geeg follows for every test batch, named by cfg on Dec 16 at 6:45 AM PT. It
-runs the same way each time and gets a little better after every batch (step 27).
+was approved by cfg on Dec 16 at 6:49 AM PT. It runs the same way each time and gets a little better after every batch (step 27).
 
 **Owners:**
 - **Manager:** the "Geeg - Project Development Manager and Executive" thread, also called "Bring
@@ -180,6 +180,7 @@ Claude never counts.
 
 | When | Batch | Change | Why | Undo |
 |---|---|---|---|---|
+| 2026-12-16 14:49Z | before batch 2 | Approved by cfg: "Approve it as it is." | cfg's approval | n/a |
 | 2026-12-16 15:05Z | before batch 2 | Runner's corrections: sha check, quick-check preconditions and rerun on a changed pick, lock only around adb steps, exact run call, start/end notices, runner never touches the N30, who resumes after a stop, call results copy | Runner, from batch 2 prep | Restore the 15:02Z version |
 | 2026-12-16 15:02Z | before batch 2 | Steps 4, 13, 15, 18, 19, 20, 22 corrected: memory tier, laptop slot and outputs, live hand-off limits, held-out failures counted only, report command | Swarm and Laptop corrections | Restore the 14:58Z version |
 | 2026-12-16 14:58Z | before batch 2 | Step 19 corrected: Opus judges hard cases from the start, Sonnet the rest | Grader's correction | Restore the first version's step 19 |
