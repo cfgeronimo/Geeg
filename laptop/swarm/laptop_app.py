@@ -111,6 +111,19 @@ CHECK_FORMAT = {"type": "json_schema", "json_schema": {"name": "check", "strict"
 _REFUSAL = re.compile(r"^\W*(i('m| am) (sorry|unable)|i can(no|')t (help|assist|do)|as an ai\b|sorry, (but )?i)", re.I)
 
 
+def forget_api_key(keyfile: Path) -> bool:
+    """cfg dropped the API route (2026-12-16): remove the Anthropic key an earlier version stored."""
+    try:
+        keys = json.loads(keyfile.read_text())
+    except (OSError, ValueError):
+        return False
+    if "anthropic" not in keys:
+        return False
+    keys.pop("anthropic")
+    keyfile.write_text(json.dumps(keys))
+    return True
+
+
 def is_cloud(wid: str | None) -> bool:
     """C1, C2…: a hosted model attached through relay.py."""
     return bool(wid) and wid[0] == "C" and wid[1:].isdigit()
@@ -963,8 +976,8 @@ def main() -> int:
     vault.teach_sink = lambda t: mind.add("LESSON", t, source="teach")
     vault.lesson_source = lambda: [m["text"] for m in mind.list("LESSON", limit=30)]
     tests = TestRunner(store, learner, exps, mind)
-    helm = Helm(lambda: mind.setting("helm", {}), lambda d: mind.set_setting("helm", d),
-                keyfile=Path(os.environ.get("GEEG_KEYS") or c.GEEG_ROOT / "keys.json"))
+    helm = Helm(lambda: mind.setting("helm", {}), lambda d: mind.set_setting("helm", d))
+    forget_api_key(Path(os.environ.get("GEEG_KEYS") or c.GEEG_ROOT / "keys.json"))
     engine = ChatEngine(mind, vault, learner, store, classify, helm=helm)
 
     def hold(wid: str, on: bool):

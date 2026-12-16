@@ -202,17 +202,18 @@ doing, heat, speed and today's counts. Picking one shows:
 
 `GET /devices` returns the cards' data. Held devices are stored with the routing knobs.
 
-## Claude built into the laptop app (2026-12-16, cfg: for testing)
+## Claude at the helm, on cfg's plan (2026-12-16)
 
-`helm.py`. The app talks to Claude itself over Anthropic's API (no Claude Code). cfg pastes an API key in
-Settings; it is kept only on the laptop in `C:\\Geeg\\keys.json` and never shown again. When switched on
-(Settings, or `POST /helm {"on": true}` with the full token), Claude (`claude-opus-5-5` by default) is the
-laptop's main brain: "Best available" chat turns and the N30's `geeg-auto` hand-offs go to it first, streamed.
-It can also be picked by name in the chat's model list. With no key, an error or no credit, the request goes to
-the local models as before and the helm rests 10 minutes. A named device or `geeg-<kind>`/`geeg-swarm` request
-skips it. This is the one exception to "paid models only when named". What is asked, the persona and the
-memories picked for that turn leave the laptop. `/v1` answers from it carry `model: "Claude claude-opus-5-5"`.
-API use is billed to the key's account, separately from a Claude subscription.
+`helm.py`. cfg has no API credit and does not want the API, so the earlier API-key route was removed (the
+stored key is deleted at start). When switched on (Settings, or `POST /helm {"on": true}` with the full
+token), Claude (`claude-opus-5-5` by default) is the laptop's main brain: "Best available" chat turns and the
+N30's `geeg-auto` hand-offs go to it first, streamed, and it can be picked by name in chat. The app runs the
+Claude command line signed in with cfg's plan (`claude -p`), hidden: no console window, no API key in the
+child's environment, `--tools ""` (a brain only), an empty working folder, one reply per request. The app never
+reads the plan's sign-in token. When the command is missing, errors or the plan's usage runs out, the request
+goes to the local models and the helm rests 10 minutes. A named device or `geeg-<kind>`/`geeg-swarm` request
+skips it. What is asked, the persona and the memories picked for that turn leave the laptop.
+`/v1` answers from it carry `model: "Claude claude-opus-5-5"`.
 
 ## Free cloud models as workers (2026-12-16)
 

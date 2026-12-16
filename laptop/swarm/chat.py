@@ -292,7 +292,7 @@ class ChatEngine:
             if want == "helm" and (self.helm is None or not self.helm.ready()):
                 st = self.helm.status() if self.helm else {}
                 raise RuntimeError("Claude isn't ready: " + (st.get("last_error") or (
-                    "add an Anthropic API key in Settings" if not st.get("key_set") else "switch it on in Settings")))
+                    "the Claude app isn't installed on this laptop" if not st.get("installed") else "switch it on in Settings")))
             if want in ("auto", "helm") and not raw and self.helm is not None and self.helm.ready():
                 emit("step", {"text": "Thinking", "worker": "Claude", "model": self.helm.conf()["model"]})
                 try:
@@ -300,7 +300,7 @@ class ChatEngine:
                                          int(opts.get("max_tokens") or 2000))
                     meta.update(model=r["model"], worker="Claude", helm=True)
                     helmed = True
-                except Exception as e:      # no credit, bad key, network, or it declined: the local models take over
+                except Exception as e:      # plan usage used up, not signed in, or an error: the local models take over
                     if want == "helm":
                         raise RuntimeError(str(e)) from e
                     del answer[:]

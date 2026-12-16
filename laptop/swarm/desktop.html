@@ -274,10 +274,10 @@
     <label for="cq">Search saved chats (N30 and laptop)</label><input id="cq" placeholder="batteries">
     <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Title</th><th>Device</th><th>Messages</th><th>Match</th></tr></thead><tbody id="ct"></tbody></table></div>
     <h2>Claude at the helm</h2>
-    <p class="sub">When on, Claude answers "Best available" chats and the N30's hand-offs. The app talks to Claude directly with your Anthropic API key, which stays on this laptop. When Claude can't answer, the laptop's own model takes over. What you ask, and the memories picked for that answer, leave the laptop.</p>
+    <p class="sub">When on, Claude answers "Best available" chats and the N30's hand-offs, and you can pick it in chat. It runs on your Claude plan, hidden in the background, with no API key and no API charges. When your plan's usage runs out or Claude can't answer, the laptop's own model takes over. What you ask, and the memories picked for that answer, leave the laptop.</p>
     <div class="row" style="align-items:center"><div style="flex:0 0 auto"><button class="btn primary" id="helmbtn"></button></div>
       <div style="flex:0 1 260px"><label for="helmmodel" style="margin-top:0">Model</label><input id="helmmodel"></div>
-      <div style="flex:1 1 260px"><label for="helmkey" style="margin-top:0">Anthropic API key</label><input id="helmkey" type="password" autocomplete="off" placeholder="Paste a key, then press Enter"></div></div>
+</div>
     <p id="helmstate" class="mute" style="margin-top:10px"></p>
     <h2>Free cloud models</h2>
     <p class="sub">Attach a hosted model that has a free daily allowance (Groq, OpenRouter's free models and others). Each one shows up as a worker (C1, C2…) in chat, on the Workers page and in side-by-side tests. It answers only when you pick it, unless you turn on "Use automatically". These models aren't uncensored, and what you send them leaves the laptop.</p>
@@ -372,7 +372,7 @@ async function loadChatSide() {
   const keep = $("cmodel").value;
   HELM = ms.helm;
   $("cmodel").innerHTML = `<option value="auto">Best available${HELM?.ready ? " (Claude at the helm)" : ""}</option>` +
-    (HELM ? `<option value="helm" ${HELM.key_set && HELM.on ? "" : "disabled"}>Claude · ${esc(HELM.model)}${HELM.key_set ? (HELM.on ? "" : " (off)") : " (needs a key)"}</option>` : "") +
+    (HELM ? `<option value="helm" ${HELM.installed && HELM.on ? "" : "disabled"}>Claude · ${esc(HELM.model)}${HELM.installed ? (HELM.on ? "" : " (off)") : " (not installed)"}</option>` : "") +
     ms.workers.map(w => `<option value="${esc(w.id)}" ${w.up ? "" : "disabled"}>${esc(w.id)} · ${esc(w.model)}${w.up ? "" : " (down)"}</option>`).join("") +
     ms.paid.map(p => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("");
   $("cmodel").value = [...$("cmodel").options].some(o => o.value === keep && !o.disabled) ? keep : "auto";
@@ -612,14 +612,12 @@ async function loadHelm() {
   const h = await api("/helm"); HELM = h;
   $("helmbtn").textContent = h.on ? "Turn off" : "Put Claude at the helm"; $("helmbtn").dataset.on = h.on ? "0" : "1";
   if (document.activeElement !== $("helmmodel")) $("helmmodel").value = h.model;
-  $("helmkey").placeholder = h.key_set ? `Key saved${h.key_end ? " (ends " + h.key_end + ")" : ""}. Paste a new one to replace it` : "Paste a key, then press Enter";
-  $("helmstate").innerHTML = !h.key_set ? '<span class="warn">No key yet, so local models answer. Create one at console.anthropic.com and paste it here.</span>' :
+  $("helmstate").innerHTML = !h.installed ? '<span class="warn">The Claude app isn\'t installed or signed in on this laptop, so local models answer.</span>' :
     !h.on ? "Off. Local models answer." : h.ready ? '<span class="ok">On. Claude answers first.</span>' :
     `<span class="warn">On, but paused: ${esc(cut(h.last_error, 220))} Local models answer meanwhile.</span> <button class="btn small" id="helmretry">Try again</button>`;
   if ($("helmretry")) $("helmretry").onclick = async () => { await api("/helm", { on: true }); toast("Claude will be tried on the next message."); loadHelm(); };
 }
 $("helmbtn").onclick = async () => { await api("/helm", { on: $("helmbtn").dataset.on === "1", model: $("helmmodel").value.trim() || undefined }); toast($("helmbtn").dataset.on === "1" ? "Claude is at the helm." : "Local models answer now."); loadHelm(); };
-$("helmkey").onchange = async () => { const k = $("helmkey").value.trim(); if (!k) return; await api("/helm", { key: k }); $("helmkey").value = ""; toast("Key saved on this laptop."); loadHelm(); };
 $("helmmodel").onchange = async () => { await api("/helm", { model: $("helmmodel").value.trim() }); toast("Model saved."); };
 let DEV = null, DEVCONV = null, DEVLOGAT = 0, DEVBUSY = false;
 const stamp = at => new Date(at * 1000).toLocaleTimeString([], { hour12: false });
