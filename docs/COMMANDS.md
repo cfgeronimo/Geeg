@@ -1,5 +1,7 @@
 # Geeg commands: the logic behind each one
 
+> The short list of what to say, grouped by what you want to do: [VOICE_COMMANDS.md](VOICE_COMMANDS.md). Update it whenever a command lands.
+
 The rule (SPEC.md, "Command depth rule"): every command has these seven parts. Status says what is
 built. Helpers named here live in `app.geeg.assist` and `app.geeg.playlist` (PR 2), off by default.
 
