@@ -425,6 +425,18 @@ def cards(items: list[tuple[float, str, str]], title: str) -> list[list[dict]]:
     return out
 
 
+LEVEL_PAINT = {"bad": "red", "warn": "yellow", "ok": "green", "info": "white"}
+
+
+def console_lines(rows: list[tuple[float, str, str]]) -> list[str]:
+    """(time, plain-words line, level) as console lines: grey [HH:MM:SS], then the sentence coloured by how it went."""
+    out = []
+    for at, line, lvl in rows:
+        text = line.replace("**", "").replace("`", "")
+        out.append((paint("grey", f"[{hhmm(at)}]") + " " if at else "") + paint(LEVEL_PAINT.get(lvl, "white"), text))
+    return out
+
+
 def code_chunks(lines: list[str], lang: str = "ansi") -> list[str]:
     """Lines packed into as few ```ansi messages as fit in Discord's 2,000 characters."""
     out, cur, room = [], [], MSG_MAX - len(lang) - 8
@@ -978,14 +990,9 @@ class Bridge:
             n += 1
         return n
 
-    def post_cards(self, chan: str | None, rows: list[tuple[float, str, str]], title: str) -> int:
-        if not chan or not rows:
-            return 0
-        n = 0
-        for pack in cards(rows, title):
-            self.dc.post(chan, None, pack)
-            n += 1
-        return n
+    def post_cards(self, chan: str | None, rows: list[tuple[float, str, str]], title: str = "") -> int:
+        """The console style cfg kept (12:59Z): coloured ```ansi lines, in plain words."""
+        return self.post_lines(chan, console_lines(rows))
 
     def logs(self) -> dict:
         cur = self.state.setdefault("cursors", {})

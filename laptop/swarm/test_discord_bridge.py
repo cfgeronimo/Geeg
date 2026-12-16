@@ -359,10 +359,13 @@ class BridgeTest(unittest.TestCase):
         self.b.logs()
         p1 = self.dc.posted(p1t)
         self.assertEqual(len(p1), 2)
-        self.assertIn("chat-1", p1[1]["embeds"][0]["description"])
-        self.assertIn("passed", p1[1]["embeds"][0]["description"])
-        con = self.dc.posted(self.b.ch("laptop-console"))[0]["embeds"][0]["description"]
-        self.assertIn("The N30** asked for chat", con)
+        self.assertIn("chat-1", p1[1]["content"])
+        self.assertIn("passed", p1[1]["content"])
+        self.assertTrue(p1[1]["content"].startswith("```ansi"))
+        con = self.dc.posted(self.b.ch("laptop-console"))[0]["content"]
+        self.assertTrue(con.startswith("```ansi"))
+        self.assertIn("The N30 asked for chat", con)
+        self.assertNotIn("**", con)
         self.assertNotIn("hi", con.split("asked for chat")[1])      # the N30's words stay on the laptop
         self.b.logs()
         self.assertEqual(len(self.dc.posted(p1t)), 2)      # nothing twice
