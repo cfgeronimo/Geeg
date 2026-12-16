@@ -432,6 +432,17 @@ def devices(root: Path, run: str, cases: dict, seen: dict) -> dict:
                    "median_s": round(ms[len(ms) // 2] / 1000, 1) if ms else None,
                    "phone_log": plog.get(ph, "not in run.json"),
                    "picks": {a: v.get("pick") for a, v in (picks_.get(dev) or picks_.get(ph) or {}).items()}}
+    ac_p = root / "runs" / run / "app_cases.json"          # phones with no model run the app's own cases
+    for row in (json.loads(ac_p.read_text(encoding="utf-8")) if ac_p.exists() else []):
+        ph = row.get("phone") or "?"
+        d = out.setdefault(ph, {"area": {}, "level": {}, "first_try_pass": None, "median_s": None,
+                                "phone_log": plog.get(ph, "not in run.json"), "picks": {}, "app_cases": [0, 0, 0]})
+        ac = d.setdefault("app_cases", [0, 0, 0])            # passed, ran, skipped
+        if row.get("skipped"):
+            ac[2] += 1
+        else:
+            ac[1] += 1
+            ac[0] += bool(row.get("pass"))
     return out
 
 
