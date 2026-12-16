@@ -89,6 +89,13 @@ def once(workers: dict, adb, watch: UsbWatch, log=print) -> dict:
     online = {l.split()[0] for l in str(devs).splitlines()[1:] if l.strip().endswith("device")}
     present = {wid for wid, w in workers.items() if w["serial"] in online}
     ev = watch.update(present)
+    try:
+        import phonelog
+        for e in ev:
+            wid, what = e.split()[:2]
+            phonelog.event(wid, "adb_drop" if what == "gone" else "adb_back")
+    except Exception:  # noqa: BLE001
+        pass
     log(f"usb: {len(present)} phones ({','.join(sorted(present))})" + (" | " + " | ".join(ev) if ev else ""))
     readings = {}
     for wid in sorted(present):
@@ -98,6 +105,15 @@ def once(workers: dict, adb, watch: UsbWatch, log=print) -> dict:
             continue
     if readings:
         log(draw_line(readings))
+    try:  # per-phone logs: battery every 5 min, and the phone's own worker/tune log lines
+        import phonelog
+        for wid, r in readings.items():
+            if phonelog.every(wid, "battery", 300):
+                phonelog.event(wid, "battery", level=r.get("level"), status=r.get("status"), ma=r.get("battery_ma"),
+                               usb_ma=r.get("usb_ma"))
+                phonelog.pull(wid, workers[wid]["serial"], adb)
+    except Exception:  # noqa: BLE001
+        pass
     if ROTATION_ON and readings:
         log("rotation plan (not applied): " + ",".join(sorted(plan(
             [{"id": k, "level": v["level"]} for k, v in readings.items()]))))

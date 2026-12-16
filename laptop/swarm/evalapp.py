@@ -159,6 +159,12 @@ class AppPhones:
     def crash_log(self, ph) -> str:
         """The crash buffer's last lines (the test app's own stack; made-up data only), kept with the runner log."""
         out = str(self.p.adb(ph["serial"], "logcat", "-d", "-b", "crash", "-t", "80", check=False))
+        if out.strip():
+            import phonelog
+            sig = re.search(r"signal \d+ \((SIG\w+)\)", out)
+            tomb = re.search(r"Tombstone written to: (\S+)", out)
+            phonelog.event(ph["id"], "crash", why=sig[1] if sig else "crash buffer",
+                           tombstone=tomb[1] if tomb else None, stack="\n".join(out.strip().splitlines()[:6]))
         log = tf.FARM / "evalapp" / f"{ph['id']}.log"
         with log.open("a", encoding="utf-8") as f:
             f.write(f"--- crash buffer\n{out[-6000:]}\n")
@@ -238,6 +244,8 @@ def play(ph, items, api, tfp, run_id, log, feed=None, model: str | None = None) 
     cases_file = Path(tempfile.gettempdir()) / name
     todo, n = list(items), 0
     feed.line(pid, "start", of=len(items), model=model)
+    import phonelog
+    phonelog.event(pid, "run_start", run=run_id, cases=len(items), model=model)
     stop_renew = threading.Event()
 
     def renew():
@@ -275,6 +283,8 @@ def play(ph, items, api, tfp, run_id, log, feed=None, model: str | None = None) 
                 fixed = None if it.get("tests") or not it else evalbrain.fixed(it, r.get("got") or "")[0]
                 feed.line(pid, "answer", case=r.get("id"), text=r.get("got") or "", ms=r.get("ms"), n=n,
                           of=len(items), ok={"pass": True, "fail": False}.get(fixed))
+                phonelog.event(pid, "case", run=run_id, case=r.get("id"), ms=r.get("ms"),
+                               ok={"pass": True, "fail": False}.get(fixed))
             if not got:
                 st["stopped"] = "the app gave no answers (model not loaded?)"
                 feed.line(pid, "error", text=st["stopped"])
@@ -293,6 +303,7 @@ def play(ph, items, api, tfp, run_id, log, feed=None, model: str | None = None) 
     finally:
         stop_renew.set()
         feed.done(pid, n=n, of=len(items))
+        phonelog.event(pid, "run_end", run=run_id, cases=len(items), answered=n, stopped=st.get("stopped"))
         cases_file.unlink(missing_ok=True)
 
 

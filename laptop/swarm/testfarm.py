@@ -700,7 +700,7 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
         only: list[str] | None = None, shard_timeout: float = 900, laptop_rerun=run_python_on_laptop,
         python_files: list[str] | None = None, token: str = "", laptop_alone: float | None = None,
         farm: Path = FARM, pause: float = 10.0, python: bool = False, tar_maker=make_tarball,
-        write: bool = True, feed=None) -> dict:
+        write: bool = True, feed=None, wait_busy: float = 0) -> dict:
     """One farm run. Python shards only with python=True (their tarball goes through the same content scan as
     the APKs). Whatever happens, the test apps are uninstalled, the phones released and a report written."""
     started = time.time()
@@ -719,7 +719,16 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
                 raise Refused(bad)
         run_id = f"{commit[:12]}-{int(started)}"
         phones = [p for p in phones_api.list() if (not only or p["id"] in only)]
+        # every worker phone takes part (cfg 10:59Z): hold them all, let a running job finish (up to wait_busy s)
+        hold([p["id"] for p in phones if p.get("serial") not in N30_SERIALS], farm)
+        waited = 0
+        while wait_busy and waited < wait_busy and any(p.get("busy") for p in phones):
+            time.sleep(15)
+            waited += 15
+            phones = [p for p in phones_api.list() if (not only or p["id"] in only)]
         free = [p for p in phones if eligible(p) is None]
+        left_out += [{"phone": p["id"], "why": eligible(p)} for p in phones
+                     if eligible(p) not in (None, "live N30")]
         hold([p["id"] for p in free], farm)  # before any install: no job lands on a phone mid-install
         files = list(python_files or []) if python else []
         if files and free:
@@ -753,6 +762,8 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
 
         def android(sh: Shard, ph: dict, tests: list[str]) -> None:
             feed.line(ph["id"], "start", of=len(tests), text=f"farm shard {sh.index}: {len(tests)} tests")
+            import phonelog
+            phonelog.event(ph["id"], "run_start", run=f"farm-{commit[:12]}", tests=len(tests))
             t0 = time.time()
             out = phones_api.run_android(ph, tests, token, shard_timeout)
             fin_ = finished_names(out)
@@ -760,6 +771,15 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
             feed.line(ph["id"], "log", text=f"{len(fin_)}/{len(tests)} finished, failed: {', '.join(bad) or 'none'}",
                       ms=int((time.time() - t0) * 1000))
             feed.done(ph["id"], n=len(fin_), of=len(tests), ok=not bad)
+            secs = round(time.time() - t0, 1)
+            for name in bad:
+                i = out.find(name.split("#")[-1])
+                phonelog.event(ph["id"], "failure", run=f"farm-{commit[:12]}", test=name,
+                               stack="\n".join(out[i:].splitlines()[1:6]) if i >= 0 else None)
+            for name in started_names(out):
+                phonelog.event(ph["id"], "crash", run=f"farm-{commit[:12]}", test=name, why="process crashed")
+            phonelog.event(ph["id"], "run_end", run=f"farm-{commit[:12]}", tests=len(tests), passed=len(fin_) - len(bad),
+                           failed=len(bad), s=secs)
             sh.tripped += list(getattr(phones_api, "tripped", []) or [])
             _, n, failed, skipped = parse_raw(out)
             fin = finished_names(out)
@@ -1008,7 +1028,7 @@ def main(argv: list[str]) -> int:
     a.add_argument("--apk")
     a.add_argument("--test-apk")
     a.add_argument("--phones")
-    a.add_argument("--all-phones", action="store_true", help="every free phone (default: the 3 fastest healthy)")
+    a.add_argument("--all-phones", action="store_true", help="kept for old command lines; every run uses all 8")
     a.add_argument("--shard-timeout", type=float, default=900)
     a.add_argument("--laptop-alone", action="store_true")
     a.add_argument("--python", action="store_true", help="also python shards (off by default; scanned like the APKs)")
@@ -1047,14 +1067,10 @@ def main(argv: list[str]) -> int:
         left = []
         if o.phones:
             only = o.phones.split(",")
-        elif o.all_phones:
+        else:  # all 8 worker phones every time (cfg 10:59Z); --phones for an explicit narrower run
             only = None
-        else:
-            import provision
-            only, left = one_of_each_kind(Phones().list(), {k: v.get("model", "")
-                                                           for k, v in provision.load_workers().items()})
         rep = run(o.commit, tree, Phones(), o.apk, o.test_apk, only,
-                  o.shard_timeout, python_files=lst, token=token, laptop_alone=alone, python=o.python, write=False,
+                  o.shard_timeout, python_files=lst, token=token, laptop_alone=alone, python=o.python, write=False, wait_busy=300,
                   feed=__import__("feed").Feed("farm", o.commit[:12]))
         rep["left_out"] = (rep.get("left_out") or []) + [{"phone": k, "why": "no healthy phone of this kind"}
                                                          for k in left]

@@ -33,6 +33,37 @@ SWAPPINESS=""; BIGMASK=""; CORECTL_CPU=""; CORECTL_MIN=""; CHARGE=none; CHG_LOW=
     echo "$CHG_HIGH" > $C/charge_stop_level; echo "$CHG_LOW" > $C/charge_start_level
   fi
   echo "$(date) applied: wake_lock, deviceidle off, swappiness=$SWAPPINESS, core_ctl cpu$CORECTL_CPU min=$CORECTL_MIN, charge=$CHARGE" >> $LOG
+  # Idle/work profile (cfg 10:41Z: ready to work, low draw until work comes). Once a second the model server's own
+  # CPU time is read; when it moves, "work": the big cluster is held online (CORECTL_MIN) and the server re-pinned at
+  # once; after IDLE_AFTER s without work, "idle": core_ctl may park the big cores again (IDLE_MIN, default 0).
+  # The model stays loaded, the wake lock and the guards stay as they are. Off: PROFILE=off in tune.conf.
+  if [ -n "$CORECTL_CPU" ] && [ "${PROFILE:-on}" != off ]; then
+    (
+      CC=/sys/devices/system/cpu/cpu$CORECTL_CPU/core_ctl/min_cpus
+      MODE=work; LAST=$(date +%s); PREV=0; P=""
+      while [ ! -f $G/disable-tune ]; do
+        [ -n "$P" ] && [ -d /proc/$P ] || { P=$(pgrep -f "$G/bin/llama-server" | head -1); PREV=0; }
+        NOW=$(date +%s); D=0
+        if [ -n "$P" ] && set -- $(cat /proc/$P/stat 2>/dev/null) && [ $# -gt 15 ]; then
+          shift 13; CUR=$(($1 + $2)); D=$((CUR - PREV)); [ "$PREV" = 0 ] && D=0; PREV=$CUR
+        fi
+        if [ "$D" -ge "${WORK_TICKS:-5}" ]; then
+          LAST=$NOW
+          if [ "$MODE" != work ]; then
+            echo "$CORECTL_MIN" > $CC; MODE=work
+            [ -n "$BIGMASK" ] && for t in /proc/$P/task/*; do taskset -p $BIGMASK ${t##*/} >/dev/null 2>&1; done
+            echo "$(date) profile work (server cpu $D ticks/s)" >> $LOG
+          elif [ -n "$BIGMASK" ] && ! taskset -p $P 2>/dev/null | grep -q "mask: $BIGMASK\$"; then
+            for t in /proc/$P/task/*; do taskset -p $BIGMASK ${t##*/} >/dev/null 2>&1; done
+          fi
+        elif [ "$MODE" = work ] && [ $((NOW - LAST)) -ge "${IDLE_AFTER:-60}" ]; then
+          echo "${IDLE_MIN:-0}" > $CC; MODE=idle; echo "$(date) profile idle" >> $LOG
+        fi
+        sleep 1
+      done
+      echo "$CORECTL_MIN" > $CC
+    ) &
+  fi
   N=0; W=0
   while true; do
     [ -f $G/disable-tune ] && { echo geeg > /sys/power/wake_unlock; echo "$(date) disabled" >> $LOG; exit 0; }

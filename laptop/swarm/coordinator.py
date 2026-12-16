@@ -419,6 +419,13 @@ def vitals_once(store, read=read_vitals, stop=None, now: float | None = None) ->
             continue
         if v:
             out[w["id"]] = store.set_vitals(w["id"], v, now=now)
+            try:
+                import phonelog
+                if phonelog.every(w["id"], "vitals", 300, now):
+                    phonelog.event(w["id"], "vitals", cpu_c=v.get("cpu_c"), batt_c=v.get("batt_c"),
+                                   mem_mb=v.get("mem_mb"), level=v.get("level"), batt_mv=v.get("batt_mv"))
+            except Exception:  # noqa: BLE001
+                pass
             if w.get("duty") == "light":
                 watch_light_duty(store, w, v, busy, stop, now)
     return out
