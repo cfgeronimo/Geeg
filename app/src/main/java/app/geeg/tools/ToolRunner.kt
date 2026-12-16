@@ -45,7 +45,10 @@ class ToolRunner(
             val stale = lapsed()
             pending = null
             if (!stale) {
-                return if (RiskyAction.isYes(request)) Outcome.Ran(call, execute(call)) else Outcome.Cancelled()
+                if (RiskyAction.isYes(request)) return Outcome.Ran(call, execute(call))
+                // Anything but a yes drops the call. A short reply is the answer ("no", "hmm"); a new
+                // request ("what is 15 percent of 80") is cfg moving on, so it is handled as usual.
+                if (!isNewRequest(request)) return Outcome.Cancelled()
             }
         }
         app.geeg.providers.step(app.geeg.providers.Steps.TOOLS)
@@ -131,6 +134,9 @@ class ToolRunner(
             .map { it to it.keywords.findAll(request).count() }
             .filter { it.second > 0 && registry.inGroup(it.first).isNotEmpty() }
             .maxByOrNull { it.second }?.first
+
+    private fun isNewRequest(reply: String): Boolean =
+        reply.trim().split(Regex("\\s+")).size >= 3 && !RiskyAction.soundsLikeAnAnswer(reply)
 
     private fun lapsed(): Boolean = now() - pendingSince > confirmWindowMillis
 

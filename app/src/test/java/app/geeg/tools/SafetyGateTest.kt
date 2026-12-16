@@ -1,4 +1,4 @@
-package app.geeg.tools
+﻿package app.geeg.tools
 
 import java.time.Clock
 import java.time.Instant
@@ -102,6 +102,20 @@ class SafetyGateTest {
         run(ToolCall("phone.call", mapOf("who" to "Mom")))
         assertTrue(say("yes, no wait") is ToolRunner.Outcome.Cancelled)
         assertFalse(runner.waitingForYes)
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test
+    fun a_new_request_instead_of_an_answer_drops_the_call_and_is_handled() {
+        // On the N30 "what is 15 percent of 80" right after "Yes or no?" got only "Okay, I won't."
+        run(ToolCall("phone.call", mapOf("who" to "Mom")))
+        val o = say("play hey jude by the beatles")
+        assertTrue(o is ToolRunner.Outcome.Ran && o.call.tool == "spotify.play")
+        assertFalse(runner.waitingForYes)
+        assertTrue(calls.isEmpty())
+        // A short reply that is not a yes is still just a no.
+        run(ToolCall("phone.call", mapOf("who" to "Mom")))
+        assertTrue(say("hmm") is ToolRunner.Outcome.Cancelled)
         assertTrue(calls.isEmpty())
     }
 
