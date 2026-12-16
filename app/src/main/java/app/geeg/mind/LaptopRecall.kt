@@ -89,10 +89,21 @@ class ChatSync(
 class LaptopRecall(private val post: suspend (String) -> MemorySync.Reply?) {
 
     /** [good] is the laptop's bar for a real match at the time of the search. */
-    data class Hit(val text: String, val source: String, val score: Double, val title: String?, val good: Double = DEFAULT_GOOD)
+    data class Hit(
+        val text: String,
+        val source: String,
+        val score: Double,
+        val title: String?,
+        val good: Double = DEFAULT_GOOD,
+        /** The laptop reranker's own match probability, 0 to 1, when it ran (plan 7.12a); null otherwise. */
+        val rerank: Double? = null,
+    )
 
     /** How much of the matches the phone model is given: a quick look, or one deeper look. */
-    enum class Depth { SHORT, DEEP }
+    enum class Depth {
+        /** One note, in full: the reranker is sure which one answers the question. Fastest to read. */
+        ONE, SHORT, DEEP
+    }
 
     /** Real matches only (score at or above the laptop's "good" value), best first; empty on any failure. */
     suspend fun search(question: String, k: Int = SEARCH_HITS): List<Hit> {
@@ -120,7 +131,9 @@ class LaptopRecall(private val post: suspend (String) -> MemorySync.Reply?) {
                 val text = h.optString("text").trim()
                 val score = h.optDouble("score", 0.0)
                 if (text.isEmpty() || score.isNaN() || score < good) null
-                else Hit(text, h.optString("source", "memory"), score, h.optString("title").takeIf { it.isNotBlank() && !h.isNull("title") }, good)
+                else Hit(text, h.optString("source", "memory"), score, h.optString("title").takeIf { it.isNotBlank() && !h.isNull("title") }, good,
+                    // A value outside 0 to 1 is a raw score, which the bars below don't fit: ignored.
+                    (if (h.has("rerank") && !h.isNull("rerank")) h.optDouble("rerank") else Double.NaN).takeIf { !it.isNaN() && it in 0.0..1.0 })
             }.sortedByDescending { it.score }
         }
 
@@ -137,7 +150,7 @@ class LaptopRecall(private val post: suspend (String) -> MemorySync.Reply?) {
 
         /** "where's my passport", "what's our wifi password", "who is my dentist": about cfg, so worth a quick look. */
         private val PERSONAL = Regex(
-            """^(?:hey |ok |okay )?(?:geeg,? )?(?:what|where|when|who|which|how)(?:'s|'re| is| are| was| were| did| do| does)? (?:(?:the|that|those|this) \w+ (?:i|we) |(?:i|we) |my |our )""",
+            """^(?:hey |ok |okay )?(?:geeg,? )?(?:what|where|when|who|which|how)(?:'s|'re| is| are| was| were| did| do| does)? (?:(?:the|that|those|this) \w+ (?:i|we) |(?:i|we) |my |our )|^(?:what|which) \w+ (?:did|do|have) (?:i|we) """,
             RegexOption.IGNORE_CASE,
         )
 
@@ -173,6 +186,13 @@ class LaptopRecall(private val post: suspend (String) -> MemorySync.Reply?) {
         /** About 275 tokens in all, some 5 s of reading on the phone; a call says [app.geeg.call.LOOK_FURTHER_LEAD] first. */
         const val DEEP_CHARS = 450
         /** The best match is "low" within this much of the laptop's bar; matches this close together are a toss-up. */
+        /**
+         * Reranker bars (provisional until measured on the 7.10 made-up set): the top note is
+         * clearly the answer, the next one clearly isn't, and below the low bar nothing is sure.
+         */
+        const val RERANK_SURE = 0.8
+        const val RERANK_REST = 0.4
+        const val RERANK_LOW = 0.3
         const val LOW_MARGIN = 0.1
         const val CLOSE_MARGIN = 0.05
 
@@ -198,6 +218,13 @@ class LaptopRecall(private val post: suspend (String) -> MemorySync.Reply?) {
         fun depthFor(question: String, hits: List<Hit>): Depth {
             if (hits.isEmpty()) return Depth.SHORT
             val best = hits.first()
+            // With the reranker's own score the bars mean the same for every question.
+            val sure = best.rerank
+            if (sure != null) {
+                val second = hits.getOrNull(1)?.rerank ?: 0.0
+                if (sure >= RERANK_SURE && second <= RERANK_REST) return Depth.ONE
+                if (sure < RERANK_LOW) return Depth.DEEP
+            }
             return when {
                 NEEDS_DEPTH.containsMatchIn(question) -> Depth.DEEP
                 best.score < best.good + LOW_MARGIN -> Depth.DEEP
@@ -218,6 +245,12 @@ class LaptopRecall(private val post: suspend (String) -> MemorySync.Reply?) {
         /** One line for the model's "keep in mind" message. Chat hits are quoted as past talk, not as facts. */
         fun line(hits: List<Hit>, depth: Depth = Depth.SHORT): String? {
             if (hits.isEmpty()) return null
+            if (depth == Depth.ONE) {
+                val h = hits.first()
+                val from = if (h.source == "memory") "memory" else "past chat" + (h.title?.let { " \"$it\"" } ?: "")
+                return "From cfg's saved memory and past chats (answer from this; say so if it doesn't cover it): ($from) " +
+                    h.text.replace(Regex("\\s+"), " ").take(DEEP_CHARS)
+            }
             if (depth == Depth.DEEP) {
                 return "You looked further into cfg's saved memory and past chats (answer from these; put them together; say plainly if they still don't cover it): " +
                     hits.take(DEEP_HITS).withIndex().joinToString(" | ") { (i, h) ->
