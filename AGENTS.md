@@ -58,6 +58,9 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
      that hand off) while your own build or test run is going. Do those with no lock held, one at a
      time.
    - Pictures are off, and they never run beside the 9B.
+   - Never call the 9B at :8091 directly. Use the laptop app only (`/v1` or `/handoff`), where the
+     gate caps background answers at 400 tokens, turns thinking off, cuts at 25 s and rests 60 s
+     between requests (cfg, Dec 16: "just act carefully"). Copy big model files to phones over Wi-Fi.
 3. **Nothing personal goes to a worker phone or a free cloud model.** That covers cfg's memory,
    chats, old chat exports, names and message text. Workers get task-scoped packets and work-only
    memory. An automated test enforces this, and it's a hard gate.
@@ -78,6 +81,25 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
 8. **Every voice command is written up in docs/COMMANDS.md before it is built.** Every feature has a
    switch, off by default, and can be removed.
 9. **Reports open with the result in plain sentences**, since they may be read out on a call.
+
+10. **Testing runs in batches** (cfg, Dec 16, 3:02 to 3:10 AM PT).
+   - Each batch is one test run of the farm, the eval loop, a together round, a bake-off, laptop
+     tests or N30 live checks. Its owner thread (N30, laptop or swarm) writes one report per batch.
+     The report goes to the manager and to "Bring Geeg together", and it reaches cfg in the project
+     chat. cfg answers from the phone.
+   - Every farm and eval run, gating runs included, uses all 8 worker phones. A phone is dropped only
+     for a crash, low charge, being off adb or a bug, and the report names it with the reason. Each
+     phone keeps a running log at `C:\Geeg\workers\<ID>\phone.log`.
+   - Report sections, each with a bold label, in this order:
+     - **Ran:** device, build, what was tested.
+     - **Results:** counts and scores.
+     - **Phones:** ran, dropped, why ("n/a" for laptop-only runs).
+     - **Problems:** crashes, power cuts, failing areas, per-phone log signs.
+     - **Changes I'd make.**
+     - **Decisions for next batch:** numbered questions with 2 to 4 options each, your pick first.
+       Mark anything that needs cfg's yes or hands with [cfg], naming the device.
+   - The next batch waits on large decisions until cfg answers: a model swap, a download, dropping
+     a phone for good, hardware, or a change in what gets tested. Small choices stay with the owner.
 
 ## Quick answers
 - **Who may install on the N30?** Only the N30 thread, after a verified backup and green tests.
