@@ -59,6 +59,9 @@ G=/data/geeg
     fi
     if [ -z "$PID" ] && [ -n "$IP" ]; then
       MODEL=""; THREADS=4; CPUMASK=""; CTX=4096; LOADMODE=""; HOST=""; ALLOW_MLOCK=""; MINFREE_KB=300000
+      # llama-server keeps up to 8 GB of old prompts in RAM by default (--cache-ram 8192); the agent barely reuses
+      # prompts, so keep at most 128 MB, none on phones with 4 GB or less (serve.conf may set CACHERAM)
+      MT=$(sed -n 's/^MemTotal: *\([0-9]*\).*/\1/p' /proc/meminfo); CACHERAM=128; [ "${MT:-0}" -le 4500000 ] && CACHERAM=0
       [ -f $G/serve.conf ] && . $G/serve.conf
       case "$LOADMODE" in *mlock*) [ "$ALLOW_MLOCK" = 1 ] || LOADMODE=mmap ;; esac
       TOKEN=$(sed -n 's/.*"token": *"\([^"]*\)".*/\1/p' $G/worker.json)
@@ -66,9 +69,9 @@ G=/data/geeg
         RUN_IP=$IP
         echo "$TOKEN" > $G/api-key; chmod 600 $G/api-key   # a file, so the token is not in `ps`
         TS=""; [ -n "$CPUMASK" ] && TS="taskset $CPUMASK"; LM=""; [ -n "$LOADMODE" ] && LM="-lm $LOADMODE"
-        echo "$(date) starting $MODEL on $IP:8092 threads=$THREADS mask=$CPUMASK" >> $LOG
+        echo "$(date) starting $MODEL on $IP:8092 threads=$THREADS mask=$CPUMASK cache-ram=${CACHERAM}MB" >> $LOG
         $TS $G/bin/llama-server -m "$G/models/$MODEL" --host "$IP" --port 8092 \
-          --api-key-file $G/api-key -t "$THREADS" -c "$CTX" --parallel 1 --no-webui $LM \
+          --api-key-file $G/api-key -t "$THREADS" -c "$CTX" --parallel 1 --no-webui --cache-ram "$CACHERAM" $LM \
           >> $G/server.log 2>&1 &
       else
         echo "$(date) not starting: model, worker.json or token missing" >> $LOG
