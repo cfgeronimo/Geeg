@@ -1,0 +1,66 @@
+# Geeg: rules for anyone (person or agent) building it
+
+Geeg is cfg's personal assistant. It has three parts that work as one:
+- **the N30**: the OnePlus N30 phone, which is the master;
+- **the laptop**: the hub;
+- **the worker phones**: eight phones that act as the swarm.
+
+The one plan everything follows is **docs/FINISH_PLAN.md**, and the live copy is in the project files
+as GEEG_FINISH_PLAN.md. Add new work there as a step. Never start work on the side.
+
+Call cfg "cfg" or "los", in lowercase.
+
+## The three code lines
+| Part | Branch (PR) | Owner thread | Build and test |
+|---|---|---|---|
+| N30 Android app (`app/`, package app.geeg) | `claude/project-thread-3jzinm` (PR 1) | "Geeg - N30 Application Development" | On the laptop in C:\projects\Geeg: `JAVA_HOME=C:\Android\jdk-17`, `gradlew test assembleDebug lint` with a 2 GB heap, then stop the daemon. arm64 only. |
+| Laptop app (`laptop/swarm/`: hub, ladder, mind, recall, media) | `claude/project-thread-5m2v38` (PR 6) | "Geeg - Laptop Application Development" | `python -m pytest laptop/swarm` (stdlib apart from tests). It runs as a hidden service on 192.168.1.7:8770. |
+| Worker phones (`laptop/swarm/` coordinator, provision, tune) | `claude/project-thread-p51jdw` (PR 5) | "Swarm Phone Development" | Tests in `laptop/swarm/test_*.py`. Phones run llama-server through Magisk service.d. The coordinator is on 127.0.0.1:8771. |
+
+The cloud containers have no Android SDK. Android builds and every device step run on the laptop
+through Remote Control, with hidden windows only (no console windows on cfg's screen).
+
+## Standing rules
+1. **The N30 (adb serial de55e241)**
+   - Only the N30 thread uses it.
+   - Back it up before every install with `tools/n30-backup.ps1`, to D:\Geeg\backups\n30\, and check
+     that the backup opens.
+   - Install only when tests, build and lint pass.
+   - App updates need no further yes (cfg's standing go-ahead).
+2. **Heavy laptop jobs**
+   - Take `C:\Geeg\heavy.lock`, a JSON file {"who", "what", "at" in unix seconds} that goes stale
+     after 45 minutes, before:
+     - a benchmark;
+     - a swarm run;
+     - loading the 9B, or background use of it (reflection, indexing, practice runs, the teacher);
+     - pictures.
+   - When you're waiting for the lock, write `C:\Geeg\heavy.wait`.
+   - Keep each hold to about 10 minutes.
+   - N30 builds are exempt, but they still write the lock.
+   - Pictures are off, and they never run beside the 9B.
+3. **Nothing personal goes to a worker phone or a free cloud model.** That covers cfg's memory,
+   chats, old chat exports, names and message text. Workers get task-scoped packets and work-only
+   memory. An automated test enforces this, and it's a hard gate.
+4. **The N30 is the memory master.** The laptop holds a synced read copy. "Forget" removes an item
+   everywhere.
+5. **Needs cfg's yes:**
+   - sends, payments and deletes (the app asks on the N30);
+   - model swaps and new model downloads;
+   - merging into main;
+   - anything that leaves home.
+   cfg's answer has to be his own words or his tap on a card.
+6. **Free and local by default.** The 9B (Qwen3.5 9B abliterated, L1 on :8091) is the laptop model.
+   Claude Opus runs only through cfg's plan and is capped. Free cloud models (Groq and others) are on
+   hold unless cfg turns them on.
+7. **HomeHub (C:\MediaServer) is read-only** apart from play controls.
+   - Never delete Jellyfin items.
+   - C:\Media is cfg's data.
+8. **Every voice command is written up in docs/COMMANDS.md before it is built.** Every feature has a
+   switch, off by default, and can be removed.
+9. **Reports open with the result in plain sentences**, since they may be read out on a call.
+
+## Quick answers
+- **Who may install on the N30?** Only the N30 thread, after a verified backup and green tests.
+- **What must you hold before a heavy laptop job?** `C:\Geeg\heavy.lock`. N30 builds write it but
+  don't wait for it.
+- **What may be sent to a worker phone?** Only task text and work-only memory, never anything personal.
