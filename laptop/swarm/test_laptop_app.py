@@ -277,8 +277,10 @@ class DispatchAndJobsTest(unittest.TestCase):
 
     def test_unparseable_plan_falls_back_to_goal(self):
         self.assertEqual(a.Jobs.parse_plan('{"not": "a list"}', "goal"), ["goal"])
-        self.assertEqual(a.Jobs.parse_plan('[{"instruction": "x", "kind": "nope", "depends_on": ["a", 1, true]}]', "g"),
-                         [{"instruction": "x", "kind": "nope", "depends_on": [0]}])
+        self.assertEqual(a.Jobs.parse_plan('["y", {"instruction": "x", "kind": "nope", "depends_on": ["a", 1, true]}]', "g"),
+                         ["y", {"instruction": "x", "kind": "nope", "depends_on": [0]}])
+        # a one-part plan narrows the job, so the job itself is done as asked
+        self.assertEqual(a.Jobs.parse_plan('[{"instruction": "only cost", "kind": "research", "depends_on": []}]', "g"), ["g"])
         self.assertEqual(a.Jobs.parse_plan("no list here", "goal"), ["goal"])
         self.assertEqual(a.Jobs.parse_plan('["a","b"]', "g"), ["a", "b"])
         self.assertEqual(len(a.Jobs.parse_plan(json.dumps([str(i) for i in range(20)]), "g")), a.MAX_PARTS)

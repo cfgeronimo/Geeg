@@ -87,10 +87,13 @@ PLAN_PROMPT = (
     "(research one angle, extract, draft one section). Reply with only JSON: a list of objects "
     '{{"instruction": a complete instruction, "kind": one of {kinds}, "depends_on": [numbers of earlier parts '
     "whose results this part needs, counted from 1]}}. Use the lightest kind that fits. "
+    "Together the parts must cover everything the job asks for: one part for each thing it names "
+    "(for example cost, lifespan and safety are three parts). "
     "If it cannot be split, reply with a one-item list.\n\nJob: {goal}")
 CHECK_PROMPT = (
     "You check another model's work. Instruction:\n{task}\n\nAnswer:\n{answer}\n\n"
-    "Does the answer follow the instruction and avoid obvious errors? "
+    "Does the answer do everything the instruction asks, without obvious errors? "
+    "Fail it if it leaves out something the instruction names or stops mid-sentence. "
     'Reply with only JSON: {{"verdict": "pass" or "fail", "reason": one short reason}}.')
 PART_KINDS = ["extract", "classify", "summarize", "research", "draft"]
 PLAN_FORMAT = {"type": "json_schema", "json_schema": {"name": "plan", "strict": True, "schema": {
@@ -261,7 +264,7 @@ class Jobs:
             self.store.db.execute(f"UPDATE jobs SET {sets}, updated=? WHERE id=?", (*f.values(), time.time(), jid))
 
     def add(self, goal: str, parts: list[str] | None = None, kind: str = "research", check: bool = True,
-            max_tokens: int = 400, source: str = "desktop") -> int:
+            max_tokens: int = 700, source: str = "desktop") -> int:
         now = time.time()
         with self.store.lock:
             jid = self.store.db.execute(
@@ -323,6 +326,8 @@ class Jobs:
             elif isinstance(x, dict) and isinstance(x.get("instruction"), str) and x["instruction"].strip():
                 deps = [d - 1 for d in x.get("depends_on") or [] if isinstance(d, int) and not isinstance(d, bool)]
                 parts.append({"instruction": x["instruction"].strip(), "kind": x.get("kind"), "depends_on": deps})
+        if len(parts) == 1:      # a one-part plan tends to narrow the job: do the job as it was asked
+            return [goal]
         return parts[:MAX_PARTS] or [goal]
 
     def get(self, jid: int) -> dict | None:
@@ -417,6 +422,9 @@ class Jobs:
     def _retry(self, j: dict, p: dict, t: dict, producer: str | None, why: str):
         """The cascade after a failed check: once more on another worker, then the biggest model, then give up."""
         tried = list(dict.fromkeys((t["request"].get("avoid") or []) + ([producer] if producer else [])))
+        if why == "cut off":     # it ran out of room, so give the retry more
+            t = dict(t, request=dict(t["request"], max_tokens=min(2000, int(t["request"].get("max_tokens", 256)) * 2)))
+
         def again(req: dict, note: str) -> dict:
             if t["state"] == "completed":      # an unchecked part is already final: run a fresh task instead
                 return {"task_id": self.store.add_task(req, verify=bool(j["check_parts"]))}
@@ -444,7 +452,9 @@ class Jobs:
         producer = res.get("worker") or t.get("worker")
         if not p["check_task"]:
             # 1) free hard checks, before any model is asked
-            why = hard_check(task_text(t), res.get("finish"))
+            used = (res.get("usage") or {}).get("completion_tokens") or 0
+            cut = used and used >= int(t["request"].get("max_tokens", 256))
+            why = hard_check(task_text(t), "length" if cut else res.get("finish"))
             if why:
                 self.learner.record_quality(kind, self.worker_model(producer), False, 1.0)
                 return self._retry(j, p, t, producer, why)
@@ -712,7 +722,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                     return self.send(400, {"error": "need goal"})
                 pl = b.get("parts") if isinstance(b.get("parts"), list) else None
                 jid = jobs.add(b["goal"], [str(p) for p in pl] if pl else None, str(b.get("kind", "research")),
-                               bool(b.get("check", True)), int(b.get("max_tokens", 400)), "desktop")
+                               bool(b.get("check", True)), int(b.get("max_tokens", 700)), "desktop")
                 return self.send(201, jobs.get(jid))
             if len(parts) == 3 and parts[0] == "jobs" and parts[1].isdigit() and parts[2] == "cancel":
                 if not self.gate(False):
