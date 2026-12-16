@@ -85,6 +85,11 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
   for it, N30 builds included. Also wait for `C:\Geeg\l1.writing` to go away, and stop Gradle after
   each run.
 - **What may be sent to a worker phone?** Only task text and work-only memory, never anything personal.
+- Farm native code: the plain farm build compiles llama.cpp for armv8-a (all 8 workers; P1 to P4 are
+  Snapdragon 835). `-PfarmArm=fast` builds the N30's armv8.2-a+dotprod+fp16 code instead, for P5 to P8
+  only. Build the plain one first, copy both APKs to `C:\Geeg\farm\apk-<sha>\`, build the fast one,
+  copy its app APK to `C:\Geeg\farm\apk-<sha>-fast\`, then put the plain APKs back in
+  `app\build\outputs` (the install gate compares the plain app APK). The test APK is the same for both.
 - Test farm (finish plan step 8): the farm build is `gradlew :app:assembleFarm :app:assembleFarmAndroidTest` (package `app.geeg.test`, test package `app.geeg.test.test`, runner `androidx.test.runner.AndroidJUnitRunner`, sandbox laptop port from `-PfarmPort`, default 8779). It goes on worker phones only and kills itself on the N30. Tests are in `app/src/androidTest`.
 - Install gate (`tools/n30-install-gate.ps1`, reads `C:\Geeg\farm\reports\<commit>.json`): the live N30 gets a build only when the farm report for that exact commit is all green (phone shards plus any laptop reruns), the JVM tests, build and lint passed on the laptop, and the backup is verified. Any red or missing shard means no install.
 - Farm replay (plan step 8b): `app/src/androidTest/assets/farm/cases.jsonl` holds made-up request cases (tool, recall, sorter, system, call_system, selfcheck, speech, chat); `FarmReplayTest` runs one test per case, so shards split them. Another case file: put it in `/sdcard/Android/data/app.geeg.test/files/` and add `-e cases <file>.jsonl` (no new build needed; a case may leave out `expect`, give `turns` for a conversation, and carry `area` and `rubric`). `chat` cases need a model file in `/sdcard/Android/data/app.geeg.test/files/models/` named as in `local/PhoneModel.kt` and owned by the test app's uid. Only the replay: `-e class app.geeg.farm.FarmReplayTest`. Results per case land in `/sdcard/Android/data/app.geeg.test/files/farm_results.jsonl`.
