@@ -27,10 +27,13 @@ BASE_PORT = 18201
 MAX = 8
 DROP = ("chat_template_kwargs", "cache_prompt", "kind", "job", "avoid", "biggest", "min_b", "test_run", "source")
 PRESETS = [   # starting points; cfg can edit the model. Limits as listed in docs/LAPTOP_APP.md (check the provider's page)
-    {"label": "Groq", "url": "https://api.groq.com/openai/v1", "model": "openai/gpt-oss-120b", "daily": 900},
-    {"label": "OpenRouter (free models)", "url": "https://openrouter.ai/api/v1", "model": "openai/gpt-oss-120b:free", "daily": 45},
-    {"label": "Cerebras", "url": "https://api.cerebras.ai/v1", "model": "gpt-oss-120b", "daily": 300},
-    {"label": "Google Gemini", "url": "https://generativelanguage.googleapis.com/v1beta/openai", "model": "", "daily": 200},
+    # Groq free: 10 requests/min, 100/day, 8K tokens/min per model, so a small window keeps one prompt under the minute limit
+    {"label": "Groq", "url": "https://api.groq.com/openai/v1", "model": "openai/gpt-oss-120b", "daily": 95, "ctx": 6000},
+    {"label": "OpenRouter (free models)", "url": "https://openrouter.ai/api/v1",
+     "model": "nvidia/nemotron-3-ultra-550b-a55b:free", "daily": 45, "ctx": 32768},
+    # Google reads and trains on free-tier prompts
+    {"label": "Google Gemini", "url": "https://generativelanguage.googleapis.com/v1beta/openai",
+     "model": "gemini-3.5-flash-lite", "daily": 450, "ctx": 32768},
 ]
 
 
@@ -47,6 +50,8 @@ class Relays:
         self.servers: dict[str, ThreadingHTTPServer] = {}
         self.tokens: dict[str, str] = {}
         self.usage_file = self.keyfile.with_name("relay-usage.json")
+        self.blocked: dict[str, float] = {}     # provider said "limit reached": no calls until this time
+        self.remaining: dict[str, int] = {}     # the provider's own count of requests left today, when it sends one
 
     # ----- storage -----
     def _keys(self) -> dict:
@@ -87,8 +92,44 @@ class Relays:
     def list(self) -> list[dict]:
         return [{"id": p["id"], "label": p["label"], "url": p["url"], "model": p["model"], "daily": p["daily"],
                  "ctx": p.get("ctx", 32768), "key_set": bool(p.get("key")),
-                 "key_end": p["key"][-4:] if len(p.get("key", "")) > 12 else "", "used_today": self.used(p["id"])}
+                 "key_end": p["key"][-4:] if len(p.get("key", "")) > 12 else "", "used_today": self.used(p["id"]),
+                 "left_today": self.left(p), "paused_s": max(0, round(self.blocked.get(p["id"], 0) - time.time()))}
                 for p in self._all()]
+
+    def left(self, p: dict) -> int:
+        n = p["daily"] - self.used(p["id"])
+        if p["id"] in self.remaining:
+            n = min(n, self.remaining[p["id"]])
+        return max(0, n)
+
+    def usable(self, pid: str) -> bool:
+        p = self.get(pid)
+        return bool(p and p.get("key") and self.left(p) > 0 and time.time() >= self.blocked.get(pid, 0))
+
+    def _note_headers(self, pid: str, headers, limited: bool = False):
+        """Trust the provider's own numbers over ours: requests left today, and how long to wait after a 429."""
+        try:
+            left = headers.get("x-ratelimit-remaining-requests")
+            if left is not None:
+                self.remaining[pid] = int(float(left))
+        except (ValueError, TypeError, AttributeError):
+            pass
+        if limited:
+            try:
+                wait = float(headers.get("retry-after") or 0)
+            except (ValueError, TypeError, AttributeError):
+                wait = 0
+            self.blocked[pid] = time.time() + (wait if wait > 0 else 900)
+
+    def migrate(self):
+        """Presets that were wrong when cfg first attached one (Groq's free limit is 100 a day, not 1,000)."""
+        provs, changed = self._all(), False
+        for p in provs:
+            if "api.groq.com" in p.get("url", "") and p.get("daily", 0) > 95:
+                p.update(daily=95, ctx=6000)
+                changed = True
+        if changed:
+            self._write(provs)
 
     # ----- add / change / remove -----
     def save(self, b: dict) -> dict:
@@ -109,7 +150,8 @@ class Relays:
             provs.append(cur)
         cur.update(url=url, model=model, label=str(b.get("label") or cur.get("label") or "Cloud model")[:40],
                    daily=max(1, min(100000, int(b.get("daily") or cur.get("daily") or 50))),
-                   ctx=max(2048, min(1000000, int(b.get("ctx") or cur.get("ctx") or 32768))))
+                   ctx=max(2048, min(1000000, int(b.get("ctx") or cur.get("ctx") or next(
+                       (x.get("ctx") for x in PRESETS if x["url"] == url), None) or 32768))))
         if isinstance(b.get("key"), str) and b["key"].strip():
             cur["key"] = b["key"].strip()
         self._write(provs)
@@ -134,6 +176,7 @@ class Relays:
         return True
 
     def start(self):
+        self.migrate()
         for p in self._all():
             self._attach(p)
 
@@ -159,7 +202,10 @@ class Relays:
         p = self.get(pid)
         if not p or not p.get("key"):
             return 503, {}, json.dumps({"error": {"message": "this cloud model has no key yet"}}).encode()
-        if self.used(pid) >= p["daily"]:
+        if time.time() < self.blocked.get(pid, 0):
+            mins = max(1, round((self.blocked[pid] - time.time()) / 60))
+            return 429, {}, json.dumps({"error": {"message": f"{p['label']} says its limit is reached; trying again in {mins} min"}}).encode()
+        if self.left(p) <= 0:
             return 429, {}, json.dumps({"error": {"message": f"today's cap of {p['daily']} requests for {p['label']} is used up"}}).encode()
         out = {k: v for k, v in body.items() if k not in DROP}
         out["model"] = p["model"]
@@ -175,6 +221,7 @@ class Relays:
         try:
             r = self.opener(req, timeout=timeout)
         except urllib.error.HTTPError as e:
+            self._note_headers(pid, e.headers, limited=e.code == 429)
             try:
                 err = json.loads(e.read()).get("error")
                 msg = err.get("message") if isinstance(err, dict) else str(err)
@@ -183,6 +230,7 @@ class Relays:
             return e.code, {}, json.dumps({"error": {"message": f"{p['label']}: {msg or 'error ' + str(e.code)}"[:300]}}).encode()
         except (OSError, ValueError) as e:
             return 502, {}, json.dumps({"error": {"message": f"{p['label']} could not be reached: {str(e)[:160]}"}}).encode()
+        self._note_headers(pid, getattr(r, "headers", None))
         if out.get("stream"):
             return 200, {"Content-Type": "text/event-stream"}, r
         with r:
@@ -229,9 +277,10 @@ class Relays:
             def do_GET(self):
                 path = self.path.split("?")[0]
                 p = relays.get(pid)
-                if path == "/health":
-                    ok = bool(p and p.get("key"))
-                    return self._send(200 if ok else 503, {"status": "ok" if ok else "no key"})
+                if path == "/health":      # used up or paused shows as "off", so the router leaves it alone
+                    ok = relays.usable(pid)
+                    why = "ok" if ok else "no key" if not (p and p.get("key")) else "limit reached for now"
+                    return self._send(200 if ok else 503, {"status": why})
                 if not self._ok():
                     return
                 if path == "/props":

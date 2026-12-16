@@ -111,6 +111,11 @@ CHECK_FORMAT = {"type": "json_schema", "json_schema": {"name": "check", "strict"
 _REFUSAL = re.compile(r"^\W*(i('m| am) (sorry|unable)|i can(no|')t (help|assist|do)|as an ai\b|sorry, (but )?i)", re.I)
 
 
+def is_cloud(wid: str | None) -> bool:
+    """C1, C2…: a hosted model attached through relay.py."""
+    return bool(wid) and wid[0] == "C" and wid[1:].isdigit()
+
+
 def hard_check(text: str, finish: str | None = None) -> str | None:
     """Free checks before any model is asked: returns why the answer is unusable, or None."""
     t = (text or "").strip()
@@ -204,6 +209,9 @@ class LearningDispatcher(c.Dispatcher):
             held = self.learner.held      # on hold: only work cfg sends to that device by name
             if t["request"].get("job") or t["request"].get("test_run"):
                 held = held | self.learner.reserved(now)      # chat and hand-offs come before background work
+            if t["request"].get("job"):
+                # free cloud models have small daily allowances: never spent on job parts, plans or merges
+                held = held | {wid for wid in workers if is_cloud(wid)}
             free = [w for wid, w in workers.items() if wid not in busy and wid not in avoid
                     and c.is_available(w, now) and (wid == t["want_worker"] if t["want_worker"] else wid not in held)]
             req = t["request"]
@@ -425,7 +433,7 @@ class Jobs:
 
     def _biggest(self) -> dict | None:
         now = time.time()
-        live = [w for w in self.store.workers() if c.is_available(w, now)]
+        live = [w for w in self.store.workers() if c.is_available(w, now) and not is_cloud(w["id"])]
         return max(live, key=lambda w: model_size_b(w.get("model")), default=None)
 
     def _retry(self, j: dict, p: dict, t: dict, producer: str | None, why: str):

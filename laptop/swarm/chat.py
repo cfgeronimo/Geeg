@@ -300,7 +300,7 @@ class ChatEngine:
                                          int(opts.get("max_tokens") or 2000))
                     meta.update(model=r["model"], worker="Claude", helm=True)
                     helmed = True
-                except Exception as e:      # no credit, bad key, network: the local models take over
+                except Exception as e:      # no credit, bad key, network, or it declined: the local models take over
                     if want == "helm":
                         raise RuntimeError(str(e)) from e
                     del answer[:]
@@ -319,6 +319,11 @@ class ChatEngine:
                 if not w:
                     raise RuntimeError("No model is up right now. Start the laptop model (port 8091) or a phone worker.")
                 meta.update(model=model_key(w.get("model")), worker=w["id"])
+                if w["id"][:1] == "C" and w["id"][1:].isdigit() and not raw:
+                    # a hosted model: your memory and project files stay on the laptop, only the chat goes out
+                    msgs = self.messages(conv, "")
+                    meta.update(memories=[], files=[])
+                    emit("step", {"text": "Memory and files kept on the laptop"})
                 emit("step", {"text": "Thinking" if think else "Writing", "worker": w["id"], "model": meta["model"]})
                 started = [False]
 

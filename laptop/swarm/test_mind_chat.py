@@ -347,6 +347,18 @@ class HelmTest(unittest.TestCase):
         self.assertEqual((st["key_set"], st["key_end"]), (True, "1234"))
         self.assertNotIn("sk-ant", json.dumps(st))
 
+    def test_a_refusal_or_empty_reply_goes_local_without_resting_claude(self):
+        from helm import HelmDeclined, MIN_TOKENS
+        import contextlib
+
+        def refusing(key, body, timeout):
+            self.assertGreaterEqual(body["max_tokens"], MIN_TOKENS)      # room for its thinking
+            return contextlib.nullcontext(iter([b'data: {"type": "message_delta", "delta": {"stop_reason": "refusal"}}']))
+        h, _ = self.make(refusing)
+        with self.assertRaises(HelmDeclined):
+            h.complete([{"role": "user", "content": "x"}], max_tokens=200)
+        self.assertTrue(h.ready())
+
     def test_no_key_or_an_error_leaves_local_models_in_charge(self):
         from helm import HelmError
         nokey, _ = self.make(FakeClaude(["x"]), key=None)
@@ -431,7 +443,6 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(model_size_b(w["model"]), 120.0)
         base = c.worker_url(w)
         self.assertEqual(c.http_json(base + "/health", w["token"])["status"], "ok")
-        self.assertEqual(c.http_json(base + "/props", w["token"])["default_generation_settings"]["n_ctx"], 32768)
         out = c.http_json(base + "/v1/chat/completions", w["token"],
                           {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 9,
                            "chat_template_kwargs": {"enable_thinking": False}, "cache_prompt": True})
@@ -447,10 +458,31 @@ class RelayTest(unittest.TestCase):
         self.assertTrue(self.r.test("C1")["ok"])
         self.assertEqual(self.r.used("C1"), 2)
         self.assertIn("cap of 2", self.r.test("C1")["error"])     # today's allowance is never overrun
+        self.assertEqual(c.http_json(base + "/props", w["token"])["default_generation_settings"]["n_ctx"], 6000)
+        with self.assertRaises(urllib.error.HTTPError) as e:      # used up: it reads as off, so the router skips it
+            c.http_json(base + "/health", w["token"])
+        self.assertEqual(e.exception.code, 503)
         self.assertEqual(len(self.sent), 2)
         self.assertTrue(self.r.remove("C1"))
         self.assertFalse(any(w["id"] == "C1" for w in self.s.workers()))
         self.assertEqual(self.held, set())
+
+    def test_a_provider_429_pauses_it_and_old_groq_caps_are_corrected(self):
+        import io
+        self.r.save({"label": "Groq", "url": "https://api.groq.com/openai/v1", "model": "openai/gpt-oss-120b",
+                     "daily": 900, "key": "gsk_test_000000000000abcd"})
+        self.r.migrate()
+        self.assertEqual((self.r.get("C1")["daily"], self.r.get("C1")["ctx"]), (95, 6000))
+
+        def limited(req, timeout=0):
+            self.sent.append(1)
+            raise urllib.error.HTTPError("u", 429, "x", {"retry-after": "120", "x-ratelimit-remaining-requests": "0"},
+                                         io.BytesIO(b'{"error": {"message": "Rate limit reached"}}'))
+        self.r.opener = limited
+        self.assertIn("Rate limit", self.r.test("C1")["error"])
+        self.assertFalse(self.r.usable("C1"))
+        self.assertIn("limit is reached", self.r.test("C1")["error"])
+        self.assertEqual(len(self.sent), 1)                         # the second try never left the laptop
 
 
 class FitTest(unittest.TestCase):

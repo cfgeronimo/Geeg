@@ -25,8 +25,15 @@ API_URL = "https://api.anthropic.com/v1/messages"
 REST_S = 600           # after a failure (no credit, bad key, network) wait this long before trying again
 
 
+MIN_TOKENS = 8000      # the model thinks before it answers and that counts inside max_tokens
+
+
 class HelmError(Exception):
     pass
+
+
+class HelmDeclined(HelmError):
+    """Claude answered, but with a refusal or nothing usable. That turn goes to the local model; no rest."""
 
 
 def split(messages: list[dict]) -> tuple[str, list[dict]]:
@@ -110,7 +117,8 @@ class Helm:
         if not turns:
             raise HelmError("nothing to ask")
         model = self.conf()["model"]
-        body = {"model": model, "max_tokens": int(max_tokens), "messages": turns, "stream": True}
+        body = {"model": model, "max_tokens": max(int(max_tokens), MIN_TOKENS), "messages": turns, "stream": True}
+        stop_reason = None
         if system:
             body["system"] = system
         t0, parts = time.time(), []
@@ -132,6 +140,8 @@ class Helm:
                             parts.append(ev["delta"]["text"])
                             if on_text:
                                 on_text(ev["delta"]["text"])
+                        elif t == "message_delta":
+                            stop_reason = (ev.get("delta") or {}).get("stop_reason") or stop_reason
                         elif t == "error":
                             return self._fail(str((ev.get("error") or {}).get("message") or "Claude returned an error")[:300])
             except urllib.error.HTTPError as e:
@@ -148,8 +158,10 @@ class Helm:
             except (OSError, ValueError) as e:
                 return self._fail(f"Claude could not be reached: {str(e)[:160]}")
         text = "".join(parts).strip()
+        if stop_reason == "refusal":
+            raise HelmDeclined("Claude declined this one")
         if not text and not (stop is not None and stop.is_set()):
-            return self._fail("Claude gave no answer")
+            raise HelmDeclined("Claude gave no answer" + (f" ({stop_reason})" if stop_reason else ""))
         self.last_error = ""
         return {"text": text, "model": model, "seconds": round(time.time() - t0, 1)}
 
