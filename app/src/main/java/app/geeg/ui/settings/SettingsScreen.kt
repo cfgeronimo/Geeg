@@ -145,7 +145,7 @@ fun SettingsScreen(
             SwitchCard(R.string.smart_conversation_title, R.string.smart_conversation_detail, state.smartConversation, onSmartConversation)
             SwitchCard(R.string.projects_memory_title, R.string.projects_memory_detail, state.projectsMemory, onProjectsMemory)
             SwitchCard(R.string.laptop_handoff_title, R.string.laptop_handoff_detail, state.laptopHandoff, onLaptopHandoff)
-            LaptopLinkCard(state.laptopUrl, onSaveLaptopLink, onUnlinkLaptop)
+            LaptopLinkCard(state.laptopUrl, state.laptopState, onSaveLaptopLink, onUnlinkLaptop)
             state.cards.forEach { card ->
                 ProviderCardView(
                     card = card,
@@ -292,7 +292,7 @@ private fun SwitchCard(@androidx.annotation.StringRes title: Int, @androidx.anno
 }
 
 @Composable
-private fun LaptopLinkCard(linkedUrl: String?, onSave: (String, String) -> Unit, onUnlink: () -> Unit) {
+private fun LaptopLinkCard(linkedUrl: String?, link: app.geeg.laptop.LinkState, onSave: (String, String) -> Unit, onUnlink: () -> Unit) {
     var url by remember { mutableStateOf(linkedUrl ?: app.geeg.laptop.LaptopLink.DEFAULT_URL) }
     var token by remember { mutableStateOf("") }
     Card(
@@ -307,6 +307,19 @@ private fun LaptopLinkCard(linkedUrl: String?, onSave: (String, String) -> Unit,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
+            if (linkedUrl != null) {
+                Text(
+                    stringResource(
+                        when (link) {
+                            app.geeg.laptop.LinkState.OFF -> R.string.laptop_state_off
+                            app.geeg.laptop.LinkState.WIFI -> R.string.laptop_state_wifi
+                            app.geeg.laptop.LinkState.USB -> R.string.laptop_state_usb
+                            app.geeg.laptop.LinkState.RECONNECTING -> R.string.laptop_state_reconnecting
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
             OutlinedTextField(
                 value = url,
                 onValueChange = { url = it },

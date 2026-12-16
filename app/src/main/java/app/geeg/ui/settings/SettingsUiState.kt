@@ -21,6 +21,8 @@ data class SettingsUiState(
     val laptopHandoff: Boolean = false,
     /** The Geeg Laptop app this phone is linked to; null when not linked. The token is never in the state. */
     val laptopUrl: String? = null,
+    /** How the phone reaches the laptop app now. */
+    val laptopState: app.geeg.laptop.LinkState = app.geeg.laptop.LinkState.OFF,
 )
 
 /** The model on the phone: which one Geeg uses, and which files are there. */

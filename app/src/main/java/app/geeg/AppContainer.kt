@@ -70,7 +70,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     /** Mirrors the "Laptop hand-off" switch so routing can read it on every message. */
     @Volatile private var handoffOn = false
 
-    private val handoff = app.geeg.laptop.Handoff(on = { handoffOn }, links = { laptopLinks.get() })
+    val handoff = app.geeg.laptop.Handoff(on = { handoffOn }, links = { laptopLinks.get() })
 
     /** The chat's router: phone only by default; with Laptop hand-off on, harder work goes to the laptop app. */
     val router = CommandingRouter(
@@ -105,6 +105,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     fun watchLaptopHandoff() {
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
             laptopLinks.importFrom(File(appContext.filesDir, "laptop_link.json"))
+            launch { handoff.watch({ url -> app.geeg.laptop.Handoff.httpReachable(url) }) }
             assistSettings.settings.collect { handoffOn = it.laptopHandoff }
         }
     }

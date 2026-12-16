@@ -39,6 +39,7 @@ class SettingsViewModel(
     /** Runs after the "Phone tools" switch is saved; the app passes root grants (decision D1). */
     private val onPhoneToolsChanged: (Boolean) -> Unit = {},
     private val laptopLinks: app.geeg.laptop.LaptopLinkStore? = null,
+    private val laptopState: kotlinx.coroutines.flow.Flow<app.geeg.laptop.LinkState>? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SettingsUiState())
@@ -69,6 +70,9 @@ class SettingsViewModel(
             viewModelScope.launch {
                 store.settings.collect { a -> _state.update { it.copy(phoneTools = a.phoneTools, smartConversation = a.smartConversation, projectsMemory = a.projectsMemory, laptopHandoff = a.laptopHandoff) } }
             }
+        }
+        laptopState?.let { flow ->
+            viewModelScope.launch { flow.collect { st -> _state.update { it.copy(laptopState = st) } } }
         }
         laptopLinks?.let { links ->
             viewModelScope.launch {
@@ -201,6 +205,7 @@ class SettingsViewModel(
                     assist = container.assistSettings,
                     onPhoneToolsChanged = { on -> RootGrants.apply(container.appContext, on) },
                     laptopLinks = container.laptopLinks,
+                    laptopState = container.handoff.state,
                 )
             }
         }

@@ -92,14 +92,39 @@ class LaptopLinkStore(private val prefs: SharedPreferences, private val cipher: 
     }
 }
 
+/** How the phone reaches the laptop app right now, shown on the link card. */
+enum class LinkState { OFF, WIFI, USB, RECONNECTING }
+
 /**
  * While hand-off is on and a link is saved, the router's Laptop provider means the Geeg Laptop app:
  * its URL, its phone token and the [LaptopLink.AUTO_MODEL] model. Otherwise everything is as before
  * (the old hub URL, the Laptop key and model from Settings).
+ *
+ * Staying connected (cfg, Dec 16: "auto reconnect whenever it disconnects"): each request tries the
+ * route that last worked first, then the other one (the saved Wi-Fi address and [USB_URL], which
+ * the laptop keeps open with adb reverse), and retries a few times with short waits before the
+ * phone answers instead. [watch] probes both routes in the background so the next request starts
+ * on a working one.
  */
-class Handoff(private val on: () -> Boolean, private val links: () -> LaptopLink?) {
+class Handoff(
+    private val on: () -> Boolean,
+    private val links: () -> LaptopLink?,
+    private val pause: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
+    private val retryWaitsMs: List<Long> = listOf(1_000, 3_000),
+) {
+    @Volatile private var preferred: String? = null
+
+    private val _state = kotlinx.coroutines.flow.MutableStateFlow(LinkState.OFF)
+    val state: kotlinx.coroutines.flow.StateFlow<LinkState> = _state
 
     fun active(): LaptopLink? = if (on()) links() else null
+
+    /** The routes to try, the one that last worked first. */
+    fun routes(link: LaptopLink): List<String> {
+        val all = listOf(link.url, USB_URL).distinct()
+        val first = preferred?.takeIf { it in all } ?: return all
+        return listOf(first) + (all - first)
+    }
 
     fun keys(base: KeySource) = KeySource { p ->
         if (p == Provider.LAPTOP) active()?.token ?: base.keyFor(p) else base.keyFor(p)
@@ -109,11 +134,71 @@ class Handoff(private val on: () -> Boolean, private val links: () -> LaptopLink
         if (p == Provider.LAPTOP && active() != null) LaptopLink.AUTO_MODEL else base.modelFor(p)
     }
 
-    /** [laptopApp] is built for a link's URL; [plain] is the old laptop client. */
+    /** [laptopApp] is built for a route's URL; [plain] is the old laptop client. */
     fun client(plain: ChatClient, laptopApp: (String) -> ChatClient) = object : ChatClient {
         override suspend fun complete(model: String, messages: List<ChatMessage>, apiKey: ApiKey): ProviderResult {
             val link = active() ?: return plain.complete(model, messages, apiKey)
-            return laptopApp(link.url).complete(model, messages, apiKey)
+            var last: ProviderResult? = null
+            // Known down (the watcher or the last request failed): one quick pass, so the phone
+            // answers without waiting; the watcher brings the laptop back when it returns.
+            val tries = if (_state.value == LinkState.RECONNECTING) 0 else retryWaitsMs.size
+            for (attempt in 0..tries) {
+                if (attempt > 0) {
+                    _state.value = LinkState.RECONNECTING
+                    pause(retryWaitsMs[attempt - 1])
+                }
+                for (url in routes(link)) {
+                    val result = laptopApp(url).complete(model, messages, apiKey)
+                    if (!unreachable(result)) {
+                        reached(url)
+                        return result
+                    }
+                    last = result
+                }
+            }
+            _state.value = LinkState.RECONNECTING
+            return last!!
+        }
+    }
+
+    /**
+     * Background check every [everyMs] while hand-off is on: [reachable] answers whether a route
+     * replies at all. Runs until the caller's scope ends.
+     */
+    suspend fun watch(reachable: suspend (String) -> Boolean, everyMs: Long = WATCH_EVERY_MS) {
+        while (true) {
+            val link = active()
+            if (link == null) {
+                _state.value = LinkState.OFF
+            } else {
+                val ok = routes(link).firstOrNull { reachable(it) }
+                if (ok != null) reached(ok) else _state.value = LinkState.RECONNECTING
+            }
+            pause(everyMs)
+        }
+    }
+
+    private fun reached(url: String) {
+        preferred = url
+        _state.value = if (url == USB_URL) LinkState.USB else LinkState.WIFI
+    }
+
+    private fun unreachable(result: ProviderResult) = result is ProviderResult.Failure &&
+        (result.kind == ProviderResult.Failure.Kind.UNAVAILABLE || result.kind == ProviderResult.Failure.Kind.NETWORK)
+
+    companion object {
+        /** The laptop app over the USB cable: the laptop runs adb reverse tcp:8770 tcp:8770. */
+        const val USB_URL = "http://127.0.0.1:8770"
+        const val WATCH_EVERY_MS = 20_000L
+
+        /** True when anything answers HTTP at [url] within 2 s (any status counts: the server is up). */
+        fun httpReachable(url: String): Boolean = try {
+            val c = java.net.URL("$url/v1/models").openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 2_000
+            c.readTimeout = 2_000
+            try { c.responseCode > 0 } finally { c.disconnect() }
+        } catch (e: java.io.IOException) {
+            false
         }
     }
 }

@@ -72,6 +72,10 @@
     <string name="laptop_link_title">Geeg Laptop link</string>
     <string name="laptop_link_linked">Linked to %1$s</string>
     <string name="laptop_link_none">Not linked. Paste the phone token from the laptop\'s C:\\Geeg\\laptop.json.</string>
+    <string name="laptop_state_off">Hand-off is off</string>
+    <string name="laptop_state_wifi">Connected over Wi-Fi</string>
+    <string name="laptop_state_usb">Connected over USB</string>
+    <string name="laptop_state_reconnecting">Reconnecting… (the phone answers meanwhile)</string>
     <string name="laptop_link_url">Laptop app address</string>
     <string name="laptop_link_token">Phone token</string>
     <string name="laptop_link_save">Save link</string>

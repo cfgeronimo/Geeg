@@ -107,4 +107,85 @@ class LaptopHandoffTest {
         assertEquals("old-hub-token", keys.keyFor(Provider.LAPTOP)?.value)
         assertEquals(listOf("plain", "http://192.168.1.7:8770"), seen)
     }
+
+    private fun answering(up: Set<String>, seen: MutableList<String>) = { url: String ->
+        object : ChatClient {
+            override suspend fun complete(model: String, messages: List<ChatMessage>, apiKey: ApiKey): ProviderResult {
+                seen += url
+                return if (url in up) ProviderResult.Success("ok", 0, 0, "P5 qwen")
+                else ProviderResult.Failure(ProviderResult.Failure.Kind.UNAVAILABLE, "Could not reach the laptop")
+            }
+        }
+    }
+
+    private val noPlain = object : ChatClient {
+        override suspend fun complete(model: String, messages: List<ChatMessage>, apiKey: ApiKey): ProviderResult =
+            error("old client must not be used")
+    }
+
+    @Test
+    fun whenWifiDropsItSwitchesToUsbAndStartsThereNextTime() = runTest {
+        store.set("http://192.168.1.7:8770", "t")
+        val waits = mutableListOf<Long>()
+        val handoff = Handoff(on = { true }, links = { store.get() }, pause = { waits += it })
+        val seen = mutableListOf<String>()
+        val client = handoff.client(noPlain, answering(setOf(Handoff.USB_URL), seen))
+
+        assertTrue(client.complete("geeg-auto", ask("x"), ApiKey("t")) is ProviderResult.Success)
+        assertEquals(LinkState.USB, handoff.state.value)
+        seen.clear()
+        client.complete("geeg-auto", ask("x"), ApiKey("t"))
+        assertEquals(listOf(Handoff.USB_URL), seen)
+        assertTrue(waits.isEmpty())
+    }
+
+    @Test
+    fun aBriefDropIsRetriedThenAKnownOutageFallsBackAtOnce() = runTest {
+        store.set("http://192.168.1.7:8770", "t")
+        val waits = mutableListOf<Long>()
+        val up = mutableSetOf<String>()
+        val handoff = Handoff(on = { true }, links = { store.get() }, pause = { waits += it; up += "http://192.168.1.7:8770" })
+        val seen = mutableListOf<String>()
+        val client = handoff.client(noPlain, answering(up, seen))
+
+        // The laptop restarts: the first pass fails, the retry after a short wait gets through.
+        assertTrue(client.complete("geeg-auto", ask("x"), ApiKey("t")) is ProviderResult.Success)
+        assertEquals(listOf(1_000L), waits)
+        assertEquals(LinkState.WIFI, handoff.state.value)
+
+        // Fully down: retries, then the router's phone fallback; next time one quick pass only.
+        val down = Handoff(on = { true }, links = { store.get() }, pause = { waits += it })
+        val downClient = down.client(noPlain, answering(emptySet(), seen))
+        waits.clear()
+        assertTrue(downClient.complete("geeg-auto", ask("x"), ApiKey("t")) is ProviderResult.Failure)
+        assertEquals(listOf(1_000L, 3_000L), waits)
+        assertEquals(LinkState.RECONNECTING, down.state.value)
+        waits.clear()
+        downClient.complete("geeg-auto", ask("x"), ApiKey("t"))
+        assertTrue(waits.isEmpty())
+    }
+
+    @Test
+    fun theWatcherFindsTheLaptopAgainAndShowsTheRoute() = runTest {
+        store.set("http://192.168.1.7:8770", "t")
+        var on = true
+        var rounds = 0
+        val reachable = mutableSetOf<String>()
+        val states = mutableListOf<LinkState>()
+        val handoff = Handoff(on = { on }, links = { store.get() }, pause = {
+            states += handoffState!!.value
+            rounds++
+            when (rounds) {
+                1 -> reachable += Handoff.USB_URL
+                2 -> reachable += "http://192.168.1.7:8770"
+                3 -> on = false
+                else -> throw kotlinx.coroutines.CancellationException("done")
+            }
+        })
+        handoffState = handoff.state
+        try { handoff.watch({ it in reachable }) } catch (e: kotlinx.coroutines.CancellationException) { }
+        assertEquals(listOf(LinkState.RECONNECTING, LinkState.USB, LinkState.USB, LinkState.OFF), states)
+    }
+
+    private var handoffState: kotlinx.coroutines.flow.StateFlow<LinkState>? = null
 }
