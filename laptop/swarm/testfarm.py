@@ -1069,6 +1069,10 @@ def main(argv: list[str]) -> int:
         print(json.dumps(replay(cases, Phones(), only=o.phones.split(",") if o.phones else None,
                                 laptop_alone=alone)))
         return 0
+    if argv and argv[0] == "scan":  # the privacy gate's APK scan on its own: py testfarm.py scan a.apk b.apk ...
+        out = {Path(p).name: {"sha256": sha256(p), "findings": scan_apk(p, [])} for p in argv[1:]}
+        print(json.dumps(out, indent=1))
+        return 0 if out and not any(v["findings"] for v in out.values()) else 1
     if not argv or argv[0] not in ("run", "status", "gate"):
         print(__doc__)
         return 2

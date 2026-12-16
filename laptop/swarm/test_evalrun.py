@@ -28,7 +28,8 @@ class EvalRunTest(unittest.TestCase):
         (run_id, name, kw), = self.calls
         self.assertTrue(run_id.endswith("-02"))
         self.assertEqual(name, er.SERVING)
-        self.assertEqual((kw["phones"], kw["sets"], kw["meta"]), (("P1", "P2"), ("dev",), {"build": "c3181f4"}))
+        self.assertEqual((kw["phones"], kw["sets"], kw["meta"]), (("P1", "P2"), ("dev",), {"build": "c3181f4", "memory_tier": 1, "memory_items": 5, "sha": None}))
+        self.assertEqual((kw["tier"], kw["pack_items"]), (1, 0))
         self.assertIn("pass 1 / fail 1 / open 1", self.lines[0])
 
     def test_all_four_app_models_get_their_own_run_ids(self):

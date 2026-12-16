@@ -66,11 +66,16 @@ def main(argv: list[str], app=None, bake=None, laptop=None, log=print, root: Pat
     a.add_argument("--sha", help="expected SHA-256: app=..,test=..[,fast=..]; refused on any mismatch")
     a.add_argument("--small", default="P5,P6,P8", help="phones without room for the model: the app's own cases")
     a.add_argument("--no-push", action="store_true")
+    a.add_argument("--run", help="run id (e.g. 20261216-b2); default the next free <day>-NN")
+    a.add_argument("--tier", type=int, default=1, help="memory tier: cases of this tier or none")
+    a.add_argument("--pack-items", type=int, default=0, help="preload a made-up memory pack of N items (tier 2+)")
+    a.add_argument("--name", help="what the run is, for run.json (e.g. 'batch 2')")
     o = a.parse_args(argv)
     root = root or ef.ROOT
     phones = ALL if o.phones == "all" else tuple(o.phones.split(","))
     sets = tuple(o.sets.split(","))
-    meta = {"build": o.build}
+    meta = {"build": o.build, "memory_tier": o.tier, **({"name": o.name} if o.name else {}),
+            **({"memory_items": 5} if not o.pack_items else {})}  # tier 1: the seed facts only
     day = time.strftime("%Y%m%d")
     from feed import Feed, NoFeed
     feed = NoFeed() if app or bake or laptop else Feed("eval" if o.via == "app" else "bake", f"{day}-{o.via}")
@@ -96,9 +101,10 @@ def main(argv: list[str], app=None, bake=None, laptop=None, log=print, root: Pat
                 return evalapp.run(run_id, o.apk, o.test_apk, model, feed=Feed("eval", run_id), apk_fast=o.apk_fast,
                                    nonmodel=tuple(x for x in o.small.split(",") if x),
                                    lock=Brief(f"eval loop run {run_id}"), **kw)
-        for run_id, name in zip(next_ids(day, names, root), names):
+        ids = [o.run] if o.run and len(names) == 1 else next_ids(day, names, root)
+        for run_id, name in zip(ids, names):
             out = app(run_id, find_model(name), phones=tuple(p for p in phones if p not in o.small.split(",") and (p != "P8" or "P8" in o.phones)),
-                      sets=sets, meta=meta, push=not o.no_push)
+                      sets=sets, meta=dict(meta, sha=o.sha), push=not o.no_push, tier=o.tier, pack_items=o.pack_items)
             log(line(out))
             if out.get("refused"):
                 return 2
