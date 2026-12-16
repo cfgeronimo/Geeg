@@ -12,7 +12,7 @@ All of these are open to the full token and the N30's phone token: it is cfg's o
   GET|POST /mind/projects   GET|POST /mind/projects/<id>   POST /mind/projects/<id>/tasks|decisions {text}
   POST /mind/tasks/<id> {done}   POST /mind/projects/<id>/files?name=<file> (raw body)
   GET  /mind/files/<id>  (download)   POST /mind/files/<id>/delete
-  GET|POST /knobs {min_model_b: {kind: b}, time_weight, size_prior, hot_c, warm_c}
+  GET|POST /knobs {min_model_b: {kind: b}, time_weight, size_prior, hot_c, warm_c, decay_per_day, pool_cap, baseline_rate, baseline_min, swarm_off}
   GET|POST /tests/custom {kind, prompt, max_tokens, checks: {all, any, re, json, words}}   POST /tests/custom/<id>/delete
   POST /arena {prompt, kind, workers: [..]}   POST /arena/verdict {kind, winner, others}
 """
@@ -218,13 +218,17 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
                 k = dict(learner.knobs)
                 if isinstance(b.get("min_model_b"), dict):
                     k["min_model_b"] = {kk: float(v) for kk, v in b["min_model_b"].items() if kk in MIN_MODEL_B}
-                for name, lo, hi in (("time_weight", 0, 2), ("hot_c", 60, 110), ("warm_c", 50, 100), ("size_prior", 0, 4)):
+                for name, lo, hi in (("time_weight", 0, 2), ("hot_c", 60, 110), ("warm_c", 50, 100), ("size_prior", 0, 4),
+                                     ("decay_per_day", 0.5, 1), ("pool_cap", 1, 8), ("baseline_rate", 0, 1), ("baseline_min", 5, 200)):
                     if name in b:
                         k[name] = min(hi, max(lo, float(b[name])))
+                if isinstance(b.get("swarm_off"), list):      # kinds that never go to the swarm
+                    k["swarm_off"] = [str(x) for x in b["swarm_off"]][:20]
                 learner.knobs = k
                 mind.set_setting("knobs", k)
             return send(200, {"knobs": learner.knobs, "defaults": {"min_model_b": MIN_MODEL_B, "time_weight": 0.5, "size_prior": 1.5,
-                                                                    "hot_c": 90.0, "warm_c": 80.0}})
+                                                                    "hot_c": 90.0, "warm_c": 80.0, "decay_per_day": 0.98, "pool_cap": 4,
+                                                                    "baseline_rate": 0.1, "baseline_min": 20, "swarm_off": []}})
 
         # ---------- custom tests + arena ----------
         if parts == ["tests", "custom"]:

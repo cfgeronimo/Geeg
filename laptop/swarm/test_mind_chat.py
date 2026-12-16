@@ -233,6 +233,12 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(r["memory"]["category"], "LESSON")
         self.assertEqual(self.l.quality("QUICK_ANSWER", full["messages"][1]["meta"]["model"])[1], 2.0)
 
+    def test_learning_knobs_are_saved_within_limits(self):
+        code, r = self.call("/knobs", {"baseline_rate": 5, "pool_cap": 2, "decay_per_day": 0.9, "swarm_off": ["LONG_RESEARCH"]})
+        k = r["knobs"]
+        self.assertEqual((k["baseline_rate"], k["pool_cap"], k["decay_per_day"], k["swarm_off"]), (1.0, 2.0, 0.9, ["LONG_RESEARCH"]))
+        self.assertEqual(r["defaults"]["baseline_rate"], 0.1)
+
     def test_laptop_model_routes_need_the_full_token_to_start_or_stop(self):
         import web_mind
         fake = mock.Mock(status=lambda: {"up": True, "model": "9B", "can_start": True},

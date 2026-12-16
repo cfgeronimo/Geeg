@@ -176,6 +176,9 @@
     <div class="row">
       <div><label for="ktw">Speed weight (0 = quality only, 2 = speed matters most)</label><input id="ktw" type="number" step="0.1" min="0" max="2"></div>
       <div><label for="ksp">Trust bigger models first (0 = no head start, 4 = strong)</label><input id="ksp" type="number" step="0.5" min="0" max="4"></div>
+      <div><label for="kpool">Phones per swarm job, at most</label><input id="kpool" type="number" step="1" min="1" max="8"></div>
+      <div><label for="kbase">Share of swarm jobs also run on the laptop model alone, to compare (0 to 1)</label><input id="kbase" type="number" step="0.05" min="0" max="1"></div>
+      <div><label for="kdecay">How much old results count each day (1 = never fade)</label><input id="kdecay" type="number" step="0.01" min="0.5" max="1"></div>
       <div><label for="kwarm">Slow down above (°C)</label><input id="kwarm" type="number" min="50" max="100"></div>
       <div><label for="khot">Skip phones above (°C)</label><input id="khot" type="number" min="60" max="110"></div>
     </div>
@@ -529,6 +532,7 @@ async function loadMemory() {
   if (document.activeElement !== $("style")) $("style").value = per.style;
   const k = { ...kn.defaults, ...kn.knobs }, mins = { ...kn.defaults.min_model_b, ...(kn.knobs.min_model_b || {}) };
   $("ktw").value = k.time_weight; $("ksp").value = k.size_prior; $("kwarm").value = k.warm_c; $("khot").value = k.hot_c;
+  $("kpool").value = k.pool_cap; $("kbase").value = k.baseline_rate; $("kdecay").value = k.decay_per_day;
   $("kmins").innerHTML = Object.entries(mins).map(([kind, v]) => `<tr><td>${esc(kl(kind))}</td><td><input type="number" step="0.1" min="0" max="40" data-km="${kind}" value="${v}" style="width:120px" aria-label="Smallest model for ${esc(kl(kind))}"></td></tr>`).join("");
 }
 $("madd").onclick = async () => { if (!$("mtext").value.trim()) return; await api("/mind/memory", { text: $("mtext").value, category: $("mcat").value || null }); $("mtext").value = ""; toast("Saved to memory."); loadMemory(); };
@@ -537,7 +541,7 @@ $("reflect").onclick = async () => { toast("Reading recent chats…"); const r =
 $("psave").onclick = () => api("/persona", { style: $("style").value }).then(() => toast("Style saved."));
 $("ksave").onclick = async () => {
   const mins = {}; for (const i of $("kmins").querySelectorAll("[data-km]")) mins[i.dataset.km] = +i.value;
-  await api("/knobs", { time_weight: +$("ktw").value, size_prior: +$("ksp").value, warm_c: +$("kwarm").value, hot_c: +$("khot").value, min_model_b: mins }); toast("Routing saved.");
+  await api("/knobs", { time_weight: +$("ktw").value, size_prior: +$("ksp").value, warm_c: +$("kwarm").value, hot_c: +$("khot").value, pool_cap: +$("kpool").value, baseline_rate: +$("kbase").value, decay_per_day: +$("kdecay").value, min_model_b: mins }); toast("Routing saved.");
 };
 $("kreset").onclick = async () => { const d = (await api("/knobs")).defaults; await api("/knobs", { ...d }); toast("Back to defaults."); loadMemory(); };
 
