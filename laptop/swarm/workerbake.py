@@ -302,7 +302,7 @@ def someone_else_waiting(me: str = "swarm-thread") -> str | None:
 
 
 def chunked(phones: list[tuple[str, dict]], cases: list[dict], per: int = 40, stop=someone_else_waiting,
-            run_=None, log=print) -> dict:
+            run_=None, log=print, only: list[str] | None = None) -> dict:
     """The bake-off in chunks: one model x `per` cases on every phone it fits, side by side. Every chunk ends with
     each phone back on its own model (run() restores it); between chunks it stops if another job waits."""
     run_ = run_ or run
@@ -310,7 +310,7 @@ def chunked(phones: list[tuple[str, dict]], cases: list[dict], per: int = 40, st
     models = []
     for wid, w in phones:
         for m in fits(int(w.get("ram_gb") or 4), w.get("model") or wid):
-            if m not in models:
+            if m not in models and (not only or m in only):
                 models.append(m)
     done, lines = [], []
     for m in models:
@@ -342,7 +342,7 @@ def main(argv: list[str]) -> int:
             and ws[wid]["serial"] != "de55e241"]
     cases = single_turn(ef.load_bank(), tuple(o.sets.split(",")))
     if o.chunk:  # no long heavy.lock: model copies go over Wi-Fi, the phones answer on their own
-        print(json.dumps(chunked(pick, cases, o.chunk)))
+        print(json.dumps(chunked(pick, cases, o.chunk, only=None if o.models == "all" else o.models.split(","))))
         return 0
     from heavylock import heavy
     with heavy("model bake-off at the worker servers"):
