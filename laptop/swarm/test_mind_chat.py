@@ -30,6 +30,8 @@ class MindTest(unittest.TestCase):
         self.m = Mind(tempfile.mkdtemp())
 
     def test_seed_from_phone_files_once(self):
+        if not (HERE / "mind-seed" / "seed_v1.tsv").exists():
+            self.skipTest("the starter memory is cfg's own and is never copied to a test phone")
         n = self.m.seed(HERE / "mind-seed")
         self.assertGreater(n, 30)
         self.assertEqual(self.m.seed(HERE / "mind-seed"), 0)

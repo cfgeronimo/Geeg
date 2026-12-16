@@ -227,5 +227,18 @@ class RecallTest(unittest.TestCase):
         self.assertLessEqual(out.count("trip planner"), 2)      # word matches do not crowd it out
 
 
+    def test_an_item_about_how_to_work_stays_out_of_a_handoffs_notes(self):
+        import laptop_app as a
+        self.mind.add("NOTE", "After Task: complete the task, identify core learning about France and the capital, report it")
+        self.mind.add("LESSON", "When asked about the capital of France answer in one line")
+        self.mind.add("FACT", "The trip to France and its capital is booked for May")
+        self.r.sync_memory()
+        q = "What is the capital of France?"
+        out = a.with_memory([{"role": "user", "content": q}], self.mind, q, self.r)[-1]["content"]
+        self.assertIn("booked for May", out)
+        self.assertNotIn("After Task", out)
+        self.assertNotIn("answer in one line", out)
+
+
 if __name__ == "__main__":
     unittest.main()

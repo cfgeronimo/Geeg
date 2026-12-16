@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -120,25 +121,33 @@ def test_files() -> list[str]:
     return sorted(p.name for p in HERE.glob("test_*.py"))
 
 
-def run_tests(files: list[str], root: Path, timeout: float = 900) -> int:
-    """Each file by itself, in its own process: a file never depends on another, so a farm can hand them out."""
+def run_tests(files: list[str], root: Path, timeout: float = 900, here: Path = HERE) -> int:
+    """Each file by itself, in its own process: a file never depends on another, so a farm can hand them out.
+    One JSON line per file: {"file", "ok", "tests" and "skipped" as whole numbers, "ran" (unittest's own line),
+    "seconds", "why"}. The last line is {"done": true, "files", "failed"}: a run that was cut off has no such line."""
     # the tests bring their own temp folders and fakes; they get a clean environment, with no setting and no key of the live app
     check(root, PORT, None)
-    e, bad = {k: v for k, v in os.environ.items() if k not in PROVIDER_KEYS and not k.startswith("GEEG_")}, 0
+    e, bad, names = {k: v for k, v in os.environ.items() if k not in PROVIDER_KEYS and not k.startswith("GEEG_")}, 0, files or test_files()
     e.update({"GEEG_SANDBOX": "1", "PYTHONIOENCODING": "utf-8"})
-    for name in files or test_files():
-        t0 = time.time()
+    for name in names:
+        t0, n, skipped = time.time(), 0, 0
         try:
-            r = subprocess.run([sys.executable, "-m", "unittest", name[:-3] if name.endswith(".py") else name], cwd=str(HERE), env=e,
+            r = subprocess.run([sys.executable, "-m", "unittest", name[:-3] if name.endswith(".py") else name], cwd=str(here), env=e,
                                capture_output=True, text=True, timeout=timeout, creationflags=0x08000000 if os.name == "nt" else 0)
             tail = (r.stderr or "").strip().splitlines()
-            ok = r.returncode == 0
             ran = next((ln for ln in reversed(tail) if ln.startswith("Ran ")), "")
+            m = re.match(r"Ran (\d+) tests?", ran)
+            n = int(m.group(1)) if m else 0
+            sk = re.search(r"skipped=(\d+)", tail[-1] if tail else "")
+            skipped = int(sk.group(1)) if sk else 0
+            ok = r.returncode == 0 and n > 0          # a file that ran nothing proves nothing
             why = "" if ok else "; ".join(ln for ln in tail if ln.startswith(("FAIL:", "ERROR:")))[:400] or (tail[-1] if tail else "no output")
         except subprocess.TimeoutExpired:
             ok, ran, why = False, "", f"no result after {timeout:.0f} s"
         bad += 0 if ok else 1
-        print(json.dumps({"file": name, "ok": ok, "ran": ran, "seconds": round(time.time() - t0, 1), **({"why": why} if why else {})}), flush=True)
+        print(json.dumps({"file": name, "ok": ok, "tests": n, "skipped": skipped, "ran": ran, "seconds": round(time.time() - t0, 1),
+                          **({"why": why} if why else {})}), flush=True)
+    print(json.dumps({"done": True, "files": len(names), "failed": bad}), flush=True)
     return 1 if bad else 0
 
 

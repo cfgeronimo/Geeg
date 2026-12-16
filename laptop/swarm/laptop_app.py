@@ -857,12 +857,19 @@ def with_cue(msgs: list[dict], g) -> list[dict]:
     return out
 
 
+PROCESS_NOTE = re.compile(r"^\W*(after|before|during|upon)\b[^.:\n]{0,30}\b(task|answer|reply|response|conversation|session)s?\b"
+                          r"|task completion|core learning|\b(always|never) (start|end|begin|finish) (your|each|every|the) (answer|reply|response)", re.I)
+
+
 def with_memory(msgs: list[dict], mind, text: str, recall=None, recall_good: float = 0.35) -> list[dict]:
     """For a hand-off answered by Claude or the laptop model: the few synced memory items this turn needs, added
     inside the newest user message (as with_cue). Never used for a worker phone or a hosted model."""
     if mind is None or not text:
         return msgs
-    hits = [m for m in mind.search(text, limit=4) if m.get("score", 0) >= 0.45]
+    # an item that tells Geeg how to work (a lesson, a script, "After Task: ...") is not a fact about cfg: live, the
+    # laptop model acted it out and appended a "Task Completion" block to "Paris." Such items stay out of these notes.
+    how_to = lambda cat, t: (cat or "").upper() in ("LESSON", "SCRIPT") or bool(PROCESS_NOTE.search(t or ""))
+    hits = [m for m in mind.search(text, limit=4) if m.get("score", 0) >= 0.45 and not how_to(m.get("category"), m.get("text"))]
     if recall is not None:      # by meaning too: synced memory and past chats that share no words with the question
         try:
             found = recall.search_wide(text, 3)
@@ -870,6 +877,8 @@ def with_memory(msgs: list[dict], mind, text: str, recall=None, recall_good: flo
                 hits = hits[:2]      # word matches from memory must not crowd out what was found by meaning
             seen = {m["text"][:80] for m in hits}
             for h in found:
+                if h.get("source") == "memory" and how_to(h.get("title"), h["text"]):
+                    continue
                 if h["score"] >= recall_good and h["text"][:80] not in seen:
                     when = time.strftime("%Y-%m-%d", time.localtime(h["at"])) if h.get("at") else "undated"
                     # said plainly where it is from: live, Claude answered "I have no record" with the right chat line in front of it
