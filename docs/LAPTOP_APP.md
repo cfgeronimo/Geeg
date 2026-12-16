@@ -373,3 +373,12 @@ chat and the Memory page's Add become suggestions marked `explicit`, and a synce
 on the laptop (409). `GET /mind/sync` shows the state. Worker phones and free cloud models never get memory or
 project files, also when one is picked by name in the chat. The phone's cue and trait lines (`"geeg": {"cue",
 "traits"}` on `/v1/chat/completions`) are added to the newest user message for Claude and the laptop model only.
+
+## The 30-task benchmark
+
+`py bench30.py --brain L1|helm|auto` runs `results/benchmark30.json` through the running app as real chat turns
+and scores each one twice: the hub's route against the reference, and the answer against the task's checks (a code
+task passes only when its project's tests passed, a picture only when a checked file exists). `--routes` scores
+the routing alone without running a model. Results go to `results/benchmark30-<brain>-<time>.json` and one line per
+run to `results/benchmark30-scores.jsonl`. Targets: routes 27/30, Claude 26/30, the laptop model 20/30 (pictures
+left out for it). Claude runs it once per big build only, because it uses plan usage.
