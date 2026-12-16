@@ -16,7 +16,7 @@ ROOT = Path(os.environ.get("GEEG_ROOT", r"C:\Geeg"))
 env = dict(os.environ, GEEG_SWARM_HOST="127.0.0.1", GEEG_SWARM_PORT="8771",
            GEEG_SWARM_DB=str(ROOT / "agent-test.db"),
            GEEG_SWARM_TOKEN=(ROOT / "agent-test.token").read_text().strip(),
-           TEACHER=os.environ.get("TEACHER", "claude"))
+           TEACHER=os.environ.get("TEACHER", "off"))  # swarm development at rest (2026-12-16); "claude" to resume
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 BELOW_NORMAL = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
 lock = ROOT / "coordinator-8771.pid"
