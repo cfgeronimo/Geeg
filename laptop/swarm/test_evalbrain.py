@@ -1,0 +1,156 @@
+"""Tests for evalbrain.py. Made-up data only."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import evalbrain as eb
+
+
+def setup(root: Path, n=10):
+    cases = []
+    for a in eb.AREAS:
+        for i in range(n):
+            cases.append({"id": f"{a}-d{i}", "area": a, "set": "dev", "prompt": f"q {a} {i}", "rubric": "short"})
+        for i in range(n):
+            cases.append({"id": f"{a}-h{i}", "area": a, "set": "heldout", "prompt": f"h {a} {i}", "expect": {}})
+        cases.append({"id": f"{a}-r0", "area": a, "set": "regression", "must": True, "prompt": f"r {a}", "expect": {}})
+    eb.dump(root / "bank" / "all.jsonl", cases)
+    (root / "bank" / "rubrics.json").write_text(json.dumps({"short": {"v": 1, "text": "Two sentences at most."}}))
+    return cases
+
+
+def write_run(root, run, cases, fail=(), answer="fine.", trials=1, cause="wrong answer"):
+    rows = []
+    for c in cases:
+        for t in range(trials):
+            bad = c["id"] in fail
+            if c.get("rubric"):
+                rows.append({"case": c["id"], "trial": t, "phone": "P1", "answer": "long " * 30 if bad else answer, "fixed": "open"})
+            else:
+                rows.append({"case": c["id"], "trial": t, "phone": "P1", "answer": "x", "fixed": "fail" if bad else "pass", "cause": cause})
+    eb.dump(root / "runs" / run / "results.jsonl", rows)
+
+
+def judge(root, run, cause="tone"):
+    out = []
+    for b in eb.lines(root / "runs" / run / "packet.jsonl"):
+        for it in b["items"]:
+            ok = len(it["answer"]) < 40
+            out.append({"key": it["key"], "pass": ok, "why": "short" if ok else "too long", "cause": "" if ok else cause})
+    eb.dump(root / "runs" / run / "verdicts.jsonl", out)
+    return eb.take_verdicts(root, run)
+
+
+class Brain(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.cases = setup(self.root)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def full(self, run, **kw):
+        write_run(self.root, run, self.cases, **kw)
+        p = eb.packet(self.root, run)
+        judge(self.root, run)
+        return p, eb.score(self.root, run)
+
+    def test_same_answer_is_judged_once(self):
+        p1, _ = self.full("r1", answer="fine.")
+        self.assertEqual(p1["to_judge"], 50)              # 50 open dev cases, one answer each
+        self.assertTrue(all(len(b["items"]) <= eb.BATCH for b in eb.lines(self.root / "runs" / "r1" / "packet.jsonl")))
+        p2, _ = self.full("r2", answer="Fine.  ")          # same text after normalising
+        self.assertEqual((p2["to_judge"], p2["cached"]), (0, 50))
+
+    def test_new_rubric_version_judges_again(self):
+        self.full("r1")
+        (self.root / "bank" / "rubrics.json").write_text(json.dumps({"short": {"v": 2, "text": "One sentence."}}))
+        write_run(self.root, "r2", self.cases)
+        self.assertEqual(eb.packet(self.root, "r2")["to_judge"], 50)
+
+    def test_verdict_needs_a_reason_and_a_packet_key(self):
+        write_run(self.root, "r1", self.cases)
+        eb.packet(self.root, "r1")
+        k = eb.lines(self.root / "runs" / "r1" / "packet.jsonl")[0]["items"][0]["key"]
+        for bad in ({"key": k, "pass": True, "why": ""}, {"key": "nope", "pass": True, "why": "x"}, {"key": k, "pass": "yes", "why": "x"}):
+            eb.dump(self.root / "runs" / "r1" / "verdicts.jsonl", [bad])
+            with self.assertRaises(ValueError):
+                eb.take_verdicts(self.root, "r1")
+
+    def test_unjudged_answers_block_the_run(self):
+        write_run(self.root, "r1", self.cases)
+        eb.packet(self.root, "r1")
+        s = eb.score(self.root, "r1")
+        self.assertEqual(s["unjudged"], 50)
+        self.assertFalse(eb.gate(self.root)["runs"][0]["counts"])
+
+    def test_three_clean_runs_are_stable_two_are_not(self):
+        self.full("r1")
+        self.full("r2")
+        self.assertFalse(eb.gate(self.root)["stable"])
+        self.full("r3")
+        g = eb.gate(self.root)
+        self.assertTrue(g["stable"], g)
+
+    def test_must_case_fails_on_one_bad_trial_of_three(self):
+        rows = []
+        write_run(self.root, "r1", self.cases, trials=3)
+        for r in eb.lines(self.root / "runs" / "r1" / "results.jsonl"):
+            if r["case"] == "chat-r0" and r["trial"] == 2:
+                r["fixed"] = "fail"
+            rows.append(r)
+        eb.dump(self.root / "runs" / "r1" / "results.jsonl", rows)
+        eb.packet(self.root, "r1")
+        judge(self.root, "r1")
+        s = eb.score(self.root, "r1")
+        self.assertEqual(s["must_failed"], ["chat-r0"])
+        self.assertFalse(eb.gate(self.root)["runs"][0]["counts"])
+
+    def test_area_under_target_and_streak_reset(self):
+        self.full("r1")
+        self.full("r2")
+        _, s = self.full("r3", fail={"tasks-d0"})          # 9/10 = 90% < 95%
+        g = eb.gate(self.root)
+        self.assertFalse(g["stable"])
+        self.assertEqual(g["streak"], 0)
+        self.assertIn("tasks-d0", s["failed"])
+
+    def test_heldout_must_hold_and_is_never_named(self):
+        _, s = self.full("r1", fail={"coding-h0", "coding-h1", "coding-h2"})   # held-out 70% vs dev 100%
+        self.assertNotIn("coding-h0", s["failed"])
+        why = eb.gate(self.root)["runs"][0]["why"]
+        self.assertTrue(any("held-out" in w for w in why), why)
+
+    def test_new_failure_type_stops_the_streak(self):
+        self.full("r1", fail={"chat-d0"})                  # 90% chat is on target; cause "tone" is now known
+        self.full("r2", fail={"chat-d0"})
+        self.assertEqual(eb.gate(self.root)["streak"], 2)
+        write_run(self.root, "r3", self.cases, fail={"chat-h0"}, cause="memory miss")
+        eb.packet(self.root, "r3")
+        judge(self.root, "r3")
+        eb.score(self.root, "r3")
+        g = eb.gate(self.root)
+        self.assertEqual(g["streak"], 0)
+        self.assertTrue(any("new failure types" in w for w in g["runs"][-1]["why"]))
+
+    def test_phone_error_is_not_an_answer_and_a_missing_case_blocks(self):
+        write_run(self.root, "r1", self.cases)
+        rows = eb.lines(self.root / "runs" / "r1" / "results.jsonl")
+        rows[-1] = {"case": rows[-1]["case"], "trial": 0, "phone": "P1", "error": "timeout"}
+        eb.dump(self.root / "runs" / "r1" / "results.jsonl", rows)
+        eb.packet(self.root, "r1")
+        judge(self.root, "r1")
+        s = eb.score(self.root, "r1")
+        self.assertEqual(s["errors"], 1)
+        self.assertTrue(any("cases ran" in w for w in eb.gate(self.root)["runs"][0]["why"]))
+
+    def test_bank_refuses_a_double_id(self):
+        eb.dump(self.root / "bank" / "more.jsonl", [self.cases[0]])
+        with self.assertRaises(ValueError):
+            eb.bank(self.root)
+
+
+if __name__ == "__main__":
+    unittest.main()
