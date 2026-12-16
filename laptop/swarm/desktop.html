@@ -244,7 +244,11 @@
     <h2>Who would get each kind of task</h2>
     <div class="row"><div style="flex:0 1 300px"><label for="kind">Kind of task</label><select id="kind"></select></div></div>
     <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Worker</th><th>Model</th><th>Up</th><th>Fits</th><th>Heat</th><th>Quality</th><th>Tries</th><th>Est. s</th><th>Score</th></tr></thead><tbody id="wt"></tbody></table></div>
+    <h2>Swarm against the laptop model alone</h2>
+    <p class="sub">About 1 swarm job in 10 is also done by the laptop model alone, and the strongest model says which answer is better without knowing which is which. After 20 comparisons, a kind the swarm keeps losing goes straight to the laptop model.</p>
+    <div class="scroll"><table><thead><tr><th>Kind</th><th>Swarm better</th><th>Laptop model better</th><th>Same</th><th>Now goes to</th></tr></thead><tbody id="lb"></tbody></table></div>
     <h2>What it has learned</h2>
+    <p class="sub">Counts fade by 2% a day, so a retuned phone or a new model gets a fresh chance.</p>
     <div class="scroll"><table><thead><tr><th>Kind</th><th>Model</th><th>Good</th><th>Bad</th><th>Mean</th></tr></thead><tbody id="lq"></tbody></table></div>
     <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Worker</th><th>Model</th><th>Prompt t/s</th><th>Gen t/s</th><th>Runs</th><th>°C</th></tr></thead><tbody id="ls"></tbody></table></div>
   </div></section>
@@ -701,6 +705,7 @@ async function loadWorkers() {
   $("wt").innerHTML = l.explain.map(r => `<tr><td>${esc(r.worker)}</td><td>${esc(r.model)}</td><td class="${up[r.worker] ? "ok" : "bad"}">${up[r.worker] ? "yes" : "no"}</td>
     <td class="${r.fits ? "ok" : "mute"}">${r.retired ? "retired" : r.fits ? "yes" : "too small"}</td><td class="${r.hot ? "bad" : ""}">${r.hot ? "too hot" : "ok"}</td>
     <td>${r.quality}</td><td>${r.tries}</td><td>${r.est_s}</td><td>${r.score}</td></tr>`).join("");
+  $("lb").innerHTML = (all.baseline || []).map(r => `<tr><td class="nw">${esc(kl(r.kind))}</td><td>${r.swarm}</td><td>${r.l1}</td><td>${r.same}</td><td>${r.l1_only ? "Laptop model" : "Swarm"}</td></tr>`).join("") || `<tr><td colspan="5" class="mute">No comparisons yet.</td></tr>`;
   $("lq").innerHTML = all.quality.map(r => `<tr><td class="nw">${esc(kl(r.kind))}</td><td>${esc(r.model)}</td><td>${r.ok}</td><td>${r.bad}</td><td>${r.mean}</td></tr>`).join("") || `<tr><td colspan="5" class="mute">Nothing yet.</td></tr>`;
   $("ls").innerHTML = all.speed.map(r => `<tr><td>${esc(r.worker)}</td><td>${esc(r.model)}</td><td>${r.pp_tps?.toFixed(1) ?? ""}</td><td>${r.tg_tps?.toFixed(1) ?? ""}</td><td>${r.n}</td><td>${r.temp_c ?? ""}</td></tr>`).join("");
 }

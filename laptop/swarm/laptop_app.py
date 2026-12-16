@@ -58,7 +58,7 @@ import coordinator as c
 import swap
 from testsuite import SUITES, TestRunner
 from experiments import Experiments
-from learner import DEFAULT_KIND, MIN_MODEL_B, Learner, model_key, model_size_b
+from learner import DEFAULT_KIND, MIN_MODEL_B, Learner, model_key, model_size_b, req_tokens
 from vault import Vault
 import web_mind
 import chat
@@ -101,6 +101,13 @@ CHECK_PROMPT = (
     "Does the answer do everything the instruction asks, without obvious errors? "
     "Fail it if it leaves out something the instruction names or stops mid-sentence. "
     'Reply with only JSON: {{"verdict": "pass" or "fail", "reason": one short reason}}.')
+JUDGE_PROMPT = (
+    "Two answers to the same job. Which one is better: more complete, more correct, clearer?\n\nJob: {goal}\n\n"
+    "Answer A:\n{a}\n\nAnswer B:\n{b}\n\n"
+    'Reply with only JSON: {{"better": "A", "B" or "same"}}.')
+JUDGE_FORMAT = {"type": "json_schema", "json_schema": {"name": "judge", "strict": True, "schema": {
+    "type": "object", "required": ["better"], "additionalProperties": False,
+    "properties": {"better": {"type": "string", "enum": ["A", "B", "same"]}}}}}
 PART_KINDS = ["extract", "classify", "summarize", "research", "draft"]
 PLAN_FORMAT = {"type": "json_schema", "json_schema": {"name": "plan", "strict": True, "schema": {
     "type": "array", "minItems": 1, "maxItems": MAX_PARTS, "items": {
@@ -251,6 +258,9 @@ class LearningDispatcher(c.Dispatcher):
                 free = [w for w in free if model_size_b(w.get("model")) >= top]
             elif req.get("min_b") and any(model_size_b(w.get("model")) >= req["min_b"] for w in live):
                 free = [w for w in free if model_size_b(w.get("model")) >= req["min_b"]]   # checker >= producer
+            elif req.get("job") and not t["want_worker"] and req.get("kind") not in ("check", "plan", "merge"):
+                pool = self.learner.pool(req.get("kind") or DEFAULT_KIND, live, req)       # parts stay with the best few
+                free = [w for w in free if w["id"] in pool]
             if not free:
                 continue
             w = self.learner.pick(t, free)
@@ -276,15 +286,16 @@ class LearningDispatcher(c.Dispatcher):
         after = self.store.get(t["id"]) or {}
         kind = t["request"].get("kind") or DEFAULT_KIND
         model = w.get("model")
+        size = req_tokens(t["request"])
         if after.get("result") and after["state"] in ("completed", "awaiting_verification"):
             try:
                 self.learner.record_speed(w["id"], model, json.loads(after["result"]).get("timings"))
             except ValueError:
                 pass
             if after["state"] == "completed" and not t["request"].get("test_run"):
-                self.learner.record_quality(kind, model, True, 0.5)   # finished, nobody checked it
+                self.learner.record_quality(kind, model, True, 0.5, size)   # finished, nobody checked it
         elif after.get("state") in ("queued", "failed") and not t["request"].get("test_run"):
-            self.learner.record_quality(kind, model, False, 0.5)      # error or timeout on this worker
+            self.learner.record_quality(kind, model, False, 0.5, size)      # error or timeout on this worker
 
 
 # ---------- phase 21: jobs ----------
@@ -298,6 +309,10 @@ class Jobs:
             for col, typ in (("kind", "TEXT"), ("deps", "TEXT"), ("note", "TEXT")):
                 if col not in have:
                     store.db.execute(f"ALTER TABLE job_parts ADD COLUMN {col} {typ}")
+            have = {r[1] for r in store.db.execute("PRAGMA table_info(jobs)")}
+            for col, typ in (("base_task", "INTEGER"), ("judge_task", "INTEGER"), ("base_verdict", "TEXT")):
+                if col not in have:
+                    store.db.execute(f"ALTER TABLE jobs ADD COLUMN {col} {typ}")
 
     def _q(self, sql, args=()):
         with self.store.lock:
@@ -322,6 +337,11 @@ class Jobs:
                                        "kind": "plan", "max_tokens": 500, "job": jid, "biggest": True,
                                        "response_format": PLAN_FORMAT})
             self._set(jid, plan_task=tid)
+            # now and then the laptop model also does the whole job alone, to learn whether the swarm earns its time
+            if self.learner.want_baseline() and any(w["id"] == LAPTOP_ID and c.is_available(w, now) for w in self.store.workers()):
+                self._set(jid, base_task=self.store.add_task(
+                    {"prompt": goal, "kind": kind, "max_tokens": max(512, max_tokens), "job": jid, "baseline": True},
+                    want_worker=LAPTOP_ID))
         return jid
 
     def _start_parts(self, jid: int, parts: list):
@@ -398,7 +418,7 @@ class Jobs:
         j = self.get(jid)
         if not j or j["state"] in JOB_FINAL:
             return False
-        for tid in [j["plan_task"], j["merge_task"]] + [x for p in j["parts"] for x in (p["task_id"], p["check_task"])]:
+        for tid in [j["plan_task"], j["merge_task"], j.get("base_task"), j.get("judge_task")] + [x for p in j["parts"] for x in (p["task_id"], p["check_task"])]:
             if tid:
                 self.store.transition(tid, "cancelled", "job cancelled", expect=set(c.STATES) - c.FINAL)
         for p in j["parts"]:
@@ -416,6 +436,40 @@ class Jobs:
                 self._step(self.get(j["id"]))
             except Exception as e:  # one bad job must not stop the others
                 print("job error:", j["id"], e, file=sys.stderr)
+        for j in self._q("SELECT id FROM jobs WHERE base_task IS NOT NULL AND state IN ('done','failed','cancelled') "
+                         "AND (base_verdict IS NULL OR base_verdict LIKE 'A=%')"):
+            try:
+                self._step_baseline(self.get(j["id"]))
+            except Exception as e:
+                print("baseline error:", j["id"], e, file=sys.stderr)
+
+    def _step_baseline(self, j: dict):
+        """Swarm answer against the laptop model's own answer to the same job: the strongest model says which is better."""
+        jid, base = j["id"], self.store.get(j["base_task"])
+        if j["state"] != "done" or not j["result"] or not base or base["state"] in ("failed", "cancelled"):
+            if base and base["state"] not in c.FINAL:
+                self.store.transition(base["id"], "cancelled", "job ended", expect=set(c.STATES) - c.FINAL)
+            return self._set(jid, base_verdict="void")
+        if base["state"] != "completed":
+            return
+        if not j["judge_task"]:
+            first = "swarm" if self.learner.rng.random() < 0.5 else "l1"       # hide which is which
+            a, b = (j["result"], task_text(base)) if first == "swarm" else (task_text(base), j["result"])
+            tid = self.store.add_task({"prompt": JUDGE_PROMPT.format(goal=j["goal"], a=a[:3000], b=b[:3000]), "kind": "check",
+                                       "max_tokens": 80, "job": jid, "biggest": True, "response_format": JUDGE_FORMAT})
+            return self._set(jid, judge_task=tid, base_verdict=f"A={first}")
+        t = self.store.get(j["judge_task"])
+        if t["state"] in ("failed", "cancelled"):
+            return self._set(jid, base_verdict="void")
+        if t["state"] != "completed":
+            return
+        m = re.search(r'"better"\s*:\s*"(A|B|same)"', task_text(t) or "")
+        if not m:
+            return self._set(jid, base_verdict="void")
+        a_is = j["base_verdict"][2:]
+        winner = "same" if m.group(1) == "same" else a_is if m.group(1) == "A" else ("l1" if a_is == "swarm" else "swarm")
+        self.learner.record_baseline(j["kind"], winner)
+        self._set(jid, base_verdict=winner)
 
     def _step(self, j: dict):
         jid = j["id"]
@@ -503,7 +557,7 @@ class Jobs:
             cut = used and used >= int(t["request"].get("max_tokens", 256))
             why = hard_check(task_text(t), "length" if cut else res.get("finish"))
             if why:
-                self.learner.record_quality(kind, self.worker_model(producer), False, 1.0)
+                self.learner.record_quality(kind, self.worker_model(producer), False, 1.0, req_tokens(t["request"]))
                 return self._retry(j, p, t, producer, why)
             if not j["check_parts"]:
                 return self._part(j["id"], p["idx"], verdict="unchecked")
@@ -527,7 +581,7 @@ class Jobs:
         if ct["state"] != "completed":
             return
         passed, reason = parse_verdict(task_text(ct))
-        self.learner.record_quality(kind, self.worker_model(producer), passed, 1.0)
+        self.learner.record_quality(kind, self.worker_model(producer), passed, 1.0, req_tokens(t["request"]))
         if passed:
             self.store.transition(t["id"], "completed", "checker: pass", expect={"awaiting_verification"})
             return self._part(j["id"], p["idx"], verdict="pass")
@@ -1035,7 +1089,8 @@ def main() -> int:
     if os.environ.get("GEEG_HEAT", "1") == "1":
         threading.Thread(target=c.loop, args=(lambda: heat_once(store, learner), HEAT_EVERY_S, stop), daemon=True).start()
     triage = Triage(store.db, store.lock, classify, [k for k in MIN_MODEL_B if k.isupper()], ask_l1(store), _KIND_RULES,
-                    lambda kind: kind in (learner.knobs.get("swarm_off") or []))
+                    lambda kind: kind in (learner.knobs.get("swarm_off") or [])
+                    or learner.swarm_loses("research" if kind == "LONG_RESEARCH" else kind))
     handler = make_app_handler(store, learner, jobs, token, phone_token, vault, exps, tests,
                                                                  mind, engine, triage)
     srv = ThreadingHTTPServer((c.HOST, c.PORT), handler)

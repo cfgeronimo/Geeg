@@ -254,3 +254,18 @@ they already answer directly.
 here by `mind.py` and `chat.py`). Settings shows whether L1 is running and which model, with Start (runs
 `C:\Geeg\l1.pyw`, hidden) and Stop (ends the process listening on 8091 only if it is `llama-server`).
 `GET /laptop/model`, `POST /laptop/model/start|stop` (full token). It never changes which model L1 runs.
+
+## Learner upgrades (2026-12-16)
+
+Task-logic brief, item 4, in `learner.py`:
+- **Decay.** Good and bad counts shrink by 2% a day (`decay_per_day` knob), applied lazily when a result is
+  recorded, so a retuned phone or a swapped model gets a fresh chance.
+- **Length buckets.** Quality is also kept per prompt length (short ≤500 tokens, medium ≤2,000, long) in
+  `learn_quality_len`; a bucket is used for scoring once it has 5 results, otherwise the overall count.
+- **Pool cap.** A job's parts go only to the best 4 workers for that kind (`pool_cap` knob); plans, checks and
+  merges are not limited by it.
+- **Swarm against the laptop model alone.** About 1 planned job in 10 (`baseline_rate`) is also run whole on L1
+  (`jobs.base_task`). When both are done, the strongest model is shown the two answers in random order and says
+  which is better (`jobs.judge_task`, `base_verdict`). Counts are in `learn_baseline` and on the Learning page.
+  After 20 comparisons (`baseline_min`), a kind where L1 wins more often is no longer sent to the swarm by triage.
+Not built from item 4: trust-weighted votes (there is one checker per part, so there is no vote to weight yet).

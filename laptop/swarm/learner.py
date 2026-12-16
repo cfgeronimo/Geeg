@@ -49,7 +49,27 @@ CREATE TABLE IF NOT EXISTS learn_quality (kind TEXT, model TEXT, ok REAL DEFAULT
   PRIMARY KEY(kind, model));
 CREATE TABLE IF NOT EXISTS learn_speed (worker TEXT, model TEXT, pp_tps REAL, tg_tps REAL, n INTEGER DEFAULT 0,
   temp_c REAL, PRIMARY KEY(worker, model));
+CREATE TABLE IF NOT EXISTS learn_quality_len (kind TEXT, model TEXT, bucket TEXT, ok REAL DEFAULT 0, bad REAL DEFAULT 0,
+  PRIMARY KEY(kind, model, bucket));
+CREATE TABLE IF NOT EXISTS learn_baseline (kind TEXT PRIMARY KEY, swarm REAL DEFAULT 0, l1 REAL DEFAULT 0, same REAL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS learn_meta (key TEXT PRIMARY KEY, value TEXT);
 """
+DECAY_PER_DAY = 0.98     # old results fade, so a retuned phone or a swapped model gets a fresh chance
+BUCKET_MIN_TRIES = 5     # a prompt-length bucket is trusted once it has this many results
+POOL_CAP = 4             # a job's parts go to at most this many workers, the best for the kind
+BASELINE_RATE = 0.1      # 1 job in 10 is also run on the laptop model alone, to compare
+BASELINE_MIN = 20        # comparisons before a kind can be taken away from the swarm
+
+
+def bucket(tokens: float | None) -> str | None:
+    """Small models do fine on short prompts and fail on long ones, so quality is also kept per length."""
+    if tokens is None:
+        return None
+    return "short" if tokens <= 500 else "medium" if tokens <= 2000 else "long"
+
+
+def req_tokens(req: dict) -> float:
+    return len(json.dumps(req.get("messages") or req.get("prompt", ""))) / 4
 
 _SIZE = re.compile(r"(\d+(?:\.\d+)?)\s*B\b", re.I)
 
@@ -108,13 +128,73 @@ class Learner:
         return len(best)
 
     # ---------- learning ----------
-    def record_quality(self, kind: str, model: str | None, ok: bool, weight: float = 1.0):
+    def decay(self, now: float | None = None) -> float:
+        """Once a day (or after several): shrink every good and bad count. Returns the factor applied."""
+        now = now or time.time()
+        with self.lock:
+            r = self.db.execute("SELECT value FROM learn_meta WHERE key='decayed_at'").fetchone()
+            last = float(r[0]) if r else None
+            days = int((now - last) // 86400) if last else 0
+            if last is None or days >= 1:
+                self.db.execute("INSERT OR REPLACE INTO learn_meta(key, value) VALUES('decayed_at', ?)",
+                                (str(now if last is None else last + days * 86400),))
+            if days < 1:
+                return 1.0
+            f = self.knob("decay_per_day", DECAY_PER_DAY) ** days
+            for t in ("learn_quality", "learn_quality_len"):
+                self.db.execute(f"UPDATE {t} SET ok=ok*?, bad=bad*?", (f, f))
+        return f
+
+    def record_quality(self, kind: str, model: str | None, ok: bool, weight: float = 1.0, tokens: float | None = None):
         col = "ok" if ok else "bad"
+        self.decay()
         with self.lock:
             self.db.execute("INSERT INTO learn_quality(kind, model) VALUES(?,?) ON CONFLICT DO NOTHING",
                             (kind, model_key(model)))
             self.db.execute(f"UPDATE learn_quality SET {col}={col}+? WHERE kind=? AND model=?",
                             (weight, kind, model_key(model)))
+            b = bucket(tokens)
+            if b:
+                self.db.execute("INSERT INTO learn_quality_len(kind, model, bucket) VALUES(?,?,?) ON CONFLICT DO NOTHING",
+                                (kind, model_key(model), b))
+                self.db.execute(f"UPDATE learn_quality_len SET {col}={col}+? WHERE kind=? AND model=? AND bucket=?",
+                                (weight, kind, model_key(model), b))
+
+    # ---------- swarm against the laptop model alone ----------
+    def record_baseline(self, kind: str, winner: str):
+        col = winner if winner in ("swarm", "l1") else "same"
+        with self.lock:
+            self.db.execute("INSERT INTO learn_baseline(kind) VALUES(?) ON CONFLICT DO NOTHING", (kind,))
+            self.db.execute(f"UPDATE learn_baseline SET {col}={col}+1 WHERE kind=?", (kind,))
+
+    def baseline(self) -> list[dict]:
+        with self.lock:
+            rows = [dict(zip(("kind", "swarm", "l1", "same"), r)) for r in
+                    self.db.execute("SELECT kind, swarm, l1, same FROM learn_baseline ORDER BY kind")]
+        for r in rows:
+            r["l1_only"] = self.swarm_loses(r["kind"], r)
+        return rows
+
+    def swarm_loses(self, kind: str, row: dict | None = None) -> bool:
+        """After enough comparisons, a kind the swarm keeps losing goes straight to the laptop model."""
+        if row is None:
+            with self.lock:
+                r = self.db.execute("SELECT swarm, l1, same FROM learn_baseline WHERE kind=?", (kind,)).fetchone()
+            row = {"swarm": r[0], "l1": r[1], "same": r[2]} if r else None
+        if not row:
+            return False
+        total = row["swarm"] + row["l1"] + row["same"]
+        return total >= self.knob("baseline_min", BASELINE_MIN) and row["l1"] > row["swarm"]
+
+    def want_baseline(self) -> bool:
+        return self.rng.random() < self.knob("baseline_rate", BASELINE_RATE)
+
+    def pool(self, kind: str, workers: list[dict], req: dict | None = None) -> set:
+        """The ids of the best few workers for this kind: a job's parts stay within them."""
+        n = int(self.knob("pool_cap", POOL_CAP))
+        req = req or {"prompt": "x" * 400, "max_tokens": 256}
+        ok = [w for w in workers if self.fits(kind, w) and not self.policy(kind, w)[0]] or list(workers)
+        return {w["id"] for w in sorted(ok, key=lambda w: -self.score(kind, w, req, sample=False))[:max(1, n)]}
 
     def record_speed(self, worker: str, model: str | None, timings: dict | None, temp_c: float | None = None):
         t = timings or {}
@@ -136,8 +216,15 @@ class Learner:
         self.record_speed(worker, model, None, temp_c)
 
     # ---------- reading ----------
-    def quality(self, kind: str, model: str | None) -> tuple[float, float]:
+    def quality(self, kind: str, model: str | None, tokens: float | None = None) -> tuple[float, float]:
+        """With a prompt size, the counts for that length are used once there are enough of them."""
+        b = bucket(tokens)
         with self.lock:
+            if b:
+                r = self.db.execute("SELECT ok, bad FROM learn_quality_len WHERE kind=? AND model=? AND bucket=?",
+                                    (kind, model_key(model), b)).fetchone()
+                if r and r[0] + r[1] >= BUCKET_MIN_TRIES:
+                    return (r[0], r[1])
             r = self.db.execute("SELECT ok, bad FROM learn_quality WHERE kind=? AND model=?",
                                 (kind, model_key(model))).fetchone()
         return (r[0], r[1]) if r else (0.0, 0.0)
@@ -156,8 +243,9 @@ class Learner:
             s = [dict(zip(("worker", "model", "pp_tps", "tg_tps", "n", "temp_c"), r)) for r in
                  self.db.execute("SELECT * FROM learn_speed ORDER BY worker, model")]
         for r in q:
+            r["ok"], r["bad"] = round(r["ok"], 2), round(r["bad"], 2)
             r["mean"] = round((r["ok"] + 1) / (r["ok"] + r["bad"] + 2), 3)
-        return {"quality": q, "speed": s}
+        return {"quality": q, "speed": s, "baseline": self.baseline()}
 
     # ---------- picking ----------
     def fits(self, kind: str, w: dict) -> bool:
@@ -170,7 +258,7 @@ class Learner:
         sp = self.speed(w["id"], w.get("model"))
         tg = sp["tg_tps"] or 2.0      # unknown: assume slow so measured workers are preferred
         pp = sp["pp_tps"] or 5 * tg
-        prompt_tokens = len(json.dumps(req.get("messages") or req.get("prompt", ""))) / 4
+        prompt_tokens = req_tokens(req)
         secs = prompt_tokens / pp + int(req.get("max_tokens", 256)) / tg
         temp = sp["temp_c"] if sp["temp_c"] is not None else w.get("temp_c")
         if temp is not None and temp >= self.knob("warm_c", WARM_C):
@@ -204,7 +292,7 @@ class Learner:
         return min(4.0, max(0.0, math.log2(b)) * float(self.knob("size_prior", 1.5))) if b and b > 0 else 0.0
 
     def score(self, kind: str, w: dict, req: dict, sample: bool = True) -> float:
-        ok, bad = self.quality(kind, w.get("model"))
+        ok, bad = self.quality(kind, w.get("model"), req_tokens(req))
         # before there is feedback, a bigger model is assumed better (a 9B starts ahead of a 2B);
         # it counts as a few early good results, so real thumbs up/down soon outweigh it
         ok += self.size_prior(w.get("model"))

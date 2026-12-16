@@ -303,6 +303,93 @@ class DispatchAndJobsTest(unittest.TestCase):
         self.assertEqual(l.speed("P1", WORKERS[1]["model"])["temp_c"], 91.0)
 
 
+class LearnerUpgradeTest(unittest.TestCase):
+    def test_decay_fades_old_counts_once_a_day(self):
+        s, l = fresh()
+        l.record_quality("chat", "m-2B", True, 10)
+        l.record_quality("chat", "m-2B", False, 5, tokens=100)
+        self.assertEqual(l.decay(time.time() + 3600), 1.0)                # not a day yet
+        f = l.decay(time.time() + 2 * 86400 + 60)
+        self.assertAlmostEqual(f, 0.98 ** 2)
+        ok, bad = l.quality("chat", "m-2B")
+        self.assertAlmostEqual(ok, 10 * 0.98 ** 2)
+        self.assertAlmostEqual(bad, 5 * 0.98 ** 2)
+        self.assertEqual(l.decay(time.time() + 2 * 86400 + 120), 1.0)     # already done for those days
+
+    def test_length_buckets_keep_their_own_counts(self):
+        s, l = fresh()
+        for _ in range(6):
+            l.record_quality("summarize", "m-2B", True, 1, tokens=200)    # fine on short prompts
+            l.record_quality("summarize", "m-2B", False, 1, tokens=3000)  # fails on long ones
+        self.assertEqual(l.quality("summarize", "m-2B"), (6.0, 6.0))
+        self.assertEqual(l.quality("summarize", "m-2B", 200), (6.0, 0.0))
+        self.assertEqual(l.quality("summarize", "m-2B", 3000), (0.0, 6.0))
+        self.assertEqual(l.quality("summarize", "m-2B", 1000), (6.0, 6.0))    # no medium results yet: overall
+        w = {"id": "P1", "model": "m-2B"}
+        short, long = {"prompt": "x" * 400, "max_tokens": 10}, {"prompt": "x" * 12000, "max_tokens": 10}
+        self.assertGreater(l.score("summarize", w, short, sample=False), l.score("summarize", w, long, sample=False) + 0.3)
+
+    def test_pool_keeps_job_parts_with_the_best_few(self):
+        s, l = fresh()
+        ws = [{"id": f"P{i}", "model": "m-2B"} for i in range(1, 7)]
+        for i, w in enumerate(ws):
+            l.record_speed(w["id"], w["model"], {"predicted_per_second": 2.0 + i, "prompt_per_second": 20.0})
+        pool = l.pool("research", ws)
+        self.assertEqual(pool, {"P3", "P4", "P5", "P6"})                  # the four fastest of six equals
+        l.knobs = {"pool_cap": 2}
+        self.assertEqual(l.pool("research", ws), {"P5", "P6"})
+
+    def test_baseline_rate_and_flip_to_laptop_only(self):
+        s, l = fresh()
+        n = sum(l.want_baseline() for _ in range(2000))
+        self.assertTrue(150 < n < 250, n)                                 # about 1 in 10
+        for _ in range(12):
+            l.record_baseline("research", "l1")
+        for _ in range(7):
+            l.record_baseline("research", "swarm")
+        self.assertFalse(l.swarm_loses("research"))                       # 19 comparisons: not enough yet
+        l.record_baseline("research", "same")
+        self.assertTrue(l.swarm_loses("research"))
+        self.assertTrue(l.table()["baseline"][0]["l1_only"])
+        self.assertFalse(l.swarm_loses("BIG_THINKING"))
+
+    def test_a_job_is_also_run_on_the_laptop_model_and_judged(self):
+        s, l = fresh()
+        l.knobs = {"baseline_rate": 1.0}
+        seen = {}
+
+        def l1(body):
+            p = body["messages"][-1]["content"]
+            if p.startswith("Split this job"):
+                return json.dumps([{"instruction": "cost of A", "kind": "research", "depends_on": []},
+                                   {"instruction": "cost of B", "kind": "research", "depends_on": []}])
+            if p.startswith("Two answers"):
+                seen["judge"] = p
+                return json.dumps({"better": "A"})
+            if p.startswith("Combine"):
+                return "MERGED swarm answer about A and B."
+            if p.startswith("You check"):
+                return json.dumps({"verdict": "pass", "reason": "ok"})
+            return "ALONE answer from the laptop model about A and B."
+
+        def phone(body):
+            p = body["messages"][-1]["content"]
+            return json.dumps({"verdict": "pass", "reason": "ok"}) if p.startswith("You check") else "A part answer that is long enough."
+        f = FakeFetch({"L1": l1, "P1": phone, "P5": phone, "P9": phone})
+        d, jobs = a.LearningDispatcher(s, l, fetch=f), a.Jobs(s, l)
+        jid = jobs.add("compare the cost of A and B", None, "research")
+        j = jobs.get(jid)
+        self.assertEqual(s.get(j["base_task"])["want_worker"], "L1")
+        drain(d, jobs, 40)
+        j = jobs.get(jid)
+        self.assertEqual(j["state"], "done")
+        self.assertIn(j["base_verdict"], ("swarm", "l1"))
+        a_first = seen["judge"].index("Answer A:\nMERGED") > 0 if "Answer A:\nMERGED" in seen["judge"] else False
+        self.assertEqual(j["base_verdict"], "swarm" if a_first else "l1")       # "A" was whichever came first
+        row = l.table()["baseline"][0]
+        self.assertEqual(row["swarm"] + row["l1"], 1)
+
+
 class HttpTest(unittest.TestCase):
     def setUp(self):
         self.s, self.l = fresh()
