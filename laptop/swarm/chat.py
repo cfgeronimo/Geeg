@@ -164,7 +164,9 @@ def fit_messages(msgs: list[dict], budget: int) -> tuple[list[dict], int]:
 
 
 class ChatEngine:
-    def __init__(self, mind, vault, learner, store, classify, post=None, search=web_search, streamer=stream_llama):
+    def __init__(self, mind, vault, learner, store, classify, post=None, search=web_search, streamer=stream_llama,
+                 helm=None):
+        self.helm = helm
         self.mind, self.vault, self.learner, self.store = mind, vault, learner, store
         self.classify, self.search, self.streamer = classify, search, streamer
         self.post = post or c.http_json
@@ -286,7 +288,20 @@ class ChatEngine:
         reasoning, answer = [], []
         meta = {"kind": kind, "thinking": think, **used}
         try:
-            if want.startswith("cloud-"):
+            helmed = False
+            if want == "auto" and not raw and self.helm is not None and self.helm.ready():
+                emit("step", {"text": "Thinking", "worker": "Claude", "model": self.helm.conf()["model"]})
+                try:
+                    r = self.helm.stream(msgs, lambda s: (answer.append(s), emit("token", {"text": s})), stop)
+                    meta.update(model=r["model"], worker="Claude", helm=True)
+                    helmed = True
+                except Exception as e:      # usage limit, not signed in, CLI changed: the local models take over
+                    del answer[:]
+                    emit("step", {"text": "Claude isn't available, using the laptop's own model"})
+                    meta["helm_error"] = str(e)[:200]
+            if helmed:
+                pass
+            elif want.startswith("cloud-"):
                 emit("step", {"text": f"Asking {want[6:]} (paid)"})
                 r = cloud.complete(want[6:], msgs, int(opts.get("max_tokens", 1500)))
                 answer.append(r["text"])

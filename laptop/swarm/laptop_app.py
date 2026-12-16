@@ -62,6 +62,7 @@ from vault import Vault
 import web_mind
 import chat
 from chat import ChatEngine
+from helm import Helm
 from mind import Mind
 
 HERE = Path(__file__).resolve().parent
@@ -522,7 +523,8 @@ def with_persona(msgs: list[dict], vault: Vault | None) -> list[dict]:
 def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, phone_token: str = "",
                      vault: Vault | None = None, exps: Experiments | None = None, tests: TestRunner | None = None,
                      mind: Mind | None = None, engine: ChatEngine | None = None):
-    mctx = {"mind": mind, "engine": engine, "learner": learner, "store": store, "tests": tests}
+    helm = getattr(engine, "helm", None)
+    mctx = {"mind": mind, "engine": engine, "learner": learner, "store": store, "tests": tests, "helm": helm}
     Base = c.make_handler(store, token)
     cloud_lock = threading.Lock()   # one paid request at a time
     page = (HERE / "desktop.html").read_bytes() if (HERE / "desktop.html").exists() else b"<h1>Geeg</h1>"
@@ -799,7 +801,18 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             text = prompt_of(b)
             kind = model[5:] if model.startswith("geeg-") and model[5:] in MIN_MODEL_B else classify(text)
             mt = int(b.get("max_tokens") or b.get("max_completion_tokens") or 512)
-            if model.startswith("cloud-"):
+            v = None
+            if model == "geeg-auto" and helm is not None and helm.ready():
+                # Claude at the helm (cfg, 2026-12-16): the N30's hand-offs go to it first, local models are the fallback
+                try:
+                    r = helm.complete(with_persona(msgs, vault))
+                    v = {"id": "h0", "state": "completed", "progress": "completed", "worker": "Claude",
+                         "text": r["text"], "error": None, "final": True, "helm_model": r["model"]}
+                except Exception as e:
+                    print("helm:", str(e)[:200], flush=True)
+            if v is not None:
+                pass
+            elif model.startswith("cloud-"):
                 v = self.paid(model[6:], with_persona(msgs, vault), mt)
             elif model == "geeg-swarm":
                 v = handoff_view(store, jobs, public_id("j", jobs.add(text, None, "research", True, mt, "v1")))
@@ -816,7 +829,9 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             if v["text"] is None:
                 return self.send(502, {"error": {"message": f"geeg: {v['state']}: {v['error'] or 'no answer'}"}})
             # the N30 shows this as "who answered": worker and model, e.g. "P2 qwen3.5-2b-q8"
-            if model.startswith("cloud-"):
+            if v.get("helm_model"):
+                label = f"Claude {v['helm_model']}"
+            elif model.startswith("cloud-"):
                 label = f"{model} via {v['worker']}"
             elif v["worker"]:
                 label = f"{v['worker']} {model_key(jobs.worker_model(v['worker']))}"
@@ -932,7 +947,8 @@ def main() -> int:
     vault.teach_sink = lambda t: mind.add("LESSON", t, source="teach")
     vault.lesson_source = lambda: [m["text"] for m in mind.list("LESSON", limit=30)]
     tests = TestRunner(store, learner, exps, mind)
-    engine = ChatEngine(mind, vault, learner, store, classify)
+    helm = Helm(lambda: mind.setting("helm", {}), lambda d: mind.set_setting("helm", d))
+    engine = ChatEngine(mind, vault, learner, store, classify, helm=helm)
     print(f"experiments seeded: {exps.seed(HERE / 'experiments-seed.json')}")
     print(f"storage: {vault.usage()}")
     print(f"recovered {store.recover()} in-flight task(s)")

@@ -273,6 +273,11 @@
     <h2>Storage</h2><p id="disk" class="mute"></p>
     <label for="cq">Search saved chats (N30 and laptop)</label><input id="cq" placeholder="batteries">
     <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Title</th><th>Device</th><th>Messages</th><th>Match</th></tr></thead><tbody id="ct"></tbody></table></div>
+    <h2>Claude at the helm</h2>
+    <p class="sub">While your Claude plan has usage left, Claude answers "Best available" chats and the N30's hand-offs. It runs through Claude Code signed in on this laptop. When it can't answer, the laptop's own model takes over. What you ask, and the memories picked for that answer, leave the laptop.</p>
+    <div class="row" style="align-items:center"><div style="flex:0 0 auto"><button class="btn primary" id="helmbtn"></button></div>
+      <div style="flex:0 1 260px"><label for="helmmodel" style="margin-top:0">Model</label><input id="helmmodel"></div>
+      <div style="flex:3 1 260px" id="helmstate" class="mute"></div></div>
     <h2>Paid models</h2><p id="paid" class="mute"></p>
   </div></section>
 </main>
@@ -353,7 +358,8 @@ async function loadChatSide() {
   $("convlist").innerHTML = cs.filter(c => !c.title.startsWith("Direct: ")).map(c => `<button class="item" data-c="${c.id}" aria-current="${CONV === c.id}">${esc(c.title)}</button>`).join("") || '<p class="mute" style="padding:8px">No chats yet.</p>';
   for (const b of $("convlist").querySelectorAll("[data-c]")) b.onclick = () => openConv(+b.dataset.c);
   const keep = $("cmodel").value;
-  $("cmodel").innerHTML = '<option value="auto">Best available</option>' +
+  HELM = ms.helm;
+  $("cmodel").innerHTML = `<option value="auto">Best available${HELM?.ready ? " (Claude at the helm)" : ""}</option>` +
     ms.workers.map(w => `<option value="${esc(w.id)}" ${w.up ? "" : "disabled"}>${esc(w.id)} · ${esc(w.model)}${w.up ? "" : " (down)"}</option>`).join("") +
     ms.paid.map(p => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("");
   $("cmodel").value = [...$("cmodel").options].some(o => o.value === keep && !o.disabled) ? keep : "auto";
@@ -572,6 +578,17 @@ $("ctadd").onclick = async () => {
 };
 
 /* ---------- workers, tasks, settings ---------- */
+let HELM = null;
+async function loadHelm() {
+  const h = await api("/helm"); HELM = h;
+  $("helmbtn").textContent = h.on ? "Turn off" : "Put Claude at the helm"; $("helmbtn").dataset.on = h.on ? "0" : "1";
+  if (document.activeElement !== $("helmmodel")) $("helmmodel").value = h.model;
+  $("helmstate").innerHTML = !h.installed ? '<span class="bad">Claude Code isn\'t installed on this laptop, so local models answer.</span>' :
+    !h.on ? "Off. Local models answer." : h.ready ? '<span class="ok">On. Claude answers first.</span>' :
+    `<span class="warn">On, but resting for ${Math.ceil(h.resting_s / 60)} min after: ${esc(cut(h.last_error, 140))}. Local models answer meanwhile.</span>`;
+}
+$("helmbtn").onclick = async () => { await api("/helm", { on: $("helmbtn").dataset.on === "1", model: $("helmmodel").value.trim() || undefined }); toast($("helmbtn").dataset.on === "1" ? "Claude is at the helm." : "Local models answer now."); loadHelm(); };
+$("helmmodel").onchange = async () => { await api("/helm", { model: $("helmmodel").value.trim() }); toast("Model saved."); };
 let DEV = null, DEVCONV = null, DEVLOGAT = 0, DEVBUSY = false;
 const stamp = at => new Date(at * 1000).toLocaleTimeString([], { hour12: false });
 async function loadDevices() {
@@ -660,6 +677,7 @@ $("go").onclick = async () => {
   } catch (e) { $("out").textContent = "Couldn't send it: " + e.message; }
 };
 async function loadSettings() {
+  loadHelm().catch(() => {});
   const [st, ch, pr, cl] = await Promise.all([api("/storage"), api("/archive/chats?q=" + encodeURIComponent($("cq").value)), api("/pair"), api("/cloud")]);
   $("pair").textContent = pr.phone_token ? `Address ${pr.url} · phone key ${pr.phone_token}. ${pr.note}` : "No phone key set.";
   $("disk").textContent = `${st.root}: ${st.free_gb} GB free of ${st.total_gb} GB, ${st.backups.length} backups kept.`;

@@ -279,6 +279,89 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.l.quality("chat", "Huihui-Qwen3.5-2B-abliterated.Q4_K_M")[0], 2.0)
 
 
+class FakeClaude:
+    """Stands in for `claude -p`: prints stream-json lines like the real command."""
+
+    def __init__(self, lines, code=0):
+        self.lines, self.code, self.calls = lines, code, []
+
+    def __call__(self, cmd, **kw):
+        import io
+        self.calls.append(cmd)
+        outer = self
+
+        class P:
+            stdin = io.StringIO()
+            stdout = io.StringIO("\n".join(json.dumps(x) for x in outer.lines) + "\n")
+            stderr = io.StringIO("")
+            returncode = outer.code
+
+            def wait(self, timeout=None):
+                return outer.code
+
+            def kill(self):
+                pass
+        P.stdin.close = lambda: None
+        self.proc = P()
+        return self.proc
+
+
+def delta(t):
+    return {"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": t}}}
+
+
+class HelmTest(unittest.TestCase):
+    def make(self, fake, on=True):
+        from helm import Helm
+        box = {"on": on}
+        return Helm(lambda: box, box.update, popen=fake, which=lambda n: "/usr/bin/claude"), box
+
+    def test_streams_an_answer_and_sends_persona_as_system_prompt(self):
+        fake = FakeClaude([delta("Hi "), delta("los"), {"type": "result", "is_error": False, "result": "Hi los"}])
+        h, _ = self.make(fake)
+        got = []
+        r = h.stream([{"role": "system", "content": "You are Geeg."}, {"role": "user", "content": "a"},
+                      {"role": "assistant", "content": "b"}, {"role": "user", "content": "hello"}], got.append)
+        self.assertEqual((r["text"], "".join(got), r["model"]), ("Hi los", "Hi los", "claude-opus-5-5"))
+        cmd = fake.calls[0]
+        self.assertEqual(cmd[cmd.index("--model") + 1], "claude-opus-5-5")
+        self.assertEqual(cmd[cmd.index("--system-prompt") + 1], "You are Geeg.")
+        self.assertIn("cfg: a", fake.proc.stdin.getvalue())
+        self.assertTrue(fake.proc.stdin.getvalue().endswith("hello"))
+
+    def test_an_error_rests_the_helm_so_local_models_answer(self):
+        from helm import HelmError
+        h, _ = self.make(FakeClaude([{"type": "result", "is_error": True, "result": "Usage limit reached"}], 1))
+        with self.assertRaises(HelmError):
+            h.complete([{"role": "user", "content": "x"}])
+        self.assertFalse(h.ready())
+        self.assertIn("Usage limit", h.status()["last_error"])
+        self.assertEqual(h.set(on=True)["ready"], True)      # switching it on again tries straight away
+        off, _ = self.make(FakeClaude([]), on=False)
+        self.assertFalse(off.ready())
+
+    def test_chat_uses_the_helm_for_auto_and_falls_back(self):
+        s, l = fresh()
+        root = tempfile.mkdtemp()
+        m = Mind(root)
+        fs = FakeStream("", "local answer")
+        h, _ = self.make(FakeClaude([delta("from Claude"), {"type": "result", "is_error": False, "result": "from Claude"}]))
+        e = ChatEngine(m, Vault(root), l, s, a.classify, post=FakeFetch(), streamer=fs, helm=h)
+        cid = m.new_conversation()["id"]
+        meta = e.turn(cid, "what is 2+2?", {}, lambda ev, d: None)
+        self.assertEqual((meta["worker"], meta["model"]), ("Claude", "claude-opus-5-5"))
+        self.assertEqual(m.conversation(cid)["messages"][-1]["content"], "from Claude")
+        self.assertEqual(fs.bodies, [])
+        meta = e.turn(cid, "and on a phone?", {"model": "P5"}, lambda ev, d: None)      # a named device skips the helm
+        self.assertEqual(meta["worker"], "P5")
+        h.popen = FakeClaude([{"type": "result", "is_error": True, "result": "limit"}], 1)
+        evs = []
+        meta = e.turn(cid, "again?", {}, lambda ev, d: evs.append((ev, d)))
+        self.assertNotEqual(meta["worker"], "Claude")
+        self.assertIn("limit", meta["helm_error"])
+        self.assertEqual(m.conversation(cid)["messages"][-1]["content"], "local answer")
+
+
 class FitTest(unittest.TestCase):
     def test_fit_keeps_newest_question_and_drops_oldest_first(self):
         msgs = [{"role": "system", "content": "persona " * 20},

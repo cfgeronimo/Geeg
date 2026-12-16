@@ -29,7 +29,7 @@ import coordinator as c
 from learner import MIN_MODEL_B, model_key
 from mind import CATEGORIES
 
-PREFIXES = ("mind", "chat", "knobs", "models", "arena", "devices")
+PREFIXES = ("mind", "chat", "knobs", "models", "arena", "devices", "helm")
 
 
 def wants(parts: list[str]) -> bool:
@@ -61,7 +61,19 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
             now = time.time()
             ws = [{"id": w["id"], "model": model_key(w.get("model")), "up": c.is_available(w, now)} for w in store.workers()]
             paid = [{"id": f"cloud-{n}", "label": f"{n} (paid)"} for n, v in cloud.available().items() if v["key_set"] and v["model"]]
-            return send(200, {"workers": ws, "paid": paid})
+            helm = ctx.get("helm")
+            return send(200, {"workers": ws, "paid": paid, "helm": helm.status() if helm else None})
+
+        # ---------- Claude at the helm ----------
+        if parts == ["helm"]:
+            helm = ctx.get("helm")
+            if helm is None:
+                return send(404, {"error": "no helm"})
+            if method == "POST":
+                if not h.gate(False):      # switching the brain is cfg's call, from the Desktop only
+                    return
+                return send(200, helm.set(b.get("on") if "on" in b else None, b.get("model"), b.get("args")))
+            return send(200, helm.status())
 
         # ---------- devices: what each one is doing, its log, hold, steer, its own chat ----------
         if parts and parts[0] == "devices":

@@ -201,3 +201,14 @@ doing, heat, speed and today's counts. Picking one shows:
   (`POST /devices/<id>/chat`, then the normal chat send with `model: <id>, raw: true`).
 
 `GET /devices` returns the cards' data. Held devices are stored with the routing knobs.
+
+## Claude at the helm (2026-12-16, cfg: for testing, while the plan has usage)
+
+`helm.py`. When switched on (Settings, or `POST /helm {"on": true}` with the full token), Claude
+(`claude-opus-5-5` by default) is the laptop's main brain: "Best available" chat turns and the N30's
+`geeg-auto` hand-offs go to it first. It runs through the Claude Code command line signed in on the laptop
+(`claude -p`, one reply, in an empty folder), so it uses the plan's usage and no API key. When it is missing,
+errors or hits the plan's limit, the request goes to the local models as before and the helm rests 10 minutes.
+A named device or `geeg-<kind>`/`geeg-swarm` request skips it. This is the one exception to "paid models
+only when named". What is asked, the persona and the memories picked for that turn leave the laptop.
+`/v1` answers from it carry `model: "Claude claude-opus-5-5"`.
