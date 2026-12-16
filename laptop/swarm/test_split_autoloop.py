@@ -801,3 +801,58 @@ class RestTests(unittest.TestCase):
         lp2.read_inbox = lambda: None
         al._rest(lp2, clk2)
         self.assertAlmostEqual(sum(clk2.slept), 3600.0)
+
+class SteeringTests(Base):
+    """cfg's steering notes (root/steer.jsonl): written by the app's testing agent or the inbox, used once."""
+
+    def test_inbox_steer_reaches_the_next_batch_once(self):
+        r = Responder(plan={"focus_areas": ["chat"], "rerun_case_ids": [], "new_cases": [],
+                            "subject_models": ["claude-haiku-5-5"], "prompt_changes": [], "needs_yes": [], "notes": ""})
+        api = FakeClaudeApi(r, budget_usd=None, clock=self.clock.time)
+        lp = self.loop(api)
+        (self.root / "inbox").mkdir(parents=True, exist_ok=True)
+        (self.root / "inbox" / "s.json").write_text(json.dumps(
+            {"cmd": "steer", "by": "test-agent", "focus": ["coding", "not-an-area"], "text": "look at code cases",
+             "rerun": ["t-fail", "nope"]}), encoding="utf-8")
+        lp.ctl.play("app")
+        self.assertEqual(lp.turn(), "batch_done")
+        h = self.history()
+        done = json.loads((self.root / "batches" / h[0]["batch"] / "checkpoint.done.json").read_text())
+        self.assertEqual(done["plan"]["focus_areas"][0], "coding")
+        self.assertNotIn("not-an-area", done["plan"]["focus_areas"])
+        self.assertIn("t-fail", done["plan"]["rerun_case_ids"])
+        self.assertNotIn("nope", done["plan"]["rerun_case_ids"])
+        self.assertEqual(done["steered"], ["s0001"])
+        planner = [c for c in api.calls if "NEXT BATCH PLANNER" in (c.get("system") or "")]
+        self.assertIn("look at code cases", planner[0]["prompt"])
+        self.assertEqual(al.open_steers(self.root), [])
+        self.assertEqual(al.steers(self.root)[0]["used_by"], h[0]["batch"])
+        lp.turn()                                                    # the next batch has no steering left
+        done2 = json.loads((self.root / "batches" / self.history()[1]["batch"] / "checkpoint.done.json").read_text())
+        self.assertEqual(done2["steered"], [])
+
+    def test_steered_draft_file_runs_as_trials_without_held_out(self):
+        prop = self.root / "cases" / "proposed"
+        prop.mkdir(parents=True)
+        (prop / "agent-1.jsonl").write_text("".join(json.dumps(c) + "\n" for c in [
+            {"id": "chat-a1", "area": "chat", "level": 4, "say": WIDE, "rubric": "natural"},
+            {"id": "chat-a2", "area": "chat", "level": 4, "say": WIDE + " Again.", "set": "heldout"},
+            {"id": "chat-a3", "area": "chat", "level": 4, "say": "mail me at a@b.example"}]), encoding="utf-8")
+        self.assertIsNotNone(al.add_steer(self.root, by="test-agent", trials="../../agent-1.jsonl", clock=self.clock))
+        self.assertIsNone(al.add_steer(self.root, by="x", clock=self.clock))      # empty notes are refused
+        lp = self.loop(FakeClaudeApi(Responder(), budget_usd=None, clock=self.clock.time))
+        lp.ctl.play("app")
+        lp.turn()
+        done = json.loads((self.root / "batches" / self.history()[0]["batch"] / "checkpoint.done.json").read_text())
+        ids = [x["case"]["id"] for x in done["items"] if x["trial"]]
+        self.assertEqual(ids, ["chat-a1"])
+        self.assertTrue(any("privacy" in p for p in done["plan_problems"]))
+
+    def test_approved_cases_join_the_loop_bank(self):
+        appr = self.root / "cases" / "approved"
+        appr.mkdir(parents=True)
+        (appr / "y0001.jsonl").write_text(json.dumps({"id": "chat-new", "area": "chat", "level": 4, "say": WIDE}) + "\n",
+                                          encoding="utf-8")
+        ids = {c["id"] for c in self.loop().cases()}
+        self.assertIn("chat-new", ids)
+        self.assertIn("t-code", ids)

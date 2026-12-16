@@ -358,6 +358,54 @@ class CfgYes:
         return True
 
 
+# ---------- cfg's steering for the next batch ----------
+STEER_FILE = "steer.jsonl"
+
+
+def add_steer(root, *, by: str = "app", focus=None, text: str = "", rerun=None, trials: str | None = None,
+              clock=time) -> dict | None:
+    """Append one steering note to root/steer.jsonl: {"id", "at", "by", "focus", "text", "rerun", "trials"}.
+    The next batch reads every note not yet used, then marks it used, so each one is applied once. focus: area
+    names; rerun: case ids; trials: the name of a file in root/cases/proposed whose cases run as trial cases."""
+    root = Path(root)
+    focus = [str(a)[:40] for a in (focus if isinstance(focus, (list, tuple)) else [focus] if focus else [])][:3]
+    rerun = [str(i)[:80] for i in (rerun if isinstance(rerun, (list, tuple)) else [])][:8]
+    trials = Path(str(trials)).name[:120] if trials else None
+    text = scrub(str(text or "").strip())[:600]
+    if not (focus or rerun or trials or text):
+        return None
+    root.mkdir(parents=True, exist_ok=True)
+    with file_lock(root / ".steer.lock"):
+        n = sum(1 for d in read_jsonl(root / STEER_FILE) if "at" in d)
+        d = {"id": f"s{n + 1:04d}", "at": _iso(clock.time()), "by": re.sub(r"[^\w.-]+", "_", str(by))[:32] or "app",
+             "focus": focus, "text": text, "rerun": rerun, "trials": trials}
+        append_jsonl(root / STEER_FILE, d)
+    return d
+
+
+def steers(root) -> list[dict]:
+    """Every steering note with its latest state ("used_by" set once a batch took it)."""
+    out: dict = {}
+    for d in read_jsonl(Path(root) / STEER_FILE):
+        i = d.get("id")
+        if not i:
+            continue
+        if "at" in d:
+            out[i] = dict(d)
+        elif i in out:
+            out[i].update({k: d[k] for k in ("used_by", "used_at") if k in d})
+    return list(out.values())
+
+
+def open_steers(root) -> list[dict]:
+    return [d for d in steers(root) if not d.get("used_by")]
+
+
+def mark_steers_used(root, ids, batch: str, clock=time) -> None:
+    for i in ids:
+        append_jsonl(Path(root) / STEER_FILE, {"id": i, "used_by": batch, "used_at": _iso(clock.time())})
+
+
 # ---------- single instance ----------
 def pid_alive(pid) -> bool:
     try:
@@ -516,6 +564,7 @@ PLANNER_SYSTEM = """You are the NEXT BATCH PLANNER for Geeg's split test loop. G
 for small phone models and a laptop model; the loop measures four arms (A one small worker alone, B the laptop
 model alone, C a strong planner plans and the small models do the steps, D the laptop plans) on made-up cases.
 All data is made up. You see the last batch, the history and the failure list, and you choose the next batch.
+cfg_steering holds cfg's own notes for this batch (focus areas, what to look at, cases to rerun): follow them first.
 Rules:
 - focus_areas: names from the area list only, at most 3, where more runs will tell the most (weak or disagreeing).
 - rerun_case_ids: ids from the given list only (failed or flaky cases worth another look), at most 4.
@@ -737,7 +786,13 @@ class AutoLoop:
         return read_jsonl(self.root / "history.jsonl")
 
     def cases(self) -> list[dict]:
-        return splitarms.load_cases(self.bank, levels=())
+        """The bank, plus cases cfg approved from the chat (root/cases/approved/*.jsonl, banked with his yes)."""
+        out = splitarms.load_cases(self.bank, levels=())
+        appr = self.root / "cases" / "approved"
+        if appr.is_dir():
+            seen = {c["id"] for c in out}
+            out += [c for c in splitarms.load_cases(appr, levels=()) if c["id"] not in seen]
+        return out
 
     def failure_ids(self) -> list[str]:
         return devloop.failure_ids(self.failures_path)
@@ -848,6 +903,11 @@ class AutoLoop:
             self.dev_line(f"Split loop: paused (by {by}).")
         elif cmd == "status":
             self.dev_line(self.status_text())
+        elif cmd == "steer":
+            st = add_steer(self.root, by=by, focus=d.get("focus"), text=str(d.get("text") or ""),
+                           rerun=d.get("rerun"), trials=d.get("trials"), clock=self.clock)
+            self.dev_line(f"Split loop: steering noted for the next batch (by {by})." if st else
+                          "Split loop: an empty steering note was ignored.")
         elif cmd in ("yes", "no"):
             iid = str(d.get("id") or "")
             ok = self.yes.answer(iid, cmd == "yes", by)
@@ -935,7 +995,8 @@ class AutoLoop:
                                                          "open", "errors", "trial_cases")} if last else None,
                 "history": [{k: h.get(k) for k in ("batch", "profile", "arms_pass", "cost_usd")} for h in history[-8:]],
                 "failure_list": self.failure_ids()[:30],
-                "rerunnable_case_ids": sorted({c["id"] for c in cases if c.get("level") in (4, 5)})[:200]}
+                "rerunnable_case_ids": sorted({c["id"] for c in cases if c.get("level") in (4, 5)})[:200],
+                "cfg_steering": [{k: d.get(k) for k in ("focus", "text", "rerun")} for d in open_steers(self.root)]}
 
     def ask(self, meter, role_name: str, prompt: str, system: str, schema: dict, max_tokens: int) -> dict | None:
         r = models.role(role_name, self.roles_file)
@@ -1056,6 +1117,36 @@ class AutoLoop:
             return False, "coordinator not reachable"
         return True, "ok"
 
+    def apply_steering(self, plan: dict, steered: list[dict], by_id: dict, probs: list) -> tuple[dict, list[dict]]:
+        """cfg's open steering notes win over the planner: their focus areas go first (at most 3 in all), their
+        case ids are rerun, and a named draft file in root/cases/proposed runs as trial cases."""
+        if not steered:
+            return plan, []
+        plan = dict(plan)
+        areas = set(devtasks._areas())
+        focus = [a for d in steered for a in d.get("focus") or [] if a in areas]
+        plan["focus_areas"] = list(dict.fromkeys(focus + list(plan.get("focus_areas") or [])))[:3]
+        rerun = [i for d in steered for i in d.get("rerun") or [] if i in by_id]
+        plan["rerun_case_ids"] = list(dict.fromkeys(rerun + list(plan.get("rerun_case_ids") or [])))[:6]
+        trials: list[dict] = []
+        for d in steered:
+            if not d.get("trials"):
+                continue
+            f = self.root / "cases" / "proposed" / Path(d["trials"]).name
+            for c in read_jsonl(f):
+                if not isinstance(c, dict) or not c.get("id") or not c.get("say"):
+                    continue
+                if c.get("set") == "heldout" or c.get("held_out"):
+                    continue
+                if devtasks.screen(c):
+                    probs.append("a steered trial case failed the privacy screen")
+                    continue
+                trials.append(dict(c, set="trial", trial=True))
+        if len(trials) > 6:
+            probs.append(f"{len(trials) - 6} steered trial case(s) left for a later batch (6 per batch)")
+            trials = trials[:6]
+        return plan, trials
+
     def new_batch(self) -> dict:
         now = self.now()
         history = self.history()
@@ -1067,8 +1158,11 @@ class AutoLoop:
         paid, paid_why = self.paid_ok()
         meter = devloop.Meter(self.api) if (self.api is not None and paid) else None
         plan, how, probs = self.plan_next(history, cases, meter)
+        steered = open_steers(self.root)
+        plan, steer_trials = self.apply_steering(plan, steered, by_id, probs)
         trials, tprobs = self.write_trials(batch, plan.get("new_cases") or [], meter)
         probs += tprobs
+        trials = steer_trials + trials
         k = int(self.cfg["cases_per_batch"])
         chosen: list[dict] = []
 
@@ -1106,9 +1200,12 @@ class AutoLoop:
               "arms": str(self.cfg["arms"]), "items": chosen, "index": 0, "tries": {}, "rows": [], "free": free,
               "free_why": "" if paid else paid_why, "cost_usd": round(meter.used, 6) if meter else 0.0,
               "calls": meter.calls if meter else 0, "tokens_in": meter.tokens_in if meter else 0,
-              "tokens_out": meter.tokens_out if meter else 0, "notes": [], "trial_file":
+              "tokens_out": meter.tokens_out if meter else 0, "notes": [],
+              "steered": [d["id"] for d in steered], "trial_file":
               str(self.root / "cases" / "proposed" / f"{batch}.jsonl") if trials else None}
         self.save(cp)
+        if steered:
+            mark_steers_used(self.root, [d["id"] for d in steered], batch, self.clock)
         # proposals and the cfg-yes queue (posted once each)
         for p in plan.get("prompt_changes") or []:
             pf = self.root / "proposals" / f"{batch}-prompts.md"

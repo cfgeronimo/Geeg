@@ -62,6 +62,7 @@ from experiments import Experiments
 from learner import DEFAULT_KIND, MIN_MODEL_B, Learner, model_key, model_size_b, req_tokens
 from vault import Vault
 import web_mind
+import web_testagent
 import chat
 import prompts
 import products
@@ -1207,6 +1208,15 @@ def with_loop_panel(page: bytes) -> bytes:
     return page[:i] + LOOP_PANEL + page[i:]
 
 
+def with_test_agent(page: bytes) -> bytes:
+    """The Desktop page with the "Test agent" chat (testagent_ui.html: its own nav button, page and script)."""
+    ui = HERE / "testagent_ui.html"
+    i = page.rfind(b"</body>")
+    if i < 0 or b'id="tagent"' in page or not ui.exists():
+        return page
+    return page[:i] + ui.read_bytes() + page[i:]
+
+
 def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, phone_token: str = "",
                      vault: Vault | None = None, exps: Experiments | None = None, tests: TestRunner | None = None,
                      mind: Mind | None = None, engine: ChatEngine | None = None, triage: Triage | None = None,
@@ -1221,6 +1231,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
     v1_turn = threading.Lock()      # one hand-off from the phone at a time; the next one waits its turn
     page = (HERE / "desktop.html").read_bytes() if (HERE / "desktop.html").exists() else b"<h1>Geeg</h1>"
     page = with_loop_panel(page)
+    page = with_test_agent(page)
 
     class H(Base):
         server_version = "geeg-laptop"
@@ -1239,9 +1250,15 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                 return True
             try:        # read a small body first, so the client isn't cut off mid-send (WinError 10053 on Windows)
                 n = int(self.headers.get("Content-Length") or 0)
-                if 0 < n <= c.MAX_BODY:
-                    self.rfile.read(n)
-            except (OSError, ValueError):
+                if 0 < n <= c.MAX_BODY and getattr(self, "_body_read_for", None) is not self.headers:
+                    self._body_read_for = self.headers      # one marker per request (headers are new each time)
+                    old_t = self.connection.gettimeout()
+                    self.connection.settimeout(0.3)         # never hang if a route already read the body
+                    try:
+                        self.rfile.read(n)
+                    finally:
+                        self.connection.settimeout(old_t)
+            except (OSError, ValueError):       # socket.timeout is an OSError
                 pass
             self.send(401, {"error": "unauthorized"})
             return False
@@ -1252,7 +1269,9 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                 self.send(413, {"error": "too large"})
                 return None
             try:
-                b = json.loads(self.rfile.read(n) or b"{}")
+                raw = self.rfile.read(n)
+                self._body_read_for = self.headers      # one marker per request (headers are new each time)
+                b = json.loads(raw or b"{}")
             except ValueError:
                 self.send(400, {"error": "bad json"})
                 return None
@@ -1265,6 +1284,8 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             parts, q = self.path_parts()
             if mind and web_mind.wants(parts):
                 return web_mind.handle(self, "GET", parts, q, mctx)
+            if web_testagent.wants(parts):      # the built-in testing agent: full token only
+                return self.gate(False) and web_testagent.handle(self, "GET", parts, q, None)
             if parts == ["health"]:
                 return self.send(200, {"service": "geeg-laptop"})
             if parts == ["pair"]:
@@ -1369,6 +1390,11 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             parts, q = self.path_parts()
             if mind and web_mind.wants(parts):
                 return web_mind.handle(self, "POST", parts, q, mctx)
+            if web_testagent.wants(parts):
+                if not self.gate(False):
+                    return
+                b = self.body()
+                return None if b is None else web_testagent.handle(self, "POST", parts, q, b)
             if len(parts) == 3 and parts[0] == "backup" and vault:
                 if not self.gate(True):
                     return
