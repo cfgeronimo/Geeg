@@ -18,6 +18,7 @@ import json
 import math
 import re
 import time
+import zipfile
 from pathlib import Path
 
 import heavy
@@ -37,6 +38,7 @@ SOURCES = ("memory", "n30", "import")
 CHUNK = 900                  # characters; about 220 tokens, well inside a small embedding model's window
 DIMS = 256                   # vectors are cut to their first 256 numbers (Matryoshka models keep their meaning there)
 BATCH = 16
+MAX_EXPORT = 800 * 2 ** 20     # a conversations file bigger than this is left alone
 MIN_COS = 0.30
 GOOD = 0.35                  # a search score at or above this is a real match; below it is a guess
 QUERY_PREFIX = "task: search result | query: "
@@ -78,12 +80,34 @@ def keywords(q: str) -> list[str]:
 
 
 # ---------- readers for cfg's old chats ----------
-def read_export(path: Path) -> list[dict]:
+def export_files(folder: Path) -> list[tuple[str, tuple, object]]:
+    """The conversations files under the imports folder, also inside the .zip an export arrives as.
+    -> [(name for refs, (size, mtime) to tell a changed file, a function that returns its bytes)]"""
+    out = []
+    for f in sorted(folder.rglob("*")):
+        try:
+            if f.is_file() and f.suffix.lower() == ".json" and f.name.lower().startswith("conversations"):
+                st = f.stat()
+                out.append((f"{f.parent.name}/{f.name}", (st.st_size, int(st.st_mtime)), f.read_bytes))
+            elif f.is_file() and f.suffix.lower() == ".zip":
+                st = f.stat()
+                with zipfile.ZipFile(f) as z:
+                    for n in z.namelist():
+                        base = n.rsplit("/", 1)[-1].lower()
+                        if base.startswith("conversations") and base.endswith(".json") and z.getinfo(n).file_size <= MAX_EXPORT:
+                            out.append((f"{f.stem}/{n}", (st.st_size, int(st.st_mtime)), lambda f=f, n=n: zipfile.ZipFile(f).read(n)))
+        except (OSError, zipfile.BadZipFile):
+            continue          # still being copied, or not a real zip: the next pass tries again
+    return out
+
+
+def read_export(path, raw: bytes | None = None) -> list[dict]:
     """A Claude or ChatGPT export file (conversations.json) -> [{"ref", "title", "text", "at"}], one per exchange."""
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(raw.decode("utf-8", "replace") if raw is not None else Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
+    path = Path(str(path))
     out = []
     for conv in data if isinstance(data, list) else []:
         if not isinstance(conv, dict):
@@ -172,16 +196,25 @@ class Recall:
         return n
 
     def import_folder(self, folder: str | Path) -> dict:
-        """Reads every conversations.json under the imports folder. -> {"files", "exchanges", "new"}"""
+        """Reads every conversations file under the imports folder (loose, or inside an export .zip). A file that has
+        not changed since it was read is skipped. -> {"files", "exchanges", "new"}"""
         folder, files, total, new = Path(folder), 0, 0, 0
         if not folder.is_dir():
             return {"files": 0, "exchanges": 0, "new": 0}
-        for f in sorted(folder.rglob("*.json")):
-            docs = read_export(f)
+        seen = self.mind.setting("recall_imports", {}) or {}
+        for name, stamp, read in export_files(folder):
+            if seen.get(name) == list(stamp):
+                continue
+            try:
+                docs = read_export(name, read())
+            except (OSError, zipfile.BadZipFile, MemoryError):
+                continue
             files += 1 if docs else 0
             for d in docs:
                 total += 1
                 new += 1 if self.put("import", d["ref"], d["title"], d["text"], d["at"]) else 0
+            seen[name] = list(stamp)
+            self.mind.set_setting("recall_imports", seen)
         return {"files": files, "exchanges": total, "new": new}
 
     def ingest(self, docs: list) -> int:

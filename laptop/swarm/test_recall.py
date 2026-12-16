@@ -91,7 +91,14 @@ class RecallTest(unittest.TestCase):
             "n2": {"message": {"author": {"role": "assistant"}, "content": {"parts": ["Try the one on Main St."]}, "create_time": 2.0}},
             "n0": {"message": None}}}]))
         self.assertEqual(self.r.import_folder(d), {"files": 2, "exchanges": 3, "new": 3})
-        self.assertEqual(self.r.import_folder(d)["new"], 0)
+        self.assertEqual(self.r.import_folder(d), {"files": 0, "exchanges": 0, "new": 0})      # unchanged files are not read again
+        import zipfile
+        with zipfile.ZipFile(d / "export-2026.zip", "w") as z:                                  # an export as it arrives
+            z.writestr("conversations.json", json.dumps([{"uuid": "z9", "name": "Zip", "chat_messages": [
+                {"sender": "human", "text": "what should the savings target be"}, {"sender": "assistant", "text": "5,000 dollars."}]}]))
+            z.writestr("users.json", "[]")
+        (d / "half.zip").write_bytes(b"PK not finished")
+        self.assertEqual(self.r.import_folder(d), {"files": 1, "exchanges": 1, "new": 1})
         self.r.embed_pending()
         self.assertEqual(self.r.search("holiday plans")[0]["title"], "Holiday")
         self.assertIn("Main St", self.r.search("pet doctor")[0]["text"])
