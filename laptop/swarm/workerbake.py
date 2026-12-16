@@ -111,6 +111,7 @@ class Worker:
         if not model:
             raise ValueError("refusing to set an empty MODEL")
         old = self.serving()
+        self.cur = model
         self.p.su(self.s, f"sed -i 's/^MODEL=.*/MODEL=\"{model}\"/' /data/geeg/serve.conf; "
                           "pkill -f [/]data/geeg/bin/llama-server", check=False)
         if model != old:
@@ -132,6 +133,7 @@ class Worker:
 
     def chat(self, say: str) -> tuple[str, float]:
         body = {"messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": say}],
+                **({"model": self.cur.removesuffix(".gguf")} if getattr(self, "cur", None) else {}),  # router mode
                 "temperature": 0, "max_tokens": 400, "chat_template_kwargs": {"enable_thinking": False}}
         req = urllib.request.Request(self.url + "/v1/chat/completions", json.dumps(body).encode(),
                                      {"Content-Type": "application/json", "Authorization": f"Bearer {self.token}"})
@@ -140,6 +142,11 @@ class Worker:
             out = json.loads(r.read())
         self.last = {"timings": out.get("timings"), "usage": out.get("usage"), "s": time.time() - t}
         return out["choices"][0]["message"].get("content") or "", time.time() - t
+
+    def mem_avail_kb(self) -> int:
+        out = str(self.p.su(self.s, "grep MemAvailable /proc/meminfo", check=False))
+        m = re.search(r"(\d+)", out)
+        return int(m.group(1)) if m else 0
 
     def guards(self) -> int:
         """How many memory-guard stops the worker log holds (a rise during a model's run means it tripped)."""
@@ -157,8 +164,11 @@ class Worker:
 
 
 def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] | None, push_lock, log,
-               root: Path, sh, push: bool, day: str, feed=None) -> list[dict]:
-    """All models for one phone; the phone always ends on the model it started with."""
+               root: Path, sh, push: bool, day: str, feed=None, exact: bool = False, prefix: str = "bake",
+               min_free_kb: int = 0) -> list[dict]:
+    """All models for one phone; the phone always ends on the model it started with.
+    exact: run `models` as given (not limited to fits()); min_free_kb: after the first answer, less free RAM than
+    this stops the model as "doesn't fit" (never forced)."""
     import evalbrain
     import privacy
     import evalapp
@@ -168,8 +178,9 @@ def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] 
     start = wk.serving()
     have = wk.has()
     try:
-        for model in [m for m in fits(ram_gb, name) if not models or m in models]:
-            run_id = f"{day}-bake-{wk.id}-{tag(model)}"
+        for model in (list(models) if exact and models else [m for m in fits(ram_gb, name) if not models or m in models]):
+            run_id = f"{day}-{prefix}-{wk.id}-{tag(model)}"
+            free_kb, tps = None, []
             stopped, rows = None, []
             if model not in have:
                 with push_lock:  # bytes one phone at a time
@@ -202,6 +213,8 @@ def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] 
                     privacy.gate(got, "evalloop results")
                 except privacy.Refused:
                     got, err = "", "privacy gate"
+                if not err and getattr(wk, "last", None) and (wk.last.get("timings") or {}).get("predicted_per_second"):
+                    tps.append(float(wk.last["timings"]["predicted_per_second"]))
                 if not err and getattr(wk, "last", None):
                     import swarmtokens
                     swarmtokens.call(wk.id, "bake", c["id"], timings=wk.last.get("timings"), usage=wk.last.get("usage"),
@@ -216,6 +229,11 @@ def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] 
                 if secs >= LIMIT_S:
                     stopped = "an answer took over 180 s"
                     break
+                if free_kb is None and hasattr(wk, "mem_avail_kb"):
+                    free_kb = wk.mem_avail_kb()
+                    if min_free_kb and free_kb < min_free_kb:
+                        stopped = f"doesn't fit: {free_kb // 1024} MB free after loading (under {min_free_kb // 1024} MB)"
+                        break
                 if wk.guards() > g0:
                     stopped = "memory guard tripped"
                     break
@@ -233,7 +251,10 @@ def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] 
             line = {"run": run_id, "phone": wk.id, "model": model, "answered": sum(1 for r in rows if not r["error"]),
                     "median_s": round(statistics.median(ms) / 1000, 1) if ms else None,
                     "pass": sum(r["fixed"] == "pass" for r in rows), "fail": sum(r["fixed"] == "fail" for r in rows),
-                    "open": sum(r["fixed"] == "open" for r in rows), "stopped": stopped}
+                    "open": sum(r["fixed"] == "open" for r in rows), "stopped": stopped,
+                    "worst_s": round(max(ms) / 1000, 1) if ms else None,
+                    "tok_s": round(statistics.median(tps), 2) if tps else None,
+                    "free_mb": free_kb // 1024 if free_kb is not None else None}
             log(json.dumps(line))
             lines.append(line)
     finally:
