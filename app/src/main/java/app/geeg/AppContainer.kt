@@ -343,6 +343,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         if (pick == null || pick == Provider.ON_PHONE) {
             app.geeg.providers.step(app.geeg.providers.Steps.MEMORY)
             mindLayer.answer(conversation)?.let {
+                app.geeg.router.AnswerPath.record(retried = false, handedOff = false, selfFixed = false)
                 return app.geeg.router.RouteResult.Answered(it, Provider.ON_PHONE, "Geeg memory (on phone)", emptyList())
             }
         }
@@ -350,16 +351,25 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         // Geeg said it doesn't know after a quick look at memory: look once more, deeper, before cfg reads that.
         val asked = conversation.lastOrNull()?.takeIf { it.role == app.geeg.providers.ChatMessage.Role.USER }?.text
         val first = result
+        var retried = false
         if (asked != null && first is app.geeg.router.RouteResult.Answered && first.provider == Provider.ON_PHONE &&
             mindLayer.deeperWouldHelp(asked, first.text)
         ) {
             kotlin.coroutines.coroutineContext[app.geeg.providers.AnswerStream]?.onText("\n\nLet me look further.\n\n")
             val second = mindLayer.deeper { phoneTools.send(conversation, pick) }
+            retried = true
             if (second is app.geeg.router.RouteResult.Answered) result = second
         }
         val answered = result as? app.geeg.router.RouteResult.Answered ?: return result
         // A short self-check: sums the phone model wrote are worked out again by code.
         val checked = if (answered.provider == Provider.ON_PHONE) app.geeg.tools.SelfCheck.fix(answered.text).first else answered.text
+        // First-try bookkeeping for test reports: a question the phone was meant to answer (asked of it, or
+        // left to the router) that was answered somewhere else was handed off.
+        app.geeg.router.AnswerPath.record(
+            retried = retried,
+            handedOff = (pick == null || pick == Provider.ON_PHONE) && answered.provider != Provider.ON_PHONE,
+            selfFixed = checked != answered.text,
+        )
         return answered.copy(text = mindLayer.withDue(checked))
     }
 }
