@@ -119,6 +119,14 @@ class Complete(Base):
         r = ca.complete("x", model="claude-new-thing", http=self.fake(msg(model="claude-new-thing")))
         self.assertAlmostEqual(r["cost_usd"], (100 * 10 + 20 * 50) / 1e6)
 
+    def test_listed_prices_and_long_haiku(self):
+        u = {"input_tokens": 1_000_000, "output_tokens": 1_000_000}
+        for m, want in (("claude-fable-5-2", 48), ("claude-opus-4-8", 30), ("claude-sonnet-5", 12),
+                        ("claude-sonnet-4-6", 18), ("claude-haiku-4-5", 6), ("claude-opus-5-5", 24)):
+            self.assertAlmostEqual(ca.cost(m, u), want, msg=m)
+        self.assertAlmostEqual(ca.cost("claude-haiku-5-5", {"input_tokens": 50_000, "output_tokens": 0}), 0.005)
+        self.assertAlmostEqual(ca.cost("claude-haiku-5-5", {"input_tokens": 200_000, "output_tokens": 0}), 0.1)
+
     def test_retries_then_rate_limited(self):
         with self.assertRaises(ca.RateLimited):
             ca.complete("x", model="claude-haiku-5-5", http=self.fake(*[http_error(429)] * (ca.RETRIES + 1)))

@@ -38,8 +38,16 @@ DEFAULT_MODEL = "claude-opus-5-5"
 PRICES = {
     "claude-opus-5-5": (4.00, 20.00, 0.20),
     "claude-sonnet-5-5": (2.00, 10.00, 0.10),
-    "claude-haiku-5-5": (0.10, 0.50, 0.01),
+    "claude-haiku-5-5": (0.10, 0.50, 0.01),         # prompts up to 100K tokens; HAIKU_LONG above that
+    "claude-fable-5-2": (8.00, 40.00, 0.20),
+    "claude-fable-5-1": (10.00, 50.00, 0.25),
+    "claude-opus-5": (5.00, 25.00, 0.50),
+    "claude-opus-4-8": (5.00, 25.00, 0.50),
+    "claude-sonnet-5": (2.00, 10.00, 0.20),
+    "claude-sonnet-4-6": (3.00, 15.00, 0.30),
+    "claude-haiku-4-5": (1.00, 5.00, 0.10),
 }
+HAIKU_LONG = (0.50, 2.50, 0.05)      # Claude Haiku 5.5 when the prompt is over 100K tokens
 UNKNOWN_PRICE = (10.00, 50.00, 1.00)      # a model not listed is charged as the dearest one, so caps still hold
 FALLBACK_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5")     # server-side refusal fallback, "default" routing
 DEFAULT_CAPS = {"total_usd": None, "day_usd": None, "tags": {}}      # no caps (cfg, 2026-12-16 17:40Z); spend is still logged
@@ -210,6 +218,9 @@ def price_of(model: str) -> tuple:
 def cost(model: str, usage: dict, batch: bool = False) -> float:
     pin, pout, pread = price_of(model)
     u = usage or {}
+    if model == "claude-haiku-5-5" and sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens",
+                                                                         "cache_creation_input_tokens")) > 100_000:
+        pin, pout, pread = HAIKU_LONG
     usd = (int(u.get("input_tokens") or 0) * pin + int(u.get("output_tokens") or 0) * pout
            + int(u.get("cache_read_input_tokens") or 0) * pread
            + int(u.get("cache_creation_input_tokens") or 0) * pin * 1.25) / 1e6
