@@ -689,8 +689,8 @@
   "by_phone": {},
   "claude_judge": {
    "how": "chars/4 of packet + rubrics in, verdicts out; excludes the judge's own reading and reasoning (a floor)",
-   "in_est": 7230,
-   "out_est": 1901
+   "in_est": 7234,
+   "out_est": 1922
   },
   "lines_measured": 0,
   "not_measured": 233,
