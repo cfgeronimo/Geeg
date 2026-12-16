@@ -2,6 +2,7 @@ package app.geeg.farm
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import app.geeg.Farm
 import app.geeg.GeegApplication
 import app.geeg.call.CALL_RULES
 import app.geeg.call.SentenceChunker
@@ -68,7 +69,7 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
                 "chat" -> {
                     // `-e model <file>.gguf` picks any GGUF in the models folder; otherwise whichever known
                     // model file is there is used. None means skipped, not failed.
-                    app.geeg.Farm.modelFile = InstrumentationRegistry.getArguments().getString("model")?.takeIf { it.isNotBlank() }
+                    Farm.modelFile = InstrumentationRegistry.getArguments().getString("model")?.takeIf { it.isNotBlank() }
                     val model = PhoneModel.entries.firstOrNull { app.container.phoneModels.fileFor(it) != null }
                     assumeTrue("no phone model file on this phone", model != null)
                     runBlocking {
@@ -102,7 +103,7 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
                     JSONObject().put("id", id).put("kind", case.getString("kind")).put("pass", pass).put("ms", ms).put("got", got.take(MAX_GOT))
                         // Passed through untouched for the judge: the case's own area and rubric.
                         .apply { case.opt("area")?.let { put("area", it) }; case.opt("rubric")?.let { put("rubric", it) } }
-                        .put("device", android.os.Build.MODEL).apply { app.geeg.Farm.modelFile?.let { put("model", it) } }.toString() + "\n",
+                        .put("device", android.os.Build.MODEL).apply { Farm.modelFile?.let { put("model", it) } }.toString() + "\n",
                 )
             }
         }

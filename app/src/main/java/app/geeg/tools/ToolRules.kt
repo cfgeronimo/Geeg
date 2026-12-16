@@ -74,6 +74,16 @@ class ToolRules {
         rule("""^(turn (the )?)?(brightness|volume) (up|down)$""") {
             ToolCall("device.level", mapOf("setting" to it.groupValues[3].lowercase(), "percent" to it.groupValues[4].lowercase()))
         },
+        // "make the screen a bit dimmer", "dim the screen": the model once took these for screen reading.
+        rule("""^(make|turn) (the |my )?(screen|display|phone) (a (little )?(bit )?|slightly )?(dimmer|darker|brighter|lighter)$""") {
+            ToolCall("device.level", mapOf("setting" to "brightness", "percent" to if (it.groupValues[7].lowercase() in setOf("dimmer", "darker")) "down" else "up"))
+        },
+        rule("""^(dim|brighten)( up)? (the |my )?(screen|display)( a little bit| a little| a bit| slightly)?$""") {
+            ToolCall("device.level", mapOf("setting" to "brightness", "percent" to if (it.groupValues[1].lowercase() == "dim") "down" else "up"))
+        },
+        rule("""^(lower|raise) (the )?(brightness|volume)( a little bit| a little| a bit| slightly)?$""") {
+            ToolCall("device.level", mapOf("setting" to it.groupValues[3].lowercase(), "percent" to if (it.groupValues[1].lowercase() == "lower") "down" else "up"))
+        },
         rule("""^(mute|unmute)( (the )?(phone|volume))?$""") {
             ToolCall("device.level", mapOf("setting" to "volume", "percent" to if (it.groupValues[1].lowercase() == "mute") "0" else "up"))
         },
