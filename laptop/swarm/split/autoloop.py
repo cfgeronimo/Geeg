@@ -36,7 +36,7 @@ devices, arm A (the phone) on devices, unless the "arm" setting says otherwise; 
 root/ladder.json; the report gets a "## Limits" table, and a plain "needs a bigger brain" line when the N30 model
 ("n30_model") tops out below "main_chat_needs" {area: level}.
 
-The command goals (settings "commands_run": true, off by default; docs/COMMANDS.md section 16): the inbox command
+The command goals (settings "commands_run": true, off by default; docs/COMMANDS.md section 17): the inbox command
 {"cmd": "run", "set": "commands"}, or a steer that only says "run commands", makes the next batch a commands batch:
 every case of evalloop/bank/commands.jsonl in "commands_arms" (default "AB"), on the subject's API stand-in, never
 the phones. Code grades them first (splitarms.grade_why); the judge only gets what code cannot decide.
