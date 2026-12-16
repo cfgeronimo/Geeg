@@ -44,6 +44,7 @@ EXPLORE = 0.1
 MAX_BUSY = int(os.environ.get("GEEG_MAX_BUSY", "5"))
 REST_S = float(os.environ.get("GEEG_REST_S", "60"))
 OVERNIGHT_HOURS = os.environ.get("GEEG_OVERNIGHT_HOURS", "0-7")  # local time; overnight jobs wait for it
+FARM_HOLD = Path(os.environ.get("GEEG_ROOT", r"C:\Geeg")) / "farm" / "hold.json"
 LIGHT_REST_S = float(os.environ.get("GEEG_LIGHT_REST_S", "600"))  # "light" duty phones: one job, then 10 min off
 ARCHIVE = Path(os.environ.get("GEEG_ARCHIVE", r"D:\Geeg\archive"))
 # Phones are for checks, parts of big jobs, overnight work and practice; the laptop answers cfg live.
@@ -397,6 +398,9 @@ class AgentHub:
 
     def _next_for(self, w: dict) -> dict:
         now = time.time()
+        import testfarm
+        if w["id"] in testfarm.held(FARM_HOLD):  # the test farm has this phone for a run
+            return {}
         if w.get("cooling") or w.get("battery_flag") or w.get("low_batt") or not self.may_start(w["id"], now):
             return {}
         if w.get("duty") == "light" and now - self.last_done.get(w["id"], 0) < LIGHT_REST_S:
