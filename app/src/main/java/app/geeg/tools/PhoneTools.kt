@@ -118,13 +118,15 @@ class PhoneTools(
     private fun answer(text: String) = RouteResult.Answered(text, Provider.ON_PHONE, MODEL_LABEL, emptyList())
 
     /** Thinking off for tool calls (cfg's rule): a short answer budget and a plain JSON prompt. */
-    private suspend fun askModel(prompt: String, grammar: String): String? = askPlain(prompt, MAX_CALL_TOKENS, SYSTEM)
+    private suspend fun askModel(prompt: String, grammar: String): String? = askPlain(prompt, MAX_CALL_TOKENS, SYSTEM, grammar)
 
-    private suspend fun askPlain(prompt: String, maxTokens: Int, system: String = PLAIN): String? {
+    private suspend fun askPlain(prompt: String, maxTokens: Int, system: String = PLAIN, grammar: String? = null): String? {
         val model = PhoneModel.byId(settings.get(Provider.ON_PHONE).modelId)
         val file = files.fileFor(model) ?: return null
         return try {
-            LocalText.clean(engine.chat(file, listOf("system" to system, "user" to prompt), maxTokens))
+            val messages = listOf("system" to system, "user" to prompt)
+            // The grammar only lets the model write a call to one of the group's tools (or "none").
+            LocalText.clean(if (grammar == null) engine.chat(file, messages, maxTokens) else engine.chatGrammar(file, messages, maxTokens, grammar))
         } catch (e: CancellationException) {
             throw e
         } catch (e: IllegalStateException) {

@@ -346,9 +346,13 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         if (asked != null && first is app.geeg.router.RouteResult.Answered && first.provider == Provider.ON_PHONE &&
             mindLayer.deeperWouldHelp(asked, first.text)
         ) {
+            kotlin.coroutines.coroutineContext[app.geeg.providers.AnswerStream]?.onText("\n\nLet me look further.\n\n")
             val second = mindLayer.deeper { phoneTools.send(conversation, pick) }
             if (second is app.geeg.router.RouteResult.Answered) result = second
         }
-        return if (result is app.geeg.router.RouteResult.Answered) result.copy(text = mindLayer.withDue(result.text)) else result
+        val answered = result as? app.geeg.router.RouteResult.Answered ?: return result
+        // A short self-check: sums the phone model wrote are worked out again by code.
+        val checked = if (answered.provider == Provider.ON_PHONE) app.geeg.tools.SelfCheck.fix(answered.text).first else answered.text
+        return answered.copy(text = mindLayer.withDue(checked))
     }
 }

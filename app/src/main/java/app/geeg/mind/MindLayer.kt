@@ -70,6 +70,16 @@ class MindLayer(
         return listOfNotNull(if (again) "cfg asked you to look further into: \"$question\"" else null, line)
     }
 
+    /**
+     * Step-by-step working only for a question the sorter marks hard ([app.geeg.tools.ThinkingPolicy]);
+     * never in a call, for a command or for small talk, so those stay fast.
+     */
+    private fun stepsLine(latest: String?, call: Boolean): String? {
+        latest ?: return null
+        val thinking = app.geeg.tools.ThinkingPolicy.decide(latest, isToolOrCommand = false, inCall = call)
+        return if (thinking.on) "This one is harder: work it out in two or three short steps first, check any numbers, then give the answer plainly." else null
+    }
+
     /** The answer to [question] says Geeg doesn't know, after only a quick look: one deeper look is worth it. */
     fun deeperWouldHelp(question: String, answer: String): Boolean =
         lastDepth == LaptopRecall.Depth.SHORT && lastMemoryQuestion == question && LaptopRecall.soundsUnsure(answer)
@@ -142,6 +152,7 @@ class MindLayer(
         val lines = due.map { "First, in one short sentence, remind cfg (they asked you to): $it" } +
             listOfNotNull(runCatching { personality?.line() }.getOrNull()) +
             recalled +
+            listOfNotNull(stepsLine(latest, call = extraRules.isNotEmpty())) +
             listOfNotNull(synchronized(mind) { mind.context(conversation) }) +
             cues.lines(conversation, now(), call = extraRules.isNotEmpty())
         return listOf(base, "Keep in mind (don't read this out):\n" + lines.joinToString("\n"))
