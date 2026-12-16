@@ -886,11 +886,17 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
                     sh.not_finished = sorted(set(sh.files) - set(sh.done))
             sh.seconds = time.time() - t0
 
-        threads = [threading.Thread(target=do, args=(s,), daemon=True) for s in shards]
+        import waves
+        gate = waves.default_gate()
+
+        def do_w(s):
+            with gate.slot(s.device or f"laptop-{s.index}") if s.kind == "android" else waves.NoGate().slot(""):
+                do(s)
+        threads = [threading.Thread(target=do_w, args=(s,), daemon=True) for s in shards]
         for t in threads:
             t.start()
         for t in threads:
-            t.join(shard_timeout + 120)
+            t.join((shard_timeout + 120) * waves.rounds(len(shards)))
         for sh in shards:
             t0 = time.time()
             if sh.kind == "python" and sh.reason is not None:  # dropped/hot/low/timeout: rerun on the laptop
@@ -1009,8 +1015,12 @@ def replay(cases: list[dict], phones_api, run_id: str | None = None, only: list[
     d.mkdir(parents=True, exist_ok=True)
     results: dict[str, list] = {}
 
+    import waves
+    gate = waves.default_gate()
+
     def do(ph, ids):
-        rows = phones_api.replay(ph, [byid[i] for i in ids], run_id)
+        with gate.slot(ph["id"]):  # in waves (waves.py)
+            rows = phones_api.replay(ph, [byid[i] for i in ids], run_id)
         results[ph["id"] if ph else "laptop"] = rows
 
     try:
@@ -1025,7 +1035,7 @@ def replay(cases: list[dict], phones_api, run_id: str | None = None, only: list[
             th.start()
             threads.append(th)
         for th in threads:
-            th.join(1800)
+            th.join(1800 * waves.rounds(len(threads)))
     finally:
         hold([], farm)
     for who, rows in results.items():

@@ -473,8 +473,14 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
             except Exception as e:  # noqa: BLE001
                 app_rows.append({"phone": ph["id"], "error": type(e).__name__})
         import phonelog
+        import waves
         phonelog_event = phonelog.event
-        side = [threading.Thread(target=builtin, args=(p,), daemon=True) for p in small]
+        gate = waves.default_gate(log)
+
+        def builtin_w(ph):
+            with gate.slot(ph["id"]):
+                builtin(ph)
+        side = [threading.Thread(target=builtin_w, args=(p,), daemon=True) for p in small]
         for th in side:
             th.start()
         # bytes one phone at a time (install, model push), then the cases side by side
@@ -487,12 +493,13 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
                 ready.append(pid)
 
         def one(pid):
-            states[pid] = play(byid[pid], shares[pid], api, tfp, run_id, log, feed, model.name, pack)
+            with gate.slot(pid):  # in waves with the small phones' own cases (waves.py)
+                states[pid] = play(byid[pid], shares[pid], api, tfp, run_id, log, feed, model.name, pack)
         threads = [threading.Thread(target=one, args=(pid,), daemon=True) for pid in ready]
         for th in threads:
             th.start()
         for th in threads:
-            th.join(CASE_LIMIT_MS / 1000 * 60)
+            th.join(CASE_LIMIT_MS / 1000 * 60 * waves.rounds(len(ready) + len(small)))
         for th in side:
             th.join(1000)
     finally:

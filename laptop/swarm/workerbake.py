@@ -278,25 +278,30 @@ def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] 
 
 def run(phones: list[tuple[str, dict]], cases: list[dict], models: list[str] | None = None, make=Worker,
         root: Path = ef.ROOT, sh=ef._sh, push: bool = True, log=print, farm: Path | None = None,
-        feed=None) -> list[dict]:
+        feed=None, gate=None) -> list[dict]:
     import testfarm as tf
+    import waves
+    gate = gate or waves.default_gate(log)
     farm = farm or tf.FARM
     day = time.strftime("%Y%m%d")
     out: list[dict] = []
     push_lock = threading.Lock()
     tf.hold([wid for wid, _ in phones], farm)
     try:
-        for i in range(0, len(phones), MAX_SIDE_BY_SIDE):
-            ths = []
-            for wid, w in phones[i:i + MAX_SIDE_BY_SIDE]:
+        ths = []  # every phone runs, in waves (waves.py: at most 3 at once, 20 s apart, one of P1/P2/P4)
+        for wave in waves.plan([wid for wid, _ in phones]):
+            for wid in wave:
+                w = dict(phones)[wid]
+
                 def go(wid=wid, w=w):
-                    out.extend(bake_phone(make(wid, w), int(w.get("ram_gb") or 4), w.get("model") or wid, cases,
-                                          models, push_lock, log, root, sh, push, day, feed))
+                    with gate.slot(wid):
+                        out.extend(bake_phone(make(wid, w), int(w.get("ram_gb") or 4), w.get("model") or wid, cases,
+                                              models, push_lock, log, root, sh, push, day, feed))
                 ths.append(threading.Thread(target=go, daemon=True))
-            for t in ths:
-                t.start()
-            for t in ths:
-                t.join()
+        for t in ths:
+            t.start()
+        for t in ths:
+            t.join()
     finally:
         tf.hold([], farm)
         if push:
