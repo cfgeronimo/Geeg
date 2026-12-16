@@ -47,7 +47,13 @@ CREATE TABLE IF NOT EXISTS learn_quality (kind TEXT, model TEXT, ok REAL DEFAULT
   PRIMARY KEY(kind, model));
 CREATE TABLE IF NOT EXISTS learn_speed (worker TEXT, model TEXT, pp_tps REAL, tg_tps REAL, n INTEGER DEFAULT 0,
   temp_c REAL, PRIMARY KEY(worker, model));
+CREATE TABLE IF NOT EXISTS learn_settings (key TEXT PRIMARY KEY, value TEXT);
 """
+# cfg's knobs (Geeg Desktop -> Learning), stored in learn_settings and read on every pick:
+#   time_weight  0 = only quality matters, 1+ = speed matters as much as quality
+#   explore      1 = Thompson sampling (new models still get tried), 0 = always the current best
+#   min_b        per kind: smallest model size allowed (overrides MIN_MODEL_B)
+#   pins         per kind: always this worker when it is free
 
 _SIZE = re.compile(r"(\d+(?:\.\d+)?)\s*B\b", re.I)
 
@@ -96,6 +102,42 @@ class Learner:
                 self.db.execute("INSERT OR IGNORE INTO learn_speed(worker, model, pp_tps, tg_tps, n, temp_c) "
                                 "VALUES(?,?,?,?,0,NULL)", (wid, mk, r.get("pp128_tps"), r["tg64_tps"]))
         return len(best)
+
+    # ---------- cfg's knobs ----------
+    def settings(self) -> dict:
+        with self.lock:
+            rows = dict(self.db.execute("SELECT key, value FROM learn_settings").fetchall())
+        out = {"time_weight": TIME_WEIGHT, "explore": 1.0, "min_b": {}, "pins": {}}
+        for k, v in rows.items():
+            try:
+                out[k] = json.loads(v)
+            except ValueError:
+                pass
+        out["min_b_default"] = MIN_MODEL_B
+        return out
+
+    def set_settings(self, upd: dict) -> dict:
+        clean = {}
+        if "time_weight" in upd:
+            clean["time_weight"] = min(2.0, max(0.0, float(upd["time_weight"])))
+        if "explore" in upd:
+            clean["explore"] = min(1.0, max(0.0, float(upd["explore"])))
+        if isinstance(upd.get("min_b"), dict):
+            clean["min_b"] = {str(k): float(v) for k, v in upd["min_b"].items() if v not in (None, "")}
+        if isinstance(upd.get("pins"), dict):
+            clean["pins"] = {str(k): str(v) for k, v in upd["pins"].items() if v}
+        with self.lock:
+            for k, v in clean.items():
+                self.db.execute("INSERT OR REPLACE INTO learn_settings VALUES(?,?)", (k, json.dumps(v)))
+        return self.settings()
+
+    def set_quality(self, kind: str, model: str | None, ok: float | None = None, bad: float | None = None):
+        """cfg corrects what was learned: set the counts, or reset them (both 0)."""
+        with self.lock:
+            self.db.execute("INSERT INTO learn_quality(kind, model) VALUES(?,?) ON CONFLICT DO NOTHING",
+                            (kind, model_key(model)))
+            self.db.execute("UPDATE learn_quality SET ok=?, bad=? WHERE kind=? AND model=?",
+                            (max(0.0, float(ok or 0)), max(0.0, float(bad or 0)), kind, model_key(model)))
 
     # ---------- learning ----------
     def record_quality(self, kind: str, model: str | None, ok: bool, weight: float = 1.0):
@@ -150,8 +192,9 @@ class Learner:
         return {"quality": q, "speed": s}
 
     # ---------- picking ----------
-    def fits(self, kind: str, w: dict) -> bool:
-        need = MIN_MODEL_B.get(kind, MIN_MODEL_B[DEFAULT_KIND])
+    def fits(self, kind: str, w: dict, st: dict | None = None) -> bool:
+        st = st if st is not None else self.settings()
+        need = st["min_b"].get(kind, MIN_MODEL_B.get(kind, MIN_MODEL_B[DEFAULT_KIND]))
         size = model_size_b(w.get("model"))
         return size >= need if size else need <= 0.8
 
@@ -171,17 +214,26 @@ class Learner:
         t = t if t is not None else w.get("temp_c")
         return t is not None and t >= HOT_C
 
-    def score(self, kind: str, w: dict, req: dict, sample: bool = True) -> float:
+    def score(self, kind: str, w: dict, req: dict, sample: bool = True, st: dict | None = None) -> float:
+        st = st if st is not None else self.settings()
         ok, bad = self.quality(kind, w.get("model"))
-        q = self.rng.betavariate(ok + 1, bad + 1) if sample else (ok + 1) / (ok + bad + 2)
+        q = mean = (ok + 1) / (ok + bad + 2)
+        if sample and st["explore"] > 0:
+            q = mean + st["explore"] * (self.rng.betavariate(ok + 1, bad + 1) - mean)
         secs = self.expected_seconds(w, req)
-        return q - TIME_WEIGHT * secs / (secs + TIME_SCALE) + self.policy(kind, w)[1]
+        return q - st["time_weight"] * secs / (secs + TIME_SCALE) + self.policy(kind, w)[1]
 
     def pick(self, task: dict, free: list[dict]) -> dict | None:
         req = task["request"]
         kind = req.get("kind") or DEFAULT_KIND
+        st = self.settings()
         free = [w for w in free if not self.policy(kind, w)[0]]   # retired for this kind
-        cands = [w for w in free if self.fits(kind, w) and not self.too_hot(w)]
+        pin = st["pins"].get(kind)
+        if pin and not req.get("avoid"):
+            pinned = [w for w in free if w["id"] == pin and not self.too_hot(w)]
+            if pinned:
+                return pinned[0]
+        cands = [w for w in free if self.fits(kind, w, st) and not self.too_hot(w)]
         if not cands:
             # nothing big enough: the largest model that is not too hot (a weaker answer beats none),
             # unless the caller asked for strict capability.
@@ -190,16 +242,18 @@ class Learner:
             cands = sorted((w for w in free if not self.too_hot(w)), key=lambda w: model_size_b(w.get("model")))[-1:]
         if not cands:
             return None
-        return max(cands, key=lambda w: self.score(kind, w, req))
+        return max(cands, key=lambda w: self.score(kind, w, req, st=st))
 
     def explain(self, kind: str, workers: list[dict], req: dict | None = None) -> list[dict]:
         """For the Desktop page: why each worker would or would not get a task of this kind."""
         req = req or {"prompt": "x" * 400, "max_tokens": 256}
+        st = self.settings()
         out = []
         for w in workers:
             ok, bad = self.quality(kind, w.get("model"))
-            out.append({"worker": w["id"], "model": model_key(w.get("model")), "fits": self.fits(kind, w),
+            out.append({"worker": w["id"], "model": model_key(w.get("model")), "fits": self.fits(kind, w, st),
+                        "pinned": st["pins"].get(kind) == w["id"],
                         "hot": self.too_hot(w), "retired": self.policy(kind, w)[0], "quality": round((ok + 1) / (ok + bad + 2), 3),
                         "tries": ok + bad, "est_s": round(self.expected_seconds(w, req), 1),
-                        "score": round(self.score(kind, w, req, sample=False), 3)})
+                        "score": round(self.score(kind, w, req, sample=False, st=st), 3)})
         return sorted(out, key=lambda r: (not r["fits"], r["hot"], -r["score"]))

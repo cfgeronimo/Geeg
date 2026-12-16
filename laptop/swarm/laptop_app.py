@@ -53,11 +53,14 @@ from pathlib import Path
 
 import cloud
 import coordinator as c
+import desk_api
 import swap
 from testsuite import SUITES, TestRunner
 from experiments import Experiments
 from learner import DEFAULT_KIND, MIN_MODEL_B, Learner, model_key
 from vault import Vault
+from mind import Mind
+from chat import ChatEngine
 
 HERE = Path(__file__).resolve().parent
 LAPTOP_ID = "L1"
@@ -361,8 +364,10 @@ def with_persona(msgs: list[dict], vault: Vault | None) -> list[dict]:
 
 
 def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, phone_token: str = "",
-                     vault: Vault | None = None, exps: Experiments | None = None, tests: TestRunner | None = None):
+                     vault: Vault | None = None, exps: Experiments | None = None, tests: TestRunner | None = None,
+                     mind: Mind | None = None, engine: ChatEngine | None = None):
     Base = c.make_handler(store, token)
+    ctx = {"mind": mind, "engine": engine, "tests": tests, "learner": learner, "vault": vault}
     cloud_lock = threading.Lock()   # one paid request at a time
     page = (HERE / "desktop.html").read_bytes() if (HERE / "desktop.html").exists() else b"<h1>Geeg</h1>"
 
@@ -401,6 +406,8 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
 
         def do_GET(self):
             parts, q = self.path_parts()
+            if mind and desk_api.handle_get(self, parts, q, ctx):
+                return
             if parts == ["health"]:
                 return self.send(200, {"service": "geeg-laptop"})
             if parts == ["pair"]:
@@ -472,6 +479,8 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
 
         def do_POST(self):
             parts, _ = self.path_parts()
+            if mind and desk_api.handle_post(self, parts, ctx):
+                return
             if len(parts) == 3 and parts[0] == "backup" and vault:
                 if not self.gate(True):
                     return
@@ -486,7 +495,11 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                 if not self.gate(True):
                     return
                 b = self.body()
-                return None if b is None else self.send(200, vault.set_persona(b))
+                if b is None:
+                    return
+                if mind and isinstance(b.get("teach"), str) and b["teach"].strip():
+                    mind.add(b["teach"].strip(), "LESSON", source="teach")    # same lesson in the memory bank
+                return self.send(200, vault.set_persona(b))
             if parts == ["archive", "chats"] and vault:
                 if not self.gate(True):
                     return
@@ -728,18 +741,29 @@ def main() -> int:
     vault = Vault()
     exps = Experiments(store.db, store.lock, learner)
     tests = TestRunner(store, learner, exps)
+    mind = Mind(vault.root)
+    print(f"lessons moved into memory: {mind.import_lessons(vault.persona().get('lessons', []))}")
+    engine = ChatEngine(mind, vault, store, jobs, learner, LAPTOP_URL, classify)
     print(f"experiments seeded: {exps.seed(HERE / 'experiments-seed.json')}")
     print(f"storage: {vault.usage()}")
     print(f"recovered {store.recover()} in-flight task(s)")
     stop = threading.Event()
     disp = LearningDispatcher(store, learner)
-    threading.Thread(target=c.loop, args=(lambda: c.heartbeat_once(store), c.HEARTBEAT_S, stop), daemon=True).start()
+    def beat():
+        if os.environ.get("GEEG_LAPTOP_WORKER", "1") == "1":
+            lw = laptop_worker()
+            cur = next((w for w in store.workers() if w["id"] == LAPTOP_ID), {})
+            if lw["model"] and lw["model"] != cur.get("model"):
+                store.upsert_worker(lw)     # cfg started another model on the laptop
+        c.heartbeat_once(store)
+    threading.Thread(target=c.loop, args=(beat, c.HEARTBEAT_S, stop), daemon=True).start()
     threading.Thread(target=c.loop, args=(disp.tick, 1, stop), daemon=True).start()
     threading.Thread(target=c.loop, args=(jobs.tick, 1, stop), daemon=True).start()
     threading.Thread(target=c.loop, args=(tests.tick, 2, stop), daemon=True).start()
     if os.environ.get("GEEG_HEAT", "1") == "1":
         threading.Thread(target=c.loop, args=(lambda: heat_once(store, learner), HEAT_EVERY_S, stop), daemon=True).start()
-    srv = ThreadingHTTPServer((c.HOST, c.PORT), make_app_handler(store, learner, jobs, token, phone_token, vault, exps, tests))
+    srv = ThreadingHTTPServer((c.HOST, c.PORT), make_app_handler(store, learner, jobs, token, phone_token, vault, exps, tests,
+                                                                   mind, engine))
     print(f"Geeg laptop on http://{c.HOST}:{c.PORT}  workers: {[w['id'] for w in store.workers()]}")
     try:
         srv.serve_forever()
