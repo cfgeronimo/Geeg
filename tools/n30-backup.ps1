@@ -3,6 +3,8 @@
 # which it deletes. Keeps the newest 10 backups. Holds no secrets.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\n30-backup.ps1 [-Commit <installed commit>] [-RestoreTest]
+# After each install, record the commit: Set-Content D:\Geeg\backups\n30\installed.txt "<commit> <time>"
+# (the backup folder is named after it when -Commit is not given).
 # After a checked backup it writes the time (epoch ms) to files/last_backup.txt on the phone.
 #
 # Not backed up (re-fetched or re-copied instead): downloaded speech models in files/models,
@@ -25,6 +27,10 @@ function Phone([string]$cmd) { & $adb -s $Serial shell $cmd }
 function Su([string]$cmd) { & $adb -s $Serial shell "su -c '$cmd'" }
 
 if ((& $adb -s $Serial get-state 2>$null) -ne "device") { throw "N30 $Serial is not connected" }
+# The phone can't say which commit it runs (versionName stays 0.1.0), so each install writes it to
+# installed.txt next to the backups: "<commit> <time>". Without -Commit the folder is named after that.
+$installed = Join-Path $Root "installed.txt"
+if (-not $Commit -and (Test-Path $installed)) { $Commit = ((Get-Content $installed -TotalCount 1) -split '\s+')[0] }
 if (-not $Commit) { $Commit = "unknown" }
 $stamp = Get-Date -Format "yyyy-MM-dd_HHmm"
 $dir = Join-Path $Root "${stamp}_$Commit"
