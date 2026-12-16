@@ -211,9 +211,12 @@ abstract class ChatClientContractTest {
     fun nothingPrintedOrLoggedDuringCallsContainsTheKey() {
         val printed = ByteArrayOutputStream()
         val logged = StringBuilder()
+        // MockWebServer logs from its own threads while the test thread logs too; a bare
+        // StringBuilder corrupts under that and made this test fail now and then.
         val handler = object : Handler() {
             override fun publish(record: LogRecord) {
-                logged.appendLine(record.message).appendLine(record.thrown?.stackTraceToString().orEmpty())
+                val text = record.message + "\n" + record.thrown?.stackTraceToString().orEmpty() + "\n"
+                synchronized(logged) { logged.append(text) }
             }
 
             override fun flush() = Unit
@@ -243,7 +246,7 @@ abstract class ChatClientContractTest {
             System.setErr(oldErr)
         }
 
-        val output = printed.toString(Charsets.UTF_8) + logged
+        val output = printed.toString(Charsets.UTF_8) + synchronized(logged) { logged.toString() }
         assertTrue("the results were captured, got: $output", "Hello there." in output)
         assertFalse("the key was printed or logged", key.value in output)
     }
