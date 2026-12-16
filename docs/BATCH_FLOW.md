@@ -45,7 +45,8 @@ Claude never counts.
    - The farm build ships no starter memory or persona about cfg. The build fails if it does.
    - The N30 thread sends the runner the APK paths and their sha256.
 6. **Privacy scan.** Owner: Runner, on the laptop.
-   - Every APK asset and Python tarball goes through the privacy gate before it reaches a phone.
+   - First the three APK sha256 values are checked against the ones the N30 thread sent.
+   - Every APK asset (the test APK too) and Python tarball goes through the privacy gate before it reaches a phone.
    - The playbook must match its allowed hash.
    - A new hash goes to Swarm before it is allowed.
    - Any hit stops the batch.
@@ -55,10 +56,15 @@ Claude never counts.
    - A full backup runs only if there is none, or if the data format changes.
    - The log notes which case applied.
 8. **Quick check.** Owner: Runner. It runs the exact build on all 8 phones.
+   - It starts only when: no bake-off or together round is running (hold.json ids empty),
+     heavy.lock is free, the Geeg-swarm worktree is fast-forwarded to the swarm branch with no
+     unpushed commits, and sandbox.py is on the branch.
+   - If a model pick changes after it, it runs again.
    - Green means every phone installs and finishes.
    - A crash counts as passed only if the same case passes on a second phone in that run, or passed
      in the last green run.
    - Two crashes in a row block the build.
+   - A green check is reported to the Manager and Swarm.
 9. **Change summary.** Owner: Manager.
    - One short, plain list goes to cfg in the project chat.
    - It covers what changed in memory, tests and the build, the quick check result, and any open
@@ -68,13 +74,16 @@ Claude never counts.
 
 ## During
 
-12. **Take the laptop lock.** Owner: Runner.
-    - The runner writes C:\Geeg\heavy.lock with who, what, at, pid and started.
-    - It holds the lock about 10 minutes at a time, then releases and retakes it so hand-offs aren't
-      kept waiting.
-    - Nothing else heavy runs while it holds the lock, and N30 builds go first in the queue.
+12. **Tell everyone and take the lock only around adb steps.** Owner: Runner.
+    - The runner tells Swarm when the batch starts and ends. Swarm starts nothing on the phones
+      while a batch or quick check runs.
+    - C:\Geeg\heavy.lock (who, what, at, pid, started) is held only around adb steps such as
+      installs and pushes, 10 minutes or less at a time with gaps of 60 s or more. Phone-only replay
+      holds nothing.
+    - N30 builds go first in the queue.
 13. **Run.** Owners: Runner for the phones, Laptop for its own cases, N30 for live checks if the
     batch installed a build.
+    - The phone call: `evalrun --run <date>-bN --tier <batch tier> --pack-items N --persona-ab`.
     - All 8 phones run at the batch's memory tier, with the memory pack. A tier goes up only once
       the batch below it is stable, and a batch never tests below the live N30's own tier (tier 1
       now, at 47 items).
@@ -94,6 +103,7 @@ Claude never counts.
       hand-offs use the same gate without the 400 cut, and if another program holds the lock they
       go to Claude at once instead of waiting.
     - No big file copies go over USB.
+    - The runner never touches the N30 or the N30's install outputs, and never calls :8091.
     - Pictures stay off, and no film starts on cfg's TV.
     - After a power cut: stop, note the time, restart adb, and go on from the last finished case.
 16. **Count tokens.** Owners: all.
@@ -105,6 +115,7 @@ Claude never counts.
       - two crashes in a row on the same build;
       - a second power cut in the batch;
       - a phone that won't boot.
+    - Who resumes: cfg after a privacy hit; otherwise the Runner, once Swarm says the cause is fixed.
 
 ## After
 
@@ -115,7 +126,9 @@ Claude never counts.
     - The laptop's outputs: evalloop/runs/<run>-laptop/results.jsonl, in the swarm's format and
       committed by the laptop session, which sends Swarm the path; results/batch<N>_laptop_device.json,
       the laptop's line for docs/devices/laptop.md; and the report text, also in the Discord outbox.
-    - The run name goes to Grader and Swarm.
+    - Recorded calls: D:\Geeg\calltest\<batch>\evalloop-results.jsonl is copied to
+      evalloop/runs/<batch>-calls/results.jsonl.
+    - The run name goes to Grader and Swarm, with a run note tagged by device group and category.
 19. **Grade.** Owner: Grader.
     - Code checks decide what they can, and only the open answers in the packet are judged.
       Cached verdicts are never judged twice.
@@ -167,6 +180,7 @@ Claude never counts.
 
 | When | Batch | Change | Why | Undo |
 |---|---|---|---|---|
+| 2026-12-16 15:05Z | before batch 2 | Runner's corrections: sha check, quick-check preconditions and rerun on a changed pick, lock only around adb steps, exact run call, start/end notices, runner never touches the N30, who resumes after a stop, call results copy | Runner, from batch 2 prep | Restore the 15:02Z version |
 | 2026-12-16 15:02Z | before batch 2 | Steps 4, 13, 15, 18, 19, 20, 22 corrected: memory tier, laptop slot and outputs, live hand-off limits, held-out failures counted only, report command | Swarm and Laptop corrections | Restore the 14:58Z version |
 | 2026-12-16 14:58Z | before batch 2 | Step 19 corrected: Opus judges hard cases from the start, Sonnet the rest | Grader's correction | Restore the first version's step 19 |
 | 2026-12-16 14:55Z | before batch 2 | First version, built from how batch 1 ran and cfg's rules so far | cfg 14:45Z: "write down exactly what will happen before, during and after testing" | Delete this file and the line in AGENTS.md rule 10 |
