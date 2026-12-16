@@ -159,3 +159,23 @@ with no model call. Then a short judge on the phone's model: thinking off, 120 t
 `{"pass": bool, "reason": str}`. Anything else from the judge, or no answer before `timeout`, is `pass: null`
 (no verdict), never a pass. `503` means no checker phone is free (all busy, hot, low on battery, or only the
 producer is up).
+
+## Lanes: real, overnight, shadow, practice
+
+The laptop answers cfg live; phones take checks, parts of big jobs, overnight work and practice. `POST /agent/submit`
+takes `"lane"`:
+
+- `real` (default): served first, and only to phones that have proven that kind of job (3 verified passes at 60%
+  or better, from real and practice runs; `GET /agent/proven`). While no phone has proven a kind, any phone may
+  take it. A job pinned with `"worker"` skips this rule.
+- `overnight`: waits for the overnight window (`overnight_hours`, default `0-7` local time); results are kept in
+  `GET /agent/tasks` for the morning.
+- `shadow`: `{"type": "shadow", "kind": "coding"|"research"|..., "prompt": ...}`, a live request answered out of
+  sight by an idle phone for comparison. Refused (400) if the prompt or extras hold anything personal (tags, an
+  email, phone number, street address or a deny-listed name). Results go to the scorecard, lesson pool and back to
+  the laptop app, never to cfg directly.
+- `practice`: queued by the coordinator itself every minute while nothing real, overnight or shadow is waiting,
+  one suite task per idle, cool phone with 50% battery or more, at most 5 phones busy. A practice job asks
+  `POST /agent/still` before each model call and stops at once when a real job needs its slot.
+
+`GET`/`POST /agent/settings`: `{"practice": "on"|"off", "quiet_hours": "23-7" (no practice), "overnight_hours": "0-7"}`.

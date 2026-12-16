@@ -21,6 +21,7 @@ import json
 import sys
 import os
 import random
+import re
 import sqlite3
 import threading
 import time
@@ -39,8 +40,14 @@ EXPLORE = 0.1
 # while the cap is reached a phone that just finished rests REST_S before its next job, so the work rotates.
 MAX_BUSY = int(os.environ.get("GEEG_MAX_BUSY", "5"))
 REST_S = float(os.environ.get("GEEG_REST_S", "60"))
+OVERNIGHT_HOURS = os.environ.get("GEEG_OVERNIGHT_HOURS", "0-7")  # local time; overnight jobs wait for it
 LIGHT_REST_S = float(os.environ.get("GEEG_LIGHT_REST_S", "600"))  # "light" duty phones: one job, then 10 min off
 ARCHIVE = Path(os.environ.get("GEEG_ARCHIVE", r"D:\Geeg\archive"))
+# Phones are for checks, parts of big jobs, overnight work and practice; the laptop answers cfg live.
+# Lanes, most urgent first: real (the laptop app's jobs), overnight (only in the quiet window), shadow (a live
+# request answered out of sight for comparison), practice (suite tasks while the queue is empty).
+LANES = ("real", "overnight", "shadow", "practice")
+PROVEN_RUNS, PROVEN_RATE = 3, 0.6   # a phone gets real jobs of a kind after 3 verified passes at 60% or better
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS agent_tasks (
@@ -70,6 +77,24 @@ def is_personal(item) -> bool:
     return bool(tags) and bool({str(t).lower() for t in tags} & PERSONAL_TAGS)
 
 
+def in_window(hours: str, now: float) -> bool:
+    """'23-7' style local-hour window (start inclusive, end exclusive, may wrap midnight); '' is never."""
+    m = re.fullmatch(r"(\d{1,2})-(\d{1,2})", hours or "")
+    if not m:
+        return False
+    a, b, h = int(m.group(1)) % 24, int(m.group(2)) % 24, time.localtime(now).tm_hour
+    return a <= h < b if a <= b else (h >= a or h < b)
+
+
+def looks_personal(x) -> bool:
+    """Tagged personal, or text with an email, phone number, street address or a name on the deny list."""
+    if isinstance(x, dict):
+        return is_personal(x) or any(looks_personal(v) for v in x.values())
+    if isinstance(x, list):
+        return any(looks_personal(v) for v in x)
+    return isinstance(x, str) and workmem.personal(x, (), deny_names())
+
+
 def build_packet(task: dict, extra: dict) -> dict:
     """The only way a job is shaped for a worker: an allow-list of fields, personal-tagged items dropped."""
     x = {}
@@ -96,7 +121,7 @@ def build_packet(task: dict, extra: dict) -> dict:
             v = str(v.get("text", "") if isinstance(v, dict) else v)[:20000]
         x[k] = v
     return {"task": task["id"], "type": task["type"], "prompt": task["prompt"], "template": task["template"],
-            "root": bool(task["root"]), "model": task.get("model"), "extra": x}
+            "root": bool(task["root"]), "model": task.get("model"), "lane": task.get("lane") or "real", "extra": x}
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "worker-agent"))
@@ -120,8 +145,14 @@ class AgentHub:
         self.wm = workmem.WorkMemory(workmem_path, deny_names=deny_names()) if workmem_path else None
         with self.lock:
             self.db.executescript(SCHEMA)
-            if "extra" not in {r[1] for r in self.db.execute("PRAGMA table_info(agent_tasks)")}:
+            cols = {r[1] for r in self.db.execute("PRAGMA table_info(agent_tasks)")}
+            if "extra" not in cols:
                 self.db.execute("ALTER TABLE agent_tasks ADD COLUMN extra TEXT")
+            if "lane" not in cols:
+                self.db.execute("ALTER TABLE agent_tasks ADD COLUMN lane TEXT DEFAULT 'real'")
+            if "lane" not in {r[1] for r in self.db.execute("PRAGMA table_info(agent_logs)")}:
+                self.db.execute("ALTER TABLE agent_logs ADD COLUMN lane TEXT")
+            self.db.execute("CREATE TABLE IF NOT EXISTS hub_settings (k TEXT PRIMARY KEY, v TEXT)")
 
     # ---- auth ----
     def worker_for(self, wid: str, auth_header: str) -> dict | None:
@@ -133,6 +164,14 @@ class AgentHub:
 
     # ---- laptop side ----
     def submit(self, body: dict) -> dict:
+        lane = body.get("lane") or "real"
+        if body.get("type") == "shadow":  # {"type": "shadow", "kind": "coding", ...}: a live request, out of sight
+            body = dict(body, type=body.get("kind"))
+            lane = "shadow"
+        if lane not in LANES:
+            raise ValueError("lane one of " + ",".join(LANES))
+        if lane == "shadow" and (looks_personal(body.get("prompt")) or looks_personal(body.get("extra"))):
+            raise ValueError("shadow job refused: it contains personal items")
         t = body.get("type")
         if t not in TEMPLATES or not isinstance(body.get("prompt"), str) or not body["prompt"].strip():
             raise ValueError("need type " + "|".join(TEMPLATES) + " and a prompt")
@@ -144,10 +183,15 @@ class AgentHub:
         now = time.time()
         with self.lock:
             cur = self.db.execute(
-                "INSERT INTO agent_tasks (created, updated, type, prompt, want_worker, root, state, extra) "
-                "VALUES (?,?,?,?,?,?, 'pending', ?)",
+                "INSERT INTO agent_tasks (created, updated, type, prompt, want_worker, root, state, extra, lane) "
+                "VALUES (?,?,?,?,?,?, 'pending', ?, ?)",
                 (now, now, t, body["prompt"][:20000], body.get("worker"), int(bool(body.get("root"))),
-                 json.dumps(extra)[:50000]))
+                 json.dumps(extra)[:50000], lane))
+            if lane == "real":  # a real job waits for no practice: stop the oldest practice job if all are busy
+                if len(self.busy()) >= self.max_busy:
+                    self.db.execute("UPDATE agent_tasks SET state='preempted', updated=? WHERE id=(SELECT id FROM "
+                                    "agent_tasks WHERE state='running' AND lane='practice' ORDER BY updated LIMIT 1)",
+                                    (now,))
         return {"id": cur.lastrowid}
 
     def task(self, tid: int) -> dict | None:
@@ -206,6 +250,76 @@ class AgentHub:
             return others[int(self.rng() * len(others)) % len(others)]
         return best
 
+    # ---- proven kinds, settings ----
+    def proven_map(self) -> dict:
+        """(worker, type) -> runs, verified passes, rate, seconds, proven; real and practice jobs count."""
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT worker, type, COUNT(*) AS runs, SUM(verified) AS passes, AVG(verified) AS rate, "
+                "AVG(seconds) AS seconds FROM agent_logs GROUP BY worker, type").fetchall()
+        return {(r["worker"], r["type"]): {"runs": r["runs"], "passes": r["passes"] or 0,
+                                           "rate": round(r["rate"] or 0, 3), "seconds": round(r["seconds"] or 0, 1),
+                                           "proven": (r["passes"] or 0) >= PROVEN_RUNS and (r["rate"] or 0) >= PROVEN_RATE}
+                for r in rows}
+
+    def proven(self) -> list[dict]:
+        return [{"worker": k[0], "type": k[1], **v} for k, v in sorted(self.proven_map().items())]
+
+    def setting(self, k: str, default: str = "") -> str:
+        with self.lock:
+            r = self.db.execute("SELECT v FROM hub_settings WHERE k=?", (k,)).fetchone()
+        return r[0] if r else default
+
+    def settings(self, body: dict | None = None) -> dict:
+        """practice: on|off (default on); quiet_hours: "HH-HH" with no practice; overnight_hours: "HH-HH"."""
+        for k, v in (body or {}).items():
+            if k in ("practice", "quiet_hours", "overnight_hours"):
+                v = str(v).strip().lower()
+                if (k == "practice" and v not in ("on", "off")) or (k != "practice" and v and not
+                                                                     re.fullmatch(r"\d{1,2}-\d{1,2}", v)):
+                    raise ValueError(f"bad {k}")
+                with self.lock:
+                    self.db.execute("INSERT OR REPLACE INTO hub_settings VALUES (?,?)", (k, v))
+        return {"practice": self.setting("practice", "on"), "quiet_hours": self.setting("quiet_hours", ""),
+                "overnight_hours": self.setting("overnight_hours", OVERNIGHT_HOURS)}
+
+    def still(self, w: dict, tid) -> dict:
+        """Asked by a phone between steps of a practice job: keep going, or stop (a real job needs the slot)."""
+        with self.lock:
+            r = self.db.execute("SELECT state FROM agent_tasks WHERE id=? AND worker=?", (int(tid or 0), w["id"])).fetchone()
+        return {"go": bool(r) and r[0] == "running"}
+
+    def practice_once(self, workers: list[dict], suite: dict, now: float | None = None, available=None) -> list[int]:
+        """Queue one suite task for each idle, cool, charged phone while nothing real is waiting (max 5 busy)."""
+        now = now or time.time()
+        s = self.settings()
+        if s["practice"] != "on" or in_window(s["quiet_hours"], now):
+            return []
+        with self.lock:
+            waiting = self.db.execute("SELECT COUNT(*) FROM agent_tasks WHERE state='pending' AND "
+                                      "IFNULL(lane,'real') IN ('real','overnight','shadow')").fetchone()[0]
+            queued = {r[0] for r in self.db.execute(
+                "SELECT want_worker FROM agent_tasks WHERE state IN ('pending','running') AND lane='practice'")}
+        if waiting:
+            return []
+        busy = self.busy()
+        out = []
+        specs = [(k, sp) for k in ("coding", "reasoning", "multistep") for sp in suite.get(k, [])]
+        for w in workers:
+            if len(busy) + len(out) >= self.max_busy:
+                break
+            if w["id"] in busy or w["id"] in queued or (available and not available(w, now)):
+                continue
+            if (w.get("batt_level") is not None and w["batt_level"] < 50):
+                continue
+            kind, sp = specs[int(self.rng() * len(specs)) % len(specs)]
+            extra = {"suite": sp["name"]}
+            if sp.get("hidden"):
+                extra["hidden_tests"] = sp["hidden"]
+            out.append(self.submit({"type": kind, "prompt": sp["prompt"], "worker": w["id"], "lane": "practice",
+                                    "extra": extra})["id"])
+        return out
+
     def busy(self) -> set:
         """Phones working right now: running agent jobs plus whatever the coordinator's chat dispatcher runs."""
         with self.lock:
@@ -227,10 +341,22 @@ class AgentHub:
             return {}
         if w.get("duty") == "light" and now - self.last_done.get(w["id"], 0) < LIGHT_REST_S:
             return {}
+        lanes = ["real"] + (["overnight"] if in_window(self.setting("overnight_hours", OVERNIGHT_HOURS), now) else []) \
+            + ["shadow", "practice"]
         with self.lock:
-            r = self.db.execute(
-                "SELECT * FROM agent_tasks WHERE state='pending' AND (want_worker IS NULL OR want_worker=?) "
-                "ORDER BY (want_worker IS NULL), id LIMIT 1", (w["id"],)).fetchone()
+            proven = self.proven_map()
+            r = None
+            for cand in self.db.execute(
+                    f"SELECT * FROM agent_tasks WHERE state='pending' AND (want_worker IS NULL OR want_worker=?) "
+                    f"AND IFNULL(lane,'real') IN ({','.join('?' * len(lanes))}) ORDER BY CASE IFNULL(lane,'real') "
+                    "WHEN 'real' THEN 0 WHEN 'overnight' THEN 1 WHEN 'shadow' THEN 2 ELSE 3 END, "
+                    "(want_worker IS NULL), id LIMIT 50", (w["id"], *lanes)):
+                if cand["want_worker"] is None and (cand["lane"] or "real") in ("real", "overnight"):
+                    who = {k[0] for k, v in proven.items() if k[1] == cand["type"] and v["proven"]}
+                    if who and w["id"] not in who:  # others have proven this kind: this phone only practises it
+                        continue
+                r = cand
+                break
             if not r:
                 # a task claimed more than 15 min ago and never answered goes back to the queue
                 self.db.execute("UPDATE agent_tasks SET state='pending', worker=NULL WHERE state='running' "
@@ -247,7 +373,7 @@ class AgentHub:
             self.db.execute("UPDATE agent_tasks SET state='running', worker=?, model=?, template=?, updated=? "
                             "WHERE id=?", (w["id"], w.get("model"), tpl, now, r["id"]))
         return build_packet({"id": r["id"], "type": r["type"], "prompt": r["prompt"], "template": tpl.split("+")[0],
-                             "root": r["root"], "model": w.get("model")}, extra)
+                             "root": r["root"], "model": w.get("model"), "lane": r["lane"]}, extra)
 
     def result(self, w: dict, body: dict) -> dict:
         tid = int(body.get("task") or 0)
@@ -260,14 +386,14 @@ class AgentHub:
             f = lambda k, d=None: body.get(k, d)  # noqa: E731
             self.db.execute(
                 "INSERT INTO agent_logs (task, worker, type, model, template, tools, prompt_tokens, gen_tokens, "
-                "gen_tps, seconds, cpu_c, battery_c, ok, verified, result, at, raw) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "gen_tps, seconds, cpu_c, battery_c, ok, verified, result, at, raw, lane) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (tid, w["id"], r["type"], r["model"], r["template"], json.dumps(f("tools", [])),
                  f("prompt_tokens"), f("gen_tokens"), f("gen_tps"), f("seconds"), f("cpu_c"), f("battery_c"),
                  int(bool(f("ok"))), int(bool(f("verified"))), str(f("result", ""))[:50000], now,
-                 json.dumps(body)[:200000]))
+                 json.dumps(body)[:200000], r["lane"] if "lane" in r.keys() else None))
             self.db.execute("UPDATE agent_tasks SET state=?, result=?, verified=?, updated=? WHERE id=?",
-                            ("done" if f("ok") else "failed", json.dumps({"text": str(f("result", ""))[:50000],
+                            ("preempted" if r["state"] == "preempted" or f("preempted") else "done" if f("ok") else "failed", json.dumps({"text": str(f("result", ""))[:50000],
                              "sources": f("sources", []), "files": f("files", [])}),
                              int(bool(f("verified"))), now, tid))
         if self.wm:  # into the shared pool (scrubbed again here: the deny list is laptop-only), then credit

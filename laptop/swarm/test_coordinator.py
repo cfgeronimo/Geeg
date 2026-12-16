@@ -692,6 +692,8 @@ class TeacherTest(unittest.TestCase):
         import teacher
         self.ah, self.teacher = ah, teacher
         self.tmp = tempfile.TemporaryDirectory()
+        import heavylock
+        heavylock.LOCK = Path(self.tmp.name) / "heavy.lock"  # not the laptop's real lock
         self.db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.lock = threading.RLock()
@@ -883,6 +885,71 @@ class TidyCodeTest(unittest.TestCase):
         broken = "def f(:\n    pass\n" + "x = 1\n" * 10
         self.assertEqual(agent.tidy_code(broken), broken)              # not cut down to nothing
         self.assertEqual(agent.tidy_code("def f():\n    return 1\nx = (\n"), "def f():\n    return 1")
+
+
+class LanesTest(unittest.TestCase):
+    """Real jobs first and only to phones that proved the kind; practice when idle; overnight; shadow."""
+
+    def setUp(self):
+        import sqlite3
+        import agent_hub as ah
+        self.ah = ah
+        self.db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.ws = [{"id": f"P{i}", "token": "t", "model": "m"} for i in (1, 2)]
+        self.hub = ah.AgentHub(self.db, threading.RLock(), lambda: self.ws, archive=None, rng=lambda: 0.99)
+
+    def log(self, wid, ttype, verified, n):
+        for _ in range(n):
+            self.db.execute("INSERT INTO agent_logs (worker, type, verified, seconds) VALUES (?,?,?,10)",
+                            (wid, ttype, int(verified)))
+
+    def test_real_jobs_go_to_proven_phones_only(self):
+        self.log("P1", "coding", True, 3)
+        self.log("P2", "coding", False, 3)
+        self.assertTrue([p for p in self.hub.proven() if p["worker"] == "P1"][0]["proven"])
+        self.hub.submit({"type": "coding", "prompt": "x"})
+        self.assertEqual(self.hub.next_for(self.ws[1]), {})          # P2 hasn't proven coding
+        self.assertEqual(self.hub.next_for(self.ws[0])["lane"], "real")
+        self.hub.submit({"type": "research", "prompt": "y"})         # nobody proven: anyone may take it
+        self.assertTrue(self.hub.next_for(self.ws[1]))
+
+    def test_practice_only_when_idle_and_stops_for_real_work(self):
+        suite = {"coding": [{"name": "c1", "prompt": "write f", "hidden": "assert 1"}]}
+        ok = lambda w, now: True  # noqa: E731
+        self.hub.submit({"type": "shell", "prompt": "true"})
+        self.assertEqual(self.hub.practice_once(self.ws, suite, available=ok), [])   # real work waiting
+        self.hub.next_for(self.ws[0])
+        ids = self.hub.practice_once(self.ws, suite, available=ok)
+        self.assertEqual(len(ids), 1)                                                  # P1 is busy
+        p = self.hub.next_for(self.ws[1])
+        self.assertEqual((p["lane"], p["task"]), ("practice", ids[0]))
+        self.hub.max_busy = 2
+        self.hub.submit({"type": "shell", "prompt": "urgent"})       # all slots busy: the practice job stops
+        self.assertEqual(self.hub.still(self.ws[1], ids[0]), {"go": False})
+        self.hub.settings({"practice": "off"})
+        self.assertEqual(self.hub.practice_once(self.ws, suite, available=ok), [])
+        with self.assertRaises(ValueError):
+            self.hub.settings({"quiet_hours": "late"})
+
+    def test_overnight_waits_for_its_window(self):
+        self.hub.settings({"overnight_hours": ""})
+        self.hub.submit({"type": "shell", "prompt": "long job", "lane": "overnight"})
+        self.assertEqual(self.hub.next_for(self.ws[0]), {})
+        h = time.localtime().tm_hour
+        self.hub.settings({"overnight_hours": f"{h}-{(h + 1) % 24}"})
+        self.assertEqual(self.hub.next_for(self.ws[0])["lane"], "overnight")
+        self.assertTrue(self.ah.in_window("23-7", time.mktime((2026, 1, 1, 2, 0, 0, 0, 0, -1))))
+        self.assertFalse(self.ah.in_window("23-7", time.mktime((2026, 1, 1, 12, 0, 0, 0, 0, -1))))
+
+    def test_shadow_job_with_personal_content_is_refused(self):
+        for bad in ({"prompt": "email cfg@example.com the plan"}, {"prompt": "x", "extra": {"tags": ["personal"]}},
+                    {"prompt": "call 555-123-4567"}):
+            with self.assertRaises(ValueError):
+                self.hub.submit({"type": "shadow", "kind": "research", **bad})
+        tid = self.hub.submit({"type": "shadow", "kind": "research", "prompt": "When was Cortex-A73 announced?"})["id"]
+        p = self.hub.next_for(self.ws[0])
+        self.assertEqual((p["task"], p["lane"], p["type"]), (tid, "shadow", "research"))
 
 
 if __name__ == "__main__":

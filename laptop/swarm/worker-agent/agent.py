@@ -150,6 +150,19 @@ def llm_post(body: dict, timeout: float = 900, wait_s: float = 600) -> dict:
             time.sleep(20)
 
 
+class Preempted(Exception):
+    pass
+
+
+def still(task: dict) -> bool:
+    """Practice jobs stop at once when the coordinator wants the phone for real work."""
+    try:
+        return bool(post(CONF["coordinator"] + "/agent/still", {"id": CONF["id"], "task": task["task"]},
+                         CONF["token"], timeout=10).get("go", True))
+    except Exception:
+        return True  # laptop unreachable: finish the practice job
+
+
 class Run:
     """One task: collects tools used, tokens and timings for the log."""
 
@@ -159,7 +172,11 @@ class Run:
     def tool(self, name: str, detail: str = ""):
         self.tools.append({"tool": name, "detail": detail[:300], "at": round(time.time(), 1)})
 
+    task: dict = {}
+
     def llm(self, messages: list[dict], max_tokens: int = 700, temperature: float = 0.3) -> str:
+        if self.task.get("lane") == "practice" and not still(self.task):
+            raise Preempted("a real job needs this phone")
         r = llm_post({"messages": messages, "max_tokens": max_tokens, "temperature": temperature,
                       "chat_template_kwargs": {"enable_thinking": False}})
         t = r.get("timings", {})
@@ -604,6 +621,7 @@ def log_db() -> sqlite3.Connection:
 
 def work(task: dict) -> dict:
     run = Run()
+    run.task = task
     task["_used"] = []  # work-memory items this job used (shared with sub-steps)
     cwd = WORK / str(task["task"])
     cwd.mkdir(parents=True, exist_ok=True)
@@ -625,6 +643,8 @@ def work(task: dict) -> dict:
             out = check(run, task, cwd)
         else:
             out = shell_task(run, task, cwd)
+    except Preempted as e:
+        out = {"ok": False, "verified": False, "preempted": True, "result": f"stopped: {e}"}
     except Exception as e:  # report, never die
         out = {"ok": False, "verified": False, "result": f"agent error: {e!r}"[:2000]}
     cpu, bat = temps()

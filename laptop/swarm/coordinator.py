@@ -639,6 +639,10 @@ def make_handler(store: Store, token: str, hub: AgentHub | None = None):
                     return self.send(200, t) if t else self.send(404, {"error": "no such task"})
                 if parts == ["agent", "scorecard"]:
                     return self.send(200, hub.scorecard())
+                if parts == ["agent", "proven"]:
+                    return self.send(200, hub.proven())
+                if parts == ["agent", "settings"]:
+                    return self.send(200, hub.settings())
                 if parts == ["agent", "battery"]:
                     return self.send(200, battery_report(store))
             if parts == ["workers"]:
@@ -656,7 +660,8 @@ def make_handler(store: Store, token: str, hub: AgentHub | None = None):
 
         def do_POST(self):
             parts, _ = self.path_parts()
-            phone = hub is not None and parts in (["agent", "next"], ["agent", "result"], ["agent", "memory"])
+            phone = hub is not None and parts in (["agent", "next"], ["agent", "result"], ["agent", "memory"],
+                                                  ["agent", "still"])
             if not phone and not self.authed():
                 return
             n = int(self.headers.get("Content-Length") or 0)
@@ -672,6 +677,8 @@ def make_handler(store: Store, token: str, hub: AgentHub | None = None):
                 if not w:
                     return self.send(401, {"error": "unauthorized"})
                 try:
+                    if parts[1] == "still":  # a practice job asks whether to keep going
+                        return self.send(200, hub.still(w, body.get("task")))
                     if parts[1] == "memory":  # the shared lesson pool, from the version this phone last saw
                         return self.send(200, hub.memory_since(w, body.get("since", 0)))
                     return self.send(200, hub.next_for(w) if parts[1] == "next" else hub.result(w, body))
@@ -688,6 +695,11 @@ def make_handler(store: Store, token: str, hub: AgentHub | None = None):
                     return self.send(503, {"error": "no checker phone free", "pass": None})
                 try:
                     return self.send(200, hub.check(body, w["id"], timeout=float(body.get("timeout", 300))))
+                except ValueError as e:
+                    return self.send(400, {"error": str(e)})
+            if hub and parts == ["agent", "settings"]:
+                try:
+                    return self.send(200, hub.settings(body if isinstance(body, dict) else {}))
                 except ValueError as e:
                     return self.send(400, {"error": str(e)})
             if hub and parts == ["agent", "submit"]:
@@ -777,6 +789,10 @@ def main() -> int:
                    workmem_path=os.environ.get("GEEG_SWARM_DB") or GEEG_ROOT / "swarm.db")
     hub_ref["hub"] = hub
     threading.Thread(target=loop, args=(hub.backup_memory, 86400, stop), daemon=True).start()  # pool -> D:\Geeg\archive
+    suite_file = Path(__file__).resolve().parent / "suite" / "suite.json"
+    suite = json.loads(suite_file.read_text(encoding="utf-8")) if suite_file.exists() else {}
+    threading.Thread(target=loop, args=(lambda: hub.practice_once(store.workers(), suite, available=is_available),
+                                        60, stop), daemon=True).start()  # practice while the queue is empty
     import teacher  # failed/slow jobs -> lessons in the pool (TEACHER=claude|local|off)
     teach = teacher.Teacher(store.db, store.lock)
     threading.Thread(target=loop, args=(lambda: teach.run_once(hub.wm), 120, stop), daemon=True).start()

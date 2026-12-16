@@ -17,25 +17,31 @@ STALE_S = 45 * 60
 
 
 def held() -> bool:
+    """A lock younger than 45 minutes (by its "at" field, else the file time) is held."""
     try:
-        return time.time() - LOCK.stat().st_mtime < STALE_S
+        try:
+            at = float(json.loads(LOCK.read_text(encoding="utf-8")).get("at"))
+        except (ValueError, TypeError, AttributeError):
+            at = LOCK.stat().st_mtime
+        return time.time() - at < STALE_S
     except OSError:
         return False
 
 
 @contextlib.contextmanager
-def heavy(what: str, who: str = "swarm thread", wait_s: float = 120, log=print):
+def heavy(what: str, who: str = "swarm-thread", wait_s: float = 120, log=print):
     while held():
         log(f"heavy.lock is held ({LOCK.read_text(errors='replace')[:200].strip()}); waiting")
         time.sleep(wait_s)
     LOCK.parent.mkdir(parents=True, exist_ok=True)
-    LOCK.write_text(json.dumps({"who": who, "what": what, "start": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                                "pid": os.getpid()}))
+    # the laptop app's format (80d51ba): {"who", "what", "at": unix seconds}
+    LOCK.write_text(json.dumps({"who": who, "what": what, "at": int(time.time()), "pid": os.getpid()}))
     try:
         yield
     finally:
         try:
-            if json.loads(LOCK.read_text()).get("pid") == os.getpid():
+            d = json.loads(LOCK.read_text())
+            if d.get("pid") == os.getpid() and d.get("who") == who:
                 LOCK.unlink()
         except (OSError, ValueError):
             pass
