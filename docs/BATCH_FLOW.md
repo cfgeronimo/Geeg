@@ -50,11 +50,10 @@ Claude never counts.
    - The playbook must match its allowed hash.
    - A new hash goes to Swarm before it is allowed.
    - Any hit stops the batch.
-7. **Backup, only if the batch installs on the N30.** Owner: N30.
-   - The newest verified backup is reused if cfg's data hasn't changed.
-   - If something changed, only the changes are backed up.
-   - A full backup runs only if there is none, or if the data format changes.
-   - The log notes which case applied.
+7. **Backup, once every 12 hours.** Owner: N30. (cfg, 3:30 PM PT: "No backup necessary change that
+   rule to once every 12 hours.")
+   - No backup is needed if a verified one under 12 hours old exists. Otherwise one runs before the
+     next install.
 8. **Quick check.** Owner: Runner. It runs the exact build on all 8 phones.
    - It starts only when: no bake-off or together round is running (hold.json ids empty),
      heavy.lock is free, the Geeg-swarm worktree is fast-forwarded to the swarm branch with no
@@ -174,7 +173,7 @@ Claude never counts.
     - Training data can be built, but changing a model's weights is a **[cfg]** step.
 26. **Install, if green.** Owner: N30.
     - The N30 thread installs under its standing go-ahead. It needs green tests, a green report on
-      all 8 phones for that exact build, a verified backup and no call running.
+      all 8 phones for that exact build, a verified backup from the last 12 hours and no call running.
 27. **Improve the process.** Owner: Manager.
     - Checks what was slow, wasteful or confusing in this batch's flow: waits, tokens, reruns,
       unclear report lines.
@@ -186,6 +185,7 @@ Claude never counts.
 
 | When | Batch | Change | Why | Undo |
 |---|---|---|---|---|
+| 2026-12-16 23:31Z | 0.5 | Backup once every 12 hours instead of before every install | cfg 23:30Z | Restore the step 7 text from 15:06Z |
 | 2026-12-16 15:06Z | before batch 2 | Phone waves of 3, 20 s apart, one 1.5 A charger phone per wave, charge cap, phones back one at a time, no wave beside GPU work, 9B off for testing | cfg 15:05Z after two power cuts | Remove the wave lines in steps 13 and 15 |
 | 2026-12-16 14:49Z | before batch 2 | Approved by cfg: "Approve it as it is." | cfg's approval | n/a |
 | 2026-12-16 15:05Z | before batch 2 | Runner's corrections: sha check, quick-check preconditions and rerun on a changed pick, lock only around adb steps, exact run call, start/end notices, runner never touches the N30, who resumes after a stop, call results copy | Runner, from batch 2 prep | Restore the 15:02Z version |
