@@ -271,3 +271,46 @@ class CodeStopLive(Pipeline):
         self.assertEqual(len(Script.seen), 2)
         self.assertNotIn("stop", Script.seen[1])
         self.assertEqual(out["status"], "done")
+
+
+class StablePrefix(Pipeline):
+    """Part 2 item 1: with worker_stable_prefix the old coding path keeps one system line for every job."""
+    def old_job(self, hint: str, stable: bool) -> dict:
+        return self.job(template="write-run", extra={"hint": hint},
+                        sw={"worker_profile": False, "worker_stable_prefix": stable})
+
+    def test_system_line_is_the_same_across_jobs(self):
+        agent.work(self.old_job("use a loop", True))
+        agent.work(self.old_job("use recursion", True))
+        a, b = Script.seen[0]["messages"], Script.seen[1]["messages"]
+        self.assertEqual(a[0]["content"], b[0]["content"])
+        self.assertIn("use a loop", a[1]["content"])
+        self.assertTrue(a[1]["content"].endswith("Write inc(x)."))
+        self.assertTrue(Script.seen[0]["cache_prompt"])
+
+    def test_switch_off_keeps_the_old_prompt(self):
+        agent.work(self.old_job("use a loop", False))
+        m = Script.seen[0]["messages"]
+        self.assertIn("Tip: use a loop", m[0]["content"])
+        self.assertEqual(m[1]["content"], "Write inc(x).")
+
+
+class ParallelDraws(Pipeline):
+    """Part 2 item 5: with two server slots and worker_parallel_draws, drafts 1 and 2 go out together."""
+    def pjob(self):
+        return self.job(sw={"worker_codepipe": True, "worker_parallel_draws": True}, pipeline={"k": 2},
+                        budget={"k_cap": 2, "wall_s": 600})
+
+    def test_two_slots_send_both_drafts_at_once(self):
+        agent._N_CTX[:], agent._SLOTS[:] = [4096], [2]
+        Script.replies = [{"content": GOOD}, {"content": GOOD}]
+        out = agent.work(self.pjob())
+        self.assertEqual([d["n"] for d in out["drafts"]], [1, 2])
+        self.assertEqual(len(Script.seen), 2)
+        self.assertEqual(out["self_check"], "pass")
+
+    def test_one_slot_keeps_one_after_another(self):
+        agent._N_CTX[:], agent._SLOTS[:] = [4096], [1]
+        Script.replies = [{"content": GOOD}]
+        out = agent.work(self.pjob())
+        self.assertEqual(len(out["drafts"]), 1)                # draft 1 passed: no second draw
