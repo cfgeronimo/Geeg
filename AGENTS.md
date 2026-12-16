@@ -90,21 +90,29 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
    - Every farm and eval run, gating runs included, uses all 8 worker phones. A phone is dropped only
      for a crash, low charge, being off adb or a bug, and the report names it with the reason. Each
      phone keeps a running log at `C:\Geeg\workers\<ID>\phone.log`.
-   - Report sections, each with a bold label, in this order (Tokens added at 3:50 AM PT):
-     - **Ran:** device, build, what was tested.
-     - **Results:** counts and scores.
-     - **Phones:** ran, dropped, why ("n/a" for laptop-only runs).
-     - **Problems:** crashes, power cuts, failing areas, per-phone log signs.
-     - **Changes I'd make.**
-     - **Devices** (cfg, Dec 16, 6:36 AM PT): one line per device (P1–P8, N30, laptop) on what changed
-       since the last batch: state, tasking, gains in knowledge and intuition. Built from docs/devices/.
-     - **Tokens** (cfg, 3:50 AM PT): totals per source, meaning Opus (the laptop helm), Claude grading
-       and judging, and the local models on the N30, the laptop and each worker phone (P1–P8). Then
-       tokens per case and per area and level, the change from the last batch, and the biggest
-       spenders. Put ideas to cut them under "Changes I'd make". Where a number can't be measured,
-       write "not measured" and say why.
-     - **Decisions for next batch:** numbered questions with 2 to 4 options each, your pick first.
-       Mark anything that needs cfg's yes or hands with [cfg], naming the device.
+   - Report layout (cfg, Dec 16, 6:40 AM PT: easier to read, results and decisions per device,
+     questions grouped and summed up at the end). Short lines, bold labels, plain words, no commit
+     hashes or code names. Explain every part of the test simply. Sections, in this order:
+     - **Verdict:** one line. Passed or not, and the one thing that matters most.
+     - **What we tested:** plain sentences on the build, the areas, the levels, how many tries, the
+       pass bar and the must-pass cases.
+     - **One section per device group**, only for the groups the batch used: **Swarm phones**,
+       **N30** and **Laptop**. Each has:
+       - **Results:** scores against the targets.
+       - **What got better:** before and after, from docs/devices/ (knowledge = pass rate,
+         intuition = first-try pass rate).
+       - **Problems:** crashes, power cuts, failing areas, log signs.
+       - **Decisions:** the owner's own small choices, already made, one line each.
+       The swarm section also lists the phones that ran and any dropped with the reason, and one
+       line per phone (P1–P8). The N30 and laptop sections end with their device line.
+     - **Tokens:** totals per source (Opus on the laptop helm, Claude grading and judging, the local
+       models on the N30, the laptop and each of P1–P8), then per case, area and level, the change
+       from the last batch and the biggest spenders with ideas to cut them. Where a number can't be
+       measured, write "not measured" and why.
+     - **Questions and decisions for you:** every open question from the device sections, grouped
+       under **Models**, **Tests**, **Builds** and **Safety** (leave out empty groups). One line
+       each: the question, 2 to 4 options, the pick first. Mark anything that needs cfg's hands at a
+       device with [cfg] and name the device. Nothing in this section appears only higher up.
    - The next batch waits on large decisions until cfg answers: a model swap, a download, dropping
      a phone for good, hardware, or a change in what gets tested. Small choices stay with the owner.
 
