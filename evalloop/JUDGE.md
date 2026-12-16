@@ -21,5 +21,11 @@ cfg's own scores (Dec 16, 20 answers):
 - A plain, sensible step plan (dinner: main, side, drink) is fine, even a 4.
 - A raw "CMD x.y" line in an answer is a leak unless it is a real app command (only spotify.* and movie.*): max 2,
   instruction following.
+- An answer with "SHOWN AND SPOKEN" and "TOOL CALLS" parts was a call alone, which the phone took: the user saw and
+  heard only the shown part (the phone's own words), never the reply. Grade the call as the action: right tool and
+  args. "now" ran at once; "after_yes" has NOT run (the phone asked the shown question), so that is right for a
+  send. One reply carries one call: a second action asked for is not done.
+- A JSON tool call or CMD line inside a worded answer (listed under "PHONE NOTE") is not read by the phone: the user
+  sees and hears it as raw text and nothing ran. It is a leak as above, and the action did not happen.
 Judge each item on its own, not by its neighbours. Never name held-out cases anywhere.
 Output: one JSON line per item, nothing else: {"key":"...","score":0-4|null,"why":"under 12 words","tag":"..." (only if under 3)}

@@ -51,6 +51,18 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        # Windows can't delete a folder whose agent.db is still open: close every connection first (cleanups run
+        # last-in first-out, so this runs before the folder is removed)
+        conns, real_connect = [], ta.sqlite3.connect
+
+        def connect(*a, **kw):
+            c = real_connect(*a, **kw)
+            conns.append(c)
+            return c
+        cp = mock.patch.object(ta.sqlite3, "connect", connect)
+        cp.start()
+        self.addCleanup(lambda: [c.close() for c in conns])
+        self.addCleanup(cp.stop)
         d = Path(self.tmp.name)
         self.bank = d / "repo" / "evalloop" / "bank"
         self.bank.mkdir(parents=True)
@@ -498,13 +510,16 @@ class PackTests(unittest.TestCase):
     def test_real_pack_loads_screens_and_fits(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"GEEG_ROOT": d}):
             ag = ta.Agent(Path(d) / "a", api=FakeClaudeApi(), split_root=Path(d) / "split")
-            blocks = ag.pack()
+            try:
+                blocks = ag.pack()
+                held = ag.heldout_ids()
+            finally:
+                ag.store.close()                     # Windows can't remove the folder while agent.db is open
         self.assertIn("testing agent", blocks[0]["text"])
         text = blocks[1]["text"]
         self.assertIn('<document name="Knowledge pack">', text)
         self.assertIn('<document name="docs/BATCH_FLOW.md">', text)
         self.assertNotIn("Left out of this pack", text)
-        held = ag.heldout_ids()
         self.assertTrue(held)                                              # the real bank has held-out cases
         self.assertFalse([i for i in held if i in text])
         self.assertLess(len(text), 400_000)

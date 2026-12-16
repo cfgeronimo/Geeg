@@ -52,6 +52,7 @@ CHARS_PER_TOKEN = 4                # rough size of a token, for cutting a step's
 CUT = " [cut]"
 CUT_GROW = 2                       # F9: a reply stopped by its length is asked once more with this much more room
 MAX_ROOM = 2000                    # the contract's largest max_tokens for one call
+NO_CONTEXT = ("code",)             # purposes that never get the case context (casectx) in their system text
 
 
 class PaidRefused(ValueError):
@@ -151,7 +152,7 @@ class Job:
     def __init__(self, ads: dict, *, arm: str = "D", registry_=None, planner_id: str = "L1", merge_id: str = "L1",
                  checker_id: str | None = None, budget_s: float | None = None, job_id: str | None = None,
                  job_dir=None, expected_answer=None, outbox=None, gate=None, tests: str | None = None,
-                 allow_paid: bool = False, clock=time.monotonic):
+                 allow_paid: bool = False, context: str = "", clock=time.monotonic):
         arm = (arm or "D").upper()
         if arm not in ARMS:
             raise ValueError(f"arm {arm!r} not one of {ARMS}")
@@ -179,6 +180,7 @@ class Job:
         self.privacy_hit = False
         self.secrets: tuple = ()
         self.full_steps: dict[str, dict] = {}
+        self.context = str(context or "").strip()      # what the case takes for granted on the phone (casectx)
         self.t0 = clock()
         self.check_roles()
 
@@ -218,9 +220,12 @@ class Job:
         if is_helm(a) and purpose != "plan":
             raise HelmRole(f"{a.id} (Opus) only plans; asked to {purpose}")
         sid = (step or {}).get("id")
+        sent = system
+        if self.context and purpose not in NO_CONTEXT and a.id != "code":
+            sent = (system + "\n\n" + self.context).strip()
         try:
-            self.no_secrets(prompt, system)
-            r = a.complete(prompt, max_tokens=max_tokens, timeout_s=timeout_s, system=system)
+            self.no_secrets(prompt, sent)
+            r = a.complete(prompt, max_tokens=max_tokens, timeout_s=timeout_s, system=sent)
         except adapters_mod.Refused:
             self.privacy_hit = True
             self.tag("privacy")
@@ -258,8 +263,7 @@ class Job:
     def no_secrets(self, prompt: str, system: str = "") -> None:
         """Last stop before any model: a personal slot value (kept on the N30) in the text refuses the call."""
         hay = prompt + "\n" + system
-        if any(v and len(str(v)) >= 2 and re.search(r"(?<!\w)" + re.escape(str(v)) + r"(?!\w)", hay, re.I)
-               for v in self.secrets):
+        if _has_secret(hay, self.secrets):
             raise adapters_mod.Refused("split: a personal slot value was in the text; nothing was sent")
 
     # ----- solo (arms A and B, and the fallback) -----
@@ -363,7 +367,7 @@ class Job:
             got = {d: self.answers[d] for d in step.get("deps") or [] if d in self.answers}
         ctx = int((step.get("limits") or {}).get("ctx_tokens") or 2048)
         out_tokens = min(int((step.get("output") or {}).get("max_tokens") or 300), ctx // 2)
-        room = (ctx - out_tokens) * CHARS_PER_TOKEN - len(contract.render(step, {}))
+        room = (ctx - out_tokens) * CHARS_PER_TOKEN - len(contract.render(step, {})) - len(self.context)
         return fit_context(got, max(400, room))
 
     def on_step(self, sid: str, status: str, answer) -> None:
@@ -633,6 +637,16 @@ class Job:
         return rep
 
 
+def _has_secret(text: str, secrets_) -> bool:
+    return any(v and len(str(v)) >= 2 and re.search(r"(?<!\w)" + re.escape(str(v)) + r"(?!\w)", text, re.I)
+               for v in secrets_)
+
+
+def safe_context(context: str, secrets_) -> str:
+    """The case context without any line that holds a personal slot value (those stay on the N30)."""
+    return "\n".join(ln for ln in str(context or "").splitlines() if not _has_secret(ln, secrets_)).strip()
+
+
 def why_dead(ev: dict) -> bool:
     w = str(ev.get("why") or "")
     return ev.get("event") == "result" and ("ConnectionError" in w or "TimeoutError" in w or "URLError" in w)
@@ -642,9 +656,11 @@ def why_dead(ev: dict) -> bool:
 def run_task(text_or_card, adapters: dict, *, registry=None, names=(), arm: str = "D", planner_id: str = "L1",
              merge_id: str = "L1", checker_id: str | None = None, budget_s: float | None = None, job_dir=None,
              expected_answer=None, outbox=None, gate=None, tests: str | None = None, allow_paid: bool = False,
-             slots: dict | None = None, job_id: str | None = None, clock=time.monotonic) -> dict:
+             slots: dict | None = None, job_id: str | None = None, context: str = "", clock=time.monotonic) -> dict:
     """Run one task in one arm and return the report (see the module docstring). text_or_card: the raw request
-    (names are scrubbed here) or an already scrubbed task.v1 card (pass its slot map as slots to fill back)."""
+    (names are scrubbed here) or an already scrubbed task.v1 card (pass its slot map as slots to fill back).
+    context: what the case takes for granted on the phone (split/casectx.py: saved facts, the phone's tools); it
+    goes into the system text of every model call of the job, minus any line holding a personal slot value."""
     job = Job(adapters, arm=arm, registry_=registry, planner_id=planner_id, merge_id=merge_id,
               checker_id=checker_id, budget_s=budget_s, job_id=job_id, job_dir=job_dir,
               expected_answer=expected_answer, outbox=outbox, gate=gate, tests=tests, allow_paid=allow_paid,
@@ -659,6 +675,7 @@ def run_task(text_or_card, adapters: dict, *, registry=None, names=(), arm: str 
         slots.update(found)
         card = None
     job.secrets = tuple(slots.values())
+    job.context = safe_context(context, job.secrets)
     if job.arm in ("A", "B"):
         route = "SOLO_N30" if job.arm == "A" else "SOLO_LAPTOP"
         job.log.event("job", arm=job.arm, route=route, goal=goal, budget_s=job.budget_s,
@@ -679,7 +696,8 @@ def run_task(text_or_card, adapters: dict, *, registry=None, names=(), arm: str 
 
 def _params(job: Job, tests) -> dict:
     return {"planner_id": job.planner_id, "merge_id": job.merge_id, "checker_id": job.checker_id,
-            "expected_answer": job.expected_answer, "tests": tests, "allow_paid": job.allow_paid}
+            "expected_answer": job.expected_answer, "tests": tests, "allow_paid": job.allow_paid,
+            **({"context": job.context} if job.context else {})}
 
 
 def resume(job_dir, adapters: dict, *, slots: dict | None = None, registry=None, outbox=None, gate=None,
@@ -703,6 +721,7 @@ def resume(job_dir, adapters: dict, *, slots: dict | None = None, registry=None,
               expected_answer=prm.get("expected_answer"), outbox=outbox, gate=gate, tests=prm.get("tests"),
               allow_paid=bool(prm.get("allow_paid")), clock=clock)
     job.secrets = tuple((slots or {}).values())
+    job.context = safe_context(prm.get("context") or "", job.secrets)
     job.log.event("resume", events=len(evs))
     if job.arm in ("A", "B") or not first.get("card"):
         goal = first.get("goal") or (first.get("card") or {}).get("goal", "")
