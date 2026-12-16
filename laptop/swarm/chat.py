@@ -25,6 +25,7 @@ import urllib.request
 from pathlib import Path
 
 import cloud
+import heavy
 import coordinator as c
 import ladder as ladder_mod
 import media as media_mod
@@ -183,6 +184,25 @@ WIDE = re.compile(r"\b(wide|landscape|banner|desktop wallpaper|16:9|panoram\w+)\
 TALL = re.compile(r"\b(tall|portrait|poster|phone wallpaper|lock ?screen|9:16|vertical)\b", re.I)
 
 
+class Counted:
+    """A streamer that counts the answers being written per device, so a picture never starts on top of one."""
+
+    def __init__(self, inner):
+        self.inner, self.live, self.lock = inner, {}, threading.Lock()
+
+    def __call__(self, url, *args, **kw):
+        with self.lock:
+            self.live[url] = self.live.get(url, 0) + 1
+        try:
+            return self.inner(url, *args, **kw)
+        finally:
+            with self.lock:
+                self.live[url] -= 1
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+
 class ChatEngine:
     def __init__(self, mind, vault, learner, store, classify, post=None, search=web_search, streamer=stream_llama,
                  helm=None):
@@ -195,7 +215,9 @@ class ChatEngine:
         self.images = None             # imagegen.Images when a local image model is installed
         self.products_root = None      # where finished documents, sheets and code projects are kept (the vault)
         self.mind, self.vault, self.learner, self.store = mind, vault, learner, store
-        self.classify, self.search, self.streamer = classify, search, streamer
+        self.classify, self.search = classify, search
+        self.streamer = Counted(streamer)      # knows how many answers each device is writing right now
+        self._live = self.streamer.live
         self.post = post or c.http_json
 
     def brain_busy(self) -> bool:
@@ -643,6 +665,8 @@ class ChatEngine:
         plan usage is not spent on practice. -> what happened, or None when there was nobody to practise."""
         if self.hub is None or self.ladder is None or not self.learner.knob("practice", True):
             return None
+        if heavy.holder() or heavy.room():      # practice is background work: never beside a heavy job or on low memory
+            return None
         lock = self.__dict__.setdefault("_practice_lock", threading.Lock())
         if not lock.acquire(blocking=False):      # one at a time: practice must never crowd out real work
             return None
@@ -743,9 +767,10 @@ class ChatEngine:
         """The chosen brain writes the image prompt, the image model draws it, the picture is checked."""
         step = lambda s: emit("step", {"text": s})      # noqa: E731
         # one heavy thing at a time: this laptop shuts off when a picture lands on top of other model work
-        busy = self.store.busy_workers()
-        if "L1" in busy or self.learner.too_hot({"id": "L1"}):
-            why = "the laptop model is in the middle of other work" if "L1" in busy else "the laptop is running hot"
+        l1 = next((w for w in self.store.workers() if w["id"] == "L1"), None)
+        working = "L1" in self.store.busy_workers() or bool(l1 and self._live.get(c.worker_url(l1), 0))
+        if working or self.learner.too_hot({"id": "L1"}):
+            why = "the laptop model is in the middle of other work" if working else "the laptop is running hot"
             return {"ok": False, "kind": "image", "folder": "", "file": "", "files": [], "problems": [why], "by": "", "seconds": 0,
                     "prompt": text, "prompt_by": "",
                     "reply": f"I haven't started the picture, because {why} and this laptop can't take both at once. Ask again in a minute."}
@@ -762,7 +787,14 @@ class ChatEngine:
                 pass                     # the request itself is still a usable prompt
         shape = "wide" if WIDE.search(text) else "tall" if TALL.search(text) else ""
         folder = products.new_folder(self.products_root, text)
-        r = self.images.draw(prompt, folder, shape, step)
+        with heavy.Turn("picture") as turn:      # the laptop load rule: a picture is heavy
+            if not turn:
+                h = heavy.other()
+                why = (f"the laptop is busy with {h['what']}" if h else heavy.room() or "the laptop is busy")
+                return {"ok": False, "kind": "image", "folder": "", "file": "", "files": [], "problems": [why], "by": "", "seconds": 0,
+                        "prompt": prompt, "prompt_by": writer,
+                        "reply": f"I haven't started the picture, because {why}. Ask again in a few minutes."}
+            r = self.images.draw(prompt, folder, shape, step)
         r.update(kind="image", folder=folder.name, files=[r["file"]] if r["file"] else [], prompt=prompt, prompt_by=writer)
         if r["ok"]:
             link = f"geeg://product/{r['folder']}/{r['file']}"

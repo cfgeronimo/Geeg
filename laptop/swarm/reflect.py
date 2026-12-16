@@ -10,6 +10,8 @@ import json
 import re
 import time
 
+import heavy
+
 TRAITS = ("warmth", "humour", "directness", "curiosity", "patience", "formality", "brevity", "playfulness", "caution", "initiative")
 STEP = 0.1                    # the most a trait may move in one day
 MAX_LESSONS, MAX_TRAITS = 3, 2
@@ -105,6 +107,12 @@ class Reflection:
         if n < MIN_EVENTS:
             self.mind.set_setting("reflect_day", day)
             return {"ran": True, "lessons": 0, "traits": 0, "why": "quiet day"}
+        with heavy.Turn("nightly reflection") as turn:      # the laptop load rule: one heavy job at a time
+            if not turn:
+                return {"ran": False, "why": "the laptop is busy with another heavy job, or short of memory"}
+            return self._reflect(record, n, day, said)
+
+    def _reflect(self, record: str, n: int, day: str, said: list) -> dict:
         try:
             raw = self.ask(PROMPT.format(nl=MAX_LESSONS, nt=MAX_TRAITS, traits=", ".join(TRAITS), step=STEP, record=record), SCHEMA, 500)
         except Exception as e:

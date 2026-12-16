@@ -454,3 +454,15 @@ is skipped. `GET /mind/reflect` shows the last run; `POST /mind/reflect` runs it
 `POST /check` (`{question, answer, exact?, by?}`) runs the same check on its own and answers `{pass, why, by}`;
 `pass` null means no verdict and is never a pass. `checkbench.py` sends 30 seeded right and wrong answers through
 it and reports the catch rate and the false-fail rate against the bar (80% caught, at most 10% false fails).
+
+## One heavy job at a time (`heavy.py`)
+
+This laptop cuts its power when heavy work overlaps, so everything heavy takes turns through one file,
+`C:\Geeg\heavy.lock` (`{"who", "what", "at"}`; older than 45 minutes counts as left by a crash). The app takes it
+while a swarm job runs, for the nightly reflection and for a picture; `bench30.py` and `checkbench.py` take it as
+"bench". While another session holds it, job parts and test runs wait, practice runs are skipped and a picture is
+not started. Nothing heavy starts with less than 2 GB of memory free. cfg's live answers never wait for the lock.
+A picture is also not started while the laptop model is writing an answer. While the lock is held, the app writes
+a line every 10 s to `C:\Geeg\heavy_log.csv` (time, who, what, GPU °C, watts, load, VRAM, free RAM), flushed to
+disk, so the last lines before a sudden power-off show what was running. Pictures are switched off for now
+(cfg, Dec 16); the models stay on disk.

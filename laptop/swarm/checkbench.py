@@ -92,7 +92,12 @@ def main(argv=None) -> int:
     ap.add_argument("--rest", type=float, default=3)
     a = ap.parse_args(argv)
     token = json.loads(Path(os.environ.get("GEEG_CONF") or r"C:\Geeg\laptop.json").read_text(encoding="utf-8"))["token"]      # never printed
-    out = run(Client(a.url, token), by=a.by, rest=a.rest)
+    import heavy
+    with heavy.Turn("checker benchmark", who="bench") as turn:      # the laptop load rule: one heavy job at a time
+        if not turn:
+            print("Not started:", heavy.other(who="bench") or heavy.room() or "the lock could not be taken")
+            return 2
+        out = run(Client(a.url, token), by=a.by, rest=a.rest)
     path = HERE / "results" / f"checkbench-{a.by}-{time.strftime('%Y%m%d-%H%M%S')}.json"
     path.write_text(json.dumps(out, indent=1), encoding="utf-8")
     print(json.dumps(out["summary"]), "->", path.name)

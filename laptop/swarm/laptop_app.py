@@ -65,6 +65,7 @@ import chat
 import prompts
 import products
 import l1ctl
+import heavy
 from imagegen import Images
 from memsync import Sync
 import ladder as ladder_mod
@@ -292,6 +293,8 @@ class LearningDispatcher(c.Dispatcher):
                     th.start()
                     started.append(th)
                 continue
+            if (t["request"].get("job") or t["request"].get("test_run")) and (heavy.other(now=now) or {}).get("who") not in (None, "bench"):
+                continue                  # another session has the laptop's one heavy turn: background work waits for it
             avoid = set(t["request"].get("avoid") or [])
             held = self.learner.held      # on hold: only work cfg sends to that device by name
             if (t["request"].get("job") or t["request"].get("test_run")) and not t["request"].get("biggest"):
@@ -523,7 +526,14 @@ class Jobs:
         return next((w["model"] for w in self.store.workers() if w["id"] == wid), None)
 
     def tick(self):
-        for j in self._q("SELECT id FROM jobs WHERE state NOT IN ('done','failed','cancelled')"):
+        live = self._q("SELECT id FROM jobs WHERE state NOT IN ('done','failed','cancelled')")
+        # the laptop load rule: a swarm job is heavy, so the app holds the one lock while any job runs
+        if live:
+            self._heavy = heavy.take("swarm job " + ", ".join(str(j["id"]) for j in live[:4]))
+        elif getattr(self, "_heavy", False):
+            heavy.release()
+            self._heavy = False
+        for j in live:
             try:
                 self._step(self.get(j["id"]))
             except Exception as e:  # one bad job must not stop the others
@@ -1284,11 +1294,23 @@ def gpu_once(store: c.Store, learner: Learner, run=subprocess.run):
     """The laptop's graphics card temperature (nvidia-smi, hidden). Past the gpu_hot_c knob the laptop model gets no
     new work until it has cooled: this laptop switched itself off under long full load (23 times in 30 days)."""
     try:
-        r = run(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"], capture_output=True, text=True,
-                timeout=10, creationflags=0x08000000 if os.name == "nt" else 0)
-        t = float((r.stdout or "").strip().splitlines()[0])
+        r = run(["nvidia-smi", "--query-gpu=temperature.gpu,power.draw,utilization.gpu,memory.used", "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=10, creationflags=0x08000000 if os.name == "nt" else 0)
+        cells = [x.strip() for x in (r.stdout or "").strip().splitlines()[0].split(",")]
+        t = float(cells[0])
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None
+    h = heavy.holder()
+    if h:      # during a heavy job, keep a trace: after a sudden power-off the last lines show what the laptop was doing
+        try:
+            log = Path(os.environ.get("GEEG_HEAVY_LOG") or (r"C:\Geeg\heavy_log.csv" if os.name == "nt" else os.devnull))
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(",".join([time.strftime("%Y-%m-%d %H:%M:%S"), h["who"], h["what"].replace(",", ";"), *cells[:4],
+                                  f"{heavy.free_ram_gb() or 0:.1f}"]) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+        except (OSError, ValueError):
+            pass
     w = next((w for w in store.workers() if w["id"] == LAPTOP_ID), None)
     if w:
         learner.record_temp(LAPTOP_ID, w.get("model"), t)

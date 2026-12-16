@@ -165,7 +165,12 @@ def main(argv=None) -> int:
         tasks = [t for t in tasks if t["id"] in a.only.split(",")]
     if a.skip_images:
         tasks = [t for t in tasks if t["category"] != "image"]
-    out = run(Client(a.url, conf["token"]), tasks, a.brain, a.routes, rest=a.rest)
+    import heavy
+    with heavy.Turn("benchmark30", who="bench") as turn:      # the laptop load rule: one heavy job at a time
+        if not turn and not a.routes:
+            print("Not started:", heavy.other(who="bench") or heavy.room() or "the lock could not be taken")
+            return 2
+        out = run(Client(a.url, conf["token"]), tasks, a.brain, a.routes, rest=a.rest)
     name = f"benchmark30-{'routes' if a.routes else re.sub(r'[^A-Za-z0-9]+', '', a.brain)}-{time.strftime('%Y%m%d-%H%M%S')}.json"
     (HERE / "results" / name).write_text(json.dumps(out, indent=1), encoding="utf-8")
     line = {k: v for k, v in out.items() if k != "rows"}

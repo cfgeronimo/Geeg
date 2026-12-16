@@ -787,6 +787,8 @@ class PracticeTest(unittest.TestCase):
 
     def make(self, phone_says, judge_says):
         from ladder import Ladder
+        import heavy
+        heavy.release(heavy.holder()["who"]) if heavy.holder() else None      # a lock left by another test
         s, l = fresh([{"id": "P1", "ip": "127.0.0.1", "port": 9001, "model": "Qwen3.5-2B.Q4_K_M.gguf"},
                       {"id": "L1", "ip": "127.0.0.1", "port": 8091, "model": "Qwen3.5-9B.Q4_K_M.gguf"}])
         calls = []
