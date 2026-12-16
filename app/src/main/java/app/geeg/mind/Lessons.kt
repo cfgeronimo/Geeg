@@ -12,13 +12,13 @@ class Lessons(private val memory: MemoryStore, private val now: () -> Long = Sys
         val said = reply.trim().lowercase()
         // "No, thanks" and "Actually, what's the weather?" are not corrections.
         if (previous.isNullOrBlank() || !CORRECTION.containsMatchIn(said) || NOT_A_CORRECTION.containsMatchIn(said)) return false
-        memory.add(MemoryCategory.LESSON, "cfg corrected \"${previous.trim().take(80)}\" with \"${reply.trim().take(100)}\".", now())
+        memory.addFrom(MemoryItem.SOURCE_GEEG, MemoryCategory.LESSON, "cfg corrected \"${previous.trim().take(80)}\" with \"${reply.trim().take(100)}\".", now())
         return true
     }
 
     /** A tool failed for [request]: next time, say so early or try another way. */
     fun fromToolFailure(request: String, tool: String, said: String) {
-        memory.add(MemoryCategory.LESSON, "\"${request.trim().take(80)}\" failed with $tool (${said.take(60)}); try another way or say so early.", now())
+        memory.addFrom(MemoryItem.SOURCE_GEEG, MemoryCategory.LESSON, "\"${request.trim().take(80)}\" failed with $tool (${said.take(60)}); try another way or say so early.", now())
     }
 
     private companion object {

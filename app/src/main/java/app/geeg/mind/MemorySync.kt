@@ -140,7 +140,7 @@ class MemorySync(
         .put("seq", seq).put("op", PUT).put("id", item.id.toString()).put("v", v)
         .put("category", item.category.name).put("text", item.text.take(MAX_TEXT))
         .put("source", "n30").put("pinned", false)
-        .put("created", item.at / 1000).put("updated", item.at / 1000)
+        .put("created", item.at / 1000).put("updated", item.updated / 1000).put("origin", item.source)
 
     private fun forget(seq: Long, id: Long, v: Int) =
         JSONObject().put("seq", seq).put("op", FORGET).put("id", id.toString()).put("v", v)
@@ -160,6 +160,15 @@ class MemorySync(
             val s = list.optJSONObject(i) ?: continue
             val sid = s.optLong("sid", -1)
             if (sid < 0 || sid in open) continue
+            if (s.optString("kind") == "uses") {
+                // H9: how often the laptop used each item since it last said, so the phone's clean-up
+                // doesn't drop a lesson the laptop leans on. Answered once, like any suggestion.
+                val counts = s.optJSONObject("counts")
+                val byId = counts?.keys()?.asSequence()?.mapNotNull { k -> k.toLongOrNull()?.let { it to counts.optInt(k, 0) } }?.toMap().orEmpty()
+                runCatching { memory.addUses(byId.filterValues { it > 0 }) }
+                store.addHandled(SyncStore.Handled(sid, true, null))
+                continue
+            }
             if (s.optString("kind") == "trait") {
                 // The phone decides: within its daily and overall limits the nudge is applied and logged, else declined.
                 val apply = traits ?: continue
@@ -178,7 +187,8 @@ class MemorySync(
             val id = same?.id ?: run {
                 val at = now()
                 val noteId = if (category == MemoryCategory.NOTE) notes?.let { runCatching { it.add(text, at) }.getOrNull() } else null
-                memory.add(category, text, at, noteId).also { saved++ }
+                // What cfg typed on the laptop is cfg's own; anything else is the laptop's note.
+                memory.addFrom(if (asked) MemoryItem.SOURCE_CFG else MemoryItem.SOURCE_LAPTOP, category, text, at, noteId).also { saved++ }
             }
             store.addHandled(SyncStore.Handled(sid, true, id))
         }

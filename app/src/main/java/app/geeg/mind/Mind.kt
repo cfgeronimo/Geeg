@@ -187,7 +187,10 @@ class Mind(
             }
             if (hits.isNotEmpty()) {
                 memory.used(hits.map { it.id })
-                lines += "What cfg told you before: " + hits.joinToString("; ") { "(${it.category.spoken}) ${it.text.take(120)}" }
+                // What cfg said and what Geeg or the laptop noted are kept apart, so a guess is never passed off as cfg's word.
+                val (told, noted) = hits.partition { it.fromCfg }
+                if (told.isNotEmpty()) lines += "What cfg told you before: " + told.joinToString("; ") { "(${it.category.spoken}) ${it.text.take(120)}" }
+                if (noted.isNotEmpty()) lines += "What you noted yourself (less sure than cfg's own words): " + noted.joinToString("; ") { "(${it.category.spoken}) ${it.text.take(120)}" }
             }
         } else if (notes != null && words.isNotEmpty()) {
             val hits = notes.search(latest, 5).filter { n -> norm(n.text).split(' ').any { it in words } }.take(3)

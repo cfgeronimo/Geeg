@@ -2,6 +2,7 @@ package app.geeg.mind
 
 import app.geeg.tools.MemoryNotes
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -125,5 +126,39 @@ class MemoryTest {
         store.used(listOf(old)); store.used(listOf(old)); store.used(listOf(old))
         store.add(MemoryCategory.FACT, "my favourite coffee place is Bravo Beans", 2_000)
         assertEquals("my favourite coffee place is Bravo Beans", store.search("what is my favourite coffee place", 1).single().text)
+    }
+
+    @Test
+    fun anEditGetsANewDateAndTheSourceIsKept() {
+        val memory = MemoryItems()
+        var clock = 100L
+        memory.now = { clock }
+        val a = memory.add(MemoryCategory.FACT, "my favourite coffee place is Alpha", 10)
+        memory.add(MemoryCategory.FACT, "my favourite coffee place might be Beta", 20)
+        assertEquals(10L, memory.all().first { it.id == a }.updated)
+        // cfg corrects the older item: it keeps its first date, gets a new edit date and now ranks first.
+        clock = 500L
+        memory.update(a, MemoryCategory.FACT, "my favourite coffee place is Gamma")
+        val edited = memory.all().first { it.id == a }
+        assertEquals(10L, edited.at)
+        assertEquals(500L, edited.updated)
+        assertEquals("my favourite coffee place is Gamma", memory.search("favourite coffee place", 1).single().text)
+
+        val lesson = memory.addFrom(MemoryItem.SOURCE_GEEG, MemoryCategory.LESSON, "weather lookups fail offline; say so early", 30)
+        assertFalse(memory.all().first { it.id == lesson }.fromCfg)
+        assertTrue(edited.fromCfg)
+        // The model is told which is which.
+        val mind = Mind(MemoryProjects(), null, { 10L }, memory)
+        val context = mind.context(listOf(app.geeg.providers.ChatMessage(app.geeg.providers.ChatMessage.Role.USER, "weather lookups and my favourite coffee place")))!!
+        assertTrue(context, context.contains("What cfg told you before: (fact) my favourite coffee place is Gamma"))
+        assertTrue(context, context.contains("What you noted yourself (less sure than cfg's own words): (lesson) weather lookups fail offline"))
+    }
+
+    @Test
+    fun theLaptopsUseCountsAreAdded() {
+        val memory = MemoryItems()
+        val id = memory.add(MemoryCategory.LESSON, "say so early", 1)
+        memory.addUses(mapOf(id to 3, 999L to 2))
+        assertEquals(3, memory.all().single().uses)
     }
 }

@@ -19,7 +19,30 @@ enum class MemoryCategory(val spoken: String) {
     }
 }
 
-data class MemoryItem(val id: Long, val category: MemoryCategory, val text: String, val at: Long, val uses: Int = 0) {
+/**
+ * [at] is when it was first saved and [updated] when cfg last changed it (the same until an edit).
+ * [source] says who it came from: "cfg" (told or typed by cfg), "geeg" (a lesson Geeg noted itself),
+ * "laptop" (a suggestion from the laptop that was accepted) or "seed" (the starter pack).
+ */
+data class MemoryItem(
+    val id: Long,
+    val category: MemoryCategory,
+    val text: String,
+    val at: Long,
+    val uses: Int = 0,
+    val updated: Long = at,
+    val source: String = SOURCE_CFG,
+) {
+    /** True for what cfg said directly; the rest is Geeg's or the laptop's own note and less sure. */
+    val fromCfg: Boolean get() = source == SOURCE_CFG || source == SOURCE_SEED
+
+    companion object {
+        const val SOURCE_CFG = "cfg"
+        const val SOURCE_GEEG = "geeg"
+        const val SOURCE_LAPTOP = "laptop"
+        const val SOURCE_SEED = "seed"
+    }
+
     /** Higher for things about cfg (Generative Agents' "importance"); used in ranking and for core memory. */
     val importance: Int get() = MemoryText.importance(category)
 }
@@ -27,6 +50,13 @@ data class MemoryItem(val id: Long, val category: MemoryCategory, val text: Stri
 /** Sorted memory on the phone. Nothing here leaves the phone. */
 interface MemoryStore {
     fun add(category: MemoryCategory, text: String, at: Long, noteId: Long? = null): Long
+
+    /** As [add], keeping who the item came from ([MemoryItem.source]); stores without that just add. */
+    fun addFrom(source: String, category: MemoryCategory, text: String, at: Long, noteId: Long? = null): Long =
+        add(category, text, at, noteId)
+
+    /** Adds the laptop's use counts ([id] to how often it used the item) before the next clean-up. */
+    fun addUses(counts: Map<Long, Int>) = counts.forEach { (id, n) -> repeat(n.coerceIn(0, 50)) { used(listOf(id)) } }
     fun all(): List<MemoryItem>
     fun used(ids: Collection<Long>)
     fun forgetNote(noteId: Long)
@@ -50,7 +80,7 @@ interface MemoryStore {
                 compareByDescending<Pair<MemoryItem, Int>> { it.second }
                     .thenByDescending { it.first.importance }
                     // Newest first, before use count: "my gym is B" in June beats the older, more used "my gym is A".
-                    .thenByDescending { it.first.at }
+                    .thenByDescending { it.first.updated }
                     .thenByDescending { it.first.uses },
             )
             .take(limit)
@@ -109,8 +139,12 @@ object MemoryText {
 class MemoryItems : MemoryStore {
     private val items = mutableListOf<Pair<MemoryItem, Long?>>()
     private var next = 1L
+    /** The clock for [update]; tests set it. */
+    var now: () -> Long = System::currentTimeMillis
     override fun add(category: MemoryCategory, text: String, at: Long, noteId: Long?) =
         next++.also { items += MemoryItem(it, category, text, at) to noteId }
+    override fun addFrom(source: String, category: MemoryCategory, text: String, at: Long, noteId: Long?) =
+        next++.also { items += MemoryItem(it, category, text, at, source = source) to noteId }
     override fun all() = items.map { it.first }
     override fun used(ids: Collection<Long>) {
         items.replaceAll { (m, n) -> (if (m.id in ids) m.copy(uses = m.uses + 1) else m) to n }
@@ -122,7 +156,7 @@ class MemoryItems : MemoryStore {
         items.removeAll { it.first.id == id }
     }
     override fun update(id: Long, category: MemoryCategory, text: String) {
-        items.replaceAll { (m, n) -> (if (m.id == id) m.copy(category = category, text = text) else m) to n }
+        items.replaceAll { (m, n) -> (if (m.id == id) m.copy(category = category, text = text, updated = now()) else m) to n }
     }
 }
 
@@ -165,12 +199,13 @@ class SqliteMemory(
     private val existing: NotesStore?,
     /** The starter pack by version; each database version adds one pack. */
     private val seed: (Int) -> List<Pair<MemoryCategory, String>> = { Seed.load(context, it) },
-) : SQLiteOpenHelper(context, "geeg_memory.db", null, 3), MemoryStore {
+) : SQLiteOpenHelper(context, "geeg_memory.db", null, 4), MemoryStore {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE memory (id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL, text TEXT NOT NULL, " +
-                "at INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, note_id INTEGER, source TEXT NOT NULL DEFAULT 'cfg')",
+                "at INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, note_id INTEGER, source TEXT NOT NULL DEFAULT 'cfg', " +
+                "updated INTEGER NOT NULL DEFAULT 0)",
         )
         runCatching { existing?.recent(Int.MAX_VALUE) }.getOrNull().orEmpty().forEach { note: Note ->
             db.insert("memory", null, row(MemoryText.categorize(note.text), note.text, note.savedAt, note.id))
@@ -179,13 +214,18 @@ class SqliteMemory(
         addSeed(db, 2)
     }
 
-    /** Keeps every row: v2 added the source column and pack 1, v3 adds pack 2. */
+    /** Keeps every row: v2 added the source column and pack 1, v3 pack 2, v4 the edit time (0 = never edited). */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             db.execSQL("ALTER TABLE memory ADD COLUMN source TEXT NOT NULL DEFAULT 'cfg'")
             addSeed(db, 1)
         }
         if (oldVersion < 3) addSeed(db, 2)
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE memory ADD COLUMN updated INTEGER NOT NULL DEFAULT 0")
+            // Lessons were always Geeg's own notes; until now they were filed as cfg's.
+            db.execSQL("UPDATE memory SET source = 'geeg' WHERE category = 'LESSON' AND source = 'cfg'")
+        }
     }
 
     private fun addSeed(db: SQLiteDatabase, version: Int) {
@@ -205,12 +245,21 @@ class SqliteMemory(
     override fun add(category: MemoryCategory, text: String, at: Long, noteId: Long?): Long =
         writableDatabase.insert("memory", null, row(category, text, at, noteId))
 
+    override fun addFrom(source: String, category: MemoryCategory, text: String, at: Long, noteId: Long?): Long =
+        writableDatabase.insert("memory", null, row(category, text, at, noteId).apply { put("source", source) })
+
+    override fun addUses(counts: Map<Long, Int>) {
+        val db = writableDatabase
+        counts.forEach { (id, n) -> if (n > 0) db.execSQL("UPDATE memory SET uses = uses + ${n.coerceAtMost(50)} WHERE id = $id") }
+    }
+
     override fun all(): List<MemoryItem> =
-        readableDatabase.rawQuery("SELECT id, category, text, at, uses FROM memory", null).use { c ->
+        readableDatabase.rawQuery("SELECT id, category, text, at, uses, updated, source FROM memory", null).use { c ->
             buildList {
                 while (c.moveToNext()) {
                     val category = runCatching { MemoryCategory.valueOf(c.getString(1)) }.getOrDefault(MemoryCategory.NOTE)
-                    add(MemoryItem(c.getLong(0), category, c.getString(2), c.getLong(3), c.getInt(4)))
+                    val at = c.getLong(3)
+                    add(MemoryItem(c.getLong(0), category, c.getString(2), at, c.getInt(4), c.getLong(5).takeIf { it > 0 } ?: at, c.getString(6) ?: MemoryItem.SOURCE_CFG))
                 }
             }
         }
@@ -231,7 +280,7 @@ class SqliteMemory(
     override fun update(id: Long, category: MemoryCategory, text: String) {
         writableDatabase.update(
             "memory",
-            ContentValues().apply { put("category", category.name); put("text", text) },
+            ContentValues().apply { put("category", category.name); put("text", text); put("updated", System.currentTimeMillis()) },
             "id = ?",
             arrayOf(id.toString()),
         )
