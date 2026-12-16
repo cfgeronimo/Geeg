@@ -70,7 +70,12 @@ class Helm:
         return self.status()
 
     def exe(self) -> str | None:
-        return os.environ.get("GEEG_HELM_CMD") or self.which("claude")
+        found = os.environ.get("GEEG_HELM_CMD") or self.which("claude")
+        if found:
+            return found
+        # The native installer puts it in ~/.local/bin, which is often not on PATH for a pythonw service.
+        home = os.path.join(os.path.expanduser("~"), ".local", "bin", "claude.exe")
+        return home if self.which is shutil.which and os.path.isfile(home) else None
 
     def status(self) -> dict:
         d = self.conf()
