@@ -61,7 +61,8 @@ class ToolRules {
         rule("""^(pause|stop)( (the )?(music|song|audio|playback))?$""") { ToolCall("media.key", mapOf("key" to "pause")) },
         rule("""^(resume|continue|unpause)( (the )?(music|song|audio|playback))?$""") { ToolCall("media.key", mapOf("key" to "play")) },
         rule("""^(skip|next)( (the )?(song|track))?$|^next (song|track)$""") { ToolCall("media.key", mapOf("key" to "next")) },
-        rule("""^(previous|go back|last)( (song|track))?$""") { ToolCall("media.key", mapOf("key" to "previous")) },
+        // A bare "go back" is the screen's Back key (further down), not the previous song.
+        rule("""^(previous|last)( (song|track))?$|^go back (a |one )?(song|track)$""") { ToolCall("media.key", mapOf("key" to "previous")) },
         rule("""^what('?s| is) (this song|playing)\??$""") { ToolCall("media.now_playing") },
         // Clipboard
         rule("""^(read|what('?s| is) (on|in)) (my |the )?clipboard\??$""") { ToolCall("clipboard.read") },
@@ -92,6 +93,10 @@ class ToolRules {
         rule("""^(text|message|sms) (.+?) (saying|that|to say) (.+)$""") { ToolCall("phone.text", mapOf("who" to it.groupValues[2], "message" to it.groupValues[4])) },
         rule("""^(read( me)?|what are) (my )?notifications\??$""") { ToolCall("notifications.read") },
         rule("""^(clear|dismiss) (all )?(my )?notifications$""") { ToolCall("notifications.clear") },
+        // "reply to Alex saying sounds good": the name picks the message, it is never part of the words sent.
+        rule("""^reply to (.+?),? (?:saying|with|that) (.+)$""") {
+            ToolCall("notifications.reply", mapOf("who" to it.groupValues[1].trim(), "message" to it.groupValues[2]))
+        },
         rule("""^reply (saying |with )?(.+)$""") { ToolCall("notifications.reply", mapOf("message" to it.groupValues[2])) },
         rule("""^(remember|note) (that )?(.+)$""") { ToolCall("note.save", mapOf("text" to it.groupValues[3])) },
         // "write a note that X": without this, a word like "day" in X can send it to a date tool.

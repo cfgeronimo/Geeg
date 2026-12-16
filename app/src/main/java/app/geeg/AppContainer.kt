@@ -80,6 +80,18 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     /** Mirrors the "Laptop hand-off" switch so routing can read it on every message. */
     @Volatile private var handoffOn = false
 
+    /** "When I'm home" means the Wi-Fi the laptop app lives on, not any Wi-Fi (finish plan step 1c). */
+    private val homePlace by lazy {
+        val prefs = appContext.getSharedPreferences("geeg_home", Context.MODE_PRIVATE)
+        app.geeg.local.HomePlace(
+            onWifi = { homeNetwork.onWifi() },
+            wifiName = { homeNetwork.ssid() },
+            savedName = { prefs.getString("wifi_name", null) },
+            saveName = { prefs.edit().putString("wifi_name", it).apply() },
+            laptopOnWifi = { handoff.state.value == app.geeg.laptop.LinkState.WIFI },
+        )
+    }
+
     val handoff = app.geeg.laptop.Handoff(
         on = { handoffOn },
         links = { laptopLinks.get() },
@@ -246,7 +258,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
             assistSettings,
             lessons = app.geeg.mind.Lessons(memory),
             memory = memory,
-            intentions = app.geeg.mind.Intentions(memory, atHome = { homeNetwork.onWifi() }),
+            intentions = app.geeg.mind.Intentions(memory, atHome = { homePlace.atHome() }),
         )
     }
 
