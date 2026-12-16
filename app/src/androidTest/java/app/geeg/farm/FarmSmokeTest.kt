@@ -27,6 +27,14 @@ import org.junit.runner.RunWith
 class FarmSmokeTest {
     private val app get() = ApplicationProvider.getApplicationContext<GeegApplication>()
 
+    /**
+     * The app's parts are built once here, off the screen's clock. On a slow phone (OnePlus 5,
+     * Android 9) the first build took so long that a screen test timed out; a second try passed in 2 s.
+     */
+    @org.junit.Before fun buildTheAppFirst() {
+        app.container.memory.all()
+    }
+
     @Test fun thisIsTheFarmBuildWithItsOwnPackage() {
         assertTrue(BuildConfig.FARM)
         assertEquals("app.geeg.test", app.packageName)

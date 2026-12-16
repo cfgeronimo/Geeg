@@ -27,9 +27,10 @@ import java.io.File
  * Finish plan step 8b: replays scripted requests against the farm build (app.geeg.test), one test
  * per case, so `-e numShards N -e shardIndex i` splits the cases across the worker phones.
  *
- * Cases are JSON lines: {"id","kind","say","expect":{…},"needs_model":bool}. The built-in set is
+ * Cases are JSON lines: {"id","kind","say" (or "prompt"),"turns":[…] (chat only),"expect":{…} (optional),
+ * "area","rubric" (copied to the result)}. The built-in set is
  * app/src/androidTest/assets/farm/cases.jsonl (made-up data only). To replay another file, push it
- * to the phone and pass `-e cases /data/local/tmp/<file>.jsonl`. Each case also writes one result
+ * to the phone and pass `-e cases <file>.jsonl` (looked up in /sdcard/Android/data/app.geeg.test/files/) or an absolute path the app can read. Each case also writes one result
  * line {"id","kind","pass","ms","got"} to <app external files>/farm_results.jsonl for the runner.
  *
  * Kinds: tool (rule table → tool and args), recall (keyword memory search on the seed), sorter
@@ -49,8 +50,9 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
 
     @Test
     fun replay() {
-        val say = case.getString("say")
-        val expect = case.getJSONObject("expect")
+        val say = case.optString("say").ifBlank { case.optString("prompt") }
+        // No "expect": the raw answer is only recorded, for a judge outside the phone.
+        val expect = case.optJSONObject("expect") ?: JSONObject()
         val start = System.nanoTime()
         var got = ""
         var pass = false
@@ -64,12 +66,28 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
                 "selfcheck" -> SelfCheck.fix(say).first
                 "speech" -> SentenceChunker().let { c -> (c.add(say) + listOfNotNull(c.finish())).joinToString("\n") }
                 "chat" -> {
-                    val model = runBlocking { PhoneModel.byId(app.container.settingsStore.get(Provider.ON_PHONE).modelId) }
-                    assumeTrue("no phone model file on this phone", app.container.phoneModels.fileFor(model) != null)
-                    when (val r = runBlocking { app.container.chatSend(listOf(user(say)), Provider.ON_PHONE) }) {
-                        is RouteResult.Answered -> r.text
-                        else -> r.toString()
+                    // Whichever model file is in the test app's models folder is used; none means skipped, not failed.
+                    val model = PhoneModel.entries.firstOrNull { app.container.phoneModels.fileFor(it) != null }
+                    assumeTrue("no phone model file on this phone", model != null)
+                    runBlocking {
+                        val store = app.container.settingsStore
+                        val now = store.get(Provider.ON_PHONE)
+                        if (now.modelId != model!!.id) store.set(Provider.ON_PHONE, now.copy(modelId = model.id))
                     }
+                    // "turns": several things said in a row in one conversation; each answer is kept.
+                    val turns = case.optJSONArray("turns")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: listOf(say)
+                    val talk = ArrayList<ChatMessage>()
+                    val answers = ArrayList<String>()
+                    for (turn in turns) {
+                        talk += user(turn)
+                        val answer = when (val r = runBlocking { app.container.chatSend(talk, Provider.ON_PHONE) }) {
+                            is RouteResult.Answered -> r.text
+                            else -> "[no answer: $r]"
+                        }
+                        answers += answer
+                        talk += ChatMessage(ChatMessage.Role.ASSISTANT, answer)
+                    }
+                    answers.joinToString("\n---\n")
                 }
                 else -> error("unknown kind ${case.getString("kind")}")
             }
@@ -79,7 +97,10 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
             val ms = (System.nanoTime() - start) / 1_000_000
             runCatching {
                 File(app.getExternalFilesDir(null), "farm_results.jsonl").appendText(
-                    JSONObject().put("id", id).put("kind", case.getString("kind")).put("pass", pass).put("ms", ms).put("got", got.take(600)).toString() + "\n",
+                    JSONObject().put("id", id).put("kind", case.getString("kind")).put("pass", pass).put("ms", ms).put("got", got.take(MAX_GOT))
+                        // Passed through untouched for the judge: the case's own area and rubric.
+                        .apply { case.opt("area")?.let { put("area", it) }; case.opt("rubric")?.let { put("rubric", it) } }
+                        .put("device", android.os.Build.MODEL).toString() + "\n",
                 )
             }
         }
@@ -106,13 +127,17 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
     }
 
     companion object {
+        const val MAX_GOT = 8_000
+
         @JvmStatic
         @Parameterized.Parameters(name = "{0}")
         fun cases(): List<Array<Any>> {
             val instrumentation = InstrumentationRegistry.getInstrumentation()
             val path = InstrumentationRegistry.getArguments().getString("cases")
             val text = if (path.isNullOrBlank()) instrumentation.context.assets.open("farm/cases.jsonl").bufferedReader().use { it.readText() }
-            else File(path).readText()
+            // A bare file name is looked up in the test app's own files folder, which adb (or su) can write to.
+            else (File(path).takeIf { it.isAbsolute && it.canRead() }
+                ?: File(ApplicationProvider.getApplicationContext<GeegApplication>().getExternalFilesDir(null), File(path).name)).readText()
             return text.lineSequence().map { it.trim() }.filter { it.startsWith("{") }
                 .map { JSONObject(it) }.map { arrayOf<Any>(it.getString("id"), it) }.toList()
         }
