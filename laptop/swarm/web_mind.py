@@ -485,7 +485,7 @@ def devices(send, method, parts, q, b, mind, learner, store):
                     got = ""
                 req = {**req, "messages": [{"role": "user", "content": _prompt(prev)}]
                        + ([{"role": "assistant", "content": got[-threads.TAIL_CHARS:]}] if got.strip() else [])
-                       + [{"role": "user", "content": text}], "follow": follow}
+                       + [{"role": "user", "content": f"Follow-up about your answer above (keep the same subject): {text}"}], "follow": follow}
                 req.pop("prompt")
                 if wid != LAPTOP_WORKER and screen.looks_personal(" ".join(m["content"] for m in req["messages"])):
                     return send(403, {"error": f"That stays on the laptop: task #{follow} holds something personal, and {wid} is a worker phone."})

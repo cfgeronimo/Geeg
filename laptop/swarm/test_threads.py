@@ -318,7 +318,9 @@ class SteerRouteTest(HttpTest):
         self.assertEqual(body["follow"], tid)
         new = self.call("/devices/P1/steer", {"text": "now in French", "follow": tid})["task"]
         req = self.s.get(new)["request"]
-        self.assertEqual([m["content"] for m in req["messages"]], ["list three rivers", "Nile, Amazon, Yangtze", "now in French"])
+        self.assertEqual([m["content"] for m in req["messages"]][:2], ["list three rivers", "Nile, Amazon, Yangtze"])
+        self.assertTrue(req["messages"][2]["content"].endswith("now in French"))
+        self.assertIn("same subject", req["messages"][2]["content"])
         self.assertEqual(req["follow"], tid)
 
     def test_feed_thread_live_and_steer_over_http(self):
