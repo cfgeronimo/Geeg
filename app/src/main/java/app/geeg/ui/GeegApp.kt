@@ -2,6 +2,7 @@ package app.geeg.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -21,11 +22,16 @@ fun GeegApp(
     chatViewModelFactory: ViewModelProvider.Factory,
     settingsViewModelFactory: ViewModelProvider.Factory,
     callViewModelFactory: ViewModelProvider.Factory? = null,
+    /** Goes up by one each time the phone's assistant button (long-press power) opens Geeg: a call starts. */
+    assistPresses: Int = 0,
     memoryViewModelFactory: ViewModelProvider.Factory? = null,
     projectsViewModelFactory: ViewModelProvider.Factory? = null,
     projectFile: (Long, String) -> java.io.File = { _, n -> java.io.File(n) },
 ) {
     var screen by rememberSaveable { mutableStateOf(Screen.CHAT) }
+    LaunchedEffect(assistPresses) {
+        if (assistPresses > 0 && callViewModelFactory != null) screen = Screen.CALL
+    }
     var projectId by rememberSaveable { mutableStateOf<Long?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
     /** Links Geeg puts in its answers: geeg://memory, geeg://projects, geeg://project/<id>, geeg://file/<id>/<name>. */

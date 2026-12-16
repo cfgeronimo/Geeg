@@ -83,6 +83,7 @@ fun CallRoute(viewModel: CallViewModel, onEnd: () -> Unit) {
             onEnd()
         },
         onKokoro = viewModel::useKokoro,
+        onSoniqo = viewModel::useSoniqo,
         onPause = viewModel::pause,
         onResume = viewModel::resume,
         onRetry = viewModel::retry,
@@ -94,6 +95,7 @@ fun CallScreen(
     state: CallUiState,
     onEnd: () -> Unit,
     onKokoro: (Boolean) -> Unit = {},
+    onSoniqo: (Boolean) -> Unit = {},
     onPause: () -> Unit = {},
     onResume: () -> Unit = {},
     onRetry: () -> Unit = {},
@@ -132,6 +134,16 @@ fun CallScreen(
             }
         }
         Spacer(Modifier.height(12.dp))
+        // Which hearing the next call uses: Geeg's own or speech-android's (PR 3's hearing test picks the default).
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text(
+                stringResource(R.string.call_soniqo),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(checked = state.soniqo, onCheckedChange = onSoniqo)
+        }
+        Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             if (state.active) {
                 // Pause stops Geeg talking and listening; Resume (▶) carries on.

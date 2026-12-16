@@ -112,6 +112,18 @@ class ToolRules {
             ToolCall("photo.read_text", mapOf("which" to if (it.groupValues[6].lowercase() == "screenshot") "screenshot" else "photo"))
         },
         rule("""^(read|what('?s| is) on) (my |the )?screen\??$""") { ToolCall("screen.read") },
+        // Wave 4: screen control (one step at a time)
+        rule("""^(what can i (tap|press|click)|what buttons are there|(read|list) the buttons)( on (the |my )?screen)?\??$""") { ToolCall("screen.buttons") },
+        rule("""^(tap|press|click)( on)? (the )?(.+?)( button)?$""") {
+            val label = it.groupValues[4].trim()
+            if (label.equals("back", true)) ToolCall("screen.back") else ToolCall("screen.tap", mapOf("label" to label))
+        },
+        rule("""^type (.+?)( in(to)? (the )?(.+?)( box| field)?)?$""") {
+            ToolCall("screen.type", listOfNotNull("text" to it.groupValues[1].trim('"', '\''), it.groupValues[5].takeIf(String::isNotBlank)?.let { f -> "field" to f }).toMap())
+        },
+        rule("""^(scroll|swipe) (down|up)$""") { ToolCall("screen.scroll", mapOf("direction" to it.groupValues[2].lowercase())) },
+        rule("""^(go back|back)$""") { ToolCall("screen.back") },
+        rule("""^(go (to (the )?)?home( screen)?|home screen)$""") { ToolCall("screen.home") },
         rule("""^(directions|navigate|take me|get me) (to )?(.+?)( by (car|foot|bike|transit|bus|train)| walking| on foot)?$""") {
             val m = when (it.groupValues[5].ifBlank { it.groupValues[4].trim() }.lowercase()) {
                 "foot", "walking", "on foot" -> "walk"; "bike" -> "bike"; "transit", "bus", "train" -> "transit"; else -> "drive"

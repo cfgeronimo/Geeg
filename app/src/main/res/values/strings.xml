@@ -65,7 +65,7 @@
     <string name="reset_today">Reset %1$s today</string>
     <string name="phone_model_title">On-phone model</string>
     <string name="phone_tools_title">Phone tools</string>
-    <string name="screen_reader_description">Lets Geeg read the text on your screen when you ask. It never taps or types.</string>
+    <string name="screen_reader_description">Lets Geeg read your screen, and tap, type or scroll only when you ask. Taps that send, pay, delete or call always ask first.</string>
     <string name="phone_tools_detail">Timers, alarms, maths, apps, Wi-Fi, brightness, volume, media, clipboard, battery, routines, Spotify, web search, weather, calendar, calls, texts, notifications, notes, files, photo text, screen reading, maps, Termux scripts and translation, run on the phone. Calls, texts, deletes and payments always ask first.</string>
     <string name="laptop_handoff_title">Laptop hand-off</string>
     <string name="laptop_handoff_detail">Quick things stay on the phone. Planning, writing, code and long reading go to the Geeg Laptop app at home, which can split work across the worker phones. Falls back to the phone when the laptop can\'t be reached. The laptop app picks the model, and every answer names the one that gave it.</string>
@@ -102,4 +102,11 @@
     <string name="resume_carry_on">Carry on</string>
     <string name="resume_something_else">Something else</string>
     <string name="call_kokoro">Kokoro voice (nicer, slower), from the next call</string>
+    <string name="call_soniqo">speech-android hearing (test), from the next call. Downloads ~500 MB once</string>
+    <string name="wake_title">Wake word: "Hey Geeg"</string>
+    <string name="wake_detail">Listens offline for "Hey Geeg", even with the screen locked, and opens a call. Uses some battery. Needs the wake word files on the phone.</string>
+    <string name="wake_channel">Wake word listening</string>
+    <string name="wake_channel_wake">Wake word heard</string>
+    <string name="wake_listening">Listening for "Hey Geeg"</string>
+    <string name="wake_heard">Hey! Opening Geeg</string>
 </resources>

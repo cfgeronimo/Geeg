@@ -1,3 +1,7 @@
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -20,6 +24,68 @@ val fetchSherpaOnnx by tasks.registering {
 }
 tasks.named("preBuild") { dependsOn(fetchSherpaOnnx) }
 
+// speech-android (soniqo, Apache-2.0): a second hearing engine for calls (Parakeet-EOU streaming
+// speech-to-text and Smart Turn end-of-turn). Fetched once from Maven Central into third_party/.
+// Its AAR carries its own libonnxruntime.so (ONNX Runtime 1.27), which clashes with sherpa-onnx's
+// (1.28) because both have the same file name. So the copy is patched: its ONNX Runtime is renamed
+// to a name of the same length, the two libraries that point at it are edited in place, its own
+// C++ runtime is dropped (llama's is used) and only arm64 is kept.
+val soniqoVersion = "0.0.29"
+val soniqoRaw = rootProject.file("third_party/soniqo-speech-$soniqoVersion.aar")
+val soniqoAar = rootProject.file("third_party/soniqo-speech-$soniqoVersion-geeg2.aar")
+val fetchSoniqoSpeech by tasks.registering {
+    outputs.file(soniqoAar)
+    doLast {
+        if (!soniqoAar.isFile) {
+            soniqoAar.parentFile.mkdirs()
+            if (!soniqoRaw.isFile) {
+                val url = "https://repo1.maven.org/maven2/audio/soniqo/speech/$soniqoVersion/speech-$soniqoVersion.aar"
+                uri(url).toURL().openStream().use { input -> soniqoRaw.outputStream().use { input.copyTo(it) } }
+            }
+            val from = "libonnxruntime.so".toByteArray()
+            val to = "libonnxrt_sq_x.so".toByteArray()
+            check(from.size == to.size)
+            fun ByteArray.swapName(): ByteArray {
+                val out = copyOf()
+                var i = 0
+                while (i <= out.size - from.size) {
+                    if ((from.indices).all { out[i + it] == from[it] }) {
+                        to.copyInto(out, i); i += from.size
+                    } else i++
+                }
+                return out
+            }
+            ZipFile(soniqoRaw).use { zip ->
+                ZipOutputStream(soniqoAar.outputStream()).use { out ->
+                    for (entry in zip.entries()) {
+                        val name = entry.name
+                        if (name.startsWith("jni/") && !name.startsWith("jni/arm64-v8a/") && name != "jni/") continue
+                        if (name.endsWith("/libc++_shared.so")) continue
+                        var bytes = zip.getInputStream(entry).use { it.readBytes() }
+                        var outName = name
+                        if (name.endsWith(".so")) bytes = bytes.swapName()
+                        // It asks apps to compile against API 37; Geeg compiles against 35 (AGP 8.7).
+                        // Its calls run on minSdk 26 and up, so only the compile check is lowered.
+                        if (name.endsWith("aar-metadata.properties")) {
+                            bytes = String(bytes).lines().joinToString("\n") { line ->
+                                when {
+                                    line.startsWith("minCompileSdk=") -> "minCompileSdk=35"
+                                    else -> line
+                                }
+                            }.toByteArray()
+                        }
+                        if (name.endsWith("/libonnxruntime.so")) outName = name.replace("libonnxruntime.so", "libonnxrt_sq_x.so")
+                        out.putNextEntry(ZipEntry(outName))
+                        out.write(bytes)
+                        out.closeEntry()
+                    }
+                }
+            }
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(fetchSoniqoSpeech) }
+
 android {
     namespace = "app.geeg"
     compileSdk = 35
@@ -30,6 +96,8 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        // Only the N30's arm64 (llama and speech-android ship nothing else); drops ~7 MB of 32-bit copies.
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     buildTypes {
@@ -40,9 +108,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlinOptions {
-        jvmTarget = "17"
     }
     buildFeatures {
         compose = true
@@ -75,6 +140,10 @@ dependencies {
     implementation(project(":llama"))
     // sherpa-onnx (speech recognition, VAD, voices) is not on Maven Central; see the task below.
     implementation(files(sherpaAar))
+    // speech-android, patched (see fetchSoniqoSpeech). A local AAR brings no dependencies, so its
+    // runtime needs are listed here (it asks for okhttp 5; the calls it makes exist in 4.12).
+    implementation(files(soniqoAar))
+    implementation(libs.androidx.work.runtime)
     implementation(libs.anthropic.java)
     implementation(libs.openai.java)
     debugImplementation(libs.compose.ui.tooling)
@@ -87,4 +156,10 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.compose.ui.test.junit4)
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
 }

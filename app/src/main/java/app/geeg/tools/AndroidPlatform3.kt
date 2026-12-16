@@ -115,7 +115,82 @@ class GeegAccessibility : AccessibilityService() {
         return out.toString()
     }
 
+    /** Tappable things on the screen (not Geeg's own), each with its words. */
+    fun tappable(): List<Pair<String, AccessibilityNodeInfo>> {
+        val root = rootInActiveWindow ?: return emptyList()
+        val out = ArrayList<Pair<String, AccessibilityNodeInfo>>()
+        fun label(n: AccessibilityNodeInfo): String? {
+            n.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+            n.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+            // A clickable row often holds its words in a child.
+            for (i in 0 until n.childCount) {
+                val c = n.getChild(i) ?: continue
+                (c.text ?: c.contentDescription)?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+            }
+            return null
+        }
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 40 || out.size > 200) return
+            if (n.packageName?.toString() == packageName) return
+            if (n.isClickable && n.isVisibleToUser && n.isEnabled) label(n)?.let { out += it.take(80) to n }
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        walk(root, 0)
+        return out
+    }
+
+    fun tap(label: String): Boolean =
+        tappable().firstOrNull { it.first == label }?.second?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+
+    fun type(text: String, field: String?): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val boxes = ArrayList<AccessibilityNodeInfo>()
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 40) return
+            if (n.isEditable && n.isVisibleToUser) boxes += n
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        walk(root, 0)
+        val box = field?.let { f ->
+            boxes.firstOrNull { b ->
+                listOfNotNull(b.hintText, b.contentDescription, b.text, b.viewIdResourceName)
+                    .any { it.toString().contains(f, ignoreCase = true) }
+            }
+        } ?: boxes.firstOrNull { it.isFocused } ?: boxes.firstOrNull() ?: return false
+        val args = android.os.Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        return box.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    fun scroll(down: Boolean): Boolean {
+        val root = rootInActiveWindow ?: return false
+        fun find(n: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
+            if (n == null || depth > 40) return null
+            if (n.isScrollable && n.isVisibleToUser) return n
+            for (i in 0 until n.childCount) find(n.getChild(i), depth + 1)?.let { return it }
+            return null
+        }
+        val action = if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        return find(root, 0)?.performAction(action) == true
+    }
+
     companion object { @Volatile var instance: GeegAccessibility? = null }
+}
+
+/** Screen control through [GeegAccessibility], turned on through root the first time. */
+class AndroidScreenControl : ScreenControl {
+    private fun service(): GeegAccessibility? {
+        if (GeegAccessibility.instance == null) RootShell.allowAccessibility()
+        return GeegAccessibility.instance
+    }
+
+    override fun buttons(): List<String>? = service()?.tappable()?.map { it.first }?.distinct()
+    override fun tap(label: String): Boolean = service()?.tap(label) == true
+    override fun type(text: String, field: String?): Boolean = service()?.type(text, field) == true
+    override fun scroll(down: Boolean): Boolean = service()?.scroll(down) == true
+    override fun back(): Boolean = service()?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) == true
+    override fun home(): Boolean = service()?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) == true
 }
 
 class AndroidScreenText : ScreenText {

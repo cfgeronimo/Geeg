@@ -25,6 +25,7 @@ enum class ToolGroup(val keywords: Regex) {
     MEDIA(Regex("""\b(play|pause|resume|skip|next|previous|song|music|track|spotify|queue|playlist)\b""", RegexOption.IGNORE_CASE)),
     INFO(Regex("""\b(weather|forecast|search|look up|news|translate|where am i|directions|navigate|map|pok[eé]mon|pogo)\b""", RegexOption.IGNORE_CASE)),
     PEOPLE(Regex("""\b(call|text|message|sms|calendar|meeting|event|appointment|notifications?)\b""", RegexOption.IGNORE_CASE)),
+    SCREEN(Regex("""\b(tap|press|click|scroll|swipe|go back|home screen|buttons?)\b""", RegexOption.IGNORE_CASE)),
     MEMORY_FILES(Regex("""\b(remember|note|notes|forget|file|files|photo|picture|screen|script|termux)\b""", RegexOption.IGNORE_CASE)),
 }
 
