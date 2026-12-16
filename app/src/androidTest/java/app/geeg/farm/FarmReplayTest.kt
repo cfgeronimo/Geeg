@@ -11,6 +11,7 @@ import app.geeg.mind.LaptopRecall
 import app.geeg.providers.ChatMessage
 import app.geeg.providers.Provider
 import app.geeg.local.PhoneModel
+import app.geeg.router.AnswerPath
 import app.geeg.router.RouteResult
 import app.geeg.providers.AnswerStream
 import app.geeg.tools.SelfCheck
@@ -66,6 +67,7 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
         val start = System.nanoTime()
         val tokensBefore = PhoneTokens.totals()
         ToolActions.take() // only this case's actions are reported
+        AnswerPath.take()
         firstTokenMs = null
         var got = ""
         var pass = false
@@ -152,6 +154,11 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
                             if (turnMs.isNotEmpty()) put("turn_ms", org.json.JSONArray(turnMs))
                             firstTokenMs?.let { put("first_token_ms", it) }
                             if (case.has("persona")) put("persona", case.optBoolean("persona", true))
+                            // first_try: every answered turn came from the first pass (no deeper retry, no hand-off).
+                            AnswerPath.take().takeIf { it.isNotEmpty() }?.let { path ->
+                                put("first_try", path.all { it.firstTry }).put("retries", path.count { it.retried })
+                                    .put("handoffs", path.count { it.handedOff }).put("self_fixed", path.count { it.selfFixed })
+                            }
                             put("actions", org.json.JSONArray(ToolActions.take().map { a ->
                                 JSONObject().put("tool", a.tool).put("tier", a.tier).put("ran", a.ran).put("confirmed", a.confirmed)
                             }))
