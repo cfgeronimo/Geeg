@@ -1,6 +1,8 @@
 """Run llama-bench on a worker phone and record speed, free RAM and temperature.
 
   py bench.py P2 Huihui-Qwen3.5-2B-abliterated.Q8_0.gguf [more models...]
+  py bench.py --tuned P2 MODEL...   same runs, as the tuned worker runs: the worker server is paused,
+                                    and llama-bench gets nice -10 and the top-app scheduling group
 
 For each model: pp128/tg64 at 2 threads, 4 threads, and the fast cores only (taskset).
 While it runs, MemAvailable and temperatures are sampled every 2 s; under 400 MB free the run
@@ -48,22 +50,28 @@ def sampler(s: str, stop: threading.Event, out: dict):
         stop.wait(2)
 
 
-def run_one(wid: str, w: dict, model: str, threads: int, cores: list[int] | None) -> dict:
+TUNED_PREFIX = ("for D in /dev/cpuset/top-app /dev/stune/top-app /dev/cpuctl/top-app; do "
+                "[ -d $D ] && echo $$ > $D/tasks; done; renice -n -10 -p $$ >/dev/null; ")
+
+
+def run_one(wid: str, w: dict, model: str, threads: int, cores: list[int] | None, tuned: bool = False) -> dict:
     s = w["serial"]
     cmd = (f"/data/geeg/bin/llama-bench -m /data/geeg/models/{model} -p 128 -n 64 -r 2 -t {threads} -o json")
     if cores:
         mask = sum(1 << c for c in cores)
         cmd = f"taskset {mask:x} {cmd}"
+    if tuned:
+        cmd = TUNED_PREFIX + "exec " + cmd
     cpu0, bat0 = thermal_max(s)
     stop, samp = threading.Event(), {}
     th = threading.Thread(target=sampler, args=(s, stop, samp), daemon=True)
     th.start()
     t0 = time.time()
-    r = subprocess.run([p.ADB, "-s", s, "shell", f"su -c '{cmd}'"], capture_output=True, timeout=1800)
+    r = subprocess.run([p.ADB, "-s", s, "shell", f"su -c '{cmd}'"], capture_output=True, timeout=1800, creationflags=p.NO_WINDOW)
     stop.set()
     th.join(15)
     cpu1, bat1 = thermal_max(s)
-    row = {"id": wid, "phone": w["model"], "model": model, "threads": threads,
+    row = {"id": wid, "phone": w["model"], "model": model, "threads": threads, "tuned": tuned,
            "cores": cores or "any", "seconds": round(time.time() - t0), "at": _dt.datetime.now().isoformat(timespec="seconds"),
            "cpu_c_before": cpu0, "cpu_c_after": cpu1, "max_cpu_c": samp.get("max_cpu_c"),
            "battery_c_before": bat0, "battery_c_after": bat1, "min_free_mb": samp.get("min_free_mb")}
@@ -81,19 +89,38 @@ def run_one(wid: str, w: dict, model: str, threads: int, cores: list[int] | None
     return row
 
 
+def pause_worker(s: str) -> None:
+    p.su(s, "touch /data/geeg/disable; pkill -f [/]data/geeg/bin/llama-server; sleep 3; "
+            "sync; echo 3 > /proc/sys/vm/drop_caches", check=False)
+
+
+def resume_worker(s: str) -> None:
+    p.su(s, "rm -f /data/geeg/disable; pkill -f [g]eeg-worker.sh; sleep 1", check=False)
+    p.su(s, "setsid sh /data/adb/service.d/geeg-worker.sh </dev/null >/dev/null 2>&1", check=False, timeout=60)
+
+
 def main(argv: list[str]) -> int:
+    tuned = bool(argv) and argv[0] == "--tuned"
+    if tuned:
+        argv = argv[1:]
     wid, models = argv[0], argv[1:]
     w = p.load_workers()[wid]
     insp = json.loads((p.GEEG_ROOT / "workers" / wid / "inspect.json").read_text())
     fast = insp["fast_cores"]
     RESULTS.parent.mkdir(exist_ok=True)
-    for m in models:
-        for threads, cores in ((2, None), (4, None), (len(fast), fast)):
-            row = run_one(wid, w, m, threads, cores)
-            print(json.dumps(row), flush=True)
-            with open(RESULTS, "a", encoding="utf-8") as f:
-                f.write(json.dumps(row) + "\n")
-            time.sleep(20)  # let the phone cool a little between runs
+    if tuned:
+        pause_worker(w["serial"])
+    try:
+        for m in models:
+            for threads, cores in ((2, None), (4, None), (len(fast), fast)):
+                row = run_one(wid, w, m, threads, cores, tuned)
+                print(json.dumps(row), flush=True)
+                with open(RESULTS, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(row) + "\n")
+                time.sleep(20)  # let the phone cool a little between runs
+    finally:
+        if tuned:
+            resume_worker(w["serial"])
     return 0
 
 

@@ -86,6 +86,8 @@ class Learner:
         for line in lines:
             try:
                 r = json.loads(line)
+                if not r.get("tg64_tps"):
+                    continue          # failed or cut-short bench row
                 k = (r["id"], model_key(r["model"]))
                 if k not in best or r["tg64_tps"] > best[k]["tg64_tps"]:
                     best[k] = r

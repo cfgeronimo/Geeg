@@ -6,8 +6,9 @@
   py provision.py backup   P1|all     boot partition image -> C:\\Geeg\\backups\\<ID>\\ (+ sha256)
   py provision.py push-bin P1|all     llama-server + llama-bench -> /data/geeg/bin (sha256 checked)
   py provision.py push-model P1 F     C:\\Models\\library\\F -> /data/geeg/models/F (sha256 checked)
-  py provision.py serve P1 F T M C    install worker/geeg-worker.sh as a Magisk service.d script with
-                                      model F, T threads, taskset mask M ("-" for none), context C; start it
+  py provision.py usb      P1|all     serve on 0.0.0.0 too and link laptop port 1809N -> phone 8092 over USB
+  py provision.py serve P1 F T M C [L] install worker/geeg-worker.sh as a Magisk service.d script with
+                                      model F, T threads, taskset mask M ("-" for none), context C; start it (L: load mode, e.g. mmap+mlock)
 
 The OnePlus N30 (serial de55e241) is never touched: every command refuses it.
 """
@@ -27,6 +28,8 @@ ADB = os.environ.get("GEEG_ADB", r"C:\Android\sdk\platform-tools\adb.exe")
 HERE = Path(__file__).resolve().parent
 WORKERS_FILE = HERE / "workers.json"
 GEEG_ROOT = Path(os.environ.get("GEEG_ROOT", r"C:\Geeg"))
+# no console window flashing on the desktop for each adb call (cfg, 2026-12-15)
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 FORBIDDEN = {"de55e241"}  # the OnePlus N30: Geeg's own phone, never a worker
 
 # ID -> (model substring, RAM class in GB). Identical phones are ordered by serial.
@@ -159,7 +162,7 @@ def model_matches(model: str, want: str) -> bool:
 def adb(serial: str, *args: str, check: bool = True, binary: bool = False, timeout: int = 300):
     if serial in FORBIDDEN:
         raise PermissionError("refusing to touch the N30")
-    r = subprocess.run([ADB, "-s", serial, *args], capture_output=True, timeout=timeout)
+    r = subprocess.run([ADB, "-s", serial, *args], capture_output=True, timeout=timeout, creationflags=NO_WINDOW)
     if check and r.returncode != 0:
         raise RuntimeError(f"adb {' '.join(args)} on {serial}: {r.stderr.decode(errors='replace').strip()}")
     return r.stdout if binary else r.stdout.decode(errors="replace").replace("\r\n", "\n")
@@ -188,7 +191,7 @@ def targets(arg: str) -> list[tuple[str, dict]]:
 # ---------- commands ----------
 
 def cmd_map() -> dict:
-    txt = subprocess.run([ADB, "devices", "-l"], capture_output=True, text=True).stdout
+    txt = subprocess.run([ADB, "devices", "-l"], capture_output=True, text=True, creationflags=NO_WINDOW).stdout
     devs = []
     for s in parse_devices(txt):
         if s in FORBIDDEN:
@@ -355,13 +358,17 @@ def cmd_push_model(wid: str, w: dict, name: str) -> dict:
             "result": push_root_file(w["serial"], MODELS_DIR / name, f"/data/geeg/models/{name}", "600")}
 
 
-def cmd_serve(wid: str, w: dict, model: str, threads: str, mask: str, ctx: str) -> dict:
+def cmd_serve(wid: str, w: dict, model: str, threads: str, mask: str, ctx: str, load: str = "") -> dict:
     """Install the boot service with these settings and start it now (no reboot needed)."""
     s = w["serial"]
     if not re.fullmatch(r"[\w.\-]+\.gguf", model) or not threads.isdigit() or not ctx.isdigit() \
-            or not re.fullmatch(r"[0-9a-f]*", mask):
+            or not re.fullmatch(r"[0-9a-f]*", mask) or load not in ("", "mmap", "none", "mlock", "mmap+mlock"):
         raise ValueError("bad serve settings")
-    conf = f'MODEL="{model}"\nTHREADS={threads}\nCPUMASK="{mask}"\nCTX={ctx}\n'
+    conf = f'MODEL="{model}"\nTHREADS={threads}\nCPUMASK="{mask}"\nCTX={ctx}\nLOADMODE="{load}"\n'
+    old = GEEG_ROOT / "workers" / wid / "serve.json"
+    usb = json.loads(old.read_text()).get("usb_port") if old.exists() else None
+    if usb:  # keep the USB link set up by `usb`
+        conf += "HOST=0.0.0.0\n"
     tmp = HERE / f".worker-{wid}.conf"
     tmp.write_text(conf, newline="\n")
     try:
@@ -376,9 +383,34 @@ def cmd_serve(wid: str, w: dict, model: str, threads: str, mask: str, ctx: str) 
     # (two calls: a pkill pattern would match its own command line if the start were in it too)
     su(s, "pkill -f [g]eeg-worker.sh; pkill -f [/]data/geeg/bin/llama-server; sleep 1", check=False)
     su(s, "setsid sh /data/adb/service.d/geeg-worker.sh </dev/null >/dev/null 2>&1", check=False, timeout=60)
-    info = {"model": model, "threads": int(threads), "cpumask": mask, "ctx": int(ctx), "port": 8092}
+    info = {"model": model, "threads": int(threads), "cpumask": mask, "ctx": int(ctx), "load_mode": load or "auto", "port": 8092}
+    if usb:
+        info.update({"host": "0.0.0.0", "usb_port": usb})
     (GEEG_ROOT / "workers" / wid / "serve.json").write_text(json.dumps(info, indent=2) + "\n")
     return {"id": wid, **info}
+
+
+def usb_port(wid: str) -> int:
+    return 18090 + int(wid[1:])
+
+
+def cmd_usb(wid: str, w: dict) -> dict:
+    """Bind llama-server to 0.0.0.0 (HOST in serve.conf) and add the adb forward. Undo: remove the
+    HOST line from /data/geeg/serve.conf and restart the worker; `adb -s <serial> forward --remove-all`."""
+    s = w["serial"]
+    adb(s, "push", str(HERE / "worker" / "geeg-worker.sh"), "/data/local/tmp/geeg-worker.sh")
+    su(s, "mv /data/local/tmp/geeg-worker.sh /data/adb/service.d/geeg-worker.sh && "
+          "chmod 755 /data/adb/service.d/geeg-worker.sh && chown 0:0 /data/adb/service.d/geeg-worker.sh && "
+          "sed -i /^HOST=/d /data/geeg/serve.conf && echo HOST=0.0.0.0 >> /data/geeg/serve.conf")
+    su(s, "pkill -f [g]eeg-worker.sh; pkill -f [/]data/geeg/bin/llama-server; sleep 1", check=False)
+    su(s, "setsid sh /data/adb/service.d/geeg-worker.sh </dev/null >/dev/null 2>&1", check=False, timeout=60)
+    port = usb_port(wid)
+    adb(s, "forward", f"tcp:{port}", "tcp:8092")
+    f = GEEG_ROOT / "workers" / wid / "serve.json"
+    info = json.loads(f.read_text()) if f.exists() else {}
+    info.update({"host": "0.0.0.0", "usb_port": port})
+    f.write_text(json.dumps(info, indent=2) + "\n")
+    return {"id": wid, "usb": f"http://127.0.0.1:{port}"}
 
 
 def main(argv: list[str]) -> int:
@@ -392,14 +424,14 @@ def main(argv: list[str]) -> int:
     if cmd == "serve":  # serve P2 model.gguf THREADS MASK|- CTX
         wid = argv[1]
         mask = "" if argv[4] == "-" else argv[4]
-        print(json.dumps(cmd_serve(wid, load_workers()[wid], argv[2], argv[3], mask, argv[5])))
+        print(json.dumps(cmd_serve(wid, load_workers()[wid], argv[2], argv[3], mask, argv[5], argv[6] if len(argv) > 6 else "")))
         return 0
     if cmd == "push-model":  # push-model P2 file.gguf
         wid = argv[1]
         print(json.dumps(cmd_push_model(wid, load_workers()[wid], argv[2])))
         return 0
     fn = {"inspect": cmd_inspect, "identity": cmd_identity, "backup": cmd_backup,
-          "push-bin": cmd_push_bin}[cmd]
+          "push-bin": cmd_push_bin, "usb": cmd_usb}[cmd]
     rc = 0
     for wid, w in targets(argv[1] if len(argv) > 1 else "all"):
         try:
