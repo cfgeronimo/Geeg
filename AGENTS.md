@@ -58,6 +58,17 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
      that hand off) while your own build or test run is going. Do those with no lock held, one at a
      time.
    - Pictures are off, and they never run beside the 9B.
+   - **Phone charge load** (cfg, Dec 16, 7:05 AM PT, after two power cuts, the second at idle while
+     the 8 phones re-attached and drew about 5.7 A: "Stagger the runs so it doesn't overload the
+     laptop. There is no other solution to this problem currently."):
+     - Phone runs go in waves of at most 3 phones (MAX_ACTIVE=3), started at least 20 s apart, with
+       only one of P1, P2 and P4 (about 1.5 A chargers) per wave. All 8 still run every batch.
+     - Charge is capped (charge.py on the swarm branch): an idle phone at 50% or more has charging
+       paused, a phone under 40% charges, total charge draw stays under about 2.5 A, and every
+       phone resumes charging when a run ends.
+     - After a cut or reconnect, phones come back one at a time, never all 8 at once.
+     - No phone wave runs alongside laptop GPU work (heavy.lock). The 9B stays off for testing
+       (l1.off).
    - Never call the 9B at :8091 directly. Use the laptop app only (`/v1` or `/handoff`), where the
      gate caps background answers at 400 tokens, turns thinking off, cuts at 25 s and rests 60 s
      between requests (cfg, Dec 16: "just act carefully"). Copy big model files to phones over Wi-Fi.

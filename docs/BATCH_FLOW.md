@@ -91,6 +91,11 @@ Claude never counts.
       runner releases the lock and starts `python batch_laptop.py --batch N --run <run>`. The laptop
       app then takes the lock itself for its jobs. The laptop cases can't run while another program
       holds the lock: batch_laptop.py waits up to 15 minutes, then marks them "not run".
+    - Phones run in waves to spare the laptop's power (cfg 15:05Z, AGENTS.md rule 2): at most 3
+      at once, started 20 s or more apart, only one of P1, P2 and P4 per wave, charge capped by
+      charge.py (pause at 50% or more when idle, charge under 40%, total under about 2.5 A, all
+      resume charging at the end). No wave runs beside laptop GPU work. The 9B stays off for
+      testing. All 8 still run.
 14. **Watch the phones.** Owner: Runner.
     - Each phone keeps a running log at C:\Geeg\workers\\<ID>\phone.log.
     - A phone pauses at 85 °C CPU or 45 °C battery, and is skipped while its charge is low.
@@ -105,7 +110,8 @@ Claude never counts.
     - No big file copies go over USB.
     - The runner never touches the N30 or the N30's install outputs, and never calls :8091.
     - Pictures stay off, and no film starts on cfg's TV.
-    - After a power cut: stop, note the time, restart adb, and go on from the last finished case.
+    - After a power cut: stop, note the time, restart adb, bring the phones back one at a time
+      (never all 8 at once), and go on from the last finished case.
 16. **Count tokens.** Owners: all.
     - Every model call goes to the token log, C:\Geeg\logs\tokens-<date>.jsonl, by source.
     - The sources are Opus, Claude grading, the N30, the laptop and P1 to P8.
@@ -180,6 +186,7 @@ Claude never counts.
 
 | When | Batch | Change | Why | Undo |
 |---|---|---|---|---|
+| 2026-12-16 15:06Z | before batch 2 | Phone waves of 3, 20 s apart, one 1.5 A charger phone per wave, charge cap, phones back one at a time, no wave beside GPU work, 9B off for testing | cfg 15:05Z after two power cuts | Remove the wave lines in steps 13 and 15 |
 | 2026-12-16 14:49Z | before batch 2 | Approved by cfg: "Approve it as it is." | cfg's approval | n/a |
 | 2026-12-16 15:05Z | before batch 2 | Runner's corrections: sha check, quick-check preconditions and rerun on a changed pick, lock only around adb steps, exact run call, start/end notices, runner never touches the N30, who resumes after a stop, call results copy | Runner, from batch 2 prep | Restore the 15:02Z version |
 | 2026-12-16 15:02Z | before batch 2 | Steps 4, 13, 15, 18, 19, 20, 22 corrected: memory tier, laptop slot and outputs, live hand-off limits, held-out failures counted only, report command | Swarm and Laptop corrections | Restore the 14:58Z version |
