@@ -64,6 +64,8 @@ import web_mind
 import chat
 import prompts
 import products
+import l1ctl
+from imagegen import Images
 from chat import ChatEngine
 from helm import Helm
 from relay import Relays
@@ -1205,6 +1207,22 @@ def main() -> int:
     forget_api_key(Path(os.environ.get("GEEG_KEYS") or c.GEEG_ROOT / "keys.json"))
     engine = ChatEngine(mind, vault, learner, store, classify, helm=helm)
     engine.products_root = vault.root
+
+    was_held = []
+
+    def l1_aside():
+        was_held[:] = ["L1" in (learner.knobs.get("held") or [])]
+        hold("L1", True)
+        l1ctl.stop()
+        time.sleep(2)           # the graphics memory is handed back a moment after the process ends
+
+    def l1_back():
+        try:
+            l1ctl.start()
+        finally:
+            if not (was_held and was_held[0]):
+                hold("L1", False)
+    engine.images = Images(lambda: mind.setting("image", {}), lambda d: mind.set_setting("image", d), l1_aside, l1_back)
 
     def hold(wid: str, on: bool):
         k = dict(learner.knobs)

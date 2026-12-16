@@ -165,12 +165,20 @@ def fit_messages(msgs: list[dict], budget: int) -> tuple[list[dict], int]:
     return msgs, cut
 
 
+IMAGE_PROMPT = ("Turn the request into one prompt for an image model. 40 to 80 words, one paragraph: the subject first, then the "
+                "setting, style, lighting, colours and framing. If words must appear in the picture, put them in quotes. Describe only "
+                "what is seen. Reply with the prompt alone.")
+WIDE = re.compile(r"\b(wide|landscape|banner|desktop wallpaper|16:9|panoram\w+)\b", re.I)
+TALL = re.compile(r"\b(tall|portrait|poster|phone wallpaper|lock ?screen|9:16|vertical)\b", re.I)
+
+
 class ChatEngine:
     def __init__(self, mind, vault, learner, store, classify, post=None, search=web_search, streamer=stream_llama,
                  helm=None):
         self.helm = helm
         self.jobs = self.triage = self.hub = None      # laptop_app sets these: swarm jobs from chat, and who decides
         self.sleep = time.sleep
+        self.images = None             # imagegen.Images when a local image model is installed
         self.products_root = None      # where finished documents, sheets and code projects are kept (the vault)
         self.mind, self.vault, self.learner, self.store = mind, vault, learner, store
         self.classify, self.search, self.streamer = classify, search, streamer
@@ -340,13 +348,21 @@ class ChatEngine:
                 raise RuntimeError("Claude isn't ready: " + (st.get("last_error") or (
                     "the Claude app isn't installed on this laptop" if not st.get("installed") else "switch it on in Settings")))
             if route and route["tool"] == "image":
-                raise RuntimeError("I can't make pictures on the laptop yet. The image maker isn't installed.")
+                if self.images is None or not self.images.ready() or self.products_root is None:
+                    raise RuntimeError("I can't make pictures on the laptop yet. The image maker isn't installed."
+                                       if self.images is None or self.images.missing() or self.products_root is None
+                                       else "I can't make pictures right now: the image maker is switched off in Settings.")
+                r = self.make_image(text, want, emit, stop)
+                answer.append(r.pop("reply"))
+                emit("token", {"text": answer[-1]})
+                meta.update(model="image", worker=r["by"], product=r)
             # a job that splits well goes out to the swarm even with Claude at the helm: the chosen brain plans and
             # merges, the phones and the laptop model do the parts (cfg, 2026-12-16: delegate whichever model is chosen)
             auto_swarm = want == "auto" and not raw and route is not None and route["route"] == "swarm" and self.jobs is not None
+            pictured = bool(answer)
             product_turn = (not raw and route is not None and route["product"] in products.KINDS
                             and self.products_root is not None and want != "swarm" and not auto_swarm)
-            if want in ("auto", "helm") and not raw and not auto_swarm and not product_turn and self.helm is not None and self.helm.ready():
+            if want in ("auto", "helm") and not raw and not auto_swarm and not product_turn and not pictured and self.helm is not None and self.helm.ready():
                 emit("step", {"text": "Thinking", "worker": "Claude", "model": self.helm.conf()["model"]})
                 try:
                     r = self.helm.stream(msgs, lambda s: (answer.append(s), emit("token", {"text": s})), stop,
@@ -366,9 +382,9 @@ class ChatEngine:
                 emit("token", {"text": answer[-1]})
                 meta.update(model="product", worker=r["by"], product=r)
                 helmed = True
-            swarm = not helmed and not raw and self.jobs is not None and (want == "swarm" or (want == "auto" and (
+            swarm = not helmed and not pictured and not raw and self.jobs is not None and (want == "swarm" or (want == "auto" and (
                 route["route"] == "swarm" if route else self.triage is not None and self.triage.decide(text)["mode"] == "swarm")))
-            if helmed:
+            if helmed or pictured:
                 pass
             elif swarm:
                 r = self.run_job(text, kind, emit, stop, int(opts.get("max_tokens") or 700))
@@ -513,6 +529,33 @@ class ChatEngine:
             r["reply"] = (f"I couldn't finish this {kind} properly after {r['tries']} tries (last by {r['by']}). What is still wrong:\n\n"
                           + "\n".join("- " + p.splitlines()[0][:200] for p in r["problems"])
                           + (f"\n\nThe unfinished draft is saved: {links}" if links else ""))
+        return r
+
+    # ----- a picture -----
+    def make_image(self, text: str, want: str, emit, stop: threading.Event) -> dict:
+        """The chosen brain writes the image prompt, the image model draws it, the picture is checked."""
+        step = lambda s: emit("step", {"text": s})      # noqa: E731
+        prompt, writer = text, ""
+        ladder = self.product_ladder(want if want != "swarm" else "auto", stop)
+        if ladder:
+            label, ask = ladder[-1]      # the strongest brain on hand writes the prompt
+            step("Writing the picture prompt")
+            try:
+                got = (ask([{"role": "system", "content": IMAGE_PROMPT}, {"role": "user", "content": text}], 220) or "").strip().strip('"')
+                if 8 <= products.words(got) <= 160 and not products.HALF.search(got):
+                    prompt, writer = got, label
+            except Exception:
+                pass                     # the request itself is still a usable prompt
+        shape = "wide" if WIDE.search(text) else "tall" if TALL.search(text) else ""
+        folder = products.new_folder(self.products_root, text)
+        r = self.images.draw(prompt, folder, shape, step)
+        r.update(kind="image", folder=folder.name, files=[r["file"]] if r["file"] else [], prompt=prompt, prompt_by=writer)
+        if r["ok"]:
+            link = f"geeg://product/{r['folder']}/{r['file']}"
+            r["reply"] = (f"![{text[:80]}]({link})\n\nDrawn on the laptop by {r['by']} in {int(r['seconds'])} s ({r['w']}x{r['h']}). "
+                          f"[{r['file']}]({link})\n\nPrompt used: {prompt}")
+        else:
+            r["reply"] = "I couldn't draw that properly:\n\n" + "\n".join("- " + p for p in r["problems"])
         return r
 
     # ----- a swarm job inside a chat turn -----

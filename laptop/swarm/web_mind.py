@@ -30,7 +30,7 @@ import coordinator as c
 from learner import MIN_MODEL_B, model_key
 from mind import CATEGORIES
 
-PREFIXES = ("mind", "chat", "knobs", "models", "arena", "devices", "helm", "providers", "laptop")
+PREFIXES = ("mind", "chat", "knobs", "models", "arena", "devices", "helm", "providers", "laptop", "image")
 
 
 def wants(parts: list[str]) -> bool:
@@ -76,6 +76,17 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
                 return send(200, helm.set(b.get("on") if "on" in b else None, b.get("model"),
                                            b.get("args") if isinstance(b.get("args"), list) else None, b.get("handover_at")))
             return send(200, helm.status())
+
+        # ---------- the image maker ----------
+        if parts == ["image"]:
+            images = getattr(ctx.get("engine"), "images", None)
+            if images is None:
+                return send(404, {"error": "no image maker"})
+            if method == "POST":
+                if not h.gate(False):      # which program and model draw pictures is cfg's call, from the Desktop only
+                    return
+                return send(200, images.set(b))
+            return send(200, images.status())
 
         # ---------- the laptop's own model (L1): see it, start it, stop it ----------
         if parts[:2] == ["laptop", "model"]:

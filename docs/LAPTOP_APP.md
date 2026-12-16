@@ -349,3 +349,17 @@ Files are kept in `<storage>/products/<time>-<name>/` and served at `GET /produc
 The chat shows them as chips (`geeg://product/<folder>/<file>`). A product that still fails says so, lists what is
 wrong, keeps the draft, and is logged as a miss in the hub log. Model-written code runs on this laptop in its own
 folder; that is not a sandbox, so only requests from cfg's own devices reach it.
+
+## Pictures (local image model)
+
+`imagegen.py` runs a local image model through stable-diffusion.cpp's command line (`sd-cli.exe`), hidden. The hub
+routes "draw…", "make a picture/logo/wallpaper…" to it. The strongest brain on hand (Claude, else the laptop
+model) first writes the image prompt, then the laptop model steps aside (held and stopped, because the 6 GB card
+cannot hold both), the picture is drawn, checked (a real PNG of the asked size, not one flat colour; a bad one is
+drawn once more with a new seed) and the laptop model is started again, always. Pictures are saved with the other
+products and shown inline in the chat.
+
+Settings live in `image` (GET/POST `/image`, Desktop token): `exe`, `model`, `vae`, `llm`, `name`, `w`, `h`,
+`steps`, `timeout_s`, `pause_l1`, `on`, and `args`, the command as a list with `{exe} {model} {vae} {llm} {prompt}
+{out} {w} {h} {steps} {seed}`, so flags can follow the tool. Until the files exist the Pictures card in Settings
+says what is missing and a picture request answers that the image maker isn't installed.

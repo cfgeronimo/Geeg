@@ -147,6 +147,24 @@ class HubWiringTest(unittest.TestCase):
         self.assertIn("couldn't finish", self.m.conversation(self.cid)["messages"][-1]["content"])
         self.assertEqual(self.hub.recent()[0]["ok"], 0)
 
+    def test_a_picture_request_is_drawn_and_shown(self):
+        import tempfile
+        from pathlib import Path
+        import imagegen
+        from test_imagegen import FakeTool
+        self.e.products_root = Path(tempfile.mkdtemp())
+        tool = FakeTool("good")
+        self.e.images = imagegen.Images(lambda: {"on": True, "exe": "sd", "model": "z.gguf", "name": "Z"}, lambda d: None, run=tool,
+                                        exists=lambda p: True)
+        self.fs.text = "A bright red bicycle leaning on a white wall in soft morning light, photo, shallow depth of field"
+        meta = self.e.turn(self.cid, "draw a red bicycle", {}, lambda ev, d: None)
+        p = meta["product"]
+        self.assertTrue(p["ok"], p)
+        self.assertEqual((p["prompt_by"], meta["worker"], meta["model"]), ("L1", "Z", "image"))
+        self.assertIn("white wall", tool.cmds[0][tool.cmds[0].index("-p") + 1])       # the brain wrote the prompt the image model got
+        self.assertIn(f"![draw a red bicycle](geeg://product/{p['folder']}/picture.png)", self.m.conversation(self.cid)["messages"][-1]["content"])
+        self.assertEqual(self.hub.recent()[0]["ok"], 1)
+
     def test_a_slow_part_moves_to_the_strongest_model(self):
         import time
         jobs = a.Jobs(self.s, self.l)

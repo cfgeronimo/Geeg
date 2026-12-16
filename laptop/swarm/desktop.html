@@ -105,6 +105,7 @@
   .empty { color:var(--mute); text-align:center; margin-top:18vh; }
   .empty h2 { color:var(--fg); font-size:22px; }
   #toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:var(--raised); border:1px solid var(--line); border-radius:10px; padding:8px 14px; display:none; z-index:5; }
+.pimg{display:block;max-width:min(100%,520px);border-radius:12px;margin:6px 0;background:var(--line,#ddd);min-height:80px}
 </style>
 </head>
 <body>
@@ -298,6 +299,9 @@
     <h2>Laptop model</h2>
     <p class="sub">The laptop's own model (worker L1). It answers when Claude is off or unavailable, and plans and merges swarm jobs. Stopping it frees the graphics memory; which model it runs doesn't change here.</p>
     <div class="row" style="align-items:center"><div style="flex:0 0 auto"><button class="btn" id="l1btn"></button></div><div id="l1state" class="mute"></div></div>
+    <h2>Pictures</h2>
+    <p class="sub">A local image model draws pictures on this laptop; nothing leaves it. The graphics card can't hold it and the laptop model together, so the laptop model steps aside while a picture is drawn and comes back after.</p>
+    <div class="row" style="align-items:center"><div style="flex:0 0 auto"><button class="btn" id="imgbtn"></button></div><div id="imgstate" class="mute"></div></div>
     <h2>Claude at the helm</h2>
     <p class="sub">When on, Claude answers "Best available" chats and the N30's hand-offs, and you can pick it in chat. It runs on your Claude plan, hidden in the background, with no API key and no API charges. When your plan's usage runs out or Claude can't answer, the laptop's own model takes over. What you ask, and the memories picked for that answer, leave the laptop.</p>
     <div class="row" style="align-items:center"><div style="flex:0 0 auto"><button class="btn primary" id="helmbtn"></button></div>
@@ -353,6 +357,8 @@ function md(src) {
     let h = esc(b);
     h = h.replace(/\[([^\]]+)\]\((geeg:\/\/(memory|file|project)\/(\d+))\)/g, (m, t, u, kind, id) =>
       `<a class="chip" href="#" data-geeg="${kind}:${id}">${kind === "file" ? "📄" : kind === "project" ? "📁" : "🧠"} ${t}</a>`);
+    h = h.replace(/!\[([^\]]*)\]\(geeg:\/\/product\/([\w-]+)\/([\w.\/-]+\.png)\)/g, (m, t, dir, f) =>
+      `<img class="pimg" alt="${t}" data-pimg="${dir}/${f}">`);
     h = h.replace(/\[([^\]]+)\]\(geeg:\/\/product\/([\w-]+)\/([\w.\/-]+)\)/g, (m, t, dir, f) =>
       `<a class="chip" href="#" data-product="${dir}/${f}">${/\.png$/.test(f) ? "🖼️" : /\.(xlsx|csv)$/.test(f) ? "📊" : "📄"} ${t}</a>`);
     h = h.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
@@ -364,6 +370,9 @@ document.addEventListener("click", e => {
   const b = e.target.closest("[data-code]"); if (!b) return;
   navigator.clipboard.writeText(b.parentElement.querySelector("code").textContent); toast("Copied.");
 });
+new MutationObserver(() => { for (const im of document.querySelectorAll("img[data-pimg]:not([data-got])")) { im.dataset.got = 1;
+  fetch(`/products/${im.dataset.pimg}`, { headers: H() }).then(r => r.ok ? r.blob() : Promise.reject()).then(b => { im.src = URL.createObjectURL(b); }).catch(() => { im.alt = "(picture no longer there)"; }); }
+}).observe(document.body, { childList: true, subtree: true });
 document.addEventListener("click", async e => {
   const a = e.target.closest("[data-product]"); if (!a) return;
   e.preventDefault();
@@ -703,6 +712,15 @@ $("l1btn").onclick = async () => { const go = $("l1btn").dataset.go; $("l1btn").
   try { const r = await api("/laptop/model/" + go, {}); toast(r.reason || (go === "start" ? "Starting. It takes about half a minute to load." : "Stopped."));
   } catch (e) { toast(e.message); }
   setTimeout(() => loadL1().catch(() => {}), go === "start" ? 8000 : 1500); setTimeout(() => loadL1().catch(() => {}), 30000); };
+async function loadImage() {
+  const m = await api("/image");
+  const miss = { exe: "the image program", model: "the image model", vae: "its VAE file", llm: "its text encoder" };
+  $("imgstate").innerHTML = m.missing.length ? "Not installed yet: missing " + m.missing.map(k => miss[k]).join(", ") + "."
+    : (m.on ? `<span class="ok">Ready</span> ` : "Switched off. ") + `${esc(m.name || "")} · ${m.w}×${m.h}, ${m.steps} steps` +
+      (m.busy ? " · drawing now" : m.last && m.last.at ? ` · last picture ${m.last.ok ? "took " + Math.round(m.last.seconds) + " s" : "failed"}` : "");
+  $("imgbtn").textContent = m.on ? "Switch pictures off" : "Switch pictures on"; $("imgbtn").dataset.on = m.on ? "" : "1"; $("imgbtn").disabled = !!m.missing.length;
+}
+$("imgbtn").onclick = async () => { try { await api("/image", { on: !!$("imgbtn").dataset.on }); loadImage(); } catch (e) { toast(e.message); } };
 let HELM = null;
 async function loadHelm() {
   const h = await api("/helm"); HELM = h;
@@ -813,7 +831,7 @@ $("go").onclick = async () => {
   } catch (e) { $("out").textContent = "Couldn't send it: " + e.message; }
 };
 async function loadSettings() {
-  loadHelm().catch(() => {}); loadProviders().catch(() => {}); loadL1().catch(() => {});
+  loadHelm().catch(() => {}); loadProviders().catch(() => {}); loadL1().catch(() => {}); loadImage().catch(() => {});
   const [st, ch, pr, cl] = await Promise.all([api("/storage"), api("/archive/chats?q=" + encodeURIComponent($("cq").value)), api("/pair"), api("/cloud")]);
   if (pr.phone_token) { $("pair").innerHTML = `Address ${esc(pr.url)} · phone key <span id="pkey">hidden</span> <button class="btn small" id="pkshow">Show</button> <button class="btn small" id="pkcopy">Copy</button><br>${esc(pr.note)}`;
     $("pkshow").onclick = () => { const on = $("pkey").textContent === "hidden"; $("pkey").textContent = on ? pr.phone_token : "hidden"; $("pkshow").textContent = on ? "Hide" : "Show"; };
