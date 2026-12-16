@@ -21,11 +21,22 @@ import math
 import os
 import threading
 import time
+from pathlib import Path
 
 MAX_ACTIVE = int(os.environ.get("MAX_ACTIVE", "3"))
 GAP_S = float(os.environ.get("WAVE_GAP_S", "20"))
 HIGH_DRAW = frozenset({"P1", "P2", "P4"})
 GPU_WORDS = ("l1", "9b", "gpu", "laptop model", "llama", "usb model copy")
+
+
+OVERRIDE = Path(r"C:\Geeg\waves.max")  # a number here overrides MAX_ACTIVE at each start (one bake only)
+
+
+def live_max(default: int) -> int:
+    try:
+        return max(1, int(OVERRIDE.read_text().strip()))
+    except (OSError, ValueError):
+        return default
 
 
 def plan(ids: list[str], max_active: int = MAX_ACTIVE, high: frozenset = HIGH_DRAW) -> list[list[str]]:
@@ -69,7 +80,7 @@ class Gate:
         self.started: list[str] = []
 
     def _may_start(self, pid: str) -> bool:
-        if len(self.active) >= self.max_active:
+        if len(self.active) >= live_max(self.max_active):
             return False
         if pid in self.high and self.active & self.high:
             return False
