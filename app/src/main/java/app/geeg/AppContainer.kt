@@ -153,7 +153,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         if (!handoffOn || !memorySyncOn || !up) return emptyList()
         val asked = recallScope.async { laptopRecall.search(question) }
         // A match that says something cfg had Geeg forget is dropped here too, whatever the laptop still holds.
-        return kotlinx.coroutines.withTimeoutOrNull(app.geeg.mind.LaptopRecall.TIMEOUT_MS) { asked.await() }.orEmpty().filterNot { forgotten.covers(it.text) }
+        return kotlinx.coroutines.withTimeoutOrNull(app.geeg.mind.LaptopRecall.TIMEOUT_MS) { asked.await() }.orEmpty().filterNot { forgotten.covers(it.text) || app.geeg.mind.Secrets.looksSecret(it.text) }
     }
 
     /** POSTs JSON to the linked laptop app over the route that works (Wi-Fi address, then USB). Null when none answers. */

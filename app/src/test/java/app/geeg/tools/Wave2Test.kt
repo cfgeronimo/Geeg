@@ -139,6 +139,8 @@ class Wave2Test {
     @Test fun notesRememberFindAndForgetWithAYes() {
         assertEquals("Got it, I'll remember that.", spoken("remember the garage code is 4421"))
         assertEquals("Got it, I'll remember that.", spoken("remember that sam likes oat milk"))
+        // cfg, Dec 16: secrets are never stored, and say so.
+        assertEquals(app.geeg.mind.Secrets.REFUSAL, spoken("remember my bank PIN is 4417"))
         assertEquals("the garage code is 4421", spoken("what did i tell you about the garage"))
         assertTrue(say("forget the garage code") is ToolRunner.Outcome.NeedsYes)
         assertEquals("Forgot: the garage code is 4421. $FORGOT_NOTE", spoken("yes"))

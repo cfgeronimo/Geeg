@@ -183,6 +183,7 @@ class MemorySync(
             // "explicit": cfg typed "remember that…" on the laptop, which no longer writes memory itself.
             val asked = s.optBoolean("explicit")
             if ((!asked && category !in AUTO_ACCEPT) || text.isEmpty() || text.length > MAX_TEXT) continue
+            if (Secrets.looksSecret(text)) { store.addHandled(SyncStore.Handled(sid, false, null)); continue }
             val same = memory.all().firstOrNull { it.text.equals(text, ignoreCase = true) }
             val id = same?.id ?: run {
                 val at = now()

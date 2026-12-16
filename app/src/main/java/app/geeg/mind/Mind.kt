@@ -181,8 +181,8 @@ class Mind(
         val lines = ArrayList<String>()
         val words = norm(latest).split(' ').filter { it.length > 3 }.toSet()
         if (memory != null) {
-            val hits = memory.search(latest, 3)
-            memory.core().filter { c -> hits.none { it.id == c.id } }.takeIf { it.isNotEmpty() }?.let { core ->
+            val hits = memory.search(latest, 3).filterNot { Secrets.looksSecret(it.text) }
+            memory.core().filter { c -> hits.none { it.id == c.id } && !Secrets.looksSecret(c.text) }.takeIf { it.isNotEmpty() }?.let { core ->
                 lines += "About cfg: " + core.joinToString("; ") { it.text.take(80) }
             }
             if (hits.isNotEmpty()) {

@@ -284,6 +284,8 @@ class NoteSave(private val notes: NotesStore, private val clock: Clock) : Tool {
     override val description = "Remembers a note or fact for later. Kept on the phone only."
     override val params = listOf(Param("text", Param.Type.TEXT, "what to remember"))
     override suspend fun run(args: Map<String, String>): ToolResult {
+        // cfg, Dec 16: secrets such as PINs and passwords are never stored.
+        if (app.geeg.mind.Secrets.looksSecret(args.getValue("text"))) return ToolResult.done(app.geeg.mind.Secrets.REFUSAL)
         notes.add(args.getValue("text"), clock.millis())
         return ToolResult.done("Got it, I'll remember that.")
     }
@@ -295,7 +297,7 @@ class NoteFind(private val notes: NotesStore) : Tool {
     override val description = "Finds saved notes about something."
     override val params = listOf(Param("query", Param.Type.TEXT, "what to look for", required = false))
     override suspend fun run(args: Map<String, String>): ToolResult {
-        val found = args["query"]?.let { notes.search(it) } ?: notes.recent()
+        val found = (args["query"]?.let { notes.search(it) } ?: notes.recent()).filterNot { app.geeg.mind.Secrets.looksSecret(it.text) }
         if (found.isEmpty()) return ToolResult.done("I don't have anything saved about that.")
         return ToolResult.done(found.first().text, found.joinToString("\n") { "• ${it.text}" })
     }
