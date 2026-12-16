@@ -91,6 +91,8 @@ PLAN_PROMPT = (
     "whose results this part needs, counted from 1]}}. Use the lightest kind that fits. "
     "Together the parts must cover everything the job asks for: one part for each thing it names "
     "(for example cost, lifespan and safety are three parts). "
+    "Keep it to as few parts as that needs: do not add separate extract-then-draft steps for the same thing, "
+    "because the answers are combined and written up afterwards anyway. "
     "If it cannot be split, reply with a one-item list.\n\nJob: {goal}")
 CHECK_PROMPT = (
     "You check another model's work. Instruction:\n{task}\n\nAnswer:\n{answer}\n\n"
@@ -309,6 +311,8 @@ class Jobs:
             if got:
                 prompt += "\n\nResults from earlier parts that you can use:\n" + "\n\n".join(
                     f"[{d['prompt'][:100]}]\n{txt[:1500]}" for d, txt in got)
+            if len(j["parts"]) > 1:      # small models ramble until they are cut off; the merge does the writing
+                prompt += "\n\nBe brief: at most 150 words, facts and numbers only, no introduction."
             tid = self.store.add_task({"prompt": prompt, "kind": p.get("kind") or j["kind"],
                                        "max_tokens": j["max_tokens"], "job": j["id"]}, verify=bool(j["check_parts"]))
             self._part(j["id"], p["idx"], task_id=tid)

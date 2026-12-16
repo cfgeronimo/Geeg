@@ -33,7 +33,7 @@ from pathlib import Path
 MIN_MODEL_B = {
     "QUICK_ANSWER": 0.8, "SMALL_SCRIPT": 2, "OFFLINE": 0.8,
     "CODE_OR_BUILD": 9, "BIG_THINKING": 4, "LONG_RESEARCH": 2, "MEDIA_SERVER": 0.8,
-    "plan": 4, "extract": 0.8, "classify": 0.8, "check": 0.8, "summarize": 2, "draft": 2,
+    "plan": 4, "extract": 0.8, "classify": 0.8, "check": 0.8, "summarize": 2, "draft": 4,
     "research": 2, "merge": 4, "chat": 0.8,
 }
 DEFAULT_KIND = "QUICK_ANSWER"
