@@ -333,6 +333,7 @@ def main(argv: list[str]) -> int:
     a.add_argument("--phones", default="P1,P2,P3,P4,P5,P6,P7")
     a.add_argument("--models", default="all")
     a.add_argument("--sets", default="dev")
+    a.add_argument("--cases", help="JSON list of case ids: exactly these, the same for every model")
     a.add_argument("--chunk", type=int, default=0, help="chunks of one model x N cases; stop between if others wait")
     o = a.parse_args(argv)
     ws = p.load_workers()
@@ -341,6 +342,10 @@ def main(argv: list[str]) -> int:
             and tf.eligible(live[wid]) in (None, "busy") and (live[wid].get("batt_level") or 0) >= 20
             and ws[wid]["serial"] != "de55e241"]
     cases = single_turn(ef.load_bank(), tuple(o.sets.split(",")))
+    if o.cases:
+        want = json.loads(Path(o.cases).read_text())
+        want = want.get("cases", want) if isinstance(want, dict) else want
+        cases = [c for c in ef.load_bank() if c["id"] in set(want)]
     if o.chunk:  # no long heavy.lock: model copies go over Wi-Fi, the phones answer on their own
         print(json.dumps(chunked(pick, cases, o.chunk, only=None if o.models == "all" else o.models.split(","))))
         return 0
