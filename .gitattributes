@@ -8,3 +8,4 @@ laptop/swarm/results/** export-ignore
 laptop/swarm/workers.json export-ignore
 # the 30 made-up benchmark tasks are test data and do go along
 laptop/swarm/results/benchmark30.json -export-ignore
+laptop/swarm/mind-seed/playbook.md text eol=lf
