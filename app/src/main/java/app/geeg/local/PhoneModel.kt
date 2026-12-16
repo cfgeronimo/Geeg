@@ -60,6 +60,19 @@ interface PhoneModelFiles {
 }
 
 /** The app's external files folder, e.g. /sdcard/Android/data/app.geeg/files/models. */
-class AppPhoneModelFiles(private val dir: File) : PhoneModelFiles {
+class AppPhoneModelFiles(
+    private val dir: File,
+    /**
+     * Test farm only (plan step 8b): a GGUF file name in the folder to use whatever model is
+     * picked, so other models can be tried through the app's real path. Null in the live app.
+     */
+    private val override: () -> String? = { null },
+) : PhoneModelFiles {
     override val folder: String get() = dir.also { it.mkdirs() }.absolutePath
+
+    override fun fileFor(model: PhoneModel): File? {
+        val name = override()?.let { File(it).name }?.takeIf { it.endsWith(".gguf", ignoreCase = true) }
+        if (name != null) return File(folder, name).takeIf { it.isFile && it.length() > 0 }
+        return super.fileFor(model)
+    }
 }

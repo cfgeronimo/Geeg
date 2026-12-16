@@ -13,6 +13,9 @@ import app.geeg.mind.MemoryStore
 object Farm {
     const val ON: Boolean = BuildConfig.FARM
 
+    /** Set by a farm test run (`-e model <file>.gguf`): the model file to load whatever the settings say. */
+    @Volatile var modelFile: String? = null
+
     /** The N30's model name; the live phone is never a test device. */
     const val LIVE_MODEL = "CPH2513"
 
