@@ -25,6 +25,7 @@ Examples: "play Hey Jude by the Beatles" -> CMD spotify.play Hey Jude The Beatle
 "keep playing the film" -> CMD movie.resume
 "skip ahead" -> CMD movie.skip
 "go back a bit" -> CMD movie.back
+A question about a song or artist is answered, not played: "who sang Hey Jude?" -> The Beatles.
 "put on" a song or artist is music; it is a film only when the user says film, movie, show or episode, or names a well-known film.
 For anything else, answer normally and briefly."""
 

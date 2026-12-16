@@ -21,9 +21,15 @@ struct Session {
     llama_batch_ext * batch = nullptr;
     std::atomic<bool> cancelled{false};
     // The model's memory after reading the start of the last conversation (the system prompt and
-    // the earlier turns), so the next turn only has to read what is new.
-    std::vector<llama_token> snapTokens;
-    std::vector<uint8_t> snapState;
+    // the earlier turns), so the next turn only has to read what is new. Two slots: [0] for the
+    // chat, [1] for answers under a grammar (tool picking). With one slot, a tool request ("make
+    // the screen a bit dimmer") replaced the chat's saved start, and the next chat question re-read
+    // all of it (N30, Dec 16: 1780 tokens, 38 s instead of under 10 s).
+    struct Snap {
+        std::vector<llama_token> tokens;
+        std::vector<uint8_t> state;
+    };
+    Snap snaps[2];
 };
 
 void throwIllegalState(JNIEnv * env, const char * message) {
@@ -250,9 +256,10 @@ static jbyteArray generate(JNIEnv * env, jlong handle, jobjectArray roles, jobje
 
     // Start from the saved memory when this conversation begins with what it read last time.
     int32_t start = 0;
-    const auto & snap = s->snapTokens;
+    Session::Snap & slot = s->snaps[grammar != nullptr ? 1 : 0];
+    const auto & snap = slot.tokens;
     if (!snap.empty() && snap.size() < tokens.size() && std::equal(snap.begin(), snap.end(), tokens.begin())) {
-        if (llama_state_seq_set_data(s->ctx, s->snapState.data(), s->snapState.size(), 0) > 0) {
+        if (llama_state_seq_set_data(s->ctx, slot.state.data(), slot.state.size(), 0) > 0) {
             start = static_cast<int32_t>(snap.size());
         } else {
             llama_memory_clear(memory, true);
@@ -278,12 +285,12 @@ static jbyteArray generate(JNIEnv * env, jlong handle, jobjectArray roles, jobje
         }
         if (done > start) {
             const size_t size = llama_state_seq_get_size(s->ctx, 0);
-            s->snapState.resize(size);
-            if (size > 0 && llama_state_seq_get_data(s->ctx, s->snapState.data(), size, 0) == size) {
-                s->snapTokens.assign(tokens.begin(), tokens.begin() + done);
+            slot.state.resize(size);
+            if (size > 0 && llama_state_seq_get_data(s->ctx, slot.state.data(), size, 0) == size) {
+                slot.tokens.assign(tokens.begin(), tokens.begin() + done);
             } else {
-                s->snapTokens.clear();
-                s->snapState.clear();
+                slot.tokens.clear();
+                slot.state.clear();
             }
         }
         start = done;
