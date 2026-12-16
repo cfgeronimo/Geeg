@@ -51,6 +51,18 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        # Windows can't delete a folder whose agent.db is still open: close every connection first (cleanups run
+        # last-in first-out, so this runs before the folder is removed)
+        conns, real_connect = [], ta.sqlite3.connect
+
+        def connect(*a, **kw):
+            c = real_connect(*a, **kw)
+            conns.append(c)
+            return c
+        cp = mock.patch.object(ta.sqlite3, "connect", connect)
+        cp.start()
+        self.addCleanup(lambda: [c.close() for c in conns])
+        self.addCleanup(cp.stop)
         d = Path(self.tmp.name)
         self.bank = d / "repo" / "evalloop" / "bank"
         self.bank.mkdir(parents=True)

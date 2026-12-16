@@ -19,7 +19,7 @@ MODULES = ["test_split_devtasks", "test_split_splitarms", "test_split_splitrun",
            "test_split_fixes_pipeline", "test_split_devloop", "test_split_adapters", "test_split_plan",
            "test_split_splitlog", "test_split_scheduler", "test_split_verify", "test_split_merge",
            "test_split_contract", "test_split_intake", "test_split_codeops", "test_split_models",
-           "test_split_registry"]
+           "test_split_registry", "test_split_ladder"]
 
 
 def written(root: Path) -> list[str]:

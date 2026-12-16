@@ -28,6 +28,18 @@ while the state is "playing", runs one batch cycle:
        downloads, bank additions, prompt changes) goes to root/cfg_yes.jsonl with an id and is
        listed in the batch report and root/for_cfg.md (asked in the project chat). The loop never waits for an answer.
 
+The limit ladder (settings "ladder": {"on": true, "models": [...], "areas": [...]}, off by default; split/ladder.py,
+design 6.6): every batch is then a ladder batch. No planner: for each unfinished (model, area), one bank case at the
+pair's current level (never held-out; the bank plus <bank>/worker/ladder.jsonl), run in one arm only on that
+model's subject profile (or the device profile when devices are on): arm B (L1 = the subject model itself) without
+devices, arm A (the phone) on devices, unless the "arm" setting says otherwise; graded as usual, fed into
+root/ladder.json; the report gets a "## Limits" table, and a plain "needs a bigger brain" line when the N30 model
+("n30_model") tops out below "main_chat_needs" {area: level}.
+
+Held-out cases (split/heldout.py: split or set heldout/final, a held_out flag, an id in <bank>/worker/heldout.ids or
+final.ids, or in evalloop's frozen heldout.json) are never drawn: not by normal batches (rotation, focus, planner and
+steered reruns, steered trials, planner inputs) and not by the ladder.
+
 Crash resume: root/checkpoint.json is written after every case (batch id, case index, rows so far, tries); on
 start an unfinished batch goes on from there, finished cases are skipped, and an arm whose split job left a
 job.jsonl is finished with splitrun.resume. A case that crashed the process twice is skipped as an error.
@@ -56,7 +68,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import devloop, devtasks, intake, models, splitarms, splitlog, splitrun
+from . import devloop, devtasks, heldout, intake, ladder, models, splitarms, splitlog, splitrun
 
 TAG = devloop.TAG                       # "split-loop": every Claude call of the loop is metered under it
 PORT = 8775
@@ -71,7 +83,9 @@ YES_KINDS = ("model_swap", "locked_target", "merge_main", "download", "bank_add"
 SETTINGS = {"cases_per_batch": 4, "arms": "ABCD", "sleep_s": 3600.0, "idle_s": 5.0, "budget_s": 300.0, "rpm": 9.0,
             "with_devices": False, "device_profile": "local_live_api_plan", "dry": False, "max_new_cases": 3,
             "max_reruns": 3, "backoff_s": 30.0, "backoff_max_s": 900.0, "rate_backoff_s": 900.0,
-            "judge_max_tokens": 400, "plan_max_tokens": 3000, "coordinator_port": 8771}
+            "judge_max_tokens": 400, "plan_max_tokens": 3000, "coordinator_port": 8771,
+            # the limit ladder (design 6.6), a switch, off by default: when on, every batch is a ladder batch
+            "ladder": dict(ladder.DEFAULTS), "main_chat_needs": {}, "n30_model": None}
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0          # CREATE_NO_WINDOW
 DETACHED = 0x00000008 if os.name == "nt" else 0           # DETACHED_PROCESS
 BREAKAWAY = 0x01000000 if os.name == "nt" else 0          # CREATE_BREAKAWAY_FROM_JOB
@@ -794,6 +808,22 @@ class AutoLoop:
             out += [c for c in splitarms.load_cases(appr, levels=()) if c["id"] not in seen]
         return out
 
+    def held_ids(self) -> set[str]:
+        """Held-out ids from the ids files and the frozen heldout.json (split/heldout.py)."""
+        return heldout.held_ids(self.bank, self.cfg.get("evalloop_root"))
+
+    def drawable(self, cases: list[dict] | None = None) -> tuple[list[dict], set[str]]:
+        """(the cases a batch may draw, every blocked id): held-out cases are never drawn."""
+        cases = self.cases() if cases is None else cases
+        blocked = heldout.blocked_ids(cases, self.held_ids())
+        return [c for c in cases if str(c.get("id")) not in blocked], blocked
+
+    def ladder_cases(self) -> list[dict]:
+        """The bank (and approved cases) plus <bank>/worker/ladder.jsonl when it is there; first id wins."""
+        out = self.cases()
+        seen = {c.get("id") for c in out}
+        return out + [c for c in ladder.bank_cases(self.bank) if c["id"] not in seen]
+
     def failure_ids(self) -> list[str]:
         return devloop.failure_ids(self.failures_path)
 
@@ -988,13 +1018,16 @@ class AutoLoop:
         write_json(self.root / "checkpoint.json", cp)
 
     # ----- 1. plan -----
-    def planner_inputs(self, history: list[dict], cases: list[dict]) -> dict:
+    def planner_inputs(self, history: list[dict], cases: list[dict], blocked=()) -> dict:
         last = history[-1] if history else {}
+        blocked = set(blocked or ())
         return {"areas": list(devtasks._areas()), "subjects": list(models.rotation(self.roles_file)),
-                "last_batch": {k: last.get(k) for k in ("batch", "profile", "arms_pass", "by_area", "failed_cases",
-                                                         "open", "errors", "trial_cases")} if last else None,
+                "last_batch": {k: ([i for i in last.get(k) or [] if i not in blocked] if k == "failed_cases"
+                                   else last.get(k)) for k in ("batch", "profile", "arms_pass", "by_area",
+                                                               "failed_cases", "open", "errors", "trial_cases")}
+                if last else None,
                 "history": [{k: h.get(k) for k in ("batch", "profile", "arms_pass", "cost_usd")} for h in history[-8:]],
-                "failure_list": self.failure_ids()[:30],
+                "failure_list": [i for i in self.failure_ids() if i not in blocked][:30],
                 "rerunnable_case_ids": sorted({c["id"] for c in cases if c.get("level") in (4, 5)})[:200],
                 "cfg_steering": [{k: d.get(k) for k in ("focus", "text", "rerun")} for d in open_steers(self.root)]}
 
@@ -1011,14 +1044,14 @@ class AutoLoop:
             j = devtasks.parse_json(rep.get("text"))
         return j if isinstance(j, dict) else None
 
-    def plan_next(self, history: list[dict], cases: list[dict], meter) -> tuple[dict, str, list[str]]:
+    def plan_next(self, history: list[dict], cases: list[dict], meter, blocked=()) -> tuple[dict, str, list[str]]:
         areas, subjects = list(devtasks._areas()), list(models.rotation(self.roles_file))
         ids = {c["id"] for c in cases}
         fallback = code_plan(history, areas, subjects, len(history))
         ok, why = self.paid_ok()
         if not ok or meter is None:
             return fallback, f"rotation ({why})", []
-        inputs = self.planner_inputs(history, cases)
+        inputs = self.planner_inputs(history, cases, blocked)
         if devtasks.screen(inputs):
             return fallback, "rotation (planner inputs failed the privacy screen)", []
         try:
@@ -1117,7 +1150,8 @@ class AutoLoop:
             return False, "coordinator not reachable"
         return True, "ok"
 
-    def apply_steering(self, plan: dict, steered: list[dict], by_id: dict, probs: list) -> tuple[dict, list[dict]]:
+    def apply_steering(self, plan: dict, steered: list[dict], by_id: dict, probs: list,
+                       blocked=()) -> tuple[dict, list[dict]]:
         """cfg's open steering notes win over the planner: their focus areas go first (at most 3 in all), their
         case ids are rerun, and a named draft file in root/cases/proposed runs as trial cases."""
         if not steered:
@@ -1136,7 +1170,8 @@ class AutoLoop:
             for c in read_jsonl(f):
                 if not isinstance(c, dict) or not c.get("id") or not c.get("say"):
                     continue
-                if c.get("set") == "heldout" or c.get("held_out"):
+                if heldout.is_heldout(c, blocked):
+                    probs.append("a held-out steered trial case dropped")
                     continue
                 if devtasks.screen(c):
                     probs.append("a steered trial case failed the privacy screen")
@@ -1148,18 +1183,21 @@ class AutoLoop:
         return plan, trials
 
     def new_batch(self) -> dict:
+        if ladder.settings(self.cfg)["on"]:
+            return self.new_ladder_batch()
         now = self.now()
         history = self.history()
         batch = "b" + time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
         if (self.root / "batches" / batch).exists():
             batch += f"-{len(history) + 1}"
-        cases = self.cases()
+        cases, blocked = self.drawable()                # held-out cases are never drawn (split/heldout.py)
         by_id = {c["id"]: c for c in cases}
         paid, paid_why = self.paid_ok()
         meter = devloop.Meter(self.api) if (self.api is not None and paid) else None
-        plan, how, probs = self.plan_next(history, cases, meter)
+        plan, how, probs = self.plan_next(history, cases, meter, blocked)
         steered = open_steers(self.root)
-        plan, steer_trials = self.apply_steering(plan, steered, by_id, probs)
+        plan, steer_trials = self.apply_steering(plan, steered, by_id, probs, blocked)
+        plan["rerun_case_ids"] = [i for i in plan.get("rerun_case_ids") or [] if i in by_id]
         trials, tprobs = self.write_trials(batch, plan.get("new_cases") or [], meter)
         probs += tprobs
         trials = steer_trials + trials
@@ -1183,7 +1221,8 @@ class AutoLoop:
             if len(chosen) < k:
                 add(c, "rotation")
         for c in trials:
-            add(c, "trial")
+            if not heldout.is_heldout(c, blocked):
+                add(c, "trial")
         # the profile: live phones when allowed (every other batch), else the subject's API stand-in profile
         profs = self.config.get("profiles") or {}
         subject = next((m for m in plan.get("subject_models") or [] if models.subject_profile(m) in profs), None)
@@ -1229,6 +1268,99 @@ class AutoLoop:
                       f"{', '.join(plan.get('focus_areas') or []) or 'rotation'}.")
         return cp
 
+    # ----- 1b. the limit ladder (design 6.6) -----
+    def ladder_models(self, lc: dict) -> list[str]:
+        return list(lc["models"]) or list(models.rotation(self.roles_file))
+
+    def ladder_profile(self, model: str) -> tuple[str | None, str | None, bool]:
+        """(profile, stand-in profile, simulated) for one ladder model: the device profile when devices are allowed
+        and ready, else the model's own subject profile (models.subject_profile); None when it has neither."""
+        profs = self.config.get("profiles") or {}
+        standin = models.subject_profile(model) if model in models.MODELS else None
+        standin = standin if standin in profs else None
+        if self.cfg["with_devices"] and self.devices_ok()[0]:
+            return self.cfg["device_profile"], standin, False
+        return standin, standin, True
+
+    def new_ladder_batch(self) -> dict:
+        """A ladder batch: no planner, no trial cases. For each unfinished (model, area), one case at the pair's
+        current level (at most cases_per_batch in all), run in the ladder's arm only (A: the model alone)."""
+        now = self.now()
+        history = self.history()
+        batch = "b" + time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
+        if (self.root / "batches" / batch).exists():
+            batch += f"-{len(history) + 1}"
+        lc = ladder.settings(self.cfg)
+        mods, areas, probs = self.ladder_models(lc), lc["areas"], []
+        profs: dict = {}
+        for m in mods:
+            prof, standin, sim = self.ladder_profile(m)
+            if prof is None:
+                probs.append(f"ladder: no subject profile for {m} in adapters.json, left out")
+                continue
+            profs[m] = (prof, standin or prof, sim)
+        # the arm: B (L1 = the subject model) unless the batch runs on the phones (A); an explicit setting wins
+        on_device = bool(profs) and not any(sim for _, _, sim in profs.values())
+        auto = not lc["arm_explicit"]
+        arm = ("A" if on_device else "B") if auto else lc["arm"]
+        cases, blocked = self.drawable(self.ladder_cases())
+        d = ladder.load(self.root)
+        picks, gaps = ladder.plan_batch(d, [m for m in mods if m in profs], areas, cases,
+                                        int(self.cfg["cases_per_batch"]), blocked)
+        ladder.save(self.root, d)
+        probs += [f"ladder gap: {g}" for g in gaps]
+        live = [m for m in mods if m in profs]
+        if not picks and not gaps:
+            if live and all(d["pairs"].get(ladder.key(m, a), {}).get("done") for m in live for a in areas):
+                probs.append("ladder: every (model, area) is done; nothing ran (turn the ladder off or add models)")
+            else:
+                probs.append("ladder: nothing to run this batch (no model with a profile, or cases_per_batch is 0)")
+        items = [{"case": p["case"], "why": f"ladder {p['model']} {p['area']} level {p['level']}", "trial": False,
+                  "ladder": {"model": p["model"], "area": p["area"], "level": p["level"]},
+                  "profile": profs[p["model"]][0], "standin_profile": profs[p["model"]][1]} for p in picks]
+        paid, paid_why = self.paid_ok()
+        first = items[0] if items else {}
+        cp = {"batch": batch, "status": "running", "started": _iso(now), "t0": round(now, 3),
+              "plan": {"focus_areas": [], "rerun_case_ids": [], "new_cases": [], "subject_models": mods,
+                       "prompt_changes": [], "needs_yes": []},
+              "planned_by": "ladder", "plan_problems": probs, "subject": ", ".join(mods),
+              "profile": first.get("profile") or "ladder", "standin_profile": first.get("standin_profile") or "ladder",
+              "simulated": all(profs[m][2] for m in profs), "devices": "ladder", "arms": arm, "items": items,
+              "index": 0, "tries": {}, "rows": [], "free": not paid and "rate limit" not in str(paid_why),
+              "free_why": "" if paid else paid_why, "cost_usd": 0.0, "calls": 0, "tokens_in": 0, "tokens_out": 0,
+              "notes": [], "steered": [], "trial_file": None, "ladder": True, "ladder_models": mods,
+              "ladder_areas": areas, "ladder_arm_auto": auto}
+        self.save(cp)
+        self.log("info", "batch_start", batch=batch, profile=cp["profile"], cases=len(items), trials=0,
+                 planned_by="ladder", free=cp["free"])
+        self.dev_line(f"Split loop: ladder batch {batch} started: {len(items)} cases, arm {arm}, "
+                      f"models {', '.join(mods) or 'none'}" + (f"; {len(gaps)} gap(s) in the bank" if gaps else "") + ".")
+        return cp
+
+    def feed_ladder(self, cp: dict) -> int:
+        """The batch's graded ladder rows into ladder.json: per item, its own run's rows in the ladder's arm (rows
+        from the free Groq-only fallback are another model, so they never count). Pass = every graded row passed.
+        Safe to run twice (a crash resume): ladder.feed records a (batch, case) once."""
+        d = ladder.load(self.root)
+        n = 0
+        for i, it in enumerate(cp.get("items") or []):
+            lad = it.get("ladder")
+            if not lad:
+                continue
+            run = f"{cp['batch']}-{i:03d}"
+            arms = cp["arms"] + ("B" if cp.get("ladder_arm_auto") else "")    # a phone item run on its stand-in
+            graded = [r for r in cp.get("rows") or [] if r.get("run") == run and r.get("arm") in arms
+                      and r.get("pass") is not None and not r.get("error")]
+            if not graded:
+                note = f"ladder: {it['case'].get('id')} for {lad['model']} {lad['area']} was not graded, not counted"
+                if note not in cp["notes"]:
+                    cp["notes"].append(note)
+                continue
+            n += ladder.feed(d, lad["model"], lad["area"], int(lad["level"]), all(r["pass"] for r in graded),
+                             str(it["case"].get("id")), cp["batch"])
+        ladder.save(self.root, d)
+        return n
+
     # ----- 2. run -----
     def build_ads(self, combo: dict, meter) -> dict | None:
         if self.ads_for is not None:
@@ -1265,18 +1397,22 @@ class AutoLoop:
 
     def combo_for(self, cp: dict, it: dict) -> dict:
         if self.is_free(cp):
-            return devloop.combo(devloop.GROQ_ONLY_FROM, "ABD", "autoloop", groq_only=True)
-        prof = cp["profile"]
+            return devloop.combo(devloop.GROQ_ONLY_FROM, cp["arms"] if it.get("ladder") else "ABD", "autoloop",
+                                 groq_only=True)
+        prof = it.get("profile") or cp["profile"]       # a ladder item carries its own model's profile
+        arms = cp["arms"]
         if prof == self.cfg["device_profile"] and not self.devices_ok()[0]:
-            prof = cp["standin_profile"]                # phones not allowed right now: the API stand-in
-        return devloop.combo(prof, cp["arms"], "autoloop")
+            prof = it.get("standin_profile") or cp["standin_profile"]    # phones not allowed now: the API stand-in
+            if it.get("ladder") and cp.get("ladder_arm_auto"):
+                arms = "B"                              # arm A of a stand-in is the Groq-first chain, not the model
+        return devloop.combo(prof, arms, "autoloop")
 
     def error_rows(self, cp: dict, i: int, it: dict, why: str) -> list[dict]:
         c = it["case"]
         return [{"run": f"{cp['batch']}-{i:03d}", "case": c.get("id"), "area": c.get("area"), "level": c.get("level"),
                  "arm": a, "pass": None, "grade": "error", "answer": "", "error": why[:300], "simulated": True,
                  "batch": cp["batch"], "trial": bool(it.get("trial")), "tags": ["route"]}
-                for a in ("ABD" if self.is_free(cp) else cp["arms"])]
+                for a in ("ABD" if self.is_free(cp) and not it.get("ladder") else cp["arms"])]
 
     def run_case(self, cp: dict, i: int, it: dict, meter, cache: dict) -> list[dict]:
         combo = self.combo_for(cp, it)
@@ -1538,6 +1674,8 @@ class AutoLoop:
         history = self.history()
         prev = history[-1] if history else None
         summ = summarize(cp["rows"])
+        if cp.get("ladder"):
+            self.feed_ladder(cp)
         cp["trials"] = facts = self.trial_facts(cp)
         self.ask_bank_add(cp, facts)
         end = self.now()
@@ -1555,6 +1693,8 @@ class AutoLoop:
                  "cases": len(cp["items"]), "cost_usd": cp.get("cost_usd", 0.0), "calls": cp.get("calls", 0),
                  "tokens_in": cp.get("tokens_in", 0), "tokens_out": cp.get("tokens_out", 0),
                  "simulated_rows": summ["simulated"], "report": str(rpath), "planned_by": cp.get("planned_by")}
+        if cp.get("ladder"):
+            entry["ladder"] = True
         if not already:                                 # a crash resume never adds it (or posts it) twice
             append_jsonl(self.root / "history.jsonl", entry)
         cp["status"] = "done"
@@ -1586,7 +1726,7 @@ class AutoLoop:
             verdict = "too few graded answers to compare split and solo"
         sim = " (all rows are stand-ins: simulated, nothing promotes)" if s["simulated"] == len(cp["rows"]) else ""
         L = [f"# Split loop report {cp['batch']}", "",
-             f"Verdict: {verdict}; split {sp[0]}/{sp[1]}, solo {so[0]}/{so[1]} on {len(cp['items'])} cases"
+             f"**Verdict:** {verdict}; split {sp[0]}/{sp[1]}, solo {so[0]}/{so[1]} on {len(cp['items'])} cases"
              f"{sim}. ${float(cp.get('cost_usd') or 0):.2f} spent.", "",
              "## What we tested",
              f"- Profile: {cp['profile']} (subject {cp['subject']})" + (", then the free Groq-only profile (arms A, B, D)"
@@ -1602,6 +1742,10 @@ class AutoLoop:
             L.append(f"- {area}: {d['passes']}/{d['n']} pass")
         L.append(f"- Open (not graded): {s['open']}; errors: {s['errors']}; simulated rows: {s['simulated']} of "
                  f"{len(cp['rows'])}.")
+        if cp.get("ladder"):
+            L += [""] + ladder.limits_lines(ladder.load(self.root), cp.get("ladder_models") or [],
+                                            cp.get("ladder_areas") or [], self.cfg.get("main_chat_needs") or {},
+                                            self.cfg.get("n30_model"))
         L += ["", "## What got better"]
         if prev and prev.get("arms_pass"):
             got = []
