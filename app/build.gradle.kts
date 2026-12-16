@@ -193,3 +193,29 @@ kotlin {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
+
+// Finish plan step 8: the farm APK goes onto worker phones, so nothing about a real person may be
+// packed into it. This runs after every assembleFarm and fails the build if the APK holds a starter
+// memory file (assets/**/seed*) or any asset line in the memory pack format for a personal category.
+val verifyFarmApk by tasks.registering {
+    doLast {
+        val apk = layout.buildDirectory.file("outputs/apk/farm/app-farm.apk").get().asFile
+        check(apk.isFile) { "verifyFarmApk: no farm APK at $apk" }
+        val personal = Regex("""^(SELF|FACT|PREFERENCE|PERSON|EVENT|PLAN|NOTE)\t""")
+        val problems = mutableListOf<String>()
+        ZipFile(apk).use { zip ->
+            for (entry in zip.entries()) {
+                if (!entry.name.startsWith("assets/") || entry.isDirectory) continue
+                val file = entry.name.substringAfterLast('/')
+                if (file.startsWith("seed", ignoreCase = true)) problems += "${entry.name}: a starter memory file"
+                if (file.substringAfterLast('.', "").lowercase() in setOf("tsv", "txt", "md", "json", "jsonl", "csv")) {
+                    val hits = zip.getInputStream(entry).bufferedReader().useLines { lines -> lines.count { personal.containsMatchIn(it) } }
+                    if (hits > 0) problems += "${entry.name}: $hits memory-pack lines"
+                }
+            }
+        }
+        check(problems.isEmpty()) { "The farm APK must hold made-up data only:\n" + problems.joinToString("\n") }
+        println("verifyFarmApk: ok, no starter memory in ${apk.name}")
+    }
+}
+tasks.matching { it.name == "assembleFarm" }.configureEach { finalizedBy(verifyFarmApk) }
