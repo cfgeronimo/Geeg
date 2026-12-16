@@ -961,7 +961,7 @@ async function loadSettings() {
   } else $("pair").textContent = "No phone key set.";
   $("disk").textContent = `${st.root}: ${st.free_gb} GB free of ${st.total_gb} GB, ${st.backups.length} backups kept.`;
   $("ct").innerHTML = ch.map(c => `<tr><td>${esc(c.title || c.id)}</td><td>${esc(c.device)}</td><td>${c.messages}</td><td>${esc(c.snip || "")}</td></tr>`).join("") || `<tr><td colspan="4" class="mute">No saved chats yet.</td></tr>`;
-  $("paid").textContent = Object.entries(cl).map(([n, v]) => `${n}: ${v.key_set ? "key set" : "no key"}${v.model ? " (" + v.model + ")" : ""}`).join(" · ") + ". Used only when you pick one.";
+  $("paid").textContent = Object.entries(cl).map(([n, v]) => `${n}: ${v.key_set ? "key set" + (v.source === "key.dat" ? " (key.dat)" : "") : "no key"}${v.model ? " (" + v.model + ")" : ""}`).join(" · ") + ". Used only when you pick one.";
 }
 async function paidKey(key, test) {
   try { const r = await api("/cloud", { provider: $("pkprov").value, key, test });

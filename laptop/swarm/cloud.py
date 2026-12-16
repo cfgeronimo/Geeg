@@ -7,6 +7,11 @@ request at a time, keys only on the laptop (environment variables), every answer
   chatgpt   OPENAI_API_KEY,    model GEEG_OPENAI_MODEL (required: set the one cfg pays for)
   deepseek  DEEPSEEK_API_KEY,  model GEEG_DEEPSEEK_MODEL (default deepseek-flash; thinking off unless GEEG_DEEPSEEK_THINK=1)
 
+For Claude, cfg's key is also read from C:\\Tools\\claude-api\\key.dat (cfg, 2026-12-16): the file the Claude Code launcher
+uses, encrypted with Windows DPAPI for cfg's Windows user. It is decrypted at the moment of a request, held only for that
+request, and never written, logged or put in an environment variable. GEEG_CLAUDE_KEYDAT points elsewhere; "off" stops it.
+Claude stays opt-in: nothing routes to it unless cfg picks it.
+
 A key can also be pasted in Settings: it is kept in paid_keys.json next to the app's data on the laptop (never in
 the repository, never shown again, never sent anywhere but its own provider). DeepSeek is an option only (cfg,
 2026-12-16: "I just want it built but it doesn't need to be the main thing right now"): nothing routes to it by
@@ -59,9 +64,66 @@ def _saved() -> dict:
         return {}
 
 
+KEYDAT = {"claude": r"C:\Tools\claude-api\key.dat"}
+
+
+def keydat_path(n: str) -> str | None:
+    if n not in KEYDAT or os.name != "nt":
+        return None
+    p = os.environ.get("GEEG_CLAUDE_KEYDAT")
+    if p and p.lower() == "off":
+        return None
+    if not p and "unittest" in sys.modules:      # a test never reads cfg's real key
+        return None
+    return p or KEYDAT[n]
+
+
+def _dpapi(hex_text: str) -> str | None:
+    """ConvertFrom-SecureString's output (hex of a DPAPI blob of UTF-16 text) -> the text, for this Windows user only."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+    try:
+        raw = bytes.fromhex(hex_text.strip())
+    except ValueError:
+        return None
+    buf = ctypes.create_string_buffer(raw, len(raw))
+    src, out = Blob(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), Blob()
+    if not ctypes.windll.crypt32.CryptUnprotectData(ctypes.byref(src), None, None, None, None, 0, ctypes.byref(out)):
+        return None
+    try:
+        text = ctypes.string_at(out.pbData, out.cbData).decode("utf-16-le", errors="replace")
+    finally:
+        ctypes.windll.kernel32.LocalFree(out.pbData)
+    return text.strip() or None
+
+
+def _from_keydat(n: str) -> str | None:
+    p = keydat_path(n)
+    if not p:
+        return None
+    try:
+        with open(p, encoding="utf-8-sig") as f:
+            return _dpapi(f.read())
+    except (OSError, ValueError):
+        return None
+
+
+def source_of(n: str) -> str | None:
+    """Where the key would come from, without reading it out: "env", "settings", "key.dat" or None."""
+    if os.environ.get(PROVIDERS[n]["key"]):
+        return "env"
+    if _saved().get(n):
+        return "settings"
+    p = keydat_path(n)
+    return "key.dat" if p and os.path.isfile(p) else None
+
+
 def key_of(n: str) -> str | None:
-    """The environment variable wins; otherwise the key pasted in Settings."""
-    return os.environ.get(PROVIDERS[n]["key"]) or (_saved().get(n) or None)
+    """The environment variable wins; then the key pasted in Settings; then, for Claude, key.dat (decrypted now)."""
+    return os.environ.get(PROVIDERS[n]["key"]) or (_saved().get(n) or None) or _from_keydat(n)
 
 
 def set_key(provider: str, key: str | None) -> bool:
@@ -85,8 +147,10 @@ def set_key(provider: str, key: str | None) -> bool:
 def available() -> dict:
     out = {}
     for n, p in PROVIDERS.items():
-        out[n] = {"key_set": bool(key_of(n)),
-                  "model": os.environ.get(p["model_env"]) or p["default"]}
+        src = source_of(n)
+        out[n] = {"key_set": bool(src), "model": os.environ.get(p["model_env"]) or p["default"]}
+        if src == "key.dat":
+            out[n]["source"] = src
     return out
 
 
