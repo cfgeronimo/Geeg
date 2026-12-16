@@ -170,6 +170,25 @@ class Brain(unittest.TestCase):
         for a in eb.AREAS:
             self.assertGreaterEqual(sum(1 for c in cases.values() if c["area"] == a and c["set"] == "heldout"), 10)
 
+    def test_picks_best_rate_then_faster(self):
+        rows = []
+        for c in self.cases:
+            if c["area"] != "tasks" or c.get("rubric"):
+                continue
+            for model, good, ms in (("small", c["id"].endswith(("0", "1", "2")), 900), ("big", True, 4000), ("big-fast", not c["id"].endswith("h9"), 2000)):
+                rows.append({"case": c["id"], "trial": 0, "phone": "P1", "device": "OnePlus 5T", "model": model, "ms": ms,
+                             "answer": "x", "fixed": "pass" if good else "fail"})
+        eb.dump(self.root / "runs" / "b1" / "results.jsonl", rows)
+        p = eb.picks(self.root)["OnePlus 5T"]["tasks"]
+        self.assertEqual(p["pick"], "big")                  # 100% against 91%: more than 3 points apart
+        self.assertLess(p["models"]["small"]["rate"], 0.5)
+        rows = [r for r in rows if r["model"] != "big-fast" or True]
+        for r in rows:
+            if r["model"] == "big-fast":
+                r["fixed"] = "pass"
+        eb.dump(self.root / "runs" / "b1" / "results.jsonl", rows)
+        self.assertEqual(eb.picks(self.root)["OnePlus 5T"]["tasks"]["pick"], "big-fast")   # same rate: the faster one
+
     def test_bank_refuses_a_double_id(self):
         eb.dump(self.root / "bank" / "more.jsonl", [self.cases[0]])
         with self.assertRaises(ValueError):

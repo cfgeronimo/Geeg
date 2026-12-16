@@ -7,13 +7,14 @@ this file handles the rest, cheaply:
     python evalbrain.py verdicts --run RUN   take Claude's verdicts (runs/RUN/verdicts.jsonl) into the verdict cache
     python evalbrain.py score   --run RUN    per-area pass rates for the run (runs/RUN/summary.json)
     python evalbrain.py gate                 is the N30 stable? (reads every runs/*/summary.json)
+    python evalbrain.py picks                the model bake-off table: best model per area per device (picks.json)
 
 Everything lives in the repo folder evalloop/ (made-up data only), so a new session picks up from git:
     bank/<area>.jsonl      the case bank: {"id","area","set": dev|regression|heldout,"must": bool,"say"|"turns",
                            "expect": {"all": [], "any": [], "none": []}, "tests": "python asserts run on the phone",
                            "rubric": "<rubric id>" for an open answer, "ideal": "what a right answer says"}
     bank/rubrics.json      {"<rubric id>": {"v": 1, "text": "...", "examples": [...]}}; one criterion per rubric
-    runs/<run>/results.jsonl   one line per answer and trial: {"case","trial","phone","answer","fixed": pass|fail|open,
+    runs/<run>/results.jsonl   one line per answer and trial: {"case","trial","phone","device","model","ms","answer","fixed": pass|fail|open,
                                "cause","error"}; "fixed" comes from the code checks
     runs/<run>/packet.jsonl    what Claude judges: grouped by rubric, answers not already in the cache
     runs/<run>/verdicts.jsonl  Claude's lines: {"key","pass": true|false|null,"why","cause"}; null = unknown
@@ -253,17 +254,60 @@ def gate(root: Path) -> dict:
     return {"stable": streak >= STABLE_RUNS, "streak": streak, "needed": STABLE_RUNS, "runs": verdicts[-STABLE_RUNS:]}
 
 
+def picks(root: Path, min_cases: int = 8) -> dict:
+    """The bake-off table: for each device and area, every model's pass rate and median seconds over all runs, and
+    the pick (best pass rate; within 3 points the faster one wins). Result lines carry "model" and "phone"; the
+    device is workers.json's device name when "device" is given, else the phone. Unjudged open answers are left out,
+    so a pick is only as good as what has been judged. A pick here is a proposal: a serving model changes only on
+    cfg's yes."""
+    cases, seen = bank(root), cache(root)
+    rub = rubrics(root)
+    cell = defaultdict(lambda: {"ok": 0, "n": 0, "ms": []})
+    for run_dir in sorted((root / "runs").glob("*/")):
+        for r in lines(run_dir / "results.jsonl"):
+            c = cases.get(r.get("case"))
+            if not c or r.get("error") or not r.get("model"):
+                continue
+            if r.get("fixed") == "open":
+                v = seen.get(key(c["id"], c["rubric"], rub[c["rubric"]]["v"], r.get("answer", "")))
+                if v is None:
+                    continue
+                ok = v["pass"] is True
+            else:
+                ok = r.get("fixed") == "pass"
+            x = cell[(r.get("device") or r.get("phone"), c["area"], r["model"])]
+            x["ok"] += ok
+            x["n"] += 1
+            if r.get("ms"):
+                x["ms"].append(r["ms"])
+    table = defaultdict(dict)
+    for (dev, area, model), x in cell.items():
+        ms = sorted(x["ms"])
+        table[(dev, area)][model] = {"rate": round(x["ok"] / x["n"], 3), "n": x["n"], "median_s": round(ms[len(ms) // 2] / 1000, 1) if ms else None}
+    out = {}
+    for (dev, area), models in sorted(table.items()):
+        ok = {m: v for m, v in models.items() if v["n"] >= min_cases}
+        pick = None
+        if ok:
+            best = max(v["rate"] for v in ok.values())
+            near = {m: v for m, v in ok.items() if v["rate"] >= best - 0.03}
+            pick = min(near, key=lambda m: (near[m]["median_s"] is None, near[m]["median_s"] or 0, -near[m]["rate"], m))
+        out.setdefault(dev, {})[area] = {"pick": pick, "models": models}
+    (root / "picks.json").write_text(json.dumps(out, indent=1, sort_keys=True), encoding="utf-8")
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="The eval loop's brain side: judging packets, verdict cache, scores, stable gate.")
-    ap.add_argument("cmd", choices=("packet", "verdicts", "score", "gate"))
+    ap.add_argument("cmd", choices=("packet", "verdicts", "score", "gate", "picks"))
     ap.add_argument("--run")
     ap.add_argument("--root", default=str(ROOT))
     a = ap.parse_args(argv)
     root = Path(a.root)
-    if a.cmd != "gate" and not a.run:
+    if a.cmd not in ("gate", "picks") and not a.run:
         ap.error("--run is needed")
     out = {"packet": lambda: packet(root, a.run), "verdicts": lambda: take_verdicts(root, a.run),
-           "score": lambda: score(root, a.run), "gate": lambda: gate(root)}[a.cmd]()
+           "score": lambda: score(root, a.run), "gate": lambda: gate(root), "picks": lambda: picks(root)}[a.cmd]()
     print(json.dumps(out, indent=1, sort_keys=True))
     return 0 if a.cmd != "gate" or out["stable"] else 1
 

@@ -98,3 +98,14 @@ Only Apache/MIT code may be copied; so far nothing is copied.
 - https://inspect.aisi.org.uk and https://pypi.org/project/inspect-ai/ (MIT)
 - https://github.com/promptfoo/promptfoo (MIT)
 - https://hamel.dev/notes/llm/ai-product-engineering/evals-error-analysis.html and https://newsletter.pragmaticengineer.com/p/evals
+
+## Model bake-off (cfg, Dec 16, 1:46 AM: "which model is best per use case and what works for each device")
+The same case bank runs against each candidate model on each kind of device, beside the stability runs.
+- Every result line carries the model and the device. `evalbrain.py picks` writes picks.json: per device and
+  area, each model's pass rate and median seconds, and the pick (best pass rate; within 3 points, the faster).
+- Two paths. **Through the app** (the truest for the N30): the test build with one of the model files it accepts.
+  **Straight at a worker's model server** (for worker picks): the phone's server loads a library model for the
+  run and its usual model again afterwards.
+- Candidates come from C:\Models\library and files already on the laptop. Nothing is downloaded.
+- Laptop models go through the laptop app's gate with short answers only, after cfg's 60 W GPU cap.
+- A pick is a proposal. cfg sees the table on one card before any serving model changes.
