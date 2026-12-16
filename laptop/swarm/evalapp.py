@@ -131,6 +131,21 @@ class AppPhones:
         self.p.su(s, f"mkdir -p {remote_dir} && mv /data/local/tmp/{name} {remote_dir}/{name} && "
                      f"chown -R {own} {FILES} && restorecon -R {FILES}", check=False, timeout=300)
 
+    def put_model(self, ph, model: Path) -> str | None:
+        """The model over Wi-Fi (kept in /data/geeg/evalmodels, fetched once per phone), copied into the app's
+        files/models. Big files never go over USB. None when in place, else why not."""
+        import wifimodel as wm
+        s = ph["serial"]
+        if not wm.kept(self.p, s, model.name):
+            r = wm.copy_to(ph["id"], model, self.p)
+            if not r.get("ok"):
+                return f"Wi-Fi model copy: {r.get('why')}"
+        self.p.adb(s, "shell", f"monkey -p {tf.APP_PKG} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 3; "
+                               f"am force-stop {tf.APP_PKG}", check=False)
+        if not wm.place(self.p, s, model.name, f"{FILES}/models", self._owner(ph), FILES):
+            return "model could not be placed in the app's folder"
+        return None
+
     def run_cases(self, ph, name: str, timeout: float) -> str:
         out = str(self.p.adb(ph["serial"], "shell", "am", "instrument", "-w", "-r", "-e", "class",
                              "app.geeg.farm.FarmReplayTest", "-e", "cases", name, tf.RUNNER,
@@ -205,6 +220,8 @@ def prepare(ph, apk, test_apk, model: Path, api, tfp) -> str | None:
         return "not enough free RAM for the model"
     if api.storage_kb(ph) < model.stat().st_size // 1024 + 500_000:
         return "not enough storage for the model"
+    if hasattr(api, "put_model"):
+        return api.put_model(ph, model)
     api.push_file(ph, model, f"{FILES}/models", model.name)
     return None
 

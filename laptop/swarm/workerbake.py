@@ -87,7 +87,15 @@ class Worker:
         return set(str(self.p.su(self.s, "ls /data/geeg/models", check=False)).split())
 
     def push(self, model: str) -> None:
-        self.p.push_root_file(self.s, LIB / model, f"/data/geeg/models/{model}", "600")
+        """Over Wi-Fi into /data/geeg/evalmodels (kept), then linked into /data/geeg/models; never a USB copy."""
+        import wifimodel as wm
+        if not wm.kept(self.p, self.s, model):
+            r = wm.copy_to(self.id, LIB / model, self.p)
+            if not r.get("ok"):
+                raise RuntimeError(f"Wi-Fi model copy to {self.id}: {r.get('why')}")
+        if not wm.place(self.p, self.s, model, "/data/geeg/models"):
+            raise RuntimeError(f"could not place {model} on {self.id}")
+        self.p.su(self.s, f"chmod 600 /data/geeg/models/{model}", check=False)
         self.pushed.append(model)
         self.undo(f"bake-off pushed {model}", f"rm -f /data/geeg/models/{model}")
 
