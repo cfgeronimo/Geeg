@@ -146,10 +146,11 @@ class AppPhones:
             return "model could not be placed in the app's folder"
         return None
 
-    def run_cases(self, ph, name: str, timeout: float) -> str:
+    def run_cases(self, ph, name: str | None, timeout: float, model: str | None = None) -> str:
+        """name None: the app's own built-in cases (tool, sorter, recall, ...; chat skipped without a model)."""
+        args = (["-e", "cases", name] if name else []) + (["-e", "model", model] if model else [])
         out = str(self.p.adb(ph["serial"], "shell", "am", "instrument", "-w", "-r", "-e", "class",
-                             "app.geeg.farm.FarmReplayTest", "-e", "cases", name, tf.RUNNER,
-                             check=False, timeout=timeout))
+                             "app.geeg.farm.FarmReplayTest", *args, tf.RUNNER, check=False, timeout=timeout))
         log = tf.FARM / "evalapp" / f"{ph['id']}.log"   # the runner's own words, for when a phone gives no answers
         log.parent.mkdir(parents=True, exist_ok=True)
         with log.open("a", encoding="utf-8") as f:
@@ -218,9 +219,14 @@ def device_name(ph: dict) -> str:
         return ph["id"]
 
 
-def prepare(ph, apk, test_apk, model: Path, api, tfp) -> str | None:
-    """Install, stop the worker server, check RAM and storage, push the model. None when ready, else why not."""
-    tfp.install(ph, apk, test_apk)
+def pick_apk(ph, apk, apk_fast, tfp) -> str:
+    """The fast (dot-product) build only where the CPU has it."""
+    return apk_fast if apk_fast and hasattr(tfp, "fast") and tfp.fast(ph) else apk
+
+
+def prepare(ph, apk, test_apk, model: Path, api, tfp, apk_fast=None) -> str | None:
+    """Install, stop the worker server, check RAM and storage, place the model. None when ready, else why not."""
+    tfp.install(ph, pick_apk(ph, apk, apk_fast, tfp), test_apk)
     api.stop_worker(ph)
     if api.free_kb(ph) < MIN_FREE_KB:
         return "not enough free RAM for the model"
@@ -273,7 +279,7 @@ def play(ph, items, api, tfp, run_id, log, feed=None, model: str | None = None) 
                 feed.line(pid, "case", case=it["id"], text=it.get("say") or "\n---\n".join(it.get("turns") or []))
             cases_file.write_text("".join(json.dumps(c) + "\n" for c in phone_cases(part)), encoding="utf-8")
             api.push_file(ph, cases_file, FILES, name)
-            api.run_cases(ph, name, timeout=CASE_LIMIT_MS / 1000 * len(part) + 120)
+            api.run_cases(ph, name, timeout=CASE_LIMIT_MS / 1000 * len(part) + 120, model=model)
             got = api.results(ph)
             st["rows"] += got
             byid = {i["id"]: i for i in part}
@@ -311,9 +317,9 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
         root: Path = ef.ROOT, sh=ef._sh, push: bool = True, farm: Path = tf.FARM, log=print,
         sets: tuple[str, ...] = ("dev", "regression", "heldout"), meta: dict | None = None,
         limit: int | None = None, case_files: list[Path] | None = None, only_ids: list[str] | None = None,
-        feed=None) -> dict:
+        feed=None, apk_fast: str | None = None, nonmodel: tuple[str, ...] = ()) -> dict:
     allowed: list = []
-    bad = tf.scan_apk(apk, allowed) + tf.scan_apk(test_apk, allowed)
+    bad = tf.scan_apk(apk, allowed) + tf.scan_apk(test_apk, allowed) + (tf.scan_apk(apk_fast, allowed) if apk_fast else [])
     if bad:
         return {"refused": bad}
     api, tfp = api or AppPhones(), tfp or tf.Phones()
@@ -324,18 +330,39 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
         pool = ef.load_bank(root)
     cases = {c["id"]: c for c in pool if c.get("set", "dev") in sets and (not only_ids or c["id"] in only_ids)}
     items = ef.trials(list(cases.values())[:limit] if limit else list(cases.values()))
-    free = [p for p in tfp.list() if p["id"] in phones and tf.eligible(p) in (None, "busy")
+    listed = tfp.list()
+    free = [p for p in listed if p["id"] in phones and tf.eligible(p) in (None, "busy")
             and (p.get("batt_level") or 0) >= 20]
+    small = [p for p in listed if p["id"] in nonmodel and p["id"] not in phones and tf.eligible(p) in (None, "busy")
+             and (p.get("batt_level") or 0) >= 20]
+    left_out = [{"phone": p["id"], "why": tf.eligible(p) or "battery under 20%"} for p in listed
+                if (p["id"] in phones or p["id"] in nonmodel) and p not in free and p not in small]
     shares = split_by_area(items, [p["id"] for p in free])
     byid = {p["id"]: p for p in free}
     states: dict[str, dict] = {}
-    tf.hold(list(shares), farm)
+    tf.hold(list(shares) + [p["id"] for p in small], farm)
     t0 = time.time()
+    app_rows: list[dict] = []
     try:
+        def builtin(ph):  # phones without room for the model: the app's own non-model cases
+            try:
+                tfp.install(ph, pick_apk(ph, apk, apk_fast, tfp), test_apk)
+                api.run_cases(ph, None, timeout=900)
+                for r in api.results(ph):
+                    r["phone"] = ph["id"]
+                    app_rows.append(r)
+                    phonelog_event(ph["id"], "case", run=run_id, case=r.get("id"), ms=r.get("ms"), ok=r.get("pass"))
+            except Exception as e:  # noqa: BLE001
+                app_rows.append({"phone": ph["id"], "error": type(e).__name__})
+        import phonelog
+        phonelog_event = phonelog.event
+        side = [threading.Thread(target=builtin, args=(p,), daemon=True) for p in small]
+        for th in side:
+            th.start()
         # bytes one phone at a time (install, model push), then the cases side by side
         ready = []
         for pid in shares:
-            why = prepare(byid[pid], apk, test_apk, model, api, tfp)
+            why = prepare(byid[pid], apk, test_apk, model, api, tfp, apk_fast)
             if why:
                 states[pid] = {"phone": pid, "rows": [], "stopped": why}
             else:
@@ -348,8 +375,15 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
             th.start()
         for th in threads:
             th.join(CASE_LIMIT_MS / 1000 * 60)
+        for th in side:
+            th.join(1000)
     finally:
         clean = {}
+        for p in small:
+            try:
+                clean[p["id"]] = api.cleanup(p)
+            except Exception:  # noqa: BLE001
+                clean[p["id"]] = False
         for pid in shares:
             ph = byid[pid]
             try:
@@ -385,6 +419,9 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
                          "device": devices.get(pid, pid), "route": r.get("route")})
     rows.sort(key=lambda r: (r["case"], r["trial"]))
     ef.write_results(run_id, rows, root)
+    if small:  # the app's own non-model cases from the small phones, apart from the bank's results
+        (root / "runs" / run_id / "app_cases.json").write_text(json.dumps(
+            [{k: r.get(k) for k in ("phone", "id", "kind", "pass", "ms", "error")} for r in app_rows], indent=1) + "\n")
     (root / "runs" / run_id / "run.json").write_text(json.dumps(
         {"run": run_id, "model": model.name, "phones": sorted(states), "sets": list(sets), **(meta or {})}, indent=1) + "\n")
     sh([sys.executable, "evalbrain.py", "packet", "--run", run_id]
@@ -404,7 +441,12 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
             "errors": sum(1 for r in rows if r["error"]),
             "pass": sum(r["fixed"] == "pass" for r in rows), "fail": sum(r["fixed"] == "fail" for r in rows),
             "open": sum(r["fixed"] == "open" for r in rows), "seconds": round(time.time() - t0, 1),
-            "allowed_files": allowed, "partial": any(st.get("partial") for st in states.values())}
+            "allowed_files": allowed, "partial": any(st.get("partial") for st in states.values()),
+            "left_out": left_out,
+            "app_cases": {p["id"]: {"ran": sum(1 for r in app_rows if r.get("phone") == p["id"] and "pass" in r),
+                                    "passed": sum(1 for r in app_rows if r.get("phone") == p["id"] and r.get("pass")),
+                                    "error": next((r["error"] for r in app_rows if r.get("phone") == p["id"]
+                                                   and r.get("error")), None)} for p in small}}
 
 
 def main(argv: list[str]) -> int:

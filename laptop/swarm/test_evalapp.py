@@ -43,7 +43,7 @@ class Api:
         if name.endswith(".jsonl"):
             self.pending[ph["id"]] = [json.loads(l) for l in body.splitlines()]
 
-    def run_cases(self, ph, name, timeout): self.log.append(("cases", ph["id"]))
+    def run_cases(self, ph, name, timeout, model=None): self.log.append(("cases", ph["id"]))
 
     def results(self, ph):
         if ph["id"] in self.empty:
@@ -86,6 +86,34 @@ class EvalAppTest(unittest.TestCase):
 
     def rows(self):
         return [json.loads(l) for l in (self.root / "runs" / "r1" / "results.jsonl").read_text().splitlines()]
+
+    def test_small_phones_run_the_apps_own_cases_and_fast_cpus_get_the_fast_build(self):
+        class A(Api):
+            def results(s, ph):
+                if ph["id"] == "P5":
+                    return [{"id": "tool-01", "kind": "tool", "pass": True, "ms": 12},
+                            {"id": "sorter-01", "kind": "sorter", "pass": False, "ms": 3}]
+                return super().results(ph)
+
+        class F(WakePhones):
+            got = {}
+
+            def fast(s, ph):
+                return ph["id"] in ("P5", "P7")
+
+            def install(s, ph, apk, test_apk):
+                s.got[ph["id"]] = Path(apk).name
+                return super().install(ph, apk, test_apk)
+        fast = Path(self.tmp.name) / "fast.apk"
+        fast.write_bytes(self.apk.read_bytes())
+        fake = F([phone(1), phone(5), phone(7)])
+        out = ea.run("r1", str(self.apk), str(self.tapk), self.model, api=A(), tfp=fake, root=self.root,
+                     sh=lambda c, cwd: 0, farm=Path(self.tmp.name) / "farm", log=lambda m: None,
+                     phones=("P1", "P7"), nonmodel=("P5",), apk_fast=str(fast))
+        self.assertEqual(out["app_cases"]["P5"], {"ran": 2, "passed": 1, "error": None})
+        self.assertEqual(fake.got, {"P1": self.apk.name, "P5": "fast.apk", "P7": "fast.apk"})
+        self.assertTrue((self.root / "runs" / "r1" / "app_cases.json").exists())
+        self.assertNotIn("P5", {r["phone"] for r in self.rows()})
 
     def test_only_safe_fields_reach_the_phone(self):
         api = Api()

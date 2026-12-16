@@ -62,6 +62,9 @@ def main(argv: list[str], app=None, bake=None, laptop=None, log=print, root: Pat
     a.add_argument("--via", choices=("app", "workers", "laptop"), default="app")
     a.add_argument("--apk", default=str(APK / "farm" / "app-farm.apk"))
     a.add_argument("--test-apk", default=str(APK / "androidTest" / "farm" / "app-farm-androidTest.apk"))
+    a.add_argument("--apk-fast", help="dot-product app build for phones whose CPU has it")
+    a.add_argument("--sha", help="expected SHA-256: app=..,test=..[,fast=..]; refused on any mismatch")
+    a.add_argument("--small", default="P5,P6,P8", help="phones without room for the model: the app's own cases")
     a.add_argument("--no-push", action="store_true")
     o = a.parse_args(argv)
     root = root or ef.ROOT
@@ -71,6 +74,14 @@ def main(argv: list[str], app=None, bake=None, laptop=None, log=print, root: Pat
     day = time.strftime("%Y%m%d")
     from feed import Feed, NoFeed
     feed = NoFeed() if app or bake or laptop else Feed("eval" if o.via == "app" else "bake", f"{day}-{o.via}")
+    if o.via == "app" and app is None:
+        import testfarm as tf
+        want = dict(x.split("=", 1) for x in (o.sha or "").split(",") if "=" in x)
+        got = {"app": o.apk, "test": o.test_apk, **({"fast": o.apk_fast} if o.apk_fast else {})}
+        bad = [k for k, f in got.items() if not want.get(k) or (tf.sha256(f) or "").lower() != want[k].lower()]
+        if bad:
+            log(f"refused: APK hash not given or not matching: {', '.join(bad)}")
+            return 2
     if o.via == "app":
         names = [SERVING] if o.models == "serving" else list(APP_MODELS) if o.models == "all" else o.models.split(",")
         missing = [n for n in names if n not in APP_MODELS or not find_model(n)]
@@ -83,9 +94,10 @@ def main(argv: list[str], app=None, bake=None, laptop=None, log=print, root: Pat
 
             def app(run_id, model, **kw):
                 with heavy(f"eval loop run {run_id} (farm build, model on the phones)"):
-                    return evalapp.run(run_id, o.apk, o.test_apk, model, feed=Feed("eval", run_id), **kw)
+                    return evalapp.run(run_id, o.apk, o.test_apk, model, feed=Feed("eval", run_id), apk_fast=o.apk_fast,
+                                       nonmodel=tuple(x for x in o.small.split(",") if x), **kw)
         for run_id, name in zip(next_ids(day, names, root), names):
-            out = app(run_id, find_model(name), phones=tuple(p for p in phones if p != "P8" or "P8" in o.phones),
+            out = app(run_id, find_model(name), phones=tuple(p for p in phones if p not in o.small.split(",") and (p != "P8" or "P8" in o.phones)),
                       sets=sets, meta=meta, push=not o.no_push)
             log(line(out))
             if out.get("refused"):
