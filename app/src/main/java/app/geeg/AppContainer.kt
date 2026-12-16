@@ -131,10 +131,14 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     )
 
     @Volatile private var memorySyncOn = false
+    @Volatile private var smartConversationOn = false
 
     /** The phone side of the memory sync to the laptop app (switch "Share memory with the laptop"). */
     val memorySync by lazy {
-        app.geeg.mind.MemorySync(memory, app.geeg.mind.SqliteSyncStore(appContext), post = { body -> postToLaptop("/mind/sync", body) }, notes = plainNotes)
+        app.geeg.mind.MemorySync(memory, app.geeg.mind.SqliteSyncStore(appContext), post = { body -> postToLaptop("/mind/sync", body) }, notes = plainNotes,
+            // A trait suggestion from the laptop's reflection only counts while Smart conversation is on.
+            traits = { trait, delta, text, why -> if (smartConversationOn) personality.fromLaptop(trait, delta, text, why) else null },
+        )
     }
 
     /** The laptop's read-only copy of the conversations (step 7.7); rides on the memory sync switch. */
@@ -212,6 +216,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
             laptopLinks.importFrom(File(appContext.filesDir, "laptop_link.json"))
             runCatching { app.geeg.mind.Playbook.use(appContext.assets.open(app.geeg.mind.Playbook.ASSET).bufferedReader().use { it.readText() }) }
+            app.geeg.laptop.HandoffMeta.extras = { conversation, call -> mindLayer.handoffExtras(conversation, call) }
             launch { handoff.watch({ url -> app.geeg.laptop.Handoff.httpReachable(url) }) }
             launch {
                 // Past conversations go to the laptop's read-only copy once a minute, while memory is shared.
@@ -234,6 +239,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
             assistSettings.settings.collect {
                 handoffOn = it.laptopHandoff
                 memorySyncOn = it.memorySync
+                smartConversationOn = it.smartConversation
             }
         }
     }
@@ -308,6 +314,9 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     /** Each project's files: `files/projects/<id>/`. */
     fun projectFolder(id: Long) = File(appContext.filesDir, "projects/$id").apply { mkdirs() }
 
+    /** The personality that grows (step 7.4): one append-only log in files/personality.tsv. */
+    val personality by lazy { app.geeg.mind.Personality(app.geeg.mind.Personality.TraitLog.InFile(File(appContext.filesDir, "personality.tsv"))) }
+
     /** Projects and memory, and Geeg's persona (`app.geeg.mind`); both switches off by default. */
     val mindLayer by lazy {
         app.geeg.mind.MindLayer(
@@ -317,6 +326,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
             memory = memory,
             intentions = app.geeg.mind.Intentions(memory, atHome = { homePlace.atHome() }),
             recall = { question -> recallFromLaptop(question) },
+            personality = personality,
         )
     }
 

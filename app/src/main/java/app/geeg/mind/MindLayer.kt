@@ -20,7 +20,19 @@ class MindLayer(
     private val intentions: Intentions? = null,
     /** The laptop's search over memory and past chats (step 7.7); empty when away, slow or off. */
     private val recall: (suspend (String) -> List<LaptopRecall.Hit>)? = null,
+    /** The personality that grows (step 7.4); part of "Smart conversation". */
+    private val personality: Personality? = null,
 ) {
+    /** The cue and trait lines that go with a hand-off to the laptop (step 7.3); empty while Smart conversation is off. */
+    suspend fun handoffExtras(conversation: List<ChatMessage>, call: Boolean): Map<String, String> {
+        if (!switches.get().smartConversation) return emptyMap()
+        val cue = runCatching { cues.lines(conversation, now(), call).joinToString(" ").take(300) }.getOrDefault("")
+        return buildMap {
+            if (cue.isNotBlank()) put("cue", cue)
+            personality?.let { p -> runCatching { p.wire() }.getOrNull()?.let { put("traits", it) } }
+        }
+    }
+
     private var reflectedDay = -1L
 
     /** A tool failed for [request] (called by the tools when "Projects and memory" is on). */
@@ -40,6 +52,10 @@ class MindLayer(
                 reflectedDay = day
                 Reflection.run(memory, now())
             }
+        }
+        if (switches.get().smartConversation && personality != null) {
+            runCatching { personality.command(latest) }.getOrNull()?.let { return it }
+            runCatching { personality.fromMessage(latest) }
         }
         intentions?.capture(latest)?.let { return it }
         val handled = synchronized(mind) { mind.handle(latest, lastAnswer)?.let { r -> r to mind.linkFor(r) } } ?: return null
@@ -84,6 +100,7 @@ class MindLayer(
             null
         }
         val lines = due.map { "First, in one short sentence, remind cfg (they asked you to): $it" } +
+            listOfNotNull(runCatching { personality?.line() }.getOrNull()) +
             listOfNotNull(recalled) +
             listOfNotNull(synchronized(mind) { mind.context(conversation) }) +
             cues.lines(conversation, now(), call = extraRules.isNotEmpty())

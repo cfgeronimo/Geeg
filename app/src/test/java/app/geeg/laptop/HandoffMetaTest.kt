@@ -24,4 +24,10 @@ class HandoffMetaTest {
         assertEquals("L1 qwen3.5-9b, checked by Claude", HandoffMeta.answeredBy("L1 qwen3.5-9b", null, "Claude"))
         assertEquals("P2 qwen3.5-2b", HandoffMeta.answeredBy("qwen3.5-2b", "P2", ""))
     }
+
+    @Test
+    fun cueAndTraitsRideAlongAndNothingElseDoes() {
+        val sent = HandoffMeta.forRequest("hi there", call = false, extras = mapOf("cue" to "It's evening.", "traits" to "warmth 0.7", "token" to "x", "kind" to "HACK"))
+        assertEquals(mapOf("kind" to "QUICK_ANSWER", "difficulty" to 0, "call" to false, "cue" to "It's evening.", "traits" to "warmth 0.7"), sent)
+    }
 }

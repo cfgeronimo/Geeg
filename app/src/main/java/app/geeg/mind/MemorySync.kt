@@ -44,6 +44,12 @@ class MemorySync(
      * "forget…" removes both.
      */
     private val notes: app.geeg.tools.NotesStore? = null,
+    /**
+     * Applies a personality suggestion inside the phone's own limits (trait, delta, text, why): true
+     * when a trait moved, false when the limits declined it, null to leave it open for later (the
+     * feature is off). Without this, trait suggestions stay open, as before.
+     */
+    private val traits: ((String?, Double?, String?, String?) -> Boolean?)? = null,
 ) {
     data class Reply(val code: Int, val body: String)
 
@@ -153,7 +159,16 @@ class MemorySync(
         for (i in 0 until list.length()) {
             val s = list.optJSONObject(i) ?: continue
             val sid = s.optLong("sid", -1)
-            if (sid < 0 || sid in open || s.optString("kind") != "memory") continue
+            if (sid < 0 || sid in open) continue
+            if (s.optString("kind") == "trait") {
+                // The phone decides: within its daily and overall limits the nudge is applied and logged, else declined.
+                val apply = traits ?: continue
+                val delta = if (s.has("delta")) s.optDouble("delta").takeIf { !it.isNaN() } else null
+                val moved = runCatching { apply(s.optString("trait").ifBlank { null }, delta, s.optString("text").ifBlank { null }, s.optString("why").ifBlank { null }) }.getOrNull() ?: continue
+                store.addHandled(SyncStore.Handled(sid, moved, null))
+                continue
+            }
+            if (s.optString("kind") != "memory") continue
             val category = MemoryCategory.entries.firstOrNull { it.name == s.optString("category") } ?: continue
             val text = s.optString("text").trim()
             // "explicit": cfg typed "remember that…" on the laptop, which no longer writes memory itself.

@@ -24,10 +24,15 @@ object HandoffMeta {
         }
     }
 
-    fun forRequest(request: String, call: Boolean = inCall): Map<String, Any> {
+    fun forRequest(request: String, call: Boolean = inCall, extras: Map<String, String> = emptyMap()): Map<String, Any> {
         val job = TaskPlacement.classify(request)
-        return mapOf("kind" to job.name, "difficulty" to difficulty(request, job), "call" to call)
+        // "cue" and "traits" (step 7.3) ride along when Smart conversation gives them.
+        return mapOf<String, Any>("kind" to job.name, "difficulty" to difficulty(request, job), "call" to call) +
+            extras.filterKeys { it == "cue" || it == "traits" }.filterValues { it.isNotBlank() }
     }
+
+    /** Set by the app: the cue and trait lines for a conversation (see MindLayer.handoffExtras). */
+    @Volatile var extras: (suspend (List<app.geeg.providers.ChatMessage>, Boolean) -> Map<String, String>)? = null
 
     /** "L1", or "L1, checked by Claude" when the laptop says another model checked the answer. */
     fun answeredBy(model: String, by: String?, checkedBy: String?): String {

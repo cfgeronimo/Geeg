@@ -30,6 +30,12 @@ class LaptopClient(
 
     override suspend fun complete(model: String, messages: List<ChatMessage>, apiKey: ApiKey): ProviderResult {
         if (!network.onWifi() && !allowOffWifi) return unavailable("The laptop is only used on home Wi-Fi")
+        // The cue and trait lines (Smart conversation) go with hand-offs to the laptop app.
+        val extras = if (model.startsWith("geeg-")) {
+            runCatching { app.geeg.laptop.HandoffMeta.extras?.invoke(messages, app.geeg.laptop.HandoffMeta.inCall) }.getOrNull().orEmpty()
+        } else {
+            emptyMap()
+        }
         return callWithOpenAiSdk(
             NAME,
             "$hubUrl/v1",
@@ -38,11 +44,11 @@ class LaptopClient(
             connectTimeout = connectTimeout,
             ioFailure = { unavailable("Could not reach the laptop") },
         ) { client ->
-            toResult(client.chat().completions().create(params(model, messages)).await(), model)
+            toResult(client.chat().completions().create(params(model, messages, extras)).await(), model)
         }
     }
 
-    private fun params(model: String, messages: List<ChatMessage>): ChatCompletionCreateParams {
+    private fun params(model: String, messages: List<ChatMessage>, extras: Map<String, String> = emptyMap()): ChatCompletionCreateParams {
         val builder = ChatCompletionCreateParams.builder()
             .model(model)
             .maxTokens(MAX_OUTPUT_TOKENS)
@@ -50,7 +56,7 @@ class LaptopClient(
         // The laptop app sorts hand-offs by kind and difficulty (smallest model first, checked, then up).
         if (model.startsWith("geeg-")) {
             val asked = messages.lastOrNull { it.role == ChatMessage.Role.USER }?.text.orEmpty()
-            builder.putAdditionalBodyProperty("geeg", com.openai.core.JsonValue.from(app.geeg.laptop.HandoffMeta.forRequest(asked)))
+            builder.putAdditionalBodyProperty("geeg", com.openai.core.JsonValue.from(app.geeg.laptop.HandoffMeta.forRequest(asked, extras = extras)))
         }
         for (message in messages) {
             when (message.role) {

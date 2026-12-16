@@ -218,4 +218,28 @@ class MemorySyncTest {
         assertEquals(1, laptop.copy.size)
         assertNull(laptop.copy["2"])
     }
+
+    @Test
+    fun traitSuggestionsAreAnsweredByThePhonesOwnLimitsOrLeftOpenWhenOff() = runTest {
+        val personality = Personality(Personality.TraitLog.InMemory(), { 1_797_400_000_000 })
+        var on = false
+        val withTraits = MemorySync(memory, store, post = { laptop.post(it) },
+            traits = { trait, delta, text, why -> if (on) personality.fromLaptop(trait, delta, text, why) else null })
+        laptop.suggestions += JSONObject().put("sid", 21).put("kind", "trait").put("text", "patience +0.1").put("why", "asked twice for slower steps")
+        laptop.suggestions += JSONObject().put("sid", 22).put("kind", "trait").put("text", "patience +0.1")
+        laptop.suggestions += JSONObject().put("sid", 23).put("kind", "trait").put("text", "obedience +0.1")
+
+        // Smart conversation off: nothing moves and the suggestions stay open.
+        assertEquals(MemorySync.Outcome.SYNCED, withTraits.syncOnce())
+        assertEquals(3, laptop.suggestions.size)
+        assertEquals(0.5, personality.values().getValue("patience"), 1e-9)
+
+        on = true
+        assertEquals(MemorySync.Outcome.SYNCED, withTraits.syncOnce())
+        assertTrue(laptop.suggestions.isEmpty())
+        // One step applied; the second the same day and the unknown trait were declined.
+        assertEquals(0.6, personality.values().getValue("patience"), 1e-9)
+        val answers = laptop.bodies.flatMap { b -> b.getJSONArray("handled").let { h -> (0 until h.length()).map { h.getJSONObject(it) } } }
+        assertEquals(mapOf(21L to true, 22L to false, 23L to false), answers.associate { it.getLong("sid") to it.getBoolean("accepted") })
+    }
 }
