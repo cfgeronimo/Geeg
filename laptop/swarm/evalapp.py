@@ -329,6 +329,12 @@ def play(ph, items, api, tfp, run_id, log, feed=None, model: str | None = None, 
                           of=len(items), ok={"pass": True, "fail": False}.get(fixed))
                 phonelog.event(pid, "case", run=run_id, case=r.get("id"), ms=r.get("ms"),
                                ok={"pass": True, "fail": False}.get(fixed))
+            seen = {r.get("id") for r in got}
+            if got:  # a try the app skipped without a word is named, not lost
+                for it in part:
+                    if it["id"] not in seen:
+                        st["rows"].append({"id": it["id"], "got": "", "error": "no answer from the app"})
+                        phonelog.event(pid, "failure", run=run_id, case=it["id"], why="no answer from the app")
             if not got:
                 st["stopped"] = "the app gave no answers (model not loaded?)"
                 feed.line(pid, "error", text=st["stopped"])
