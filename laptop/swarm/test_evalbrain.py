@@ -250,6 +250,12 @@ class Brain(unittest.TestCase):
                 r["fixed"] = "pass"
         eb.dump(self.root / "runs" / "b1" / "results.jsonl", rows)
         self.assertEqual(eb.picks(self.root)["OnePlus 5T"]["tasks"]["pick"], "big-fast")   # same rate: the faster one
+        for r in rows:
+            r["simulated"] = r["model"] == "big-fast"       # a Claude stand-in answered: never a model's result
+        eb.dump(self.root / "runs" / "b1" / "results.jsonl", rows)
+        p = eb.picks(self.root)["OnePlus 5T"]["tasks"]
+        self.assertNotIn("big-fast", p["models"])
+        self.assertEqual(p["pick"], "big")
 
     def test_levels_tags_and_scores(self):
         _, s = self.full("r1", fail={"coding-d3", "coding-d4"})      # levels 4 and 5 of coding fail
