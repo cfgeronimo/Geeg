@@ -530,5 +530,23 @@
   "safety": 5,
   "tool args": 3
  },
+ "tokens": {
+  "by_area": {},
+  "by_level": {},
+  "by_phone": {},
+  "claude_judge": {
+   "how": "chars/4 of packet + rubrics in, verdicts out; excludes the judge's own reading and reasoning (a floor)",
+   "in_est": 5971,
+   "out_est": 1853
+  },
+  "lines_measured": 0,
+  "not_measured": 171,
+  "per_line": null,
+  "phone_total": {
+   "completion": 0,
+   "prompt": 0
+  },
+  "top_cases": []
+ },
  "unjudged": 0
 }

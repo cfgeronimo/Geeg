@@ -56,3 +56,14 @@ has passed its bar for 3 batches in a row, and they never test below the tier of
     "fix":"proposed fix","regression":"id of the new regression case","status":"open|sent|fixed"}.
 3. Each new failure type becomes a regression case (a harder variant, never a held-out case's text).
 4. The fix goes to the owning thread with the failing case. Held-out failures are counted, never named or sent.
+
+## Tokens (every batch report, cfg Dec 16 3:50 AM PT)
+The report has a **Tokens** section before Decisions. `evalbrain score` writes it into summary.json "tokens".
+- Phones: each results.jsonl line carries "prompt_tokens" and "completion_tokens" (the farm app's or llama-server's
+  own counts). Summed per phone P1-P8, per area, per area/level, and the 5 costliest cases. Lines without counts are
+  listed as "not_measured" with the reason in the report (for example: the farm build does not report them yet).
+- Claude (judging): an estimate, chars/4 of the packet and rubrics in and of verdicts.jsonl out. It is a floor: the
+  judge's own reading and reasoning are not in it. Cached verdicts cost nothing and are counted as cached.
+- The laptop 9B (bake-off via /handoff): its usage counts from the reply, per case.
+- Change from the last batch ("vs_last"), and the biggest spenders with ideas to cut them under **Changes I'd make**.
+- Never "0" for something not counted: write "not measured, because ...".

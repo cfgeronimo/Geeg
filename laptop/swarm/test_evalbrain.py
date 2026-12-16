@@ -60,6 +60,26 @@ class Brain(unittest.TestCase):
         judge(self.root, run)
         return p, eb.score(self.root, run)
 
+    def test_tokens_are_summed_per_phone_area_and_level_and_compared_with_the_last_run(self):
+        self.full("r1")
+        write_run(self.root, "r2", self.cases)
+        rows = list(eb.lines(self.root / "runs" / "r2" / "results.jsonl"))
+        for i, r in enumerate(rows):
+            if i:                                    # the first line stays unmeasured
+                r["prompt_tokens"], r["completion_tokens"] = 100, 10
+        eb.dump(self.root / "runs" / "r2" / "results.jsonl", rows)
+        eb.packet(self.root, "r2")
+        judge(self.root, "r2")
+        t = eb.score(self.root, "r2")["tokens"]
+        self.assertEqual(t["not_measured"], 1)
+        self.assertEqual(t["phone_total"], {"prompt": 100 * (len(rows) - 1), "completion": 10 * (len(rows) - 1)})
+        self.assertEqual(t["by_phone"]["P1"]["lines"], len(rows) - 1)
+        self.assertIn("chat", t["by_area"])
+        self.assertEqual(t["per_line"], 110.0)
+        self.assertEqual(t["claude_judge"]["in_est"], 0)   # same answers as r1: all cached, nothing to judge
+        self.assertEqual(t["vs_last"]["run"], "r1")
+        self.assertEqual(t["vs_last"]["phone"], 110 * (len(rows) - 1))
+
     def test_cases_outside_the_bank_reach_the_packet_with_cases(self):
         extra = [{"id": "together-01", "area": "tasks", "set": "dev", "say": "made-up", "rubric": "short", "level": 1, "tag": "tool choice"}]
         eb.dump(self.root / "together" / "cases.jsonl", extra)

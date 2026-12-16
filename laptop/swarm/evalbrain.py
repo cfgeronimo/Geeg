@@ -280,9 +280,58 @@ def score(root: Path, run: str) -> dict:
          "tag_level": {t: dict(v) for t, v in tag_level.items()}, "causes": dict(tags),
          "failed": sorted(failed, key=lambda f: f["case"]), "must_failed": sorted(must_failed),
          "errors": errors, "unjudged": unjudged, "cases_run": len(trials), "cases_in_bank": len(cases)}
+    s["tokens"] = tokens(root, run, cases)
+    prev = sorted(p.parent.name for p in (root / "runs").glob("*/summary.json") if p.parent.name < run)
+    if prev:
+        old = json.loads((root / "runs" / prev[-1] / "summary.json").read_text(encoding="utf-8")).get("tokens") or {}
+        o, n = old.get("phone_total") or {}, s["tokens"]["phone_total"]
+        oj, nj = old.get("claude_judge") or {}, s["tokens"]["claude_judge"]
+        s["tokens"]["vs_last"] = {"run": prev[-1],
+                                  "phone": (n["prompt"] + n["completion"]) - (o.get("prompt", 0) + o.get("completion", 0)) if o else None,
+                                  "claude_judge": (nj["in_est"] + nj["out_est"]) - (oj.get("in_est", 0) + oj.get("out_est", 0)) if oj else None}
     (root / "runs" / run).mkdir(parents=True, exist_ok=True)
     (root / "runs" / run / "summary.json").write_text(json.dumps(s, indent=1, sort_keys=True), encoding="utf-8")
     return s
+
+
+def tokens(root: Path, run: str, cases: dict | None = None) -> dict:
+    """Token use for the report's Tokens section (cfg, Dec 16 3:50 AM PT). Phone side: each result line may carry
+    "prompt_tokens" and "completion_tokens" (the farm app's or llama-server's own counts); a line without them is
+    counted under "not_measured". Claude side: an estimate, chars/4 of the packet and the rubrics it used (in) and of
+    verdicts.jsonl (out). It leaves out the judge's own reading and reasoning, so it is a floor, not the bill."""
+    cases = cases if cases is not None else bank(root)
+    d = root / "runs" / run
+    z = lambda: {"prompt": 0, "completion": 0, "lines": 0}
+    by_phone, by_area, by_level, by_case = defaultdict(z), defaultdict(z), defaultdict(z), defaultdict(z)
+    missing = 0
+    for r in lines(d / "results.jsonl"):
+        pt, ct = r.get("prompt_tokens"), r.get("completion_tokens")
+        if pt is None and ct is None:
+            missing += 1
+            continue
+        c = cases.get(r.get("case"), {})
+        for bucket, k in ((by_phone, r.get("phone") or "?"), (by_area, c.get("area", "?")),
+                          (by_level, f"{c.get('area', '?')}/{c.get('level', '?')}"), (by_case, r.get("case"))):
+            b = bucket[k]
+            b["prompt"] += pt or 0
+            b["completion"] += ct or 0
+            b["lines"] += 1
+    phone_total = {"prompt": sum(v["prompt"] for v in by_phone.values()),
+                   "completion": sum(v["completion"] for v in by_phone.values())}
+    measured = sum(v["lines"] for v in by_phone.values())
+    pk = d / "packet.jsonl"
+    vd = d / "verdicts.jsonl"
+    used = {b.get("rubric") for b in lines(pk)} if pk.exists() else set()
+    rub = rubrics(root)
+    rub_chars = sum(len(json.dumps(rub[u])) for u in used if u in rub)
+    judge = {"in_est": ((pk.stat().st_size if pk.exists() else 0) + rub_chars) // 4,
+             "out_est": (vd.stat().st_size if vd.exists() else 0) // 4,
+             "how": "chars/4 of packet + rubrics in, verdicts out; excludes the judge's own reading and reasoning (a floor)"}
+    top = sorted(by_case.items(), key=lambda kv: -(kv[1]["prompt"] + kv[1]["completion"]))[:5]
+    return {"phone_total": phone_total, "per_line": round((phone_total["prompt"] + phone_total["completion"]) / measured, 1) if measured else None,
+            "by_phone": dict(by_phone), "by_area": dict(by_area), "by_level": dict(by_level),
+            "top_cases": [{"case": k, **v} for k, v in top], "lines_measured": measured, "not_measured": missing,
+            "claude_judge": judge}
 
 
 def rate(cell) -> float | None:
