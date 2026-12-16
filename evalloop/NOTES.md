@@ -25,3 +25,10 @@
 
 ## Lessons
 - (none yet)
+
+## Queue from the plan (step 9, Dec 16 09:51Z), after the current runs
+- S1 picks card to cfg once every device kind has judged bake-off results; swap only after the yes (provision.py keeps the old model).
+- S2 teacher only via the laptop's gated route; off until the loop is stable.
+- S4 worker models as loop subjects for coding and reasoning (pass rate per worker model in the summary = step 4's bar).
+- T1 add the 7 step-5 smoke requests as "together" cases when the plan thread sends the file (needs a sixth area or a tag; they are not part of the N30 stable gate).
+- cfg 09:47Z: runs go back to back, one short summary per run in the thread; ask only for a swap or download.
