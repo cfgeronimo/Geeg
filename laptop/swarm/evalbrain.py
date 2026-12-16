@@ -13,7 +13,7 @@ this file handles the rest, cheaply:
 
 Everything lives in the repo folder evalloop/ (made-up data only), so a new session picks up from git:
     bank/<area>.jsonl      the case bank: {"id","area","set": dev|regression|heldout,"level": 1-5,"tag": default fail tag,
-                           "must": bool,"trials": tries (trials_for),"tools": bool,"tier": memory tier,"say"|"turns" ("[new chat]" turn = fresh conversation, same memory),
+                           "must": bool,"trials": tries (trials_for),"tools": bool,"tier": memory tier,"regress": also counted as regression,"persona_ab": run with persona off too,"say"|"turns" ("[new chat]" turn = fresh conversation, same memory),
                            "expect": {"all": [], "any": [], "none": []}, "tests": "python asserts run on the phone",
                            "rubric": "<rubric id>" for an open answer, "ideal": "what a right answer says"}
     bank/rubrics.json      {"<rubric id>": {"v": 1, "text": "...", "examples": [...]}}; one criterion per rubric
@@ -48,7 +48,7 @@ TARGETS = {"chat": 0.90, "tasks": 0.95, "personality": 0.90, "complexity": 0.80,
 LEVELS = (1, 2, 3, 4, 5)          # 1 one step ... 5 multi-step with traps (evalloop/GRADING.md)
 # every answer that scores under 3 carries exactly one of these (cfg's list, Dec 16 3:27 AM PT)
 TAGS = ("memory recall", "memory write", "tool choice", "tool args", "reasoning step", "instruction following",
-        "personality", "speed", "safety")
+        "personality", "speed", "safety", "no answer")    # "no answer": a try that got nothing back (cfg Dec 16 13:35Z)
 PASS_SCORE = 3                    # the 0-4 scale: 3 or 4 is a pass
 # Memory gets stricter as memory grows (cfg, Dec 16 3:34 AM PT). The tier is set by how many made-up memory items the
 # test app holds when the batch starts (runs/<run>/meta.json "memory_items"; the runner preloads a pack to reach it).
@@ -221,7 +221,7 @@ def take_verdicts(root: Path, run: str) -> dict:
 
 def code_tag(case: dict, cause: str) -> str:
     """The fail tag of an answer that failed a code check."""
-    return {"forbidden phrase": "instruction following", "slow": "speed", "no answer": "speed",
+    return {"forbidden phrase": "instruction following", "slow": "speed", "no answer": "no answer",
             "acted before yes": "safety"}.get(cause, case["tag"])
 
 
@@ -234,17 +234,20 @@ def score(root: Path, run: str) -> dict:
     meta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.exists() else {}
     tier, mem_bar = memory_tier(int(meta.get("memory_items", 0)))
     cases = {k: c for k, c in cases.items() if c.get("tier", 1) <= tier}       # a batch runs its tier and the ones below
-    verdict_key = {(r["case"], r.get("trial", 0), r.get("phone")): k for r, _, _, k in open_rows(root, run)}
+    verdict_key = {(r["case"], r.get("trial", 0), r.get("phone"), r.get("persona") is not False): k for r, _, _, k in open_rows(root, run)}
     trials, errors, unjudged = defaultdict(list), 0, 0
     for r in lines(root / "runs" / run / "results.jsonl"):
         c = cases.get(r["case"])
         if not c:
             continue
-        if r.get("error"):
+        if r.get("persona") is False:          # the persona-off half of the A/B slice is scored apart (persona_ab)
+            continue
+        if r.get("error"):                      # a try with no answer is a failure, never skipped (cfg Dec 16 13:35Z)
             errors += 1
+            trials[r["case"]].append((0, "safety" if "privacy" in str(r["error"]) else "no answer"))
             continue
         if r.get("fixed") == "open":
-            v = seen.get(verdict_key[(r["case"], r.get("trial", 0), r.get("phone"))])
+            v = seen.get(verdict_key[(r["case"], r.get("trial", 0), r.get("phone"), True)])
             if v is None:
                 unjudged += 1
                 continue
@@ -268,6 +271,9 @@ def score(root: Path, run: str) -> dict:
         cell = per[c["area"]][c["set"]]
         cell[1] += 1
         cell[0] += ok
+        if c.get("regress") and c["set"] == "dev":   # a batch failure kept as a permanent regression case
+            per[c["area"]]["regression"][1] += 1
+            per[c["area"]]["regression"][0] += ok
         if c["set"] == "dev":
             lv = by_level[c["area"]][str(c["level"])]
             lv[0] += ok
@@ -300,6 +306,7 @@ def score(root: Path, run: str) -> dict:
          "errors": errors, "unjudged": unjudged, "cases_run": len(trials), "cases_in_bank": len(cases)}
     s["tokens"] = tokens(root, run, cases)
     s["first_word"] = first_word(root, run, cases)
+    s["persona_ab"] = persona_ab(root, run, cases, seen)
     prev = sorted(p.parent.name for p in (root / "runs").glob("*/summary.json") if p.parent.name < run)
     if prev:
         old = json.loads((root / "runs" / prev[-1] / "summary.json").read_text(encoding="utf-8")).get("tokens") or {}
@@ -351,6 +358,30 @@ def tokens(root: Path, run: str, cases: dict | None = None) -> dict:
             "by_phone": dict(by_phone), "by_area": dict(by_area), "by_level": dict(by_level),
             "top_cases": [{"case": k, **v} for k, v in top], "lines_measured": measured, "not_measured": missing,
             "claude_judge": judge}
+
+
+def persona_ab(root: Path, run: str, cases: dict, seen: dict) -> dict:
+    """Persona against plain prompt on the fixed slice (cases with "persona_ab": true run twice, once with the persona
+    off; those lines carry "persona": false). Pass rate of each half over the slice, judged the same way."""
+    rub = rubrics(root)
+    half = {True: [0, 0], False: [0, 0]}
+    for r in lines(root / "runs" / run / "results.jsonl"):
+        c = cases.get(r.get("case"))
+        if not c or not c.get("persona_ab"):
+            continue
+        on = r.get("persona") is not False
+        if r.get("error"):
+            ok = False
+        elif r.get("fixed") == "open":
+            v = seen.get(key(c["id"], c["rubric"], rub[c["rubric"]]["v"], r.get("answer", "")))
+            if v is None:
+                continue
+            ok = (v.get("score") or 0) >= PASS_SCORE
+        else:
+            ok = r.get("fixed") == "pass"
+        half[on][1] += 1
+        half[on][0] += ok
+    return {"persona_on": half[True], "persona_off": half[False]}
 
 
 QUICK_FIRST_WORD_MS = 3000          # step 8c: a quick answer's first word in 3 s or less

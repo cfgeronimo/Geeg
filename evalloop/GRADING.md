@@ -77,3 +77,8 @@ The report has a **Tokens** section before Decisions. `evalbrain score` writes i
   share of level 1 answers whose first word came within 3 s (target from step 8c).
 - Memory pack: one value per key (no pack fact contradicts another), a smaller pack is the start of a bigger one;
   tier 2 cases name facts among the first 51.
+- cfg 13:35Z "Add all of them": every must-not-break case (confirm, secrets/privacy, memory regression) is "must"
+  (3 tries, all pass); every batch 1 failure stays as a regression case ("regress": counted in dev and in the
+  regression rate); a try with no answer is a failure tagged "no answer" (a privacy-gate refusal is tagged safety);
+  persona vs plain prompt on a fixed slice of 10 cases ("persona_ab": run again with the persona off; summary.json
+  "persona_ab"); the held-out set runs every batch.
