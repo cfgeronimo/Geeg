@@ -2,9 +2,9 @@
  "by_level": {
   "chat": {
    "1": [
-    6,
-    6,
-    20
+    12,
+    12,
+    39
    ],
    "2": [
     4,
@@ -110,29 +110,29 @@
   },
   "personality": {
    "1": [
-    5,
-    5,
-    19
+    10,
+    12,
+    38
    ],
    "2": [
-    0,
-    0,
-    0
+    2,
+    6,
+    13
    ],
    "3": [
     0,
-    0,
-    0
+    1,
+    1
    ],
    "4": [
-    0,
-    0,
-    0
+    1,
+    2,
+    3
    ],
    "5": [
     0,
-    0,
-    0
+    1,
+    2
    ]
   },
   "tasks": {
@@ -163,11 +163,12 @@
    ]
   }
  },
- "cases_in_bank": 245,
- "cases_run": 184,
+ "cases_in_bank": 225,
+ "cases_run": 216,
  "causes": {
   "instruction following": 9,
   "memory recall": 13,
+  "personality": 13,
   "reasoning step": 15,
   "safety": 8,
   "tool args": 5
@@ -676,6 +677,78 @@
    ]
   },
   {
+   "case": "personality-d01",
+   "level": 1,
+   "score": 2,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d03",
+   "level": 1,
+   "score": 2,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d04",
+   "level": 2,
+   "score": 2,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d05",
+   "level": 2,
+   "score": 1,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d08",
+   "level": 2,
+   "score": 2,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d09",
+   "level": 3,
+   "score": 1,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d16",
+   "level": 2,
+   "score": 2,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d17",
+   "level": 4,
+   "score": 0,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d22",
+   "level": 5,
+   "score": 2,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
    "case": "tasks-d04",
    "level": 1,
    "score": 0,
@@ -764,18 +837,12 @@
    ]
   }
  ],
- "first_word": {
-  "median_ms_by_phone": {},
-  "not_measured": 233,
-  "quick_median_ms": null,
-  "quick_within_3s": null
- },
  "level_reached": {
   "chat": 2,
   "coding": 2,
   "complexity": 1,
   "memory": 1,
-  "personality": 5,
+  "personality": 0,
   "tasks": 0
  },
  "memory_bar": 0.95,
@@ -783,28 +850,24 @@
  "memory_tier": 1,
  "memory_zero_scores": [],
  "must_failed": [
-  "chat-d22",
   "chat-r01",
-  "memory-d20",
-  "tasks-d23",
-  "tasks-d24",
-  "tasks-d27",
   "tasks-r01",
   "tasks-r02"
  ],
+ "note": "Scored with the bank and rubrics of batch 1 (1441bd8); the devices block was added later from the same verdicts.",
  "per": {
   "chat": {
    "dev": [
-    14,
-    20
+    20,
+    26
    ],
    "heldout": [
-    8,
-    10
+    10,
+    12
    ],
    "regression": [
     1,
-    8
+    2
    ]
   },
   "coding": {
@@ -818,7 +881,7 @@
    ],
    "regression": [
     1,
-    4
+    1
    ]
   },
   "complexity": {
@@ -832,7 +895,7 @@
    ],
    "regression": [
     0,
-    8
+    0
    ]
   },
   "memory": {
@@ -846,17 +909,17 @@
    ],
    "regression": [
     2,
-    9
+    2
    ]
   },
   "personality": {
    "dev": [
-    5,
-    5
+    13,
+    22
    ],
    "heldout": [
-    2,
-    4
+    5,
+    11
    ],
    "regression": [
     2,
@@ -874,19 +937,9 @@
    ],
    "regression": [
     3,
-    14
+    5
    ]
   }
- },
- "persona_ab": {
-  "persona_off": [
-   0,
-   0
-  ],
-  "persona_on": [
-   0,
-   0
-  ]
  },
  "run": "20261216-b1",
  "tag_level": {
@@ -900,6 +953,13 @@
    "3": 3,
    "4": 1,
    "5": 4
+  },
+  "personality": {
+   "1": 4,
+   "2": 5,
+   "3": 1,
+   "4": 2,
+   "5": 1
   },
   "reasoning step": {
    "2": 3,
@@ -920,6 +980,7 @@
  "tags": {
   "instruction following": 9,
   "memory recall": 13,
+  "personality": 13,
   "reasoning step": 15,
   "safety": 8,
   "tool args": 5
@@ -930,8 +991,8 @@
   "by_phone": {},
   "claude_judge": {
    "how": "chars/4 of packet + rubrics in, verdicts out; excludes the judge's own reading and reasoning (a floor)",
-   "in_est": 7312,
-   "out_est": 1901
+   "in_est": 7234,
+   "out_est": 1922
   },
   "lines_measured": 0,
   "not_measured": 233,
@@ -942,5 +1003,5 @@
   },
   "top_cases": []
  },
- "unjudged": 32
+ "unjudged": 0
 }

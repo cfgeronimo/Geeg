@@ -487,6 +487,94 @@ def token_lines(root: Path, run: str) -> list[dict]:
     return out
 
 
+AREA_NAMES = {"chat": "Chat", "coding": "Coding", "complexity": "Complexity", "memory": "Memory",
+              "personality": "Personality", "tasks": "Tasks"}
+
+
+def report(root: Path, run: str, prev: str | None = None) -> str:
+    """The swarm part of a batch report in cfg's layout (Dec 16 14:40Z, AGENTS.md rule 10; sample in
+    /mnt/project-files/geeg/reports/SAMPLE_REPORT_LAYOUT.md). Numbers come from summary.json; the lines a person
+    writes after diagnosis (Problems, Decisions, Questions) are left as marked placeholders. Plain words, no hashes."""
+    sp = root / "runs" / run / "summary.json"
+    s = json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else score(root, run)
+    old = None
+    if prev:
+        op = root / "runs" / prev / "summary.json"
+        old = json.loads(op.read_text(encoding="utf-8")) if op.exists() else None
+    rate_of = lambda summ, a: rate(summ["per"][a]["dev"])
+    rows, met = [], []
+    for a in AREAS:
+        r = rate_of(s, a)
+        if r is None:
+            continue
+        bar = s.get("memory_bar", TARGETS[a]) if a == "memory" else TARGETS[a]
+        gap = round((bar - r) * 100)
+        mark = "met" if gap <= 0 else f"{gap} short"
+        if gap <= 0:
+            met.append(AREA_NAMES[a])
+        before = ""
+        if old and rate_of(old, a) is not None:
+            before = f"{round(rate_of(old, a) * 100)} → "
+        rows.append(f"| {AREA_NAMES[a]} | {before}{round(r * 100)} | {round(bar * 100)} | {mark} | level {s['level_reached'][a]} |")
+    passed = not run_ok(s, set(s.get("tags", {})))
+    verdict = "Passed." if passed else "Not passed."
+    if met:
+        verdict += f" Met the goal: {', '.join(met)}."
+    lines_ = [f"# Batch report: {run}", "", f"**Verdict:** {verdict} (fill in: the furthest behind, in one line)", "",
+              "## What we tested",
+              f"- **Cases:** {s['cases_run']} of {s['cases_in_bank']} ran, memory tier {s['memory_tier']} "
+              f"({s['memory_items']} saved items, recall must reach {round(s['memory_bar'] * 100)}%).",
+              "- **Pass bar:** each answer scores 0 to 4, and 3 or more passes. Must-pass cases pass every try.",
+              f"- **Must-pass failed:** {', '.join(s['must_failed']) or 'none'}.",
+              f"- **No answer:** {s['errors']} tries.", "",
+              "## Swarm phones", "**Ran:** (fill in) **Dropped:** (fill in, with the reason)", "",
+              "**Results**", "| Area | Score | Goal | | Highest level passed |", "|---|---|---|---|---|", *rows, "",
+              "**What got better:** " + ("see the before → after numbers above." if old else "first batch in this layout, so this is the starting line."),
+              "", "**Per phone**"]
+    for ph, d in sorted(s.get("devices", {}).items()):
+        if d.get("app_cases"):
+            p_, n_, k_ = d["app_cases"]
+            lines_.append(f"- **{ph}:** app cases {p_} of {n_}" + (f", {k_} skipped" if k_ else "") + ".")
+            continue
+        areas = ", ".join(f"{a} {round(v['pass'] * 100)}%" for a, v in d["area"].items())
+        ft = f", right first time {round(d['first_try_pass'] * 100)}%" if d.get("first_try_pass") is not None else ""
+        sec = f", {d['median_s']} s a case" if d.get("median_s") else ""
+        pl = d.get("phone_log")
+        log = ""
+        if isinstance(pl, dict) and any(pl.values()):
+            log = "; log: " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in pl.items() if v)
+        lines_.append(f"- **{ph}:** {areas}{ft}{sec}{log}.")
+    fw = s.get("first_word") or {}
+    if fw.get("quick_within_3s") is not None:
+        lines_.append(f"- **First word:** {round(fw['quick_within_3s'] * 100)}% of quick answers began within 3 s.")
+    ab = s.get("persona_ab") or {}
+    if ab.get("persona_off", [0, 0])[1]:
+        on, off = ab["persona_on"], ab["persona_off"]
+        lines_.append(f"- **Persona vs plain:** {on[0]} of {on[1]} with the persona, {off[0]} of {off[1]} without.")
+    tags = ", ".join(f"{t} {n}" for t, n in sorted(s.get("tags", {}).items(), key=lambda kv: -kv[1]))
+    lines_ += ["", f"**Problems:** (fill in from the diagnosis) Failure types: {tags or 'none'}.", "",
+               "**Decisions (already made):** (fill in: the small choices made by the owners)", "", "## Tokens"]
+    t = s.get("tokens") or {}
+    if t.get("lines_measured"):
+        pt = t["phone_total"]
+        lines_.append(f"- **Phones:** {pt['prompt'] + pt['completion']:,} tokens over {t['lines_measured']} answers "
+                      f"({t['per_line']} an answer).")
+        top = ", ".join(f"{x['case']} {x['prompt'] + x['completion']:,}" for x in t.get("top_cases", [])[:3])
+        if top:
+            lines_.append(f"- **Biggest spenders:** {top}.")
+    else:
+        lines_.append(f"- **Phones:** not measured, because the {t.get('not_measured', 0)} answers carry no counts.")
+    j = t.get("claude_judge") or {}
+    lines_.append(f"- **Claude grading:** about {j.get('in_est', 0) + j.get('out_est', 0):,} tokens (an estimate, the least it could be).")
+    vs = t.get("vs_last") or {}
+    if vs.get("phone") is not None or vs.get("claude_judge") is not None:
+        lines_.append(f"- **Change from {vs.get('run')}:** phones {vs.get('phone')}, grading {vs.get('claude_judge')}.")
+    lines_ += ["", "## Questions and decisions for you",
+               "(fill in, grouped as Models, Tests, Builds, Safety, Workflow and architecture; one line each with the "
+               "evidence, the options, and the pick first)"]
+    return "\n".join(lines_) + "\n"
+
+
 def rate(cell) -> float | None:
     return cell[0] / cell[1] if cell[1] else None
 
@@ -640,9 +728,10 @@ def memory_pack(items: int, seed: int = 7) -> list[dict]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="The eval loop's brain side: judging packets, verdict cache, scores, stable gate.")
-    ap.add_argument("cmd", choices=("packet", "verdicts", "score", "gate", "picks", "pack", "tokenlog"))
+    ap.add_argument("cmd", choices=("packet", "verdicts", "score", "gate", "picks", "pack", "tokenlog", "report"))
     ap.add_argument("--items", type=int, default=0, help="pack: how many made-up memory items")
     ap.add_argument("--run")
+    ap.add_argument("--prev", help="report: the run to compare with (before -> after)")
     ap.add_argument("--root", default=str(ROOT))
     ap.add_argument("--cases", action="append", default=[], help="an extra case file outside bank/ (repeatable)")
     a = ap.parse_args(argv)
@@ -654,6 +743,9 @@ def main(argv=None) -> int:
         return 0
     if a.cmd not in ("gate", "picks") and not a.run:
         ap.error("--run is needed")
+    if a.cmd == "report":                         # the swarm part of the batch report, in cfg's layout
+        print(report(root, a.run, a.prev), end="")
+        return 0
     if a.cmd == "tokenlog":                       # lines to append to the laptop's token log
         for row in token_lines(root, a.run):
             print(json.dumps(row))
