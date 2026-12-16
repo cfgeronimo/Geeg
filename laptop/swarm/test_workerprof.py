@@ -225,3 +225,49 @@ class Pipeline(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CodeStop(unittest.TestCase):
+    """Part 2 items 3 and 4 (speed research): stop at the closing fence, keep fenceless drafts (switches)."""
+    @staticmethod
+    def server_cut(reply: str) -> str:
+        """What llama-server returns with stop CODE_STOP: the text before the first stop string."""
+        for s in wp.CODE_STOP:
+            i = reply.find(s)
+            if i >= 0:
+                reply = reply[:i]
+        return reply
+
+    def test_stop_never_cuts_the_asserts(self):
+        for reply in (GOOD, WRONG, NAMEERR, GOOD + "\nThat adds one.\n", "Sure:\n" + GOOD + "\n\nDone.",
+                      "```py\nx = 1\nassert x == 1\n```\n"):
+            self.assertEqual(wp.code_of(self.server_cut(reply)), wp.code_of(reply), reply)
+            self.assertIn("assert", wp.code_of(self.server_cut(reply)))
+
+    def test_opening_fence_never_matches_the_stop(self):
+        self.assertEqual(self.server_cut("```python\ndef f():\n    pass"), "```python\ndef f():\n    pass")
+
+    def test_bare_code_only_with_switch(self):
+        bare = "def inc(x):\n    return x + 1\n\nassert inc(1) == 2"
+        self.assertIsNone(wp.code_of(bare))
+        self.assertEqual(wp.code_of(bare, bare=True), bare)
+        self.assertIsNone(wp.code_of("I think the answer is to add one.", bare=True))
+        self.assertIsNone(wp.code_of("x = 1", bare=True))            # nothing defined or asserted
+
+
+class CodeStopLive(Pipeline):
+    def test_stop_sent_only_with_switch(self):
+        agent.work(self.job())
+        self.assertNotIn("stop", Script.seen[-1])
+        Script.seen.clear()
+        Script.replies = [{"content": GOOD[:-3]}]                    # the server dropped the closing fence
+        out = agent.work(self.job(sw={"worker_code_stop": True}))
+        self.assertEqual(Script.seen[0]["stop"], wp.CODE_STOP)
+        self.assertEqual((out["status"], out["drafts"][0]["own_tests"]), ("done", "2/2"))
+
+    def test_bare_opening_fence_asks_again_without_stop(self):
+        Script.replies = [{"content": "Here is the code:"}, {"content": GOOD}]
+        out = agent.work(self.job(sw={"worker_code_stop": True}))
+        self.assertEqual(len(Script.seen), 2)
+        self.assertNotIn("stop", Script.seen[1])
+        self.assertEqual(out["status"], "done")

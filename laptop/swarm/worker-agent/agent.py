@@ -814,6 +814,8 @@ def prof_call(run: Run, msgs: list, samp: dict, speeds, think: int = 0, model: s
     body = {"messages": msgs, "max_tokens": samp["max_tokens"], "temperature": samp["temperature"],
             "top_p": samp["top_p"], "top_k": samp["top_k"], "presence_penalty": samp["presence_penalty"],
             "cache_prompt": True, "chat_template_kwargs": {"enable_thinking": bool(think)}}
+    if samp.get("stop"):
+        body["stop"] = samp["stop"]
     if model:
         body["model"] = model
     t0 = time.time()
@@ -876,9 +878,17 @@ def code_job(run: Run, task: dict, cwd: Path) -> dict:
 
     def draw(n: int, second: bool, extra: list | None = None, repair: bool = False) -> dict:
         sm = wp.sampling(task, second=second)
+        if switch(task, "worker_code_stop"):
+            sm["stop"] = wp.CODE_STOP              # stop at the closing fence (Part 2, item 3)
         r = prof_call(run, msgs + (extra or []), sm, speeds, model=kind_model("code"))
         reply = r["choices"][0]["message"]["content"] or ""
-        code = wp.code_of(reply)
+        code = wp.code_of(reply, bare=switch(task, "worker_code_bare"))
+        if code is None and sm.get("stop") and "```" not in reply:
+            # the stop hit a bare opening fence (prose, then ```): ask again once without it
+            sm.pop("stop")
+            r = prof_call(run, msgs + (extra or []), sm, speeds, model=kind_model("code"))
+            reply = r["choices"][0]["message"]["content"] or ""
+            code = wp.code_of(reply, bare=switch(task, "worker_code_bare"))
         d = {"n": n, "t": sm["temperature"], "tokens": int((r.get("timings") or {}).get("predicted_n", 0)),
              "s": r["s"], "code": code, "reply": reply, "repair": repair, "watchdog": bool(r.get("watchdog"))}
         if code is None:
