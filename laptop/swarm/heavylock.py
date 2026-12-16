@@ -45,3 +45,22 @@ def heavy(what: str, who: str = "swarm-thread", wait_s: float = 120, log=print):
                 LOCK.unlink()
         except (OSError, ValueError):
             pass
+
+
+@contextlib.contextmanager
+def try_heavy(what: str, who: str = "swarm-thread"):
+    """Take the lock only if it is free right now; yields True if taken (released after), else False."""
+    if held():
+        yield False
+        return
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    LOCK.write_text(json.dumps({"who": who, "what": what, "at": int(time.time()), "pid": os.getpid()}))
+    try:
+        yield True
+    finally:
+        try:
+            d = json.loads(LOCK.read_text())
+            if d.get("pid") == os.getpid() and d.get("who") == who:
+                LOCK.unlink()
+        except (OSError, ValueError):
+            pass

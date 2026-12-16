@@ -760,8 +760,14 @@ class TeacherTest(unittest.TestCase):
         t = self.teacher.Teacher(self.db, self.lock, mode="claude", post=self.fake_post(200), cap=0, fallback="local")
         self.assertEqual(t.run_once(self.hub.wm)[0]["model"], "local:Qwen-9B")
         self.db.execute("DELETE FROM teacher_done")
-        t = self.teacher.Teacher(self.db, self.lock, mode="claude", post=self.fake_post(200), cap=0)
-        self.assertEqual(t.run_once(self.hub.wm)[0]["error"], "daily cap reached")  # no local fallback by default
+        t = self.teacher.Teacher(self.db, self.lock, mode="claude", post=self.fake_post(200), cap=0, fallback="none")
+        self.assertEqual(t.run_once(self.hub.wm)[0]["error"], "daily cap reached")
+        import heavylock
+        heavylock.LOCK.write_text(json.dumps({"who": "laptop deploy", "what": "x", "at": int(time.time())}))
+        t = self.teacher.Teacher(self.db, self.lock, mode="claude", post=self.fake_post(200), cap=0, fallback="local")
+        self.assertEqual(t.run_once(self.hub.wm)[0]["error"], "heavy.lock held")   # waits, not taught
+        self.assertIn("laptop deploy", heavylock.LOCK.read_text())                 # someone else's lock kept
+        heavylock.LOCK.unlink()
         self.assertFalse(any("helm" in u for u, _ in self.calls))
         self.db.execute("DELETE FROM teacher_done")
         self.assertEqual(self.teacher.Teacher(self.db, self.lock, mode="off").run_once(self.hub.wm), [])

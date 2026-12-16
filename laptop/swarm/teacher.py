@@ -5,8 +5,8 @@ The phones never call the teacher or Claude: they only read lessons from the poo
 teacher is off. Only work packets reach the teacher (task, the phone's attempt, errors, test output: no personal data).
 
   TEACHER=claude  (default) Claude through the laptop app's /helm/complete route on cfg's plan, at most
-                  TEACHER_DAILY_CAP calls a day; with TEACHER_FALLBACK=local it falls back to the local model
-                  when Claude is off, resting or capped (off by default since the laptop resets of 2026-12-16)
+                  TEACHER_DAILY_CAP calls a day; when Claude is off, resting or capped it falls back to the local
+                  model only if it can take C:\Geeg\heavy.lock, else the job waits (TEACHER_FALLBACK=none: never)
   TEACHER=local   the laptop's own model (llama-server on :8091)
   TEACHER=off     no teacher; lessons already in the pool keep working
 
@@ -26,7 +26,9 @@ import urllib.request
 from pathlib import Path
 
 MODE = os.environ.get("TEACHER", "claude").lower()
-FALLBACK = os.environ.get("TEACHER_FALLBACK", "").lower()  # "local" to fall back to the laptop's own model
+# Claude first; the laptop's own model only while this process holds heavy.lock (taken when free, else the
+# job waits for a later pass). TEACHER_FALLBACK=none turns the fallback off.
+FALLBACK = os.environ.get("TEACHER_FALLBACK", "local").lower()
 DAILY_CAP = int(os.environ.get("TEACHER_DAILY_CAP", "200"))
 HELM_URL = os.environ.get("TEACHER_HELM_URL", "http://127.0.0.1:8770/helm/complete")
 LOCAL_URL = os.environ.get("TEACHER_LOCAL_URL", "http://127.0.0.1:8091/v1/chat/completions")
@@ -97,10 +99,11 @@ class Teacher:
 
     def local(self, messages: list[dict]) -> tuple[str, str]:
         import heavylock
-        if heavylock.held():  # the laptop's model is heavy work: not while another heavy job runs
-            raise Unavailable("heavy.lock held")
-        code, body = self.post(LOCAL_URL, {"messages": messages, "max_tokens": 600, "temperature": 0.2,
-                                           "chat_template_kwargs": {"enable_thinking": False}}, None, timeout=600)
+        with heavylock.try_heavy("teacher on the laptop model") as mine:
+            if not mine:  # the laptop's model is heavy work: not while another heavy job runs
+                raise Unavailable("heavy.lock held")
+            code, body = self.post(LOCAL_URL, {"messages": messages, "max_tokens": 600, "temperature": 0.2,
+                                               "chat_template_kwargs": {"enable_thinking": False}}, None, timeout=600)
         if code != 200:
             raise Unavailable(f"local {code}")
         name = Path(str(body.get("model") or "local")).stem
