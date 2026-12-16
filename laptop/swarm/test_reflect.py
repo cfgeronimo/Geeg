@@ -51,6 +51,7 @@ class Run(unittest.TestCase):
         self.asked = []
 
     def tearDown(self):
+        self.mind.db.close()      # Windows will not delete an open database file
         self.tmp.cleanup()
 
     def make(self, answer, n=8, linked=True, idle=True):
