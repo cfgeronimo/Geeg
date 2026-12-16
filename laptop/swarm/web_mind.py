@@ -232,9 +232,10 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
             if parts[1] == "chats" and method == "POST":      # the phone's chat history, read only, for the meaning index
                 if b.get("v") != 1 or not isinstance(b.get("lines"), list):
                     return send(400, {"error": "v 1 and lines are needed"})
-                return send(200, {"have": rec.take_lines(b["lines"])})
+                rec.take_lines(b["lines"], b.get("history") if isinstance(b.get("history"), int) else None)
             if parts[1] == "chats":
-                return send(200, {"have": rec.have_lines()})
+                hist = rec.mind.setting("recall_history")
+                return send(200, {"have": rec.have_lines(), **({"history": hist} if hist is not None else {})})
             if parts[1] == "search" and method == "POST":     # search by meaning: memory, phone chats and old chats
                 k = max(1, min(_int(b.get("k")) or 5, 10))
                 label = {"memory": "memory", "n30": "chat", "import": "old_chat"}

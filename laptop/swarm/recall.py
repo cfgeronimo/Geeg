@@ -236,10 +236,22 @@ class Recall:
                 n += 1 if self.put("n30", d["ref"][:120], str(d.get("title") or "")[:200], d["text"][:40000], at) else 0
         return n
 
-    def take_lines(self, lines: list) -> int:
+    def clear_phone(self) -> int:
+        """Drops the phone's chat lines and their index entries (its history was cleared there). -> lines dropped."""
+        n = self.mind.x("DELETE FROM recall_line").rowcount
+        self.mind.x("DELETE FROM recall_doc WHERE source='n30'")
+        self._vecs = None
+        return n
+
+    def take_lines(self, lines: list, history: int | None = None) -> int:
         """The N30's chat history, as it sends it: [{"id" rising, "c" chat number, "role" USER|ASSISTANT, "text", "via", "at" ms}].
         Lines are kept as they are and each chat touched is cut again into exchanges (cfg's line and the answers to it).
+        history: a number the phone changes when its history is cleared; a new one drops what the laptop held.
         -> the highest line id held."""
+        if isinstance(history, int) and not isinstance(history, bool):
+            if self.mind.setting("recall_history") not in (None, history):
+                self.clear_phone()
+            self.mind.set_setting("recall_history", history)
         touched = set()
         for ln in lines[:200]:
             if not (isinstance(ln, dict) and isinstance(ln.get("id"), int) and isinstance(ln.get("text"), str)):

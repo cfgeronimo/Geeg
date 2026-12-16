@@ -28,6 +28,7 @@ import cloud
 import crashlog
 import heavy
 import recall as recall_mod
+import screen
 import coordinator as c
 import ladder as ladder_mod
 import media as media_mod
@@ -530,7 +531,7 @@ class ChatEngine:
                 # it, so only Claude or the code checks may look at that answer, never a worker phone
                 private = personal or bool(used["memories"]) or bool(conv.get("summary"))
                 bare = None
-                if not personal and (route["route"] == "worker" or diff <= 1):
+                if not personal and not screen.looks_personal(text) and (route["route"] == "worker" or diff <= 1):
                     bare = self.messages(conv, "Keep in mind:\n\nTool result, exact, use it as it is: " + helper if helper else "", clean=True)
                 if diff >= 1:
                     lr = self.climb(text, route["kind"] if route["route"] == "worker" else kind, msgs, bare, diff, helper, emit, stop,
@@ -599,6 +600,11 @@ class ChatEngine:
                 if w["id"][:1] in ("C", "P") and w["id"][1:].isdigit() and not raw:
                     # a hosted model or a worker phone: your memory and project files stay on the laptop, only the chat goes out
                     msgs = self.messages(conv, "", clean=True)
+                    why = screen.check_messages(msgs)
+                    if why:
+                        raise RuntimeError(f"That stays on the laptop: it holds {why}, and {w['id']} is "
+                                           + ("a hosted model" if w["id"].startswith("C") else "a worker phone")
+                                           + ". Pick the laptop model or Claude for it.")
                     meta.update(memories=[], files=[])
                     meta.pop("past", None)
                     emit("step", {"text": "Memory, files and earlier personal turns kept on the laptop"})
@@ -670,6 +676,10 @@ class ChatEngine:
         """ask(messages, max_tokens, response_format=None) -> text, from one local worker, thinking off, not streamed.
         strict: an answer the server cut at the length limit raises ladder.CutOff instead of passing as whole."""
         def ask(msgs, max_tokens, fmt=None):
+            if off_laptop(w):      # the last look before anything goes to a phone or a hosted model
+                why = screen.check_messages(msgs)
+                if why:
+                    raise screen.Kept(f"kept on the laptop: it holds {why}")
             n_ctx = self.ctx_for(w)
             out = min(max_tokens, max(256, n_ctx // 2)) if max_tokens > 256 else max_tokens
             fitted, _ = fit_messages(msgs, n_ctx - out - 96)
@@ -751,6 +761,9 @@ class ChatEngine:
         w = self.target(by if by and by != "auto" else "L1")
         if w is None:
             return {"pass": None, "why": "no checker is up", "by": None}
+        kept = screen.looks_personal(question + "\n" + answer) if off_laptop(w) else None
+        if kept:
+            return {"pass": None, "why": f"kept on the laptop: it holds {kept}", "by": None}
         verdict, jwhy = ladder_mod.judge(self.worker_ask(w, threading.Event()), question, answer)
         return {"pass": verdict, "why": jwhy, "by": w["id"]}
 
@@ -769,6 +782,9 @@ class ChatEngine:
         plan usage is not spent on practice. -> what happened, or None when there was nobody to practise."""
         if self.hub is None or self.ladder is None or not self.learner.knob("practice", True):
             return None
+        kept = screen.check_messages(bare)
+        if kept:
+            return {"result": "skipped", "why": f"kept on the laptop: it holds {kept}"}
         if heavy.holder() or heavy.room():      # practice is background work: never beside a heavy job or on low memory
             return None
         lock = self.__dict__.setdefault("_practice_lock", threading.Lock())

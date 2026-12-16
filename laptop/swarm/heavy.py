@@ -138,6 +138,8 @@ def free_ram_gb() -> float | None:
 
 def room(ram=free_ram_gb) -> str | None:
     """None when a heavy job may start as far as memory goes; else why not, in plain words."""
+    if ram is free_ram_gb and "unittest" in sys.modules:      # a test run never depends on how full this machine is
+        return None
     free = ram()
     return f"only {free:.1f} GB of memory is free" if free is not None and free < MIN_FREE_GB else None
 

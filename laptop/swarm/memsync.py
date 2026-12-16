@@ -10,6 +10,8 @@ suggestions. Nothing the laptop learns is written into the copy: it goes back as
 from __future__ import annotations
 
 import re
+
+import screen
 import time
 
 from mind import pack
@@ -102,6 +104,10 @@ class Sync:
                                 ("accepted" if hd.get("accepted") else "rejected", hd["sid"]))
             st.update(ack=ack, at=int(self.now()))
             self.mind.set_setting("sync:" + dev, st)
+            try:      # the names the phones must never see follow the memory (laptop only)
+                screen.write_names(self.mind)
+            except Exception:
+                pass
             return 200, self.answer(dev, ack, False)
 
     def answer(self, dev: str, ack: int, need_full: bool) -> dict:

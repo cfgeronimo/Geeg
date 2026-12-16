@@ -500,3 +500,38 @@ time a phone sees them, by fingerprint alone after that. The order is fixed (pla
 fingerprint, the part's own text last) so the phone's prompt cache holds. An earlier part's result changes with
 every part, so it stays in the part's own text. Only work text goes this way; nothing from cfg's memory or chats.
 The coordinator's byte counts are kept with each part's result. Off by default until it is timed live.
+
+## Crash trace (crashlog.py)
+
+The laptop cut out five times on Dec 16 (sudden power loss, nothing in the Windows log before it). The app now keeps
+a trace that survives a cut, all in `C:\Geeg`, each line flushed to the disk:
+
+- `crash_trace.csv`: every 5 s. Graphics card heat, watts, load, memory and what is on it; processor load and heat;
+  free memory; mains or battery; phones on adb; USB devices; the heavy lock; answers the laptop model is writing; busy
+  workers; the last request (80 characters).
+- `crash_events.log`: the moment a request arrives, the laptop model starts or finishes an answer, the heavy lock
+  changes hands, the service starts or stops. Other sessions append their own START/END lines in the same format.
+- `crash_report.txt`: written after each start, one entry per stop that was not a clean one, with the last two
+  minutes before it and the Windows System log around it.
+
+## Load limits
+
+- A hand-off from the phone (`/v1`) runs one at a time and holds `heavy.lock` as "laptop app hand-off" while a model
+  on the laptop works. It waits 45 s (8 s in a call) for a lock somebody else holds; after that Claude answers when
+  it is on, else the reply is 503 "geeg: the laptop is busy with ..." and the phone answers by itself.
+- Every request to the laptop model goes through one gate (chat, checks, hand-offs, job parts, the routing question,
+  chat summaries, the reflection): one answer at a time, with a rest between answers (knob `l1_rest_s`, 10 s).
+
+## Nothing personal to worker phones (screen.py, test_private.py)
+
+- Phones and hosted models get the request and only those earlier turns that were answered without memory, files, a
+  project or past chats.
+- An answer written with anything of cfg's in the prompt is checked by Claude or by the code checks, never by a phone.
+- `screen.py` is the last look for every sender (chat, check, practice run, job part): an email address, a phone
+  number, a street address or a name from the memory's PERSON items keeps the text on the laptop. The name list
+  (`C:\Geeg\deny_names.txt`) is rebuilt at each memory sync and never leaves the laptop.
+- `POST /mind/chats` takes `"history"`, a number the phone changes when its chat history is cleared; a new number
+  drops the laptop's copy of the phone's chats.
+- `tunedata.py` leaves out exchanges that carry a forgotten memory and blanks listed names. A model tuned on the set
+  is personal: N30 and laptop only, never a worker phone, never uploaded.
+- `test_private.py` holds the two check groups that gate v1: "nothing personal to workers" and "forget".

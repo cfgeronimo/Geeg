@@ -65,6 +65,7 @@ import web_mind
 import chat
 import prompts
 import products
+import screen
 import l1ctl
 import heavy
 import crashlog
@@ -320,8 +321,13 @@ class LearningDispatcher(c.Dispatcher):
             if t["request"].get("job"):
                 # free cloud models have small daily allowances: never spent on job parts, plans or merges
                 held = held | {wid for wid in workers if is_cloud(wid)}
+            want = t["want_worker"]
+            if any(wid != LAPTOP_ID for wid in workers) and self.personal(t):
+                # nothing personal on a worker phone or a hosted model, whatever the route: the laptop model takes it
+                held = held | {wid for wid in workers if wid != LAPTOP_ID}
+                want = LAPTOP_ID if want and want != LAPTOP_ID else want
             free = [w for wid, w in workers.items() if wid not in busy and wid not in avoid
-                    and c.is_available(w, now) and (wid == t["want_worker"] if t["want_worker"] else wid not in held)]
+                    and c.is_available(w, now) and (wid == want if want else wid not in held)]
             req = t["request"]
             live = [w for wid, w in workers.items() if wid not in avoid and wid not in held and c.is_available(w, now)]
             if req.get("biggest") and live:       # merges, plans, escalations: the strongest model, wait for it
@@ -372,6 +378,14 @@ class LearningDispatcher(c.Dispatcher):
 
     CTX_KIND = {"code": "code", "CODE_OR_BUILD": "code", "research": "research", "LONG_RESEARCH": "research", "summarize": "summary",
                 "summary": "summary", "extract": "extract"}
+
+    def personal(self, t: dict) -> bool:
+        seen = self.__dict__.setdefault("_personal", {})
+        if t["id"] not in seen:
+            if len(seen) > 2000:
+                seen.clear()
+            seen[t["id"]] = bool(screen.looks_personal(screen.request_text(t["request"])))
+        return seen[t["id"]]
 
     def run_ctx(self, t: dict, w: dict):
         """A job part sent with its context by fingerprint: the playbook section and the job's task travel once per
