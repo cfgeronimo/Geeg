@@ -507,6 +507,25 @@ def is_available(w: dict, now: float) -> bool:
             and not w.get("cooling") and not w.get("battery_flag") and not w.get("low_batt"))
 
 
+def model_family(model: str | None) -> str:
+    m = (model or "").lower()
+    for fam in ("gemma", "qwen", "llama", "phi", "mistral"):
+        if fam in m:
+            return fam
+    return m.split("-")[0]
+
+
+def pick_checker(workers: list[dict], producer: str | None, producer_model: str | None, now: float,
+                 busy=()) -> dict | None:
+    """Never the phone that made the answer; a different model family first, then a free phone, then most RAM."""
+    fam = model_family(producer_model) if producer_model else None
+    ok = [w for w in workers if w["id"] != producer and is_available(w, now)]
+    if not ok:
+        return None
+    return sorted(ok, key=lambda w: (fam is not None and model_family(w.get("model")) == fam,
+                                     w["id"] in busy, -(w.get("ram_gb") or 0)))[0]
+
+
 def build_chat_request(req: dict) -> dict:
     msgs = req.get("messages") or [{"role": "user", "content": req["prompt"]}]
     body = {"messages": msgs, "max_tokens": int(req.get("max_tokens", 256)), "stream": False,
@@ -654,6 +673,19 @@ def make_handler(store: Store, token: str, hub: AgentHub | None = None):
                     if parts[1] == "memory":  # the shared lesson pool, from the version this phone last saw
                         return self.send(200, hub.memory_since(w, body.get("since", 0)))
                     return self.send(200, hub.next_for(w) if parts[1] == "next" else hub.result(w, body))
+                except ValueError as e:
+                    return self.send(400, {"error": str(e)})
+            if hub and parts == ["check"]:  # another phone checks an answer (see README "Checking answers")
+                if not isinstance(body, dict):
+                    return self.send(400, {"error": "need a JSON object"})
+                prod = body.get("producer")
+                pmodel = body.get("producer_model") or next(
+                    (w.get("model") for w in store.workers() if w["id"] == prod), None)
+                w = pick_checker(store.workers(), prod, pmodel, time.time(), hub.busy())
+                if not w:
+                    return self.send(503, {"error": "no checker phone free", "pass": None})
+                try:
+                    return self.send(200, hub.check(body, w["id"], timeout=float(body.get("timeout", 300))))
                 except ValueError as e:
                     return self.send(400, {"error": str(e)})
             if hub and parts == ["agent", "submit"]:

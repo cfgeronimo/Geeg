@@ -133,3 +133,29 @@ completed / awaiting_verification; failed (after `max_attempts`, retried with ba
 In-flight tasks return to the queue when the coordinator restarts.
 
 Tests: `py -m unittest test_provision test_coordinator`
+
+## Checking answers (phones as checkers)
+
+`POST /check` on the coordinator (laptop app token, `Authorization: Bearer <token>`) sends an answer to a worker
+phone that did **not** produce it (a different model family first, e.g. Gemma checks Qwen) and waits for its verdict.
+
+Body (only `task` and `answer` are required; add the evidence you have):
+
+```json
+{"task": "what the producer was asked", "answer": "its answer (text, or JSON text)",
+ "producer": "P3", "producer_model": "Qwen3.5-2B-Q8_0",
+ "code": "def f(...): ...", "tests": "assert f(1) == 2",
+ "numbers": [{"expr": "12*17", "value": 204}],
+ "quotes": ["exact sentence the answer relies on"], "source_text": "the fetched page text",
+ "schema": {"type": "object", "required": ["year"], "properties": {"year": {"type": "integer"}}},
+ "timeout": 300}
+```
+
+Reply: `{"pass": true|false|null, "checks": [{"name", "pass", "detail"}], "checker": "P5", "model": "...", "task": 512}`.
+
+Order on the phone: checks by code first (run `tests` against `code`'s definitions, recompute each `numbers` entry,
+find each quote in `source_text`, validate `answer`/`json` against `schema`); any failure there is `pass: false`
+with no model call. Then a short judge on the phone's model: thinking off, 120 tokens, JSON-constrained output
+`{"pass": bool, "reason": str}`. Anything else from the judge, or no answer before `timeout`, is `pass: null`
+(no verdict), never a pass. `503` means no checker phone is free (all busy, hot, low on battery, or only the
+producer is up).

@@ -32,6 +32,7 @@ TEMPLATES = {
     "shell": ["direct"],
     "reasoning": ["direct", "think"],
     "multistep": ["search-code-cite"],
+    "check": ["code-then-judge"],
 }
 EXPLORE = 0.1
 # Never run every phone flat out: at most MAX_BUSY phones work at once (agent jobs and chat jobs together), and
@@ -56,7 +57,7 @@ CREATE INDEX IF NOT EXISTS agent_tasks_state ON agent_tasks(state);
 
 # A job reaches a worker phone as a task-scoped packet: the task, one playbook section and task files. Nothing
 # personal (memory items, contacts, mail, N30 keys) ever goes to a worker; only these fields pass.
-PACKET_EXTRA = ("hidden_tests", "template", "suite", "playbook", "files", "memory", "memory_off", "hint")
+PACKET_EXTRA = ("hidden_tests", "template", "suite", "playbook", "files", "memory", "memory_off", "hint", "check")
 MEMORY_KINDS = {"coding": ("fix", "pattern", "failed", "lesson", "note"),
                 "research": ("source", "finding", "question", "lesson"),
                 "multistep": ("source", "finding", "fix", "pattern", "lesson"),
@@ -82,6 +83,9 @@ def build_packet(task: dict, extra: dict) -> dict:
             v = [{"name": str(f.get("name", ""))[:200], "text": str(f.get("text", ""))[:100000]} for f in v]
         elif k == "memory":  # work memory only, scrubbed again on the way out
             v = workmem.scrub([m for m in v if not is_personal(m)])
+        elif k == "check":  # the product to check and its evidence (work only)
+            v = {kk: v[kk] for kk in ("answer", "code", "tests", "numbers", "quotes", "source_text", "schema", "json")
+                 if isinstance(v, dict) and kk in v}
         elif k == "memory_off":
             v = bool(v)
         elif k == "hint":
@@ -275,6 +279,30 @@ class AgentHub:
         self._archive({"task": tid, "worker": w["id"], "type": r["type"], "model": r["model"],
                        "template": r["template"], **{k: v for k, v in body.items() if k != "task"}})
         return {"stored": tid}
+
+    def check(self, body: dict, checker: str, timeout: float = 300, poll: float = 1.0) -> dict:
+        """Send a check job to `checker` and wait for its verdict: {pass: true|false|null, checks, checker, model}.
+        pass null means no verdict (timeout, or the judge's answer was not valid JSON)."""
+        c = {k: body[k] for k in ("answer", "code", "tests", "numbers", "quotes", "source_text", "schema", "json")
+             if k in body}
+        if not isinstance(body.get("task"), str) or not body["task"].strip() or "answer" not in c:
+            raise ValueError("need task (text) and answer")
+        tid = self.submit({"type": "check", "prompt": body["task"], "worker": checker, "extra": {"check": c}})["id"]
+        end = time.time() + timeout
+        while time.time() < end:
+            t = self.task(tid)
+            if t and t["state"] in ("done", "failed"):
+                with self.lock:
+                    raw = self.db.execute("SELECT raw FROM agent_logs WHERE task=? ORDER BY id DESC LIMIT 1",
+                                          (tid,)).fetchone()
+                got = json.loads(raw[0]) if raw and raw[0] else {}
+                return {"pass": got.get("verdict"), "checks": got.get("checks", []), "checker": t["worker"],
+                        "model": t["model"], "task": tid}
+            time.sleep(poll)
+        with self.lock:
+            self.db.execute("UPDATE agent_tasks SET state='cancelled' WHERE id=? AND state='pending'", (tid,))
+        return {"pass": None, "checks": [{"name": "timeout", "pass": None, "detail": f"no answer in {timeout:.0f} s"}],
+                "checker": checker, "model": None, "task": tid}
 
     def memory_since(self, w: dict, since) -> dict:
         """The shared lesson pool for a phone: what changed after the version it last saw."""

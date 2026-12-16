@@ -406,6 +406,130 @@ def coding(run: Run, task: dict, cwd: Path) -> dict:
             "files": [{"name": "main.py", "text": code[:20000]}], "check": "tests ran and passed" if passed else "tests failed"}
 
 
+# ---------- checking another phone's work ----------
+def safe_eval(expr: str) -> float:
+    """Arithmetic only: numbers, + - * / // % **, parentheses, unary minus."""
+    import ast
+    import operator as op
+    ops = {ast.Add: op.add, ast.Sub: op.sub, ast.Mult: op.mul, ast.Div: op.truediv, ast.FloorDiv: op.floordiv,
+           ast.Mod: op.mod, ast.Pow: op.pow, ast.USub: op.neg, ast.UAdd: op.pos}
+
+    def ev(n):
+        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)):
+            return n.value
+        if isinstance(n, ast.BinOp) and type(n.op) in ops:
+            if isinstance(n.op, ast.Pow) and abs(ev(n.right)) > 100:
+                raise ValueError("exponent too large")
+            return ops[type(n.op)](ev(n.left), ev(n.right))
+        if isinstance(n, ast.UnaryOp) and type(n.op) in ops:
+            return ops[type(n.op)](ev(n.operand))
+        raise ValueError("not arithmetic")
+    return float(ev(ast.parse(str(expr), mode="eval").body))
+
+
+def schema_errors(value, schema: dict, path: str = "$") -> list[str]:
+    """A small JSON-schema subset: type, required, properties, items, enum."""
+    types = {"object": dict, "array": list, "string": str, "integer": int, "number": (int, float), "boolean": bool,
+             "null": type(None)}
+    errs = []
+    t = schema.get("type")
+    if t in types and (not isinstance(value, types[t]) or (t in ("integer", "number") and isinstance(value, bool))):
+        return [f"{path}: expected {t}"]
+    if "enum" in schema and value not in schema["enum"]:
+        errs.append(f"{path}: not one of {schema['enum']}")
+    if isinstance(value, dict):
+        errs += [f"{path}.{k}: missing" for k in schema.get("required", []) if k not in value]
+        for k, sub in (schema.get("properties") or {}).items():
+            if k in value:
+                errs += schema_errors(value[k], sub, f"{path}.{k}")
+    if isinstance(value, list) and isinstance(schema.get("items"), dict):
+        for i, v in enumerate(value[:200]):
+            errs += schema_errors(v, schema["items"], f"{path}[{i}]")
+    return errs
+
+
+def norm_text(s: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[\u2018\u2019\u201c\u201d]", "'", str(s))).strip().lower()
+
+
+def code_checks(c: dict, cwd: Path) -> list[dict]:
+    """Checks that need no model: run the tests, recompute the numbers, find the quotes, validate the JSON."""
+    out = []
+    if c.get("code") and c.get("tests"):
+        (cwd / "solution.py").write_text(definitions_only(str(c["code"])))
+        (cwd / "test_check.py").write_text("from solution import *\n" + str(c["tests"]) + "\nprint('CHECK PASSED')\n")
+        try:
+            p = subprocess.run([sys.executable, "test_check.py"], cwd=cwd, capture_output=True, text=True, timeout=60)
+            ok, detail = p.returncode == 0 and "CHECK PASSED" in p.stdout, (p.stdout + p.stderr)[-300:]
+        except subprocess.TimeoutExpired:
+            ok, detail = False, "timeout"
+        out.append({"name": "tests", "pass": ok, "detail": detail.strip()})
+    for n in c.get("numbers") or []:
+        try:
+            got = safe_eval(n["expr"])
+            want = float(n["value"])
+            ok = abs(got - want) <= max(1e-9, float(n.get("tol", 1e-6)) * max(1.0, abs(want)))
+            out.append({"name": f"number {n['expr']}", "pass": ok, "detail": f"recomputed {got:g}, claimed {want:g}"})
+        except Exception as e:
+            out.append({"name": f"number {n.get('expr')}", "pass": False, "detail": f"cannot recompute: {e}"})
+    if c.get("quotes"):
+        src = norm_text(c.get("source_text", ""))
+        for q in c["quotes"]:
+            ok = bool(src) and norm_text(q) in src
+            out.append({"name": "quote", "pass": ok, "detail": (str(q)[:80] + (" found" if ok else " not in source"))})
+    if c.get("schema") is not None:
+        try:
+            val = c["json"] if "json" in c else json.loads(c.get("answer", ""))
+            errs = schema_errors(val, c["schema"])
+        except ValueError as e:
+            errs = [f"not JSON: {e}"]
+        out.append({"name": "schema", "pass": not errs, "detail": "; ".join(errs)[:300] or "valid"})
+    return out
+
+
+JUDGE_SCHEMA = {"type": "object", "properties": {"pass": {"type": "boolean"}, "reason": {"type": "string"}},
+                "required": ["pass", "reason"]}
+
+
+def parse_verdict(text: str):
+    """Strict: {"pass": bool, "reason": str} or None (no verdict). Never guesses a pass."""
+    try:
+        v = json.loads(text.strip())
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(v, dict) or not isinstance(v.get("pass"), bool) or not isinstance(v.get("reason"), str):
+        return None
+    return v
+
+
+def check(run: Run, task: dict, cwd: Path) -> dict:
+    c = (task.get("extra") or {}).get("check") or {}
+    checks = code_checks(c, cwd)
+    if any(not x["pass"] for x in checks):  # caught by code: no model needed
+        verdict = False
+    else:
+        ev = json.dumps({k: c[k] for k in ("code", "tests", "numbers", "quotes") if k in c})[:2500]
+        msgs = [{"role": "system", "content": "You check another model's work. Reply only with JSON "
+                 '{"pass": true|false, "reason": "<one short sentence>"}. Pass only if the answer is correct and '
+                 "fully does the task."},
+                {"role": "user", "content": f"Task:\n{task['prompt'][:1500]}\n\nAnswer:\n{str(c.get('answer', ''))[:2500]}"
+                 + (f"\n\nEvidence:\n{ev}" if checks else "")
+                 + (f"\n\nSource text:\n{str(c.get('source_text', ''))[:1500]}" if c.get("source_text") else "")}]
+        try:
+            r = llm_post({"messages": msgs, "max_tokens": 120, "temperature": 0,
+                          "chat_template_kwargs": {"enable_thinking": False},
+                          "response_format": {"type": "json_object", "schema": JUDGE_SCHEMA}}, timeout=300)
+            text = r["choices"][0]["message"]["content"] or ""
+        except Exception as e:
+            text = f"error {e!r}"
+        v = parse_verdict(text)
+        checks.append({"name": "judge", "pass": v["pass"] if v else None,
+                       "detail": v["reason"][:200] if v else "no verdict: " + text[:120]})
+        verdict = v["pass"] if v else None  # malformed judge output is no verdict, never a pass
+    return {"ok": True, "verified": verdict is True, "verdict": verdict, "checks": checks,
+            "result": json.dumps({"pass": verdict, "checks": checks})}
+
+
 def reasoning(run: Run, task: dict) -> dict:
     think = task["template"] == "think"
     sys_msg = "Solve the problem. Be careful and check your work. End with one line: 'ANSWER: <answer>'."
@@ -492,6 +616,8 @@ def work(task: dict) -> dict:
             out = reasoning(run, task)
         elif task["type"] == "multistep":
             out = multistep(run, task, cwd)
+        elif task["type"] == "check":
+            out = check(run, task, cwd)
         else:
             out = shell_task(run, task, cwd)
     except Exception as e:  # report, never die

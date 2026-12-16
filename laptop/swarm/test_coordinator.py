@@ -779,5 +779,95 @@ class TeacherTest(unittest.TestCase):
         self.assertNotIn("anthropic", src.lower())
 
 
+class CheckTest(unittest.TestCase):
+    """Phones as checkers: code checks first, then a strict JSON judge; never the producer."""
+
+    def setUp(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).parent / "worker-agent"))
+        import agent
+        agent.CONF = {"llm": "x", "token": "t"}
+        self.agent = agent
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cwd = Path(self.tmp.name)
+        self.judged = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_check(self, c, judge_reply='{"pass": true, "reason": "ok"}'):
+        def fake(body, timeout=900, wait_s=600):
+            self.judged.append(body)
+            return {"choices": [{"message": {"content": judge_reply}}]}
+        self.agent.llm_post = fake
+        return self.agent.check(self.agent.Run(), {"prompt": "task", "extra": {"check": c}}, self.cwd)
+
+    def test_wrong_number_caught_without_a_model(self):
+        out = self.run_check({"answer": "12 * 17 = 214", "numbers": [{"expr": "12*17", "value": 214}]})
+        self.assertIs(out["verdict"], False)
+        self.assertEqual(self.judged, [])
+
+    def test_failing_test_caught_without_a_model(self):
+        out = self.run_check({"answer": "x", "code": "def add(a, b):\n    return a - b\nassert add(1,1)==0\n",
+                              "tests": "assert add(2, 3) == 5"})
+        self.assertIs(out["verdict"], False)
+        self.assertEqual(out["checks"][0]["name"], "tests")
+        self.assertEqual(self.judged, [])
+
+    def test_quote_schema_and_judge(self):
+        out = self.run_check({"answer": '{"year": 2016}', "schema": {"type": "object", "required": ["year"],
+                              "properties": {"year": {"type": "integer"}}},
+                              "quotes": ["announced in  2016"], "source_text": "The core was Announced in 2016 by Arm."})
+        self.assertIs(out["verdict"], True)
+        self.assertEqual([c["name"] for c in out["checks"]], ["quote", "schema", "judge"])
+        body = self.judged[0]
+        self.assertEqual(body["max_tokens"], 120)
+        self.assertFalse(body["chat_template_kwargs"]["enable_thinking"])
+        self.assertIn("schema", body["response_format"])
+        self.assertIs(self.run_check({"answer": "[]", "schema": {"type": "object"}})["verdict"], False)
+
+    def test_malformed_judge_is_no_verdict(self):
+        for reply in ("PASS", '{"pass": "yes", "reason": "x"}', '{"reason": "x"}', "", '{"pass": true}'):
+            out = self.run_check({"answer": "fine"}, judge_reply=reply)
+            self.assertIsNone(out["verdict"], reply)
+            self.assertFalse(out["verified"])
+
+    def test_checker_is_never_the_producer_and_prefers_another_family(self):
+        now = time.time()
+        ws = [{"id": f"P{i}", "healthy": 1, "last_seen": now, "model": m, "ram_gb": r}
+              for i, m, r in ((1, "Qwen3.5-4B", 8), (2, "Qwen3.5-2B", 6), (3, "gemma-4-E2B", 4))]
+        self.assertEqual(c.pick_checker(ws, "P1", "Qwen3.5-4B", now)["id"], "P3")
+        self.assertEqual(c.pick_checker(ws, "P3", "gemma-4-E2B", now)["id"], "P1")
+        self.assertEqual(c.pick_checker(ws[:1], "P1", None, now), None)
+        for _ in range(3):
+            self.assertNotEqual(c.pick_checker(ws, "P2", None, now)["id"], "P2")
+
+    def test_hub_check_round_trip(self):
+        import sqlite3
+        import agent_hub as ah
+        db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        w = {"id": "P2", "token": "t", "model": "m"}
+        hub = ah.AgentHub(db, threading.RLock(), lambda: [w], archive=None, rng=lambda: 0.99)
+
+        def phone():
+            for _ in range(50):
+                p = hub.next_for(w)
+                if p:
+                    self.assertEqual(p["type"], "check")
+                    out = self.agent.check(self.agent.Run(), p, self.cwd)
+                    hub.result(w, {"task": p["task"], **out})
+                    return
+                time.sleep(0.05)
+        th = threading.Thread(target=phone)
+        th.start()
+        got = hub.check({"task": "what is 6*7", "answer": "42", "numbers": [{"expr": "6*7", "value": 41}]}, "P2",
+                        timeout=10, poll=0.05)
+        th.join()
+        self.assertEqual((got["pass"], got["checker"]), (False, "P2"))
+        with self.assertRaises(ValueError):
+            hub.check({"answer": "x"}, "P2")
+
+
 if __name__ == "__main__":
     unittest.main()
