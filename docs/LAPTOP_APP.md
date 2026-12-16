@@ -428,3 +428,12 @@ Hand-offs on `/v1` (`geeg-auto`) follow the same ladder. The phone may send `"ge
 or the laptop model also get up to four strong matches from the laptop's memory (`with_memory`).
 
 A code product that is redone keeps the earlier try's files when the redo leaves one out, so the tests are not lost.
+
+## Nightly reflection (`reflect.py`)
+
+Once a night after 03:00, when nothing is running and the graphics card is cool, the laptop model reads the last
+day's hub log and what cfg typed, and proposes at most three lessons and two trait changes (one step of 0.1 each,
+from a fixed list of ten traits). Nothing is changed on the laptop: each one goes to the N30 as a suggestion over
+the memory sync (`kind` "memory" with category LESSON, or `kind` "trait" with text like `brevity +0.1`), and the
+N30 accepts or drops it within its own limits. Only the local model is used. A quiet day (fewer than five events)
+is skipped. `GET /mind/reflect` shows the last run; `POST /mind/reflect` runs it now. `GEEG_REFLECT=0` turns it off.

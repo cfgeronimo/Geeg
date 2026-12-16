@@ -71,6 +71,7 @@ import ladder as ladder_mod
 from ladder import Ladder
 import media as media_mod
 from media import Media
+from reflect import Reflection
 from chat import ChatEngine
 from helm import Helm
 from relay import Relays
@@ -238,6 +239,21 @@ def ask_l1(store: c.Store, fetch=c.http_json):
                    "chat_template_kwargs": {"enable_thinking": False},
                    "response_format": {"type": "json_schema", "json_schema": {"name": "triage", "strict": True, "schema": schema}}},
                   timeout=20)
+        return json.loads(r["choices"][0]["message"]["content"])
+    return ask
+
+
+def reflect_l1(store: c.Store, fetch=c.http_json):
+    """The nightly reflection's one longer question to the laptop model: thinking off, a JSON schema. None when L1 is down."""
+    def ask(prompt: str, schema: dict, max_tokens: int = 500):
+        w = next((w for w in store.workers(with_token=True) if w["id"] == "L1"), None)
+        if not w or not c.is_available(w, time.time()):
+            return None
+        r = fetch(c.worker_url(w) + "/v1/chat/completions", w.get("token"),
+                  {"messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens, "temperature": 0.2,
+                   "chat_template_kwargs": {"enable_thinking": False},
+                   "response_format": {"type": "json_schema", "json_schema": {"name": "reflection", "strict": True, "schema": schema}}},
+                  timeout=180)
         return json.loads(r["choices"][0]["message"]["content"])
     return ask
 
@@ -754,7 +770,8 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                      hub: Hub | None = None):
     helm = getattr(engine, "helm", None)
     mctx = {"mind": mind, "engine": engine, "learner": learner, "store": store, "tests": tests, "helm": helm,
-            "relays": getattr(engine, "relays", None), "sync": getattr(engine, "sync", None), "hub": hub}
+            "relays": getattr(engine, "relays", None), "sync": getattr(engine, "sync", None), "hub": hub,
+            "reflection": getattr(engine, "reflection", None)}
     Base = c.make_handler(store, token)
     cloud_lock = threading.Lock()   # one paid request at a time
     page = (HERE / "desktop.html").read_bytes() if (HERE / "desktop.html").exists() else b"<h1>Geeg</h1>"
@@ -1361,6 +1378,16 @@ def main() -> int:
     hub.media_parse = media_mod.parse      # films, music and HomeHub commands are a tool, not a question for a model
     engine.jobs, engine.triage, engine.hub = jobs, triage, hub
     engine.ladder = Ladder(learner)
+    l1w = {"id": "L1"}
+    engine.reflection = Reflection(mind, hub, engine.sync, reflect_l1(store),
+                                   idle=lambda: not store.busy_workers() and not learner.too_hot(l1w) and "L1" not in learner.held)
+
+    def reflect_tick():
+        r = engine.reflection.run()
+        if r.get("ran"):
+            print(time.strftime("%H:%M:%S"), "nightly reflection:", r, flush=True)
+    if os.environ.get("GEEG_REFLECT", "1") == "1":
+        threading.Thread(target=c.loop, args=(reflect_tick, 600, stop), daemon=True).start()
     disp.helm = helm
     handler = make_app_handler(store, learner, jobs, token, phone_token, vault, exps, tests,
                                                                  mind, engine, triage, hub)

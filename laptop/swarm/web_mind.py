@@ -219,6 +219,11 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
                 return send(200, sync.status())
             code, out = sync.apply(b)
             return send(code, out)
+        refl = ctx.get("reflection")
+        if parts == ["mind", "reflect"] and refl is not None:   # the nightly reflection: when it last ran; POST runs it now
+            if method == "POST":
+                return send(200, dict(refl.run(force=True), status=refl.status()))
+            return send(200, refl.status())
         if sync is not None and sync.linked() and method == "POST" and parts[:2] == ["mind", "memory"]:
             # one writer: with a phone linked, the laptop only suggests
             if len(parts) == 2:
