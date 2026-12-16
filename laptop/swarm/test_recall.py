@@ -61,6 +61,18 @@ class RecallTest(unittest.TestCase):
         got = r.search("how deep are the shelves")
         self.assertEqual((got[0]["ref"], got[0]["by"]), ("old/1/0", "words"))
 
+    def test_word_only_scores_follow_how_much_of_the_question_matches(self):
+        r = recall.Recall(self.mind, None)
+        r.put("n30", "a", "", "cfg: we decided the garage shelves are 16 inches deep")
+        r.put("n30", "b", "", "cfg: spaced review works best a day later")
+        r.put("n30", "c", "", "cfg: what a day at the beach")
+        got = r.search("what did I decide about the garage shelves")
+        self.assertEqual(got[0]["ref"], "a")
+        self.assertGreaterEqual(got[0]["score"], recall.GOOD)
+        weak = r.search("beach day trip planning ideas")
+        self.assertTrue(all(h["score"] < recall.GOOD or h["ref"] == "c" for h in weak))
+        self.assertLess(next(h["score"] for h in weak if h["ref"] == "b"), recall.GOOD)      # one shared word of five is a guess
+
     def test_put_again_is_free_and_a_change_replaces(self):
         self.assertEqual(self.r.put("n30", "c1/0", "t", "the trip to Japan is in May"), 1)
         self.assertEqual(self.r.put("n30", "c1/0", "t", "the trip to Japan is in May"), 0)

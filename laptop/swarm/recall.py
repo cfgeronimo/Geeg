@@ -321,6 +321,7 @@ class Recall:
         qv = None
         v = self._embed([QUERY_PREFIX + query])
         qv = norm(v[0]) if v else None
+        vec_ids = {i for i, _ in self._vectors()} if qv is not None else set()
         if qv is not None:
             best = sorted(((_dot(qv, a), i) for i, a in self._vectors() if len(a) == len(qv)), reverse=True)[:40]
             for cos, i in best:
@@ -337,9 +338,10 @@ class Recall:
                 continue
             # words alone count by how much of the question they cover: one shared word out of three is a guess
             low = (r["title"] + " " + r["text"]).lower()
-            cover = sum(1 for w in ws if w in low) / len(ws) if ws else 0.0
-            kw = s.get("kw", 0) * cover * cover if "kw" in s else 0.0
-            score = 0.6 * s.get("cos", 0) + 0.4 * kw if qv is not None else kw
+            cover = sum(1 for w in ws if (w[:5] if len(w) > 5 else w) in low) / len(ws) if ws else 0.0      # "decided" counts for "decide"
+            kw = (0.5 + 0.5 * s.get("kw", 0)) * cover if "kw" in s else 0.0
+            # a chunk that has no vector yet is judged by its words alone, as when there is no embedding model
+            score = 0.6 * s.get("cos", 0) + 0.4 * kw if (qv is not None and i in vec_ids) else kw
             out.append({"source": r["source"], "ref": r["ref"], "title": r["title"], "text": r["text"], "at": r["at"], "score": round(score, 3),
                         "by": "both" if "cos" in s and "kw" in s else "meaning" if "cos" in s else "words"})
         out.sort(key=lambda d: -d["score"])
