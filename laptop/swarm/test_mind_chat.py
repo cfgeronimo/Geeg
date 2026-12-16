@@ -244,6 +244,28 @@ class HttpTest(unittest.TestCase):
                          [("My dentist is Dr. Okafor", True), ("the gate code is 4411", True)])
         self.assertEqual(self.call("/mind/sync")[1]["devices"][0]["ack"], 3)
 
+    def test_background_helpers_borrow_claude_under_a_cap(self):
+        self.assertEqual(self.call("/helm/complete", {"caller": "teacher", "messages": [{"role": "user", "content": "x"}]})[0], 503)
+
+        class H:
+            plan = {"used": 0.2}
+            def ready(self): return True
+            def status(self): return {}
+            def complete(self, msgs, max_tokens, where, effort): return {"text": "lesson", "model": "m"}
+        self.eng.helm = H()
+        self.srv.shutdown(); self.srv.server_close()
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), a.make_app_handler(
+            self.s, self.l, a.Jobs(self.s, self.l), TOKEN, PHONE, self.v, self.e, self.t, self.m, self.eng))
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        body = {"caller": "teacher", "daily_cap": 2, "messages": [{"role": "user", "content": "x"}]}
+        self.assertEqual(self.call("/helm/complete", body, tok=PHONE)[0], 401)
+        self.assertEqual(self.call("/helm/complete", body)[1]["text"], "lesson")
+        self.assertEqual(self.call("/helm/complete", body)[1]["calls_today"], 2)
+        self.assertEqual(self.call("/helm/complete", body)[0], 429)
+        H.plan = {"used": 0.7}
+        self.assertEqual(self.call("/helm/complete", dict(body, caller="other"))[0], 429)
+
     def test_chat_stream_round_trip_from_phone(self):
         code, conv = self.call("/chat/conversations", {"title": ""}, tok=PHONE)
         self.assertEqual(code, 201)

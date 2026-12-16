@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 import urllib.parse
@@ -77,6 +78,33 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
                 return send(200, helm.set(b.get("on") if "on" in b else None, b.get("model"),
                                            b.get("args") if isinstance(b.get("args"), list) else None, b.get("handover_at")))
             return send(200, helm.status())
+        if parts == ["helm", "complete"] and method == "POST":
+            # Background helpers on this laptop (the workers' teacher) borrow Claude here: work-only text, no persona,
+            # no memory. They come last: a daily cap per caller, and nothing once the plan's usage passes 60%.
+            helm = ctx.get("helm")
+            if not h.gate(False):
+                return
+            if helm is None or not helm.ready():
+                return send(503, {"error": "Claude isn't available", "detail": (helm.status().get("last_error") if helm else None)})
+            caller = re.sub(r"[^a-z0-9_-]", "", str(b.get("caller") or "").lower())[:24]
+            msgs = b.get("messages")
+            if not caller or not isinstance(msgs, list) or not msgs:
+                return send(400, {"error": "caller and messages are needed"})
+            day = time.strftime("%Y-%m-%d")
+            used = mind.setting("helm_calls", {})
+            used = used if used.get("day") == day else {"day": day}
+            cap = max(1, min(int(b.get("daily_cap") or 200), 200))
+            if used.get(caller, 0) >= cap:
+                return send(429, {"error": f"{caller} has used its {cap} calls for today"})
+            if (helm.plan or {}).get("used", 0) >= 0.6:
+                return send(429, {"error": "the plan's usage is past 60%, kept for chats and hand-offs"})
+            used[caller] = used.get(caller, 0) + 1
+            mind.set_setting("helm_calls", used)
+            try:
+                r = helm.complete(msgs, int(b.get("max_tokens") or 600), where="job", effort=str(b.get("effort") or "low"))
+            except Exception as e:
+                return send(502, {"error": str(e)[:200]})
+            return send(200, {"text": r["text"], "model": r["model"], "calls_today": used[caller], "cap": cap})
 
         # ---------- films, music and HomeHub (docs/COMMANDS.md section 15) ----------
         med = getattr(ctx.get("engine"), "media", None)
