@@ -55,6 +55,13 @@ def difficulty(text: str, kind: str = "", est_parts: int = 1) -> int:
     return 1
 
 
+ANSWER_TOKENS = {0: 60, 1: 90, 2: 200, 3: 300}      # how long an answer of each difficulty usually is
+
+
+class CutOff(Exception):
+    """The server stopped the answer at the length limit; .args[0] is what it had."""
+
+
 def cheap_check(question: str, answer: str, exact: str | None = None) -> str | None:
     """What is plainly wrong without asking a model; None when nothing is."""
     a = (answer or "").strip()
@@ -105,20 +112,21 @@ class Ladder:
     def __init__(self, learner, now=time.time):
         self.learner, self.now = learner, now
 
-    def proven(self, kind: str, model: str | None) -> bool | None:
-        """True: this model has earned this kind. False: it has a record and has not. None: too few tries to say."""
-        ok, bad = self.learner.quality(kind, model)
+    def proven(self, kind: str, model: str | None, tokens: float | None = None) -> bool | None:
+        """True: this model has earned this kind (at this prompt length, once that has its own record).
+        False: it has a record and has not. None: too few tries to say."""
+        ok, bad = self.learner.quality(kind, model, tokens)
         if ok + bad < self.learner.knob("ladder_min", MIN_TRIES):
             return None
         return ok / (ok + bad) >= self.learner.knob("ladder_pass", PASS_RATE)
 
-    def start(self, kind: str, diff: int, models: dict) -> int:
+    def start(self, kind: str, diff: int, models: dict, tokens: float | None = None) -> int:
         """Index into the levels on hand (models: {level: model name}, lowest first) where this request starts."""
         have = [lv for lv in LEVELS if lv in models]
         if not have:
             return 0
         for i, lv in enumerate(have):
-            p = self.proven(kind, models[lv])
+            p = self.proven(kind, models[lv], tokens)
             if p is True:
                 return i
             if p is None:      # no record yet: go by difficulty
@@ -128,14 +136,14 @@ class Ladder:
         return len(have) - 1
 
     def climb(self, question: str, kind: str, diff: int, rungs: list, exact: str | None = None, budget: float = BUDGET_S,
-              on_step=None, start: int | None = None) -> dict:
+              on_step=None, start: int | None = None, tokens: float | None = None) -> dict:
         """rungs, lowest first: [{"level", "model", "label", "ask", "expect_s", "retry": ask on another device or None,
         "retry_label", "check": checker ask or None, "check_label"}]. The last rung is the top and is not run here.
         -> {"text" (None: the caller runs rung `top`), "top", "by", "model", "level", "checked_by", "climbs": [...]}"""
         step = on_step or (lambda s, w=None: None)
         t0, climbs = self.now(), []
         models = {r["level"]: r["model"] for r in rungs}
-        i = self.start(kind, diff, models) if start is None else start
+        i = self.start(kind, diff, models, tokens) if start is None else start
         top = len(rungs) - 1
         while i < top:
             r = rungs[i]
@@ -147,6 +155,10 @@ class Ladder:
                 step("Answering" if not climbs else "Trying again", label)
                 try:
                     text = (ask(question) or "").strip()
+                except CutOff:
+                    self.learner.record_quality(kind, r["model"], False, tokens=tokens)
+                    climbs.append({"level": r["level"], "by": label, "result": "fail", "why": "cut off at the length limit"})
+                    continue
                 except Exception as e:
                     climbs.append({"level": r["level"], "by": label, "result": "error", "why": str(e)[:120]})
                     continue
@@ -160,7 +172,7 @@ class Ladder:
                         ok, why = False, jwhy or "failed the check"
                     elif verdict is None:
                         checked_by = ""      # no verdict: the cheap checks stand
-                self.learner.record_quality(kind, r["model"], ok)
+                self.learner.record_quality(kind, r["model"], ok, tokens=tokens)
                 climbs.append({"level": r["level"], "by": label, "result": "pass" if ok else "fail", **({"why": why} if why else {}),
                                **({"checked_by": checked_by} if checked_by else {})})
                 if ok:

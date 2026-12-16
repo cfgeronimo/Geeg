@@ -420,6 +420,10 @@ kind of work is 85% or better over at least 8 tries, and never lower than its di
 5. Every attempt is written to the learner, so the start level moves with what really works.
 6. Each climb is one line in the hub log, and the chat shows who answered and who checked.
 
+While cfg waits in a chat or a call the laptop model goes first when it is free (cfg's pick, Dec 16); phones check
+answers and take job parts and background work. The knob `live_phones` lets a phone try first again. Pass rates are
+read and written per prompt length, and an answer the server cut at its length limit counts as a fail.
+
 Time budget: 60 s in chat, 20 s in a call. The top level is never skipped for lack of time. Phones and free cloud
 models get no memory, project files or cue lines, so a request that needs them starts on the laptop model.
 

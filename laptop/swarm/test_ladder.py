@@ -94,5 +94,16 @@ class LadderTest(unittest.TestCase):
         self.assertTrue(all(ladder.cheap_check("q", a) is None for a in good))
 
 
+
+class CutOffTest(unittest.TestCase):
+    def test_an_answer_cut_at_the_length_limit_fails_and_goes_up(self):
+        def cut():
+            raise ladder.CutOff("Paris is the capital of")
+        lr = FakeLearner()
+        r = Ladder(lr).climb("Capital of France?", "QUICK_ANSWER", 1, [rung("L1", "qwen-9b", "L1", cut, PASS), TOP], start=0, tokens=120)
+        self.assertIsNone(r["text"])
+        self.assertEqual(r["climbs"][0]["why"], "cut off at the length limit")
+        self.assertEqual(lr.seen, [("QUICK_ANSWER", "qwen-9b", False)])
+
 if __name__ == "__main__":
     unittest.main()

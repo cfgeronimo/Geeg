@@ -82,7 +82,7 @@ def stream_llama(url: str, token: str | None, body: dict, on_reason, on_text, st
                                  method="POST", headers={"Content-Type": "application/json"})
     if token:
         req.add_header("Authorization", f"Bearer {token}")
-    timings = {}
+    timings, reason = {}, None
     with urllib.request.urlopen(req, timeout=timeout) as r:
         for raw in r:
             if stop.is_set():
@@ -99,12 +99,13 @@ def stream_llama(url: str, token: str | None, body: dict, on_reason, on_text, st
                 continue
             timings = ev.get("timings") or timings
             for ch in ev.get("choices") or []:
+                reason = ch.get("finish_reason") or reason
                 d = ch.get("delta") or {}
                 if d.get("reasoning_content"):
                     on_reason(d["reasoning_content"])
                 if d.get("content"):
                     on_text(d["content"])
-    return timings
+    return dict(timings, finish_reason=reason) if reason else timings
 
 
 def ctx_for(w: dict, fetch, cache: dict) -> int:
@@ -539,8 +540,9 @@ class ChatEngine:
             threading.Thread(target=self.maybe_summarize, args=(cid,), daemon=True).start()
         return meta
 
-    def worker_ask(self, w: dict, stop: threading.Event):
-        """ask(messages, max_tokens, response_format=None) -> text, from one local worker, thinking off, not streamed."""
+    def worker_ask(self, w: dict, stop: threading.Event, strict: bool = False):
+        """ask(messages, max_tokens, response_format=None) -> text, from one local worker, thinking off, not streamed.
+        strict: an answer the server cut at the length limit raises ladder.CutOff instead of passing as whole."""
         def ask(msgs, max_tokens, fmt=None):
             n_ctx = self.ctx_for(w)
             out = min(max_tokens, max(256, n_ctx // 2)) if max_tokens > 256 else max_tokens
@@ -548,13 +550,15 @@ class ChatEngine:
             got = []
             self.learner.reserve(w["id"])
             try:
-                self.streamer(c.worker_url(w), w.get("token"), {"messages": fitted, "max_tokens": out,
-                              "chat_template_kwargs": {"enable_thinking": False}, **({"response_format": fmt} if fmt else {})},
-                              lambda s: None, got.append, stop)
+                info = self.streamer(c.worker_url(w), w.get("token"), {"messages": fitted, "max_tokens": out,
+                                     "chat_template_kwargs": {"enable_thinking": False}, **({"response_format": fmt} if fmt else {})},
+                                     lambda s: None, got.append, stop)
             finally:
                 self.learner.release(w["id"])
             if stop.is_set():
                 raise RuntimeError("stopped")
+            if strict and isinstance(info, dict) and info.get("finish_reason") == "length":
+                raise ladder_mod.CutOff("".join(got))
             return "".join(got)
         return ask
 
@@ -567,10 +571,14 @@ class ChatEngine:
         ws = {w["id"]: w for w in self.store.workers(with_token=True)}
         l1 = ws.get("L1") if "L1" in ws and c.is_available(ws["L1"], now) and "L1" not in self.learner.held and not self.learner.too_hot(ws["L1"]) else None
         helm = self.helm if self.helm is not None and self.helm.ready() else None
-        est = {"prompt": question, "max_tokens": min(max_tokens, 300)}
+        # the wait is judged on the length an answer of this difficulty really has, not on the most it may use
+        est = {"prompt": question, "max_tokens": min(max_tokens, ladder_mod.ANSWER_TOKENS.get(diff, 300))}
+        tokens = len(json.dumps(full)) / 4
         helm_judge = (lambda msgs, mt, fmt=None: helm.complete(msgs, mt, where="job", effort="low")["text"]) if helm else None
         rungs = []
-        if bare is not None and self.hub is not None:
+        # cfg's pick (Dec 16): while cfg waits, the laptop model goes first; phones check, and take job parts and
+        # background work. The knob "live_phones" lets a phone try first again.
+        if bare is not None and self.hub is not None and self.learner.knob("live_phones", False):
             ids = [d["id"] for d in self.hub.usable(kind)]
             phones = sorted((ws[i] for i in ids if i in ws and self.learner.expected_seconds(ws[i], est) <= budget / 2),
                             key=lambda w: self.learner.expected_seconds(w, est))
@@ -579,8 +587,8 @@ class ChatEngine:
                 a = phones[0]
                 b = phones[1] if len(phones) > 1 else None
                 rungs.append({"level": "phone", "model": model_key(a.get("model")), "label": a["id"], "expect_s": self.learner.expected_seconds(a, est),
-                              "ask": lambda q, w=a: self.worker_ask(w, stop)(bare, max_tokens),
-                              "retry": (lambda q, w=b: self.worker_ask(w, stop)(bare, max_tokens)) if b else None, "retry_label": b["id"] if b else None,
+                              "ask": lambda q, w=a: self.worker_ask(w, stop, True)(bare, max_tokens),
+                              "retry": (lambda q, w=b: self.worker_ask(w, stop, True)(bare, max_tokens)) if b else None, "retry_label": b["id"] if b else None,
                               "check": check, "check_label": "L1" if l1 else "Claude"})
         if l1:
             other = None
@@ -588,14 +596,15 @@ class ChatEngine:
                 fam = prompts.family(l1.get("model"))
                 other = next((ws[d["id"]] for d in self.hub.usable("check") if d["id"] in ws and prompts.family(ws[d["id"]].get("model")) != fam), None)
             rungs.append({"level": "L1", "model": model_key(l1.get("model")), "label": "L1", "expect_s": self.learner.expected_seconds(l1, est),
-                          "ask": lambda q: self.worker_ask(l1, stop)(full, max_tokens), "retry": None,
+                          "ask": lambda q: self.worker_ask(l1, stop, True)(full, max_tokens), "retry": None,
                           "check": helm_judge or (self.worker_ask(other, stop) if other else None),
                           "check_label": "Claude" if helm else other["id"] if other else None})
         if helm:
             rungs.append({"level": "helm", "model": "claude", "label": "Claude"})
         if len(rungs) < 2:
             return None
-        r = self.ladder.climb(question, kind, diff, rungs, exact, budget, lambda t, w=None: emit("step", {"text": t, **({"worker": w} if w else {})}))
+        r = self.ladder.climb(question, kind, diff, rungs, exact, budget, lambda t, w=None: emit("step", {"text": t, **({"worker": w} if w else {})}),
+                              tokens=tokens)
         r["top_label"] = rungs[-1]["label"]
         return r
 
