@@ -24,10 +24,12 @@ class LaptopClient(
     private val hubUrl: String = Defaults.LAPTOP_HUB_URL,
     private val connectTimeout: Duration = CONNECT_TIMEOUT,
     private val readTimeout: Duration = READ_TIMEOUT,
+    /** True for the laptop over USB (adb reverse to 127.0.0.1), which needs no Wi-Fi. */
+    private val allowOffWifi: Boolean = false,
 ) : ChatClient {
 
     override suspend fun complete(model: String, messages: List<ChatMessage>, apiKey: ApiKey): ProviderResult {
-        if (!network.onWifi()) return unavailable("The laptop is only used on home Wi-Fi")
+        if (!network.onWifi() && !allowOffWifi) return unavailable("The laptop is only used on home Wi-Fi")
         return callWithOpenAiSdk(
             NAME,
             "$hubUrl/v1",
@@ -59,7 +61,9 @@ class LaptopClient(
         val text = LocalText.clean(choice.message().content().orElse(""))
         if (text.isBlank()) return emptyFailure(NAME)
         val usage = response.usage().orElse(null)
-        return ProviderResult.Success(text, usage?.promptTokens() ?: 0, usage?.completionTokens() ?: 0, model)
+        // The Geeg Laptop app picks the machine and model for geeg-* names and reports the real one.
+        val answered = if (model.startsWith("geeg-")) response.model().ifBlank { model } else model
+        return ProviderResult.Success(text, usage?.promptTokens() ?: 0, usage?.completionTokens() ?: 0, answered)
     }
 
     private fun unavailable(message: String) =

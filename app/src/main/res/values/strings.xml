@@ -67,6 +67,15 @@
     <string name="phone_tools_title">Phone tools</string>
     <string name="screen_reader_description">Lets Geeg read the text on your screen when you ask. It never taps or types.</string>
     <string name="phone_tools_detail">Timers, alarms, maths, apps, Wi-Fi, brightness, volume, media, clipboard, battery, routines, Spotify, web search, weather, calendar, calls, texts, notifications, notes, files, photo text, screen reading, maps, Termux scripts and translation, run on the phone. Calls, texts, deletes and payments always ask first.</string>
+    <string name="laptop_handoff_title">Laptop hand-off</string>
+    <string name="laptop_handoff_detail">Quick things stay on the phone. Planning, writing, code and long reading go to the Geeg Laptop app at home, which can split work across the worker phones. Falls back to the phone when the laptop can\'t be reached. Never uses paid models.</string>
+    <string name="laptop_link_title">Geeg Laptop link</string>
+    <string name="laptop_link_linked">Linked to %1$s</string>
+    <string name="laptop_link_none">Not linked. Paste the phone token from the laptop\'s C:\\Geeg\\laptop.json.</string>
+    <string name="laptop_link_url">Laptop app address</string>
+    <string name="laptop_link_token">Phone token</string>
+    <string name="laptop_link_save">Save link</string>
+    <string name="laptop_link_unlink">Unlink</string>
     <string name="smart_conversation_title">Smart conversation</string>
     <string name="smart_conversation_detail">Geeg\'s personality and conversation rules, plus a short reminder of your notes, current project and earlier requests, given to the phone model.</string>
     <string name="projects_memory_title">Projects and memory</string>

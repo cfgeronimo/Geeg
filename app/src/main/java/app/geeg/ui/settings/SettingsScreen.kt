@@ -73,6 +73,9 @@ fun SettingsRoute(viewModel: SettingsViewModel, onBack: () -> Unit) {
         onPhoneTools = viewModel::setPhoneTools,
         onSmartConversation = viewModel::setSmartConversation,
         onProjectsMemory = viewModel::setProjectsMemory,
+        onLaptopHandoff = viewModel::setLaptopHandoff,
+        onSaveLaptopLink = viewModel::saveLaptopLink,
+        onUnlinkLaptop = viewModel::unlinkLaptop,
     )
 }
 
@@ -105,6 +108,9 @@ fun SettingsScreen(
     onPhoneTools: (Boolean) -> Unit = {},
     onSmartConversation: (Boolean) -> Unit = {},
     onProjectsMemory: (Boolean) -> Unit = {},
+    onLaptopHandoff: (Boolean) -> Unit = {},
+    onSaveLaptopLink: (String, String) -> Unit = { _, _ -> },
+    onUnlinkLaptop: () -> Unit = {},
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -138,6 +144,8 @@ fun SettingsScreen(
             PhoneToolsCard(state.phoneTools, onPhoneTools)
             SwitchCard(R.string.smart_conversation_title, R.string.smart_conversation_detail, state.smartConversation, onSmartConversation)
             SwitchCard(R.string.projects_memory_title, R.string.projects_memory_detail, state.projectsMemory, onProjectsMemory)
+            SwitchCard(R.string.laptop_handoff_title, R.string.laptop_handoff_detail, state.laptopHandoff, onLaptopHandoff)
+            LaptopLinkCard(state.laptopUrl, onSaveLaptopLink, onUnlinkLaptop)
             state.cards.forEach { card ->
                 ProviderCardView(
                     card = card,
@@ -279,6 +287,49 @@ private fun SwitchCard(@androidx.annotation.StringRes title: Int, @androidx.anno
                 )
             }
             Switch(checked = on, onCheckedChange = null, modifier = Modifier.padding(start = 12.dp))
+        }
+    }
+}
+
+@Composable
+private fun LaptopLinkCard(linkedUrl: String?, onSave: (String, String) -> Unit, onUnlink: () -> Unit) {
+    var url by remember { mutableStateOf(linkedUrl ?: app.geeg.laptop.LaptopLink.DEFAULT_URL) }
+    var token by remember { mutableStateOf("") }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.laptop_link_title), style = MaterialTheme.typography.titleMedium)
+            Text(
+                if (linkedUrl != null) stringResource(R.string.laptop_link_linked, linkedUrl) else stringResource(R.string.laptop_link_none),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            OutlinedTextField(
+                value = url,
+                onValueChange = { url = it },
+                label = { Text(stringResource(R.string.laptop_link_url)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = token,
+                onValueChange = { token = it },
+                label = { Text(stringResource(R.string.laptop_link_token)) },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { onSave(url, token); token = "" }, enabled = token.isNotBlank()) {
+                    Text(stringResource(R.string.laptop_link_save))
+                }
+                if (linkedUrl != null) {
+                    OutlinedButton(onClick = onUnlink) { Text(stringResource(R.string.laptop_link_unlink)) }
+                }
+            }
         }
     }
 }

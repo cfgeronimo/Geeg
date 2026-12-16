@@ -10,7 +10,7 @@ class GeegApplication : Application() {
      * access follow the "Phone tools" switch (decision D1). onCreate does not touch the container,
      * so a test that builds its own AppContainer never has two DataStores on the same files.
      */
-    val container: AppContainer by lazy { AppContainer(this).also(::startRootGrants) }
+    val container: AppContainer by lazy { AppContainer(this).also(::startRootGrants).also { it.watchLaptopHandoff() } }
 
     private fun startRootGrants(container: AppContainer) {
         Thread({

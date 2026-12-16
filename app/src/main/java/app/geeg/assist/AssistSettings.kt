@@ -33,6 +33,8 @@ data class AssistSettings(
     val smartConversation: Boolean = false,
     /** Projects, tasks, decisions and "where were we", answered from the phone's own store. */
     val projectsMemory: Boolean = false,
+    /** Hands harder chat work to the Geeg Laptop app (phone first for quick work; no paid models). */
+    val laptopHandoff: Boolean = false,
 )
 
 class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
@@ -49,6 +51,7 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
             phoneTools = prefs[TOOLS] ?: false,
             smartConversation = prefs[SMART] ?: false,
             projectsMemory = prefs[PROJECTS] ?: false,
+            laptopHandoff = prefs[HANDOFF] ?: false,
         )
     }
 
@@ -66,6 +69,7 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
             it[TOOLS] = value.phoneTools
             it[SMART] = value.smartConversation
             it[PROJECTS] = value.projectsMemory
+            it[HANDOFF] = value.laptopHandoff
         }
     }
 
@@ -80,5 +84,6 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
         val TOOLS = booleanPreferencesKey("assist_phone_tools")
         val SMART = booleanPreferencesKey("assist_smart_conversation")
         val PROJECTS = booleanPreferencesKey("assist_projects_memory")
+        val HANDOFF = booleanPreferencesKey("assist_laptop_handoff")
     }
 }

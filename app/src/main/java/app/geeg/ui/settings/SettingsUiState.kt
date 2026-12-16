@@ -17,6 +17,10 @@ data class SettingsUiState(
     val smartConversation: Boolean = false,
     /** "Projects and memory" (`app.geeg.mind`). Off by default. */
     val projectsMemory: Boolean = false,
+    /** "Laptop hand-off" (`app.geeg.laptop`). Off by default. */
+    val laptopHandoff: Boolean = false,
+    /** The Geeg Laptop app this phone is linked to; null when not linked. The token is never in the state. */
+    val laptopUrl: String? = null,
 )
 
 /** The model on the phone: which one Geeg uses, and which files are there. */

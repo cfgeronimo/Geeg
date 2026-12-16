@@ -9,6 +9,7 @@ import app.geeg.commands.CommandingRouter
 import app.geeg.commands.HubCommandRunner
 import app.geeg.keys.ApiKeyStore
 import app.geeg.keys.KeystoreCipher
+import kotlinx.coroutines.launch
 import app.geeg.keys.SecretCipher
 import app.geeg.providers.ChatGptClient
 import app.geeg.providers.ClaudeClient
@@ -60,7 +61,18 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
 
     private val phoneEngine = LlamaEngine()
 
-    /** The chat's router: phone first, laptop on home Wi-Fi, then the cloud; plus fixed commands. */
+    /** The Geeg Laptop app's URL and phone token (encrypted). Read from files/laptop_link.json once. */
+    val laptopLinks = app.geeg.laptop.LaptopLinkStore(
+        appContext.getSharedPreferences("geeg_laptop_link", Context.MODE_PRIVATE),
+        cipher,
+    )
+
+    /** Mirrors the "Laptop hand-off" switch so routing can read it on every message. */
+    @Volatile private var handoffOn = false
+
+    private val handoff = app.geeg.laptop.Handoff(on = { handoffOn }, links = { laptopLinks.get() })
+
+    /** The chat's router: phone only by default; with Laptop hand-off on, harder work goes to the laptop app. */
     val router = CommandingRouter(
         models = ModelRouter(
             clients = mapOf(
@@ -68,12 +80,14 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
                 Provider.CHATGPT to ChatGptClient(),
                 Provider.DEEPSEEK to DeepSeekClient(),
                 Provider.ON_PHONE to OnPhoneClient(phoneEngine, phoneModels) { mindLayer.system(it) },
-                Provider.LAPTOP to LaptopClient(homeNetwork),
+                Provider.LAPTOP to handoff.client(LaptopClient(homeNetwork)) { url ->
+                    LaptopClient(homeNetwork, url, allowOffWifi = url.startsWith("http://127.0.0.1"))
+                },
             ),
-            keys = keys,
-            models = StoredModels(settingsStore),
+            keys = handoff.keys(keys),
+            models = handoff.models(StoredModels(settingsStore)),
             spend = GuardedSpend(SpendGuard(settingsStore, spendStore)),
-            policy = RoutePolicy.PhoneOnly,
+            policy = RoutePolicy.switching { handoffOn },
         ),
         commands = commandRunner,
     )
@@ -82,6 +96,18 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     val assistSettings = app.geeg.assist.AssistSettingsStore(
         PreferenceDataStoreFactory.create { appContext.preferencesDataStoreFile("geeg_assist") },
     )
+
+    /**
+     * Imports a laptop link file if one was dropped in, then follows the "Laptop hand-off" switch
+     * for as long as the app runs. Started by GeegApplication only, so a test's own container
+     * never keeps a DataStore open.
+     */
+    fun watchLaptopHandoff() {
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
+            laptopLinks.importFrom(File(appContext.filesDir, "laptop_link.json"))
+            assistSettings.settings.collect { handoffOn = it.laptopHandoff }
+        }
+    }
 
     private val plainNotes by lazy { app.geeg.tools.SqliteNotes(appContext) }
 
