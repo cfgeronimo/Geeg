@@ -1674,7 +1674,7 @@ def run_forever(make_bridge=None, sleep=time.sleep, tries: int | None = None) ->
         n += 1
         try:
             b = (make_bridge or make)()
-            if not b.state.get("channels"):
+            if not set(LAYOUT) <= set(b.state.get("channels") or {}):      # a new channel in LAYOUT is made on start
                 b.setup([d["id"] for d in b.app.call("GET", "/devices") or []])
             break
         except (SystemExit, HttpError, OSError, ValueError, KeyError) as e:
