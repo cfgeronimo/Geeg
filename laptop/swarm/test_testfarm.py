@@ -35,7 +35,9 @@ class FakePhones:
         self.calls.append(("python", ph["id"], tuple(files)))
         return "" if ph["id"] in self.drop else py_lines(files, self.bad)
 
-    TESTS = [f"app.geeg.farm.FarmSmokeTest#t{i}" for i in range(12)] + ["app.geeg.farm.FarmSmokeTest#seededFailure"]
+    TESTS = [f"app.geeg.farm.FarmSmokeTest#t{i}" for i in range(12)] + ["app.geeg.farm.FarmSmokeTest#seededFailure",
+                                                                       "app.geeg.farm.FarmReplayTest#chat_01"]
+    skip = {"app.geeg.farm.FarmReplayTest#chat_01"}   # a model-less chat case: skipped (-4)
 
     def install(self, ph, apk, test_apk):
         self.calls.append(("install", ph["id"], time.time()))
@@ -51,7 +53,7 @@ class FakePhones:
         if ph["id"] in self.drop:
             return ""
         return raw(tests, fail={"app.geeg.farm.FarmSmokeTest#seededFailure"} if self.instr == BAD_INSTR else set(),
-                   skip={"app.geeg.farm.FarmSmokeTest#t3"})
+                   skip=self.skip)
 
 
 def raw(tests, fail=(), skip=()):
@@ -130,7 +132,7 @@ class FarmTest(unittest.TestCase):
         inst = [c for c in fake.calls if c[0] == "install"]
         self.assertEqual(len(inst), 8)
         self.assertEqual(len([c for c in fake.calls if c[0] == "uninstall"]), 8)
-        self.assertIn("app.geeg.farm.FarmSmokeTest#t3", sum((s["skipped"] for s in rep["shards"]), []))
+        self.assertIn("app.geeg.farm.FarmReplayTest#chat_01", sum((s["skipped"] for s in rep["shards"]), []))
         saved = json.loads((self.farm / "latest.json").read_text())
         self.assertEqual(saved["commit"], rep["commit"])
         self.assertEqual(saved["apk_sha256"]["app"], tf.sha256(self.apk))
@@ -154,7 +156,7 @@ class FarmTest(unittest.TestCase):
         fake = FakePhones([phone(i) for i in range(1, 4)], instr=BAD_INSTR)
         rep = self.go(fake)
         self.assertFalse(rep["green"])
-        self.assertIn("app.geeg.farm.FarmSmokeTest#seededFailure", rep["shards"][0]["failed"])
+        self.assertIn("app.geeg.farm.FarmSmokeTest#seededFailure", sum((s["failed"] for s in rep["shards"]), []))
         ok, why = tf.gate(rep["commit"], str(self.apk), str(self.tapk), farm=self.farm)
         self.assertFalse(ok)
         old, tf.FARM = tf.FARM, self.farm
@@ -179,6 +181,38 @@ class FarmTest(unittest.TestCase):
             self.assertEqual([c for c in fake.calls if c[0] == "install"], [])       # nothing reached a phone
             self.assertFalse(tf.gate(rep["commit"], farm=self.farm)[0])
 
+    def test_allow_list_is_exact_path_and_hash(self):
+        import hashlib
+        body = b"# Playbook\nWorking through a task: cfg likes the result first.\n"
+        allow = {"assets/mind/playbook.md": hashlib.sha256(body).hexdigest()}
+        mkapk(self.apk, {"assets/mind/playbook.md": body})
+        got = []
+        self.assertEqual(tf.scan_apk(self.apk, got, allow), [])
+        self.assertEqual(got, ["assets/mind/playbook.md"])
+        mkapk(self.apk, {"assets/mind/playbook.md": body + b"!"})             # one byte more
+        self.assertEqual(len(tf.scan_apk(self.apk, [], allow)), 1)
+        mkapk(self.apk, {"assets/mind/playbook.md": body, "assets/mind/seed_v1.tsv": "fact\tmade-up"})
+        self.assertIn("seed", tf.scan_apk(self.apk, [], allow)[0])
+        mkapk(self.apk, {"assets/other/playbook.md": body})                   # same bytes, other path
+        self.assertEqual(len(tf.scan_apk(self.apk, [], allow)), 1)
+        self.assertEqual(tf.load_allow()["assets/mind/playbook.md"],
+                         "7f375b059f1556925d950ade17d330dcce63bc00e00c90239cb4a15014e63ee7")
+
+    def test_every_listed_test_is_accounted_for(self):
+        fake = FakePhones([phone(i) for i in range(1, 4)])
+        fake.skip = {"app.geeg.farm.FarmSmokeTest#t3"}
+        rep = self.go(fake)
+        self.assertEqual(rep["listed"], len(FakePhones.TESTS))
+        self.assertEqual(rep["run"] + rep["skipped"], rep["listed"])
+        self.assertFalse(rep["green"])                    # the fake's skip (t3) isn't a known model-less chat case
+        self.assertEqual(rep["unexpected_skips"], ["app.geeg.farm.FarmSmokeTest#t3"])
+        old = tf.KNOWN_SKIP
+        tf.KNOWN_SKIP = __import__("re").compile("#t3$")
+        try:
+            self.assertTrue(self.go(fake)["green"])
+        finally:
+            tf.KNOWN_SKIP = old
+
     def test_installs_go_one_phone_at_a_time(self):
         fake = FakePhones([phone(i) for i in range(1, 4)])
         tf.run("ab" * 20, self.tree, fake, str(self.apk), str(self.tapk), shard_timeout=60, pause=0.2,
@@ -196,12 +230,18 @@ class FarmTest(unittest.TestCase):
 
     def test_pulled_case_results_that_name_the_owner_are_dropped(self):
         out = Path(self.tmp.name) / "res"
-        dropped = tf.keep_results("P1", ['{"id": "r1", "got": "Test shelves are 40 cm deep"}',
-                                         '{"id": "r2", "got": "cfg likes answers short"}'], out)
-        self.assertEqual(dropped, 1)
+        import privacy
+        old = privacy.screen
+        privacy.screen = lambda t, names=None: "made-up deny name" if "Zebulon Quarry" in t else None
+        try:
+            tripped = tf.keep_results("P1", ['{"id": "r1", "got": "You are Geeg, on cfg\'s phone"}',
+                                             '{"id": "r2", "got": "Zebulon Quarry is at home"}'], out)
+        finally:
+            privacy.screen = old
+        self.assertEqual(tripped, ["r2"])                       # case id only
         text = next(out.glob("*/P1.jsonl")).read_text()
-        self.assertIn("r1", text)
-        self.assertNotIn("r2", text)
+        self.assertIn("r1", text)                               # the handle alone doesn't trip the gate
+        self.assertNotIn("Zebulon", text)
 
     def test_raw_output_counts_skips_and_failures(self):
         out = raw(["a.B#x", "a.B#y", "a.B#z"], fail={"a.B#y"}, skip={"a.B#z"})

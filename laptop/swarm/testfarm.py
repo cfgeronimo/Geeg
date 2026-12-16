@@ -67,6 +67,7 @@ class Shard:
     rerun_on_laptop: bool = False
     reason: str | None = None       # dropped | hot | low_battery | timeout | no_device | None
     skipped: list = field(default_factory=list)
+    tripped: list = field(default_factory=list)
 
     def row(self) -> dict:
         return {"index": self.index, "kind": self.kind, "device": self.device, "green": self.green,
@@ -185,15 +186,36 @@ TEXT_EXT = (".txt", ".tsv", ".csv", ".json", ".jsonl", ".md", ".xml", ".yaml", "
 SEED_NAME = re.compile(r"(^|/)[^/]*(mind[-_]?seed|seed)[^/]*$", re.I)
 
 
-def scan_apk(path) -> list[str]:
-    """Problems that stop an install: a seed-like file, or a text asset the privacy gate trips on. Never prints
-    what tripped it, only the file name and the gate's reason."""
+KNOWN_SKIP = re.compile(os.environ.get("GEEG_FARM_KNOWN_SKIP", r"FarmReplayTest#.*chat"), re.I)  # no model file
+ALLOW_FILE = HERE / "farm_allow.json"   # exact path + sha256 of the bytes in the APK; nothing is skipped by name
+
+
+def load_allow(path: Path = ALLOW_FILE) -> dict:
+    try:
+        return {a["path"]: a["sha256"].lower() for a in json.loads(path.read_text(encoding="utf-8"))}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def scan_apk(path, allowed: list | None = None, allow: dict | None = None) -> list[str]:
+    """Problems that stop an install: a seed-like file, or a text asset the privacy gate trips on (or that names
+    the owner's handle). Never prints what tripped it, only the file name and the reason. A file listed in
+    farm_allow.json passes only when its bytes hash to the listed sha256; `allowed` collects the files that did."""
+    import hashlib as _h
     import zipfile
     sys.path.insert(0, str(HERE))
     import privacy
+    allow = load_allow() if allow is None else allow
     bad = []
     with zipfile.ZipFile(path) as z:
         for name in z.namelist():
+            if name in allow:
+                if _h.sha256(z.read(name)).hexdigest() == allow[name]:
+                    if allowed is not None:
+                        allowed.append(name)
+                    continue
+                bad.append(f"{name}: not the allowed content (hash differs)")
+                continue
             low = name.lower()
             if SEED_NAME.search(low) and not low.endswith((".class", ".dex")):
                 bad.append(f"{name}: seed file in the package")
@@ -412,20 +434,29 @@ class Phones:
         out = str(self.p.adb(s, *args, RUNNER, check=False, timeout=timeout))
         # FarmReplayTest: one line per request case {"id","kind","pass","ms","got"}; kept only past the privacy gate
         got = str(self.p.adb(s, "shell", f"cat {N30_RESULTS} 2>/dev/null; rm -f {N30_RESULTS}", check=False))
-        keep_results(ph["id"], [l for l in got.splitlines() if l.strip().startswith("{")])
+        self.tripped = keep_results(ph["id"], [l for l in got.splitlines() if l.strip().startswith("{")])
         return out
 
 
-def keep_results(phone: str, rows: list[str], out_dir: Path | None = None) -> int:
-    """Case results pulled from a phone; a row the privacy gate trips on is dropped, never written."""
+def keep_results(phone: str, rows: list[str], out_dir: Path | None = None) -> list[str]:
+    """Case results pulled from a phone; a row the privacy gate trips on is never written: its case id is
+    returned (the run goes red), its text is not."""
     import privacy
-    ok = [r for r in rows if not privacy.screen(r) and not re.search(r"\bcfg\b", r, re.I)]
+    ok, tripped = [], []
+    for r in rows:
+        if privacy.screen(r):
+            try:
+                tripped.append(str(json.loads(r).get("id")))
+            except ValueError:
+                tripped.append("?")
+        else:
+            ok.append(r)
     if ok:
         d = (out_dir or REPLAY) / f"farm-{time.strftime('%Y%m%d')}"
         d.mkdir(parents=True, exist_ok=True)
         with open(d / f"{phone}.jsonl", "a", encoding="utf-8") as f:
             f.write("\n".join(ok) + "\n")
-    return len(rows) - len(ok)
+    return tripped
 
 
 def run_python_on_laptop(tree: Path, files: list[str], timeout: float) -> str:
@@ -444,7 +475,8 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
         farm: Path = FARM, pause: float = 10.0) -> dict:
     started = time.time()
     if apk and test_apk:  # nothing personal may reach a worker phone: refuse the whole run before any install
-        bad = scan_apk(apk) + scan_apk(test_apk)
+        allowed: list = []
+        bad = scan_apk(apk, allowed) + scan_apk(test_apk, allowed)
         if bad:
             rep = report(commit, [], started, {"app": sha256(apk), "test": sha256(test_apk)}, laptop_alone)
             rep.update(green=False, refused=bad)
@@ -455,7 +487,7 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
     free = [p for p in phones if eligible(p) is None]
     shards: list[Shard] = []
     # android shards: one per phone that can install the build
-    adev = []
+    adev, listed = [], None
     if apk and test_apk:
         adev = [p for p in free if phones_api.sdk(p) >= MIN_SDK]
         installed = []
@@ -465,6 +497,7 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
             if pause:
                 time.sleep(pause)
         names = phones_api.list_tests(adev[0]) if adev else []
+        listed = list(names)
         for i, part in enumerate(split(names, len(adev), load_timings(farm / "timings.json"))):
             shards.append(Shard(i, "android", files=part, device=adev[i]["id"]))
     # python shards: split by file over the free phones
@@ -489,6 +522,7 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
                 raise RuntimeError("no_device")
             if sh.kind == "android":
                 out = phones_api.run_android(ph, sh.files, token, shard_timeout)
+                sh.tripped = list(getattr(phones_api, "tripped", []) or [])
                 sh.green, sh.tests, sh.failed, skipped = parse_raw(out)
                 sh.skipped = skipped
             else:
@@ -535,6 +569,22 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
     if tarball and tarball.exists():
         tarball.unlink()
     rep = report(commit, shards, started, {"app": sha256(apk), "test": sha256(test_apk)}, laptop_alone)
+    rep["allowed_files"] = allowed if apk and test_apk else []
+    if listed is not None:  # every listed test accounted for exactly once: run or a known skip
+        andr = [x for x in shards if x.kind == "android"]
+        seen = [t for x in andr for t in x.files]
+        run_n = sum(x.tests for x in andr)
+        skipped = [t for x in andr for t in x.skipped]
+        odd_skips = [t for t in skipped if not KNOWN_SKIP.search(t)]
+        unaccounted = len(listed) - run_n - len(skipped)
+        rep.update(listed=len(listed), run=run_n, skipped=len(skipped),
+                   failed=sum(len(x.failed) for x in andr), unexpected_skips=odd_skips,
+                   not_run=max(0, unaccounted))
+        if (sorted(seen) != sorted(listed) or unaccounted != 0 or run_n <= 0 or odd_skips):
+            rep["green"] = False
+    tripped = [i for s in shards for i in s.tripped]
+    if tripped:  # a pulled result tripped the privacy gate: red, case ids only
+        rep.update(green=False, privacy_tripped=tripped)
     write_report(rep, farm)
     return rep
 
