@@ -134,6 +134,14 @@ class AppPhones:
             f.write(f"--- {time.strftime('%H:%M:%S')} {name}\n{out[-4000:]}\n")
         return out
 
+    def crash_log(self, ph) -> str:
+        """The crash buffer's last lines (the test app's own stack; made-up data only), kept with the runner log."""
+        out = str(self.p.adb(ph["serial"], "logcat", "-d", "-b", "crash", "-t", "80", check=False))
+        log = tf.FARM / "evalapp" / f"{ph['id']}.log"
+        with log.open("a", encoding="utf-8") as f:
+            f.write(f"--- crash buffer\n{out[-6000:]}\n")
+        return out
+
     def results(self, ph) -> list[dict]:
         out = str(self.p.su(ph["serial"], f"cat {FILES}/farm_results.jsonl 2>/dev/null; "
                                           f"rm -f {FILES}/farm_results.jsonl", check=False))
@@ -210,6 +218,8 @@ def play(ph, items, api, tfp, run_id, log) -> dict:
             st["rows"] += got
             if not got:
                 st["stopped"] = "the app gave no answers (model not loaded?)"
+                if hasattr(api, "crash_log"):
+                    api.crash_log(ph)
                 break
             if any((r.get("ms") or 0) > CASE_LIMIT_MS for r in got):
                 st["stopped"] = "an answer took over 180 s"
