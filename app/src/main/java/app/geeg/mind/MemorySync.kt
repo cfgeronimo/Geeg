@@ -135,7 +135,8 @@ class MemorySync(
 
     /**
      * The rule for the laptop's suggestions: Geeg's own working knowledge (lessons, how-tos, scripts,
-     * notes) is saved, once, and cfg can edit or forget it on the Memory screen. Anything about cfg
+     * notes) is saved, once, and cfg can edit or forget it on the Memory screen. So is anything cfg
+     * asked the laptop to remember in words (marked "explicit"), whatever its category. Anything else about cfg
      * (facts, preferences, people, plans, events) and personality nudges are left open: they are
      * cfg's to decide, so they stay unanswered until a screen for them exists. Returns how many were saved.
      */
@@ -149,7 +150,9 @@ class MemorySync(
             if (sid < 0 || sid in open || s.optString("kind") != "memory") continue
             val category = MemoryCategory.entries.firstOrNull { it.name == s.optString("category") } ?: continue
             val text = s.optString("text").trim()
-            if (category !in AUTO_ACCEPT || text.isEmpty() || text.length > MAX_TEXT) continue
+            // "explicit": cfg typed "remember that…" on the laptop, which no longer writes memory itself.
+            val asked = s.optBoolean("explicit")
+            if ((!asked && category !in AUTO_ACCEPT) || text.isEmpty() || text.length > MAX_TEXT) continue
             val same = memory.all().firstOrNull { it.text.equals(text, ignoreCase = true) }
             val id = same?.id ?: memory.add(category, text, now()).also { saved++ }
             store.addHandled(SyncStore.Handled(sid, true, id))

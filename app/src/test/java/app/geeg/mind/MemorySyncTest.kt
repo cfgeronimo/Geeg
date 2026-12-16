@@ -154,6 +154,16 @@ class MemorySyncTest {
     }
 
     @Test
+    fun whatCfgToldTheLaptopToRememberIsSavedWhateverItsCategory() = runTest {
+        laptop.suggestions += JSONObject().put("sid", 3).put("kind", "memory").put("category", "PREFERENCE")
+            .put("text", "Likes the thermostat at 68").put("explicit", true)
+        assertEquals(MemorySync.Outcome.SYNCED, sync.syncOnce())
+        assertEquals(listOf(MemoryCategory.PREFERENCE to "Likes the thermostat at 68"), memory.all().map { it.category to it.text })
+        assertTrue(laptop.suggestions.isEmpty())
+        assertEquals(1, laptop.copy.size)
+    }
+
+    @Test
     fun aRefusalIsReportedAndNothingIsLost() = runTest {
         memory.add(MemoryCategory.FACT, "x", 0)
         val refused = MemorySync(memory, store, post = { MemorySync.Reply(401, "") })
