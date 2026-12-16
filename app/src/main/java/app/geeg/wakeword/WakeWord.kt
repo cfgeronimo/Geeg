@@ -66,7 +66,16 @@ class WakeWordFiles(val dir: File) {
     val joiner = File(dir, "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx")
     val tokens = File(dir, "tokens.txt")
 
+    /** sherpa-onnx will not create a keyword spotter without a keywords file, even when the phrases come with the stream. */
+    val keywords = File(dir, "keywords.txt")
+
     val ready: Boolean get() = listOf(encoder, decoder, joiner, tokens).all { it.isFile }
+
+    /** Writes [phrases] (as in [WakeWord.KEYWORDS], separated by "/") to [keywords], one per line. */
+    fun writeKeywords(phrases: String = WakeWord.KEYWORDS) {
+        val text = phrases.split('/').map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n", postfix = "\n")
+        if (!keywords.isFile || keywords.readText() != text) keywords.writeText(text)
+    }
 }
 
 /** Ignores a second wake within [gapMs] of the last one, so one "Hey Geeg" opens one call. */

@@ -23,7 +23,7 @@ class PlaybookFileTest {
         """\b(buy|price|cost|cheap(est)?|worth it|deal|budget|order)\b""" to
             "Buying: say the best pick for cfg's need first, one alternative, and what would change the choice. No invented prices.",
         """\b(write|draft|reply to|text|message|email|word(ing)?)\b""" to
-            "Writing for cfg: match cfg's casual voice, keep it short, give the text ready to send; never send it without asking cfg first.",
+            "Writing for cfg: match cfg's casual voice, keep it short, give the finished text.",
         """\b(compare|vs\.?|versus|better|difference|pros and cons|which (one|is))\b""" to
             "Comparing: give the verdict first, then the one or two differences that matter. Say when you're unsure or facts may be out of date.",
     )

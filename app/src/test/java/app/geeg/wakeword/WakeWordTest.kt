@@ -27,6 +27,16 @@ class WakeWordTest {
         assertTrue(files.ready)
     }
 
+    @Test fun theKeywordsFileTheSpotterNeedsHoldsOnePhrasePerLine() {
+        val files = WakeWordFiles(tmp.root)
+        files.writeKeywords()
+        val lines = files.keywords.readLines().filter { it.isNotBlank() }
+        assertEquals(WakeWord.KEYWORDS.split('/').map { it.trim() }, lines)
+        assertTrue(lines.all { it.endsWith("@HEY_GEEG") })
+        files.writeKeywords() // again: unchanged
+        assertEquals(lines, files.keywords.readLines().filter { it.isNotBlank() })
+    }
+
     @Test fun everyPhraseIsReportedAsHeyGeeg() {
         val phrases = WakeWord.KEYWORDS.split('/')
         assertEquals(3, phrases.size)
