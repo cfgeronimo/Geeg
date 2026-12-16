@@ -1237,6 +1237,12 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             lvl = self.auth_level()
             if lvl == "full" or (lvl == "phone" and phone_ok):
                 return True
+            try:        # read a small body first, so the client isn't cut off mid-send (WinError 10053 on Windows)
+                n = int(self.headers.get("Content-Length") or 0)
+                if 0 < n <= c.MAX_BODY:
+                    self.rfile.read(n)
+            except (OSError, ValueError):
+                pass
             self.send(401, {"error": "unauthorized"})
             return False
 

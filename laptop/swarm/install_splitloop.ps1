@@ -43,8 +43,12 @@ Register-ScheduledTask -TaskName $main -Action $act -Trigger $trig -Settings $se
 
 # the watchdog: from logon, every 5 minutes, for as long as the session lasts
 $dact = New-ScheduledTaskAction -Execute $pyw -Argument "`"$script`" --watchdog" -WorkingDirectory $here
-$dtrig = New-ScheduledTaskTrigger -AtLogOn -User $user
-$dtrig.Repetition = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)).Repetition
+# A time trigger that starts now and repeats every 5 minutes (a repetition on an AtLogOn trigger only starts at the
+# next logon), plus the logon trigger so it comes back after a reboot.
+$dnow = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
+$dlog = New-ScheduledTaskTrigger -AtLogOn -User $user
+$dlog.Repetition = $dnow.Repetition
+$dtrig = @($dnow, $dlog)
 $dset = New-ScheduledTaskSettingsSet -Hidden -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
   -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -MultipleInstances IgnoreNew -StartWhenAvailable
 Register-ScheduledTask -TaskName $dog -Action $dact -Trigger $dtrig -Settings $dset -Principal $principal `
