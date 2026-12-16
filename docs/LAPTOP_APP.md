@@ -483,3 +483,10 @@ takes the heavy lock. None of this text goes to a worker phone or a cloud model.
   score 0-1, title}], "good": 0.35}`. A score under `good` is a guess.
 - `GET /mind/recall` shows what is indexed; `POST /mind/recall` indexes now (Desktop only).
 - In the laptop chat, a question about the past ("what did I decide about…") also searches the chats.
+
+## Training set from old chats (`tunedata.py`)
+
+`python tunedata.py` reads the exports in `D:\Geeg\imports` and writes `train.jsonl`, `val.jsonl` and `report.json`
+under `D:\Geeg\tuning\<date>`: one question-and-answer example per line, secrets blanked (keys, passwords, long
+numbers, emails, phone numbers), refusals, duplicates and one-sided exchanges left out, split by conversation.
+It prints numbers only. It trains nothing and uploads nothing; training a model on it needs cfg's yes.

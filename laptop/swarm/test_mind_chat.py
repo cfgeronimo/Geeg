@@ -820,7 +820,7 @@ class PracticeTest(unittest.TestCase):
     def test_no_practice_on_a_held_phone_or_when_switched_off(self):
         e, l, calls = self.make("x", "{}")
         l.knobs["held"] = ["P1"]
-        self.assertIsNone(e.practice("Who wrote Dune?", "QUICK_ANSWER", self.BARE))
+        self.assertEqual(e.practice("Who wrote Dune?", "QUICK_ANSWER", self.BARE)["result"], "skipped")
         l.knobs["held"] = []
         l.knobs["practice"] = 0
         self.assertIsNone(e.practice("Who wrote Dune?", "QUICK_ANSWER", self.BARE))

@@ -258,7 +258,13 @@ class ChatEngine:
         core = self.mind.core()
         steps("Searching memory")
         recall = self.mind.search(text + " " + " ".join(m["content"] for m in conv["messages"][-2:] if m["role"] == "user"))
-        used["recalled"] = sum(1 for m in recall if m.get("score", 0) >= 0.5)      # a strong hit: the answer leans on cfg's memory
+        # a strong hit: the answer leans on cfg's memory. The top keyword hit always scores high, so a hit only counts
+        # when the memory shares at least half of the question's own words (and two of them, when it has two).
+        qw = recall_mod.keywords(text)
+        def leans(m):
+            n = sum(1 for w in qw if w in m["text"].lower())
+            return m.get("score", 0) >= 0.5 and bool(qw) and n >= min(2, len(qw)) and n / len(qw) >= 0.5
+        used["recalled"] = sum(1 for m in recall if leans(m))
         seen = set()
         lines = []
         for m in core + recall:
@@ -671,7 +677,9 @@ class ChatEngine:
 
     def _practice_quietly(self, question: str, kind: str, bare: list[dict]):
         try:
-            self.practice(question, kind, bare)
+            r = self.practice(question, kind, bare)
+            if r and r.get("result") == "skipped":
+                print(time.strftime("%H:%M:%S"), "practice skipped:", r["why"], flush=True)
         except Exception as e:      # practice is never allowed to break anything
             print("practice error:", str(e)[:200], flush=True)
 
@@ -695,7 +703,8 @@ class ChatEngine:
                       and re.fullmatch(r"P\d+", d["id"]) and not self.learner.too_hot(ws[d["id"]]) and d["id"] not in self.learner.held]
             l1 = ws.get("L1") if "L1" in ws and c.is_available(ws["L1"], now) and "L1" not in self.learner.held else None
             if not phones or l1 is None:
-                return None
+                return {"result": "skipped", "why": "the laptop model is not up" if l1 is None else
+                        f"no idle, cool phone for {kind} (usable: {[d['id'] for d in self.hub.usable(kind)]}, busy: {sorted(busy)})"}
             # the phone with the thinnest record for this kind learns the most from the run
             w = min(phones, key=lambda p: sum(self.learner.quality(kind, p.get("model"))))
             model, tokens, stop = model_key(w.get("model")), len(json.dumps(bare)) / 4, threading.Event()

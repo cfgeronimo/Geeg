@@ -151,7 +151,8 @@ def _when(s) -> float | None:
 
 def _exchange(path: Path, cid: str, n: int, title: str, pair: list) -> dict:
     text = "\n".join(f"{who}: {t[:4000]}" for who, t, _ in pair)
-    return {"ref": f"{Path(path).parent.name}/{cid}/{n}", "title": title, "text": text, "at": next((a for _, _, a in pair if a), None)}
+    return {"ref": f"{Path(path).parent.name}/{cid}/{n}", "title": title, "text": text, "at": next((a for _, _, a in pair if a), None),
+            "turns": [(who, t) for who, t, _ in pair]}
 
 
 # ---------- the index ----------
@@ -162,6 +163,15 @@ class Recall:
         with mind.lock:
             mind.db.executescript(SCHEMA)
         self._vecs = None            # [(id, array)] kept in memory; dropped when the index changes
+        self._down_until = 0.0       # the embedding server did not answer: not asked again for a minute
+
+    def _embed(self, texts: list[str]):
+        if self.embed is None or self.now() < self._down_until:
+            return None
+        v = self.embed(texts)
+        if not v:
+            self._down_until = self.now() + 60
+        return v
 
     # ----- putting text in -----
     def put(self, source: str, ref: str, title: str, text: str, at: float | None = None) -> int:
@@ -272,7 +282,7 @@ class Recall:
                 rows = self.mind.q("SELECT id, title, text FROM recall_doc WHERE vec IS NULL ORDER BY id LIMIT ?", (BATCH,))
                 if not rows:
                     break
-                vs = self.embed([DOC_PREFIX.format(title=r["title"] or "none") + r["text"] for r in rows])
+                vs = self._embed([DOC_PREFIX.format(title=r["title"] or "none") + r["text"] for r in rows])
                 if not vs or len(vs) != len(rows):
                     return {"done": done, "left": self.pending(), "why": "the embedding model did not answer"}
                 for r, v in zip(rows, vs):
@@ -309,9 +319,8 @@ class Recall:
             for r in rows:
                 scores[r["id"]] = {"kw": -r["bm"] / top}
         qv = None
-        if self.embed is not None:
-            v = self.embed([QUERY_PREFIX + query])
-            qv = norm(v[0]) if v else None
+        v = self._embed([QUERY_PREFIX + query])
+        qv = norm(v[0]) if v else None
         if qv is not None:
             best = sorted(((_dot(qv, a), i) for i, a in self._vectors() if len(a) == len(qv)), reverse=True)[:40]
             for cos, i in best:
@@ -326,7 +335,11 @@ class Recall:
             r = rows.get(i)
             if not r or (sources and r["source"] not in sources):
                 continue
-            score = 0.6 * s.get("cos", 0) + 0.4 * s.get("kw", 0) if qv is not None else s.get("kw", 0)
+            # words alone count by how much of the question they cover: one shared word out of three is a guess
+            low = (r["title"] + " " + r["text"]).lower()
+            cover = sum(1 for w in ws if w in low) / len(ws) if ws else 0.0
+            kw = s.get("kw", 0) * cover * cover if "kw" in s else 0.0
+            score = 0.6 * s.get("cos", 0) + 0.4 * kw if qv is not None else kw
             out.append({"source": r["source"], "ref": r["ref"], "title": r["title"], "text": r["text"], "at": r["at"], "score": round(score, 3),
                         "by": "both" if "cos" in s and "kw" in s else "meaning" if "cos" in s else "words"})
         out.sort(key=lambda d: -d["score"])
@@ -339,4 +352,4 @@ class Recall:
 
     def status(self) -> dict:
         by = {r["source"]: r["n"] for r in self.mind.q("SELECT source, COUNT(*) AS n FROM recall_doc GROUP BY source")}
-        return {"chunks": by, "without_vectors": self.pending(), "embedding": self.embed is not None}
+        return {"chunks": by, "without_vectors": self.pending(), "embedding": bool(self._embed(["ping"]))}

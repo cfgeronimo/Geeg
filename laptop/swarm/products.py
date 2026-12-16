@@ -98,7 +98,8 @@ def messages(kind: str, request: str, feedback: str = "", previous: str = "") ->
                  {"role": "user", "content": "That is not done yet. Problems found by the check:\n" + feedback[:2500] +
                   "\n\nFix every one and give the complete result again, in the same format." +
                   (" Give every file again in full, the test file too. Keep comments to one short line each: no notes to yourself,"
-                   " no working-out in the code." if kind == "code" else "")}]
+                   " no working-out in the code. If a test expects something the request never asked for, the test is wrong:"
+                   " correct that test instead of bending the code to it." if kind == "code" else "")}]
     return msgs
 
 
