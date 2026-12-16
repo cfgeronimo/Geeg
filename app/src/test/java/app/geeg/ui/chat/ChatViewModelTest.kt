@@ -250,6 +250,85 @@ class ChatViewModelTest {
         assertEquals(1, router.cancelled)
     }
 
+    @Test
+    fun stopKeepsWhatWasWrittenAndContinueCarriesOn() {
+        viewModel.send("Tell me a story")
+        router.write("Once upon a time")
+
+        viewModel.stop()
+
+        assertEquals(listOf("Tell me a story", "Once upon a time", "STOPPED"), texts())
+        assertTrue((state.items[1] as ChatItem.Answer).stopped)
+        assertTrue(canContinue(state.items))
+
+        viewModel.continueAnswer()
+
+        assertEquals(
+            listOf(user("Tell me a story"), assistant("Once upon a time"), user(ChatViewModel.CONTINUE_PROMPT)),
+            router.calls.last().conversation,
+        )
+        assertEquals("Once upon a time", state.streaming)
+        router.answer(answered("there was a phone."))
+        assertEquals(listOf("Tell me a story", "Once upon a time there was a phone."), texts())
+        assertFalse((state.items.last() as ChatItem.Answer).stopped)
+    }
+
+    @Test
+    fun retryAfterAStoppedAnswerDropsTheCutText() {
+        viewModel.send("Hello")
+        router.write("Hi th")
+        viewModel.stop()
+
+        viewModel.retry()
+        router.answer(answered("Hi there"))
+
+        assertEquals(listOf("Hello", "Hi there"), texts())
+        assertEquals(listOf(user("Hello")), router.calls.last().conversation)
+    }
+
+    @Test
+    fun askAgainReplacesTheLastAnswer() {
+        viewModel.send("Hello")
+        router.answer(answered("Hi"))
+
+        viewModel.askAgain()
+
+        assertEquals(listOf("Hello"), texts())
+        assertEquals(listOf(user("Hello")), router.calls.last().conversation)
+        router.answer(answered("Hey"))
+        assertEquals(listOf("Hello", "Hey"), texts())
+    }
+
+    @Test
+    fun retryStuckCancelsAndAsksTheSameThingAgain() {
+        viewModel.retryStuck()
+        assertEquals(0, router.calls.size)
+
+        viewModel.send("Hello")
+        viewModel.retryStuck()
+
+        assertEquals(1, router.cancelled)
+        assertEquals(2, router.calls.size)
+        assertTrue(state.sending)
+        assertEquals(listOf("Hello"), texts())
+    }
+
+    @Test
+    fun theStepGeegReportsIsShownUntilTheAnswerComes() {
+        viewModel.send("Hello")
+        assertEquals("", state.step)
+
+        router.step("Checking memory and projects")
+        assertEquals("Checking memory and projects", state.step)
+
+        router.write("Hi")
+        assertEquals(app.geeg.providers.Steps.WRITING, state.step)
+
+        router.answer(answered("Hi"))
+        assertEquals("", state.step)
+        assertFalse(state.stalled)
+    }
+
     private fun texts(): List<String> = state.items.map {
         when (it) {
             is ChatItem.User -> it.text
@@ -271,9 +350,11 @@ class ChatViewModelTest {
         val calls = mutableListOf<Call>()
         var cancelled = 0
         private var pending = CompletableDeferred<RouteResult>()
+        private var context: kotlin.coroutines.CoroutineContext? = null
 
         override suspend fun send(conversation: List<ChatMessage>, pick: Provider?): RouteResult {
             calls += Call(conversation, pick)
+            context = kotlin.coroutines.coroutineContext
             pending = CompletableDeferred()
             try {
                 return pending.await()
@@ -285,6 +366,15 @@ class ChatViewModelTest {
 
         fun answer(result: RouteResult) {
             pending.complete(result)
+        }
+
+        /** Streams words of the answer, as the phone model does. */
+        fun write(text: String) {
+            context!![app.geeg.providers.AnswerStream]!!.onText(text)
+        }
+
+        fun step(text: String) {
+            context!![app.geeg.providers.Progress]!!.onStep(text)
         }
 
         fun fail(error: Exception) {

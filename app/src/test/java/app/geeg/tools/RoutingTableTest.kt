@@ -28,11 +28,15 @@ class RoutingTableTest {
             "close chrome" to "app.close",
             "turn wifi off" to "device.toggle",
             "brightness 30" to "device.level",
+            "set brightness to 20 percent" to "device.level",
             "pause" to "media.key",
             "next song" to "media.key",
             "play hey jude" to "spotify.play",
             "copy hello" to "clipboard.write",
             "battery" to "status.get",
+            "is my phone charging right now" to "status.get",
+            "is the phone plugged in" to "status.get",
+            "can you check how much battery i have left" to "status.get",
             "goodnight" to "routine.run",
             "search for best tacos near me" to "web.search",
             "what's the weather in Austin" to "weather.get",
@@ -52,6 +56,24 @@ class RoutingTableTest {
             "translate good morning into french" to "translate",
         )
         for ((phrase, expected) in cases) assertEquals(phrase, expected, tool(phrase))
+    }
+
+    /** On the N30 (Dec 16) "write a note that the beach day is Saturday" ran a date tool ("day"). */
+    @Test fun writingANoteSavesTheNote() {
+        val cases = mapOf(
+            "write a note that the beach day is Saturday" to "the beach day is Saturday",
+            "take a note: buy sunscreen" to "buy sunscreen",
+            "make a note saying call the plumber" to "call the plumber",
+            "write down that the code is 4412" to "the code is 4412",
+            "add a note about the gate code" to "about the gate code",
+        )
+        for ((phrase, text) in cases) {
+            val call = rules.matches(phrase).firstOrNull { it.tool in names }
+            assertEquals(phrase, "note.save", call?.tool)
+            assertEquals(phrase, text, call?.args?.get("text"))
+        }
+        // Writing something else is still the chat model's job.
+        assertEquals(null, tool("write a short plan for a beach day"))
     }
 
     @Test fun chatStaysChat() {

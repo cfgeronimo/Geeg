@@ -38,6 +38,8 @@ class SettingsViewModel(
     private val assist: AssistSettingsStore? = null,
     /** Runs after the "Phone tools" switch is saved; the app passes root grants (decision D1). */
     private val onPhoneToolsChanged: (Boolean) -> Unit = {},
+    private val laptopLinks: app.geeg.laptop.LaptopLinkStore? = null,
+    private val laptopState: kotlinx.coroutines.flow.Flow<app.geeg.laptop.LinkState>? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SettingsUiState())
@@ -66,7 +68,16 @@ class SettingsViewModel(
         }
         assist?.let { store ->
             viewModelScope.launch {
-                store.settings.collect { a -> _state.update { it.copy(phoneTools = a.phoneTools) } }
+                store.settings.collect { a -> _state.update { it.copy(phoneTools = a.phoneTools, smartConversation = a.smartConversation, projectsMemory = a.projectsMemory, laptopHandoff = a.laptopHandoff, memorySync = a.memorySync) } }
+            }
+        }
+        laptopState?.let { flow ->
+            viewModelScope.launch { flow.collect { st -> _state.update { it.copy(laptopState = st) } } }
+        }
+        laptopLinks?.let { links ->
+            viewModelScope.launch {
+                val url = withContext(io) { links.get()?.url }
+                _state.update { it.copy(laptopUrl = url) }
             }
         }
         viewModelScope.launch {
@@ -134,6 +145,47 @@ class SettingsViewModel(
         }
     }
 
+    /** Turns Geeg's persona and memory context on or off. */
+    fun setSmartConversation(on: Boolean) {
+        val store = assist ?: return
+        viewModelScope.launch { store.set(store.get().copy(smartConversation = on)) }
+    }
+
+    /** Turns project and memory commands on or off. */
+    fun setProjectsMemory(on: Boolean) {
+        val store = assist ?: return
+        viewModelScope.launch { store.set(store.get().copy(projectsMemory = on)) }
+    }
+
+    /** Turns Laptop hand-off on or off. */
+    fun setLaptopHandoff(on: Boolean) {
+        val store = assist ?: return
+        viewModelScope.launch { store.set(store.get().copy(laptopHandoff = on)) }
+    }
+
+    /** Turns the memory copy on the laptop on or off. */
+    fun setMemorySync(on: Boolean) {
+        val store = assist ?: return
+        viewModelScope.launch { store.set(store.get().copy(memorySync = on)) }
+    }
+
+    /** Saves the laptop app's URL and phone token (encrypted). The token is not kept in the state. */
+    fun saveLaptopLink(url: String, token: String) {
+        val links = laptopLinks ?: return
+        viewModelScope.launch {
+            val saved = withContext(io) { links.set(url, token) }
+            if (saved) _state.update { it.copy(laptopUrl = links.get()?.url) }
+        }
+    }
+
+    fun unlinkLaptop() {
+        val links = laptopLinks ?: return
+        viewModelScope.launch {
+            withContext(io) { links.clear() }
+            _state.update { it.copy(laptopUrl = null) }
+        }
+    }
+
     fun resetToday(provider: Provider) {
         viewModelScope.launch { spend.resetToday(provider) }
     }
@@ -158,6 +210,8 @@ class SettingsViewModel(
                     phoneModels = container.phoneModels,
                     assist = container.assistSettings,
                     onPhoneToolsChanged = { on -> RootGrants.apply(container.appContext, on) },
+                    laptopLinks = container.laptopLinks,
+                    laptopState = container.handoff.state,
                 )
             }
         }

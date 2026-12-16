@@ -89,13 +89,18 @@ def run_one(wid: str, w: dict, model: str, threads: int, cores: list[int] | None
     return row
 
 
-def pause_worker(s: str) -> None:
-    p.su(s, "touch /data/geeg/disable; pkill -f [/]data/geeg/bin/llama-server; sleep 3; "
-            "sync; echo 3 > /proc/sys/vm/drop_caches", check=False)
+PAUSE_MIN = 120
+
+
+def pause_worker(s: str, minutes: int = PAUSE_MIN) -> None:
+    """A pause with an end (/data/geeg/pause-until), never the kill switch: if the bench dies (a cut, a stop), the
+    phone serves again by itself when the time runs out. P8 was left switched off by a run that never resumed it."""
+    p.su(s, f"echo $(( $(date +%s) + {minutes * 60} )) > /data/geeg/pause-until; chmod 644 /data/geeg/pause-until; "
+            "pkill -f [/]data/geeg/bin/llama-server; sleep 3; sync; echo 3 > /proc/sys/vm/drop_caches", check=False)
 
 
 def resume_worker(s: str) -> None:
-    p.su(s, "rm -f /data/geeg/disable; pkill -f [g]eeg-worker.sh; sleep 1", check=False)
+    p.su(s, "rm -f /data/geeg/pause-until; pkill -f [g]eeg-worker.sh; sleep 1", check=False)
     p.su(s, "setsid sh /data/adb/service.d/geeg-worker.sh </dev/null >/dev/null 2>&1", check=False, timeout=60)
 
 
@@ -113,6 +118,8 @@ def main(argv: list[str]) -> int:
     try:
         for m in models:
             for threads, cores in ((2, None), (4, None), (len(fast), fast)):
+                if tuned:
+                    pause_worker(w["serial"])  # renew the end time before each run
                 row = run_one(wid, w, m, threads, cores, tuned)
                 print(json.dumps(row), flush=True)
                 with open(RESULTS, "a", encoding="utf-8") as f:

@@ -85,6 +85,10 @@ class Wave1Test {
         assertEquals("Brightness at 40 percent.", spoken("set brightness to 40%"))
         assertEquals("Volume at 60 percent.", spoken("turn volume up"))
         assertEquals("Volume at 0 percent.", spoken("mute"))
+        assertEquals("Brightness at 30 percent.", spoken("could you make the screen a bit dimmer"))
+        assertEquals("Brightness at 40 percent.", spoken("brighten the screen"))
+        assertEquals("Brightness at 30 percent.", spoken("dim the screen a little"))
+        assertEquals("Volume at 0 percent.", spoken("lower the volume slightly"))
         assertEquals(listOf("flashlight" to true, "wifi" to false), device.toggles)
     }
 

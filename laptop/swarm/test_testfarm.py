@@ -3,6 +3,7 @@ import json
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import testfarm as tf
@@ -849,3 +850,51 @@ class ArmPickTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReverseMappingTest(unittest.TestCase):
+    """F14: a USB blip drops `adb reverse tcp:8779`; the cut cases run again once it is back, else count as not run."""
+
+    def phones(self, maps_back: bool, out_rows):
+        tf_ = tf
+        calls = {"runs": 0}
+
+        class P:
+            mapped = True
+
+            def adb(self, s, *a, check=True, **kw):
+                if a[:2] == ("reverse", "--list"):
+                    return "UsbFfs tcp:8779 tcp:8779\n" if P.mapped else ""
+                if a and a[0] == "reverse" and a[1] != "--remove":
+                    P.mapped = maps_back or calls["runs"] == 0
+                return ""
+
+            def su(self, s, cmd, check=True, **kw):
+                if "tx.sh" in cmd:
+                    calls["runs"] += 1
+                    P.mapped = calls["runs"] > 1  # the first run loses the mapping
+                if cmd.startswith("cat "):
+                    return "".join(json.dumps(r) + "\n" for r in out_rows(calls["runs"]))
+                return ""
+
+        ph = tf_.Phones.__new__(tf_.Phones)
+        ph.p = P()
+        return ph, calls
+
+    def test_cut_cases_rerun_after_the_mapping_is_back(self):
+        def rows(n):
+            return [{"id": "a", "pass": True}] if n == 1 else [{"id": "b", "pass": True}]
+        ph, calls = self.phones(True, rows)
+        with mock.patch.object(tf, "sandbox_token", return_value="t"):
+            out = ph.replay({"serial": "x"}, [{"id": "a"}, {"id": "b"}], "r")
+        self.assertEqual(calls["runs"], 2)
+        self.assertEqual({r["id"]: r.get("pass") for r in out}, {"a": True, "b": True})
+
+    def test_cut_cases_are_not_run_when_the_mapping_stays_gone(self):
+        ph, calls = self.phones(False, lambda n: [{"id": "a", "pass": True}])
+        with mock.patch.object(tf, "sandbox_token", return_value="t"):
+            out = {r["id"]: r for r in ph.replay({"serial": "x"}, [{"id": "a"}, {"id": "b"}], "r")}
+        self.assertEqual(calls["runs"], 1)
+        self.assertEqual(out["b"]["error"], "not_run")
+        self.assertTrue(out["b"]["mapping_lost"])
+        self.assertTrue(out["a"]["pass"])

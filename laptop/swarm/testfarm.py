@@ -560,9 +560,37 @@ class Phones:
         finally:
             self.p.su(s, f"rm -f /data/local/tmp/farm-{run}.tar /data/local/tmp/farm-{run}.sh", check=False)
 
+    def mapped(self, s: str) -> bool:
+        """The phone's `adb reverse tcp:8779` is there (adb drops it when the USB link blips, F14)."""
+        return f"tcp:{SANDBOX_PORT} tcp:{SANDBOX_PORT}" in str(self.p.adb(s, "reverse", "--list", check=False))
+
+    def map(self, s: str) -> bool:
+        self.p.adb(s, "reverse", f"tcp:{SANDBOX_PORT}", f"tcp:{SANDBOX_PORT}", check=False)
+        return self.mapped(s)
+
     def replay(self, ph: dict, cases: list[dict], run: str, timeout: float = 1800) -> list[dict]:
-        """Runs replay_client.py in Termux on the phone against the laptop sandbox (adb reverse 8779)."""
-        s, tmp = ph["serial"], Path(tempfile.mkdtemp())
+        """Runs replay_client.py in Termux on the phone against the laptop sandbox (adb reverse 8779).
+        F14: when the mapping went missing during the run, the cases that could not connect are run once more after
+        it is put back; if it cannot be put back they count as not run (unfinished), never as hard failures."""
+        s = ph["serial"]
+        try:
+            self.map(s)
+            rows = self._replay_once(s, cases, run, timeout)
+            cut = {r["id"] for r in rows if r.get("error") in ("unreachable", "not_run")}
+            if cut and not self.mapped(s):
+                if self.map(s):
+                    again = {r["id"]: r for r in self._replay_once(s, [c for c in cases if c["id"] in cut], run, timeout)}
+                    rows = [again.get(r["id"], r) if r["id"] in cut else r for r in rows]
+                else:
+                    for r in rows:
+                        if r["id"] in cut:
+                            r.update(error="not_run", mapping_lost=True)
+            return rows
+        finally:
+            self.p.adb(s, "reverse", "--remove", f"tcp:{SANDBOX_PORT}", check=False)
+
+    def _replay_once(self, s: str, cases: list[dict], run: str, timeout: float) -> list[dict]:
+        tmp = Path(tempfile.mkdtemp())
         base = f"/data/local/tmp/replay-{run}"
         try:
             (tmp / "cases.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cases), encoding="utf-8")
@@ -572,7 +600,6 @@ class Phones:
             self.p.adb(s, "shell", f"mkdir -p {base}", check=False)
             for f in (HERE / "replay_client.py", tmp / "cases.jsonl", tmp / "tok.json", tmp / "go.sh"):
                 self.p.adb(s, "push", str(f), f"{base}/{f.name}", check=False)
-            self.p.adb(s, "reverse", f"tcp:{SANDBOX_PORT}", f"tcp:{SANDBOX_PORT}", check=False)
             self.p.su(s, f"chmod 777 {base}; chmod 666 {base}/*", check=False)
             self.p.su(s, f"sh /data/geeg/tx.sh {base}/go.sh", check=False, timeout=timeout)
             out = self.p.su(s, f"cat {base}/out.jsonl 2>/dev/null", check=False)
@@ -584,7 +611,6 @@ class Phones:
             return rows
         finally:
             self.p.su(s, f"rm -rf {base}", check=False)
-            self.p.adb(s, "reverse", "--remove", f"tcp:{SANDBOX_PORT}", check=False)
             for f in tmp.iterdir():
                 f.unlink()
             tmp.rmdir()

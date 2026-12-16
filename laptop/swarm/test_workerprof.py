@@ -127,6 +127,7 @@ class Pipeline(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         t = Path(self.tmp.name)
         agent.WORK, agent.DB, agent.WM_PATH, agent.SPEEDS = t / "work", t / "log.db", t / "wm.db", t / "speeds.json"
+        agent.MODELS = t / "models.json"
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), Script)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.addCleanup(lambda: (self.srv.shutdown(), self.srv.server_close()))
@@ -149,6 +150,15 @@ class Pipeline(unittest.TestCase):
         body = Script.seen[0]
         self.assertEqual((body["temperature"], body["top_k"], body["max_tokens"]), (0.6, 20, 400))
         self.assertNotIn("Geeg", body["messages"][0]["content"])
+
+    def test_coder_phone_asks_its_router_for_the_code_model(self):
+        agent.work(self.job())
+        self.assertNotIn("model", Script.seen[-1])         # no models.json: the server's one model
+        agent.MODELS.write_text(json.dumps({"code": "coder-1.5b"}), encoding="utf-8")
+        agent.work(self.job())
+        self.assertEqual(Script.seen[-1]["model"], "coder-1.5b")
+        agent.MODELS.write_text("{not json", encoding="utf-8")
+        self.assertIsNone(agent.kind_model("code"))
 
     def test_codepipe_redraws_a_wrong_draft_and_picks_the_passing_one(self):
         Script.replies = [{"content": WRONG}, {"content": GOOD}]

@@ -1,10 +1,5 @@
 package app.geeg.call
 
-import android.annotation.SuppressLint
-import android.media.AudioFormat
-import android.media.AudioRecord
-import android.media.MediaRecorder
-import android.media.audiofx.AcousticEchoCanceler
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineMoonshineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
@@ -29,9 +24,11 @@ import kotlinx.coroutines.launch
  * recognised every [PARTIAL_EVERY] samples so the call can show them and tell a real barge-in
  * from noise or echo.
  */
-class SegmentEars(private val models: CallModels) : Ears {
+class SegmentEars(
+    private val models: CallModels,
+    private val micFactory: () -> Mic = { PhoneMic() },
+) : Ears {
 
-    @SuppressLint("MissingPermission")
     override fun hear(): Flow<Heard> = callbackFlow {
         val started = System.nanoTime()
         val recognizer = OfflineRecognizer(config = OfflineRecognizerConfig(modelConfig = modelConfig()))
@@ -51,22 +48,7 @@ class SegmentEars(private val models: CallModels) : Ears {
                 numThreads = 1,
             ),
         )
-        val bufferSize = maxOf(
-            AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT),
-            // Room for 10 s, so audio is never dropped while an utterance is being recognised.
-            SAMPLE_RATE * 2 * 10,
-        )
-        // VOICE_COMMUNICATION keeps the phone's echo canceller on, needed on the loudspeaker. The
-        // noise suppressor is left off: it smears consonants and the recogniser does better without.
-        val record = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            bufferSize,
-        )
-        val echo = if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(record.audioSessionId) else null
-        echo?.enabled = true
+        val mic = micFactory()
 
         val job = launch(Dispatchers.Default) {
             val pcm = ShortArray(CHUNK)
@@ -77,10 +59,11 @@ class SegmentEars(private val models: CallModels) : Ears {
             val preRoll = SampleBuffer()
             var nextPartialAt = PARTIAL_EVERY
             var lastPartial = ""
-            record.startRecording()
+            mic.start()
             while (isActive) {
-                val n = record.read(pcm, 0, pcm.size)
-                if (n <= 0) continue
+                val n = mic.read(pcm)
+                if (n < 0) break
+                if (n == 0) continue
                 for (i in 0 until n) {
                     val sample = pcm[i] / 32768f
                     window[fill++] = sample
@@ -117,12 +100,12 @@ class SegmentEars(private val models: CallModels) : Ears {
                     }
                 }
             }
+            // A file has ended (the hearing test): finish the flow.
+            this@callbackFlow.close()
         }
         awaitClose {
             job.cancel()
-            runCatching { record.stop() }
-            record.release()
-            echo?.release()
+            mic.release()
             vad.release()
             recognizer.release()
         }
@@ -134,7 +117,7 @@ class SegmentEars(private val models: CallModels) : Ears {
         try {
             stream.acceptWaveform(Gain.normalise(audio), SAMPLE_RATE)
             recognizer.decode(stream)
-            return CallWords.fixName(recognizer.getResult(stream).text.trim()).also {
+            return CallWords.tidy(CallWords.fixName(recognizer.getResult(stream).text.trim())).also {
                 CallLog.info("recognised ${audio.size * 1000L / SAMPLE_RATE} ms of speech in ${CallLog.since(start)} ms")
             }
         } finally {

@@ -772,6 +772,17 @@ def shell_task(run: Run, task: dict, cwd: Path) -> dict:
 
 # ---------- worker profile and coding pipeline (design step 9; switches worker_profile, worker_codepipe) ----------
 SPEEDS = HOME / "geeg" / "speeds.json"
+MODELS = HOME / "geeg" / "models.json"   # {"code": "<router model name>"}: set only on phones with a coder model
+
+
+def kind_model(kind: str) -> str | None:
+    """The model a job kind asks the phone's router for (cfg Dec 16: coder phones code on the Coder 1.5B, every
+    other capable phone codes on its own model). No file, or no entry: the server's one model, no "model" field."""
+    try:
+        name = json.loads(MODELS.read_text(encoding="utf-8")).get(kind)
+    except (OSError, ValueError, AttributeError):
+        return None
+    return name if isinstance(name, str) and name.strip() else None
 
 
 def n_ctx() -> int:
@@ -793,7 +804,7 @@ def think_budget(task: dict) -> int:
     return wp.THINK_BUDGET["4b"] if "4b" in m else 0 if "0.8b" in m else wp.THINK_BUDGET["2b"]
 
 
-def prof_call(run: Run, msgs: list, samp: dict, speeds, think: int = 0) -> dict:
+def prof_call(run: Run, msgs: list, samp: dict, speeds, think: int = 0, model: str | None = None) -> dict:
     """One model call under the profile: the sampling preset, prompt cache on, the loop watchdog, and the thinking
     cut (at the limit the stream stops and a second request closes the thinking and asks for `ANSWER:`)."""
     import workerprof as wp
@@ -803,6 +814,8 @@ def prof_call(run: Run, msgs: list, samp: dict, speeds, think: int = 0) -> dict:
     body = {"messages": msgs, "max_tokens": samp["max_tokens"], "temperature": samp["temperature"],
             "top_p": samp["top_p"], "top_k": samp["top_k"], "presence_penalty": samp["presence_penalty"],
             "cache_prompt": True, "chat_template_kwargs": {"enable_thinking": bool(think)}}
+    if model:
+        body["model"] = model
     t0 = time.time()
     try:
         r = llm_stream(body, run.poll, watchdog=wp.Watchdog(), think_budget=think)
@@ -863,7 +876,7 @@ def code_job(run: Run, task: dict, cwd: Path) -> dict:
 
     def draw(n: int, second: bool, extra: list | None = None, repair: bool = False) -> dict:
         sm = wp.sampling(task, second=second)
-        r = prof_call(run, msgs + (extra or []), sm, speeds)
+        r = prof_call(run, msgs + (extra or []), sm, speeds, model=kind_model("code"))
         reply = r["choices"][0]["message"]["content"] or ""
         code = wp.code_of(reply)
         d = {"n": n, "t": sm["temperature"], "tokens": int((r.get("timings") or {}).get("predicted_n", 0)),

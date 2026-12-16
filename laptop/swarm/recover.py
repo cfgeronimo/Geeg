@@ -87,7 +87,10 @@ def recover(p=None, make_worker=None, root: Path | None = None, tries: int = 3, 
                     "/data/local/tmp/evalt.sh /data/local/tmp/geeg-*.gguf /data/geeg/pause-until; "
                     "pgrep -f '[g]eeg-worker.sh' >/dev/null || [ -f /data/geeg/disable ] || "
                     "setsid sh /data/adb/service.d/geeg-worker.sh </dev/null >/dev/null 2>&1", check=False, timeout=60)
-            r["kill_switch_on"] = bool(str(p.su(s, "ls /data/geeg/disable 2>/dev/null", check=False)).strip())
+            on = str(p.su(s, "ls /data/geeg/disable 2>/dev/null && cat /data/geeg/disable", check=False)).strip()
+            r["kill_switch_on"] = bool(on)
+            if on:  # who set it and when, if the writer said so (coordinator battery check; by hand it is empty)
+                r["kill_switch_by"] = on.split("\n", 1)[1].strip()[:120] if "\n" in on else "unknown (set by hand?)"
             r["answers"] = make_worker(wid, w).ready(180)
         rep["phones"][wid] = r
     rep["ok"] = sum(1 for r in rep["phones"].values() if r.get("answers"))

@@ -42,5 +42,23 @@ fun interface RoutePolicy {
         val PhoneOnly = RoutePolicy { _, pick ->
             if (pick == null || pick == ON_PHONE) listOf(ON_PHONE) else listOf(pick, ON_PHONE)
         }
+
+        /**
+         * Dec 16, cfg: connect the N30 to the Geeg Laptop app. Quick work stays on the phone with
+         * the laptop as fallback; planning, writing, code and long reading go to the laptop first
+         * with the phone as fallback. Paid models are never in the Auto order; a hand pick goes first.
+         */
+        val LaptopHandoff = RoutePolicy { conversation, pick ->
+            val auto = when (TaskClassifier.classify(conversation)) {
+                TaskKind.QUICK_GENERATION -> listOf(ON_PHONE, LAPTOP)
+                TaskKind.PLANNING_WRITING_CODE, TaskKind.BULK_READING -> listOf(LAPTOP, ON_PHONE)
+            }
+            if (pick == null) auto else listOf(pick) + (auto - pick)
+        }
+
+        /** [LaptopHandoff] while [handoffOn] says so, otherwise [PhoneOnly]. Read on every message. */
+        fun switching(handoffOn: () -> Boolean) = RoutePolicy { conversation, pick ->
+            (if (handoffOn()) LaptopHandoff else PhoneOnly).order(conversation, pick)
+        }
     }
 }

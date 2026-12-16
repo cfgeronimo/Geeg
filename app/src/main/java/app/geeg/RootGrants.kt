@@ -26,6 +26,7 @@ object RootGrants {
 
     /** Grants what Geeg holds always, and turns the switch-bound access on or off to match [phoneTools]. */
     fun apply(context: Context, phoneTools: Boolean) {
+        app.geeg.tools.RootShell.toolsOn = phoneTools
         for (command in commands(missingRuntime(context), phoneTools)) {
             val ok = RootShell.run(command)
             runCatching { Log.i(TAG, "${if (ok) "ok" else "FAILED"}: $command") }

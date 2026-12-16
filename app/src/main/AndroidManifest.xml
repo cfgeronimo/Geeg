@@ -5,6 +5,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Wake word: a microphone foreground service, and a full-screen alert that opens the call on the lock screen. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Phone tools (app.geeg.tools): timers and alarms, brightness (granted by root via appops). -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
@@ -74,12 +79,32 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- The phone's assistant button (long-press power) opens a Geeg call, once Geeg is
+                 picked as the digital assistant app. Remove these two filters to undo. -->
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
+        <!-- Wake word ("Hey Geeg"), phase 3. Off until switched on in Settings. -->
+        <service
+            android:name=".wakeword.WakeWordService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+        <!-- Hearing test for the call (speed and accuracy of each hearing engine); started over adb with root only. -->
+        <activity
+            android:name=".call.HearingTestActivity"
+            android:exported="false" />
         <!-- Phone tools: notifications and what's playing. Enabled through root, never by default. -->
         <service
             android:name=".tools.GeegNotificationListener"
@@ -90,6 +115,11 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+        <!-- Live voice call: keeps the mic and the call going with the screen off. -->
+        <service
+            android:name=".call.CallService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
         <!-- Phone tools: reads the screen's text when asked. Turned on through root; never taps. -->
         <service
             android:name=".tools.GeegAccessibility"

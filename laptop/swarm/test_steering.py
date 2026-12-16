@@ -1,4 +1,5 @@
 """Steering like Claude's: a note waits for the next step (or restarts the answer being written), a stop ends at once."""
+import importlib
 import json
 import sqlite3
 import sys
@@ -102,6 +103,7 @@ class SlowSSE(BaseHTTPRequestHandler):
 
 class AgentSteerTest(unittest.TestCase):
     def setUp(self):
+        importlib.reload(agent)   # other test files patch agent's functions in place (llm_post, CONF...); start from the real code
         SlowSSE.log = []
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), SlowSSE)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()

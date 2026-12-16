@@ -46,6 +46,16 @@ def lan_ip() -> str:
     return "192.168.1.7"
 
 
+def host_here(ip: str) -> bool:
+    """True when this address belongs to the laptop right now (it can be bound)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind((ip, 0))
+        return True
+    except OSError:
+        return False
+
+
 def config() -> dict:
     ROOT.mkdir(parents=True, exist_ok=True)
     try:
@@ -62,6 +72,9 @@ def config() -> dict:
         changed = True
     if changed:
         CONF.write_text(json.dumps(conf, indent=2))
+    if not host_here(conf["host"]):
+        # another network (e.g. the N30's hotspot): use today's address for this run, keep the saved one for home
+        conf["host"] = lan_ip() if host_here(lan_ip()) else "127.0.0.1"
     return conf
 
 
@@ -139,6 +152,24 @@ def start_laptop_model(launcher: Path | None = None, popen=subprocess.Popen) -> 
         return False
 
 
+def start_discord_bridge(cfg: Path | None = None, popen=subprocess.Popen) -> bool:
+    """Geeg on cfg's Discord (discord_bridge.py), as its own hidden process so a Discord problem never touches the
+    service. Only when C:\\Geeg\\discord.json exists; the bridge itself leaves if one is already running."""
+    cfg = cfg or ROOT / "discord.json"
+    if not cfg.exists():
+        return False
+    exe = Path(sys.executable)
+    pyw = exe.with_name("pythonw.exe") if exe.name.lower() == "python.exe" and exe.with_name("pythonw.exe").exists() else exe
+    try:
+        popen([str(pyw), str(HERE / "discord_bridge.py"), "run"], cwd=str(HERE),
+              stdout=open(ROOT / "discord_bridge.log", "a", encoding="utf-8"), stderr=subprocess.STDOUT,
+              creationflags=0x08000000 if os.name == "nt" else 0)
+        return True
+    except OSError as e:
+        print("could not start the Discord bridge:", e)
+        return False
+
+
 def run_server(conf: dict, own_pid: bool = True) -> int:
     hide_child_consoles()
     LOG.parent.mkdir(parents=True, exist_ok=True)
@@ -153,6 +184,7 @@ def run_server(conf: dict, own_pid: bool = True) -> int:
     os.chdir(HERE)
     print(time.strftime("%Y-%m-%d %H:%M:%S"), "starting Geeg laptop service")
     start_laptop_model()
+    start_discord_bridge()
     import laptop_app
     try:
         return laptop_app.main()
