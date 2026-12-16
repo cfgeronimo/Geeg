@@ -73,13 +73,15 @@ class Shard:
     rerun: list = field(default_factory=list)
     crashed: list = field(default_factory=list)     # tests running when the process died (even if a rerun passed)
     first_device: str | None = None                 # where the shard started, when it moved
+    arm: str | None = None                          # plain | fast: which app build the phone ran
+    fallback: str | None = None                     # "SIGILL on fast: reran on plain"
 
     def row(self) -> dict:
         return {"index": self.index, "kind": self.kind, "device": self.device, "green": self.green,
                 "tests": self.tests, "failed": self.failed, "seconds": round(self.seconds, 1),
                 "rerun_on_laptop": self.rerun_on_laptop, "reason": self.reason, "skipped": self.skipped,
                 "not_finished": self.not_finished, "rerun": self.rerun, "crashed": self.crashed,
-                "first_device": self.first_device or self.device}
+                "first_device": self.first_device or self.device, "arm": self.arm, "fallback": self.fallback}
 
 
 TIMINGS = FARM / "timings.json"
@@ -506,6 +508,15 @@ class Phones:
             pass
         return None
 
+    def fast(self, ph: dict) -> bool:
+        """The CPU has the dot-product instructions the fast app build needs ("asimddp" in Features)."""
+        return "asimddp" in str(self.p.adb(ph["serial"], "shell", "grep -m1 Features /proc/cpuinfo", check=False))
+
+    def sigill(self, ph: dict) -> bool:
+        """The test app died on an illegal instruction (crash buffer)."""
+        out = str(self.p.adb(ph["serial"], "logcat", "-d", "-b", "crash", "-t", "200", check=False))
+        return "SIGILL" in out and APP_PKG in out
+
     def sdk(self, ph: dict) -> int:
         try:
             return int(str(self.p.adb(ph["serial"], "shell", "getprop", "ro.build.version.sdk", check=False)).strip())
@@ -700,7 +711,7 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
         only: list[str] | None = None, shard_timeout: float = 900, laptop_rerun=run_python_on_laptop,
         python_files: list[str] | None = None, token: str = "", laptop_alone: float | None = None,
         farm: Path = FARM, pause: float = 10.0, python: bool = False, tar_maker=make_tarball,
-        write: bool = True, feed=None, wait_busy: float = 0) -> dict:
+        write: bool = True, feed=None, wait_busy: float = 0, apk_fast: str | None = None) -> dict:
     """One farm run. Python shards only with python=True (their tarball goes through the same content scan as
     the APKs). Whatever happens, the test apps are uninstalled, the phones released and a report written."""
     started = time.time()
@@ -708,13 +719,16 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
         from feed import NoFeed
         feed = NoFeed()
     apkh = {"app": sha256(apk), "test": sha256(test_apk)}
+    if apk_fast:
+        apkh["app_fast"] = sha256(apk_fast)
+    arm: dict[str, str] = {}
     allowed: list = []
     shards: list[Shard] = []
     adev, listed, tarball, left_out = [], None, None, []
     rep = None
     try:
         if apk and test_apk:  # nothing personal may reach a worker phone: refuse the whole run before any install
-            bad = scan_apk(apk, allowed) + scan_apk(test_apk, allowed)
+            bad = scan_apk(apk, allowed) + scan_apk(test_apk, allowed) + (scan_apk(apk_fast, allowed) if apk_fast else [])
             if bad:
                 raise Refused(bad)
         run_id = f"{commit[:12]}-{int(started)}"
@@ -742,7 +756,8 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
                 if hasattr(phones_api, "sweep"):
                     phones_api.sweep(p)
             for p in list(adev):  # one phone at a time, with a pause: no burst of parallel installs on the hub
-                if phones_api.install(p, apk, test_apk) is False:  # left out; its share goes to the others
+                arm[p["id"]] = "fast" if apk_fast and hasattr(phones_api, "fast") and phones_api.fast(p) else "plain"
+                if phones_api.install(p, apk_fast if arm[p["id"]] == "fast" else apk, test_apk) is False:
                     adev.remove(p)
                     left_out.append({"phone": p["id"], "why": "install failed"})
                     try:
@@ -766,6 +781,16 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
             phonelog.event(ph["id"], "run_start", run=f"farm-{commit[:12]}", tests=len(tests))
             t0 = time.time()
             out = phones_api.run_android(ph, tests, token, shard_timeout)
+            sh.arm = sh.arm or arm.get(ph["id"])
+            if arm.get(ph["id"]) == "fast" and started_names(out) and hasattr(phones_api, "sigill") \
+                    and phones_api.sigill(ph):   # the fast build died on this CPU: once more on the plain build
+                arm[ph["id"]] = sh.arm = "plain"
+                sh.fallback = "SIGILL on the fast build: reinstalled plain and reran"
+                phonelog_event = __import__("phonelog").event
+                phonelog_event(ph["id"], "crash", why="SIGILL (fast build)", run=f"farm-{commit[:12]}")
+                phones_api.uninstall(ph)
+                phones_api.install(ph, apk, test_apk)
+                out = phones_api.run_android(ph, tests, token, shard_timeout)
             fin_ = finished_names(out)
             bad = [x for x in parse_raw(out)[2]]
             feed.line(ph["id"], "log", text=f"{len(fin_)}/{len(tests)} finished, failed: {', '.join(bad) or 'none'}",
@@ -1027,6 +1052,8 @@ def main(argv: list[str]) -> int:
     a.add_argument("--tree", default=str(HERE.parent.parent))
     a.add_argument("--apk")
     a.add_argument("--test-apk")
+    a.add_argument("--apk-fast", help="dotprod app build for phones whose CPU has asimddp")
+    a.add_argument("--sha", help="expected SHA-256: app=..,test=..[,fast=..]; the run is refused on any mismatch")
     a.add_argument("--phones")
     a.add_argument("--all-phones", action="store_true", help="kept for old command lines; every run uses all 8")
     a.add_argument("--shard-timeout", type=float, default=900)
@@ -1041,6 +1068,13 @@ def main(argv: list[str]) -> int:
     except Refused as e:
         print(json.dumps({"green": False, "refused": e.args[0]}))
         return 1
+    if o.apk:
+        want = dict(x.split("=", 1) for x in (o.sha or "").split(",") if "=" in x)
+        got = {"app": o.apk, "test": o.test_apk, **({"fast": o.apk_fast} if o.apk_fast else {})}
+        bad = [k for k, f in got.items() if not want.get(k) or (sha256(f) or "").lower() != want[k].lower()]
+        if bad:
+            print(json.dumps({"green": False, "refused": f"APK hash not given or not matching: {', '.join(bad)}"}))
+            return 1
     token, sandbox = "", None
     if o.token_file:
         token = json.loads(Path(o.token_file).read_text())["phone_token"]
@@ -1071,13 +1105,19 @@ def main(argv: list[str]) -> int:
             only = None
         rep = run(o.commit, tree, Phones(), o.apk, o.test_apk, only,
                   o.shard_timeout, python_files=lst, token=token, laptop_alone=alone, python=o.python, write=False, wait_busy=300,
-                  feed=__import__("feed").Feed("farm", o.commit[:12]))
+                  feed=__import__("feed").Feed("farm", o.commit[:12]), apk_fast=o.apk_fast)
         rep["left_out"] = (rep.get("left_out") or []) + [{"phone": k, "why": "no healthy phone of this kind"}
                                                          for k in left]
         rep = with_regression(rep, Phones())
     except Exception as e:  # noqa: BLE001  any error ends in a red report, never a green one
         rep.update(green=False, error=f"{type(e).__name__}: {str(e)[:200]}")
     finally:
+        try:  # the 8-phone summary over this run (cfg 10:59Z)
+            import phonelog
+            rep["phones_summary"] = phonelog.summary_lines(phonelog.ALL, time.time() - rep.get("started", time.time())
+                                                           + 60)
+        except Exception:  # noqa: BLE001
+            pass
         finish(rep)  # the only write: final, with install_ok
         if sandbox:
             sandbox.terminate()

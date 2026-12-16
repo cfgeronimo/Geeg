@@ -784,5 +784,57 @@ class GateVerdictTest(unittest.TestCase):
         self.assertNotEqual(sorted(set(again) - {"P4", "P7"}), sorted(set(picked) - {"P4", "P7"}))  # rotated
 
 
+class ArmPickTest(unittest.TestCase):
+    """Plain app build on CPUs without dot product (P1-P4), fast on the rest; SIGILL on fast falls back once."""
+
+    def test_pick_by_cpu_and_sigill_fallback(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            for n in ("a.apk", "f.apk", "t.apk"):
+                mkapk(d / n, {"x": n})
+            (d / "tree").mkdir()
+
+            class P(FakePhones):
+                installed = {}
+                died = set()
+
+                def fast(s, ph):
+                    return ph["id"] in ("P5", "P6")
+
+                def install(s, ph, apk, test_apk):
+                    s.installed[ph["id"]] = Path(apk).name
+                    return super().install(ph, apk, test_apk)
+
+                def sigill(s, ph):
+                    return ph["id"] == "P6"
+
+                def run_android(s, ph, tests, token, timeout):
+                    s.calls.append(("android", ph["id"], tuple(tests)))
+                    if ph["id"] == "P6" and s.installed["P6"] == "f.apk":
+                        c, m = tests[0].split("#")
+                        return (f"INSTRUMENTATION_STATUS: class={c}\nINSTRUMENTATION_STATUS: test={m}\n"
+                                "INSTRUMENTATION_STATUS_CODE: 1\nProcess crashed.\n")
+                    return raw(tests, skip=s.skip)
+            fake = P([phone(1), phone(5), phone(6)])
+            fake.TESTS = [t for t in FakePhones.TESTS if "seeded" not in t]
+            rep = tf.run("f" * 40, d / "tree", fake, str(d / "a.apk"), str(d / "t.apk"), shard_timeout=60, pause=0,
+                         farm=d / "farm", apk_fast=str(d / "f.apk"))
+            arms = {r["device"]: r["arm"] for r in rep["shards"]}
+            self.assertEqual(arms, {"P1": "plain", "P5": "fast", "P6": "plain"})
+            self.assertEqual(fake.installed, {"P1": "a.apk", "P5": "f.apk", "P6": "a.apk"})
+            self.assertTrue(next(r for r in rep["shards"] if r["device"] == "P6")["fallback"])
+            self.assertIn("app_fast", rep["apk_sha256"])
+            self.assertTrue(rep["green"])
+
+    def test_main_refuses_unverified_apks(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            mkapk(d / "a.apk", {"x": "y"})
+            mkapk(d / "t.apk", {"x": "z"})
+            rc = tf.main(["run", "--commit", "a" * 40, "--tree", str(d), "--apk", str(d / "a.apk"),
+                          "--test-apk", str(d / "t.apk"), "--sha", f"app={tf.sha256(d / 'a.apk')},test=00"])
+            self.assertEqual(rc, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
