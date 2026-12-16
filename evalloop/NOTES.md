@@ -18,7 +18,7 @@
 
 ## Dec 16 11:40Z
 - Grading v2: 0-4 scores, fail tags, levels 1-5, memory area (GRADING.md). Bank 223 cases. Batch 1 waits for the coordinator's go; the run that started as b1 is a dry run.
-- Memory cases need the farm app to start a fresh chat on a "[new chat]" turn (asked the N30 thread).
+- "[new chat]" is supported from the next farm APKs (N30 thread, 11:32Z): new chat id, memory kept. Caveat: the app's in-process small-talk cue survives a new chat, so memory-d09 and memory-h06 (fact given in small talk) may pass from that cue and not from memory; read their answers with that in mind.
 
 ## Next
 1. First full run on farm build c3181f4 (cases pushed with -e cases <file>.jsonl, answers in farm_results.jsonl "got").
