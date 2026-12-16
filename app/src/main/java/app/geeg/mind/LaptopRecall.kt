@@ -82,6 +82,13 @@ class LaptopRecall(private val post: suspend (String) -> MemorySync.Reply?) {
         const val DEFAULT_GOOD = 0.35
         const val TIMEOUT_MS = 2_000L
 
+        /**
+         * The phone model reads this line fresh at about 50 tokens a second, so it stays small: the
+         * best 2 matches of 200 characters (about 100 tokens, 2 s). Four of 300 took 14.7 s to answer.
+         */
+        const val LINE_HITS = 2
+        const val LINE_CHARS = 200
+
         fun parse(body: String): List<Hit> {
             val o = JSONObject(body)
             val good = o.optDouble("good", DEFAULT_GOOD).takeIf { !it.isNaN() } ?: DEFAULT_GOOD
@@ -107,9 +114,9 @@ class LaptopRecall(private val post: suspend (String) -> MemorySync.Reply?) {
         fun line(hits: List<Hit>): String? {
             if (hits.isEmpty()) return null
             return "From cfg's saved memory and past chats (answer from these; say so if they don't cover it): " +
-                hits.take(4).joinToString(" | ") { h ->
+                hits.take(LINE_HITS).joinToString(" | ") { h ->
                     val from = if (h.source == "memory") "memory" else "past chat" + (h.title?.let { " \"$it\"" } ?: "")
-                    "($from) " + h.text.replace(Regex("\\s+"), " ").take(300)
+                    "($from) " + h.text.replace(Regex("\\s+"), " ").take(LINE_CHARS)
                 }
         }
     }

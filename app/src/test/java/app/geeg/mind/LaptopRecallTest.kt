@@ -115,6 +115,11 @@ class LaptopRecallTest {
             LaptopRecall.line(hits),
         )
         assertNull(LaptopRecall.line(emptyList()))
+        // Only the best two, each cut to 200 characters, so the phone model has little to read.
+        val many = (1..5).map { LaptopRecall.Hit("x".repeat(500) + it, "memory", 1.0 - it / 10.0, null) }
+        val line = LaptopRecall.line(many)!!
+        assertEquals(2, Regex("""\(memory\)""").findAll(line).count())
+        assertTrue(line.length < 520)
         // Without a "good" value the phone's own bar of 0.35 applies.
         assertEquals(1, LaptopRecall.parse("""{"hits":[{"text":"a","score":0.36},{"text":"b","score":0.34}]}""").size)
     }
