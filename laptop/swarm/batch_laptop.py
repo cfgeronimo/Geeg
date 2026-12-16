@@ -385,46 +385,81 @@ def device_summary(r: dict, build_id: str | None = None) -> dict:
                        "completion": sum(g.get("completion") or 0 for g in tk.get("groups") or [])} if tk.get("calls") else None}
 
 
-def report(batch: int, r: dict) -> str:
-    g = lambda k, *ks: (lambda v: v)(r.get(k, {}) if not ks else r.get(k, {}).get(ks[0]))
-    lines = [f"**Ran:** laptop app, batch {batch}: " + ", ".join(k for k in ("route", "research", "memory", "firstword", "uptime", "steer") if k in r) + "."]
+def build_when() -> str | None:
+    """The build in plain words for the report: when its last change was made (no hashes in reports, cfg 14:42Z)."""
+    try:
+        import subprocess
+        t = subprocess.run(["git", "-C", str(HERE), "log", "-1", "--format=%ct"], capture_output=True, text=True, timeout=10).stdout.strip()
+        return time.strftime("the laptop app as of %b %d, %I:%M %p", time.localtime(int(t))).replace(" 0", " ") if t else None
+    except (OSError, ValueError):
+        return None
+
+
+def pct(x) -> str:
+    return "not measured" if x is None else f"{round(x * 100)}%"
+
+
+def report(batch: int, r: dict, before: dict | None = None) -> str:
+    """The laptop's part of a batch report in cfg's layout (AGENTS.md rule 10, Dec 16 14:42Z): Verdict, What we tested,
+    Laptop (Results, What got better, Problems, Decisions, Device line), Tokens, Questions and decisions for you.
+    Plain words. before: the last batch's device line (results/batch<N-1>_laptop_device.json), for before and after."""
+    d = r.get("device") or {}
+    ran = [k for k in ("route", "research", "memory", "firstword", "steer") if k in r and not r[k].get("error")]
+    missed = [k for k in ("route", "research", "memory", "firstword", "steer") if k in r and r[k].get("error")]
+    names = {"route": "routing", "research": "research jobs", "memory": "memory search", "firstword": "hand-off first word",
+             "steer": "steering"}
     res = []
-    ok = lambda k, *f: k in r and all(x in r[k] for x in f)
-    for k in ("route", "research", "memory", "firstword", "steer"):
-        if k in r and r[k].get("error"):
-            res.append(f"{k} did not run: {r[k]['error']}")
-    if ok("route", "right"):
-        res.append(f"routing {r['route']['right']}/{r['route']['of']} (target 95%)")
-    if ok("research", "of"):
+    if "right" in (r.get("route") or {}):
+        res.append(f"routing {r['route']['right']} of {r['route']['of']} right (goal 95%)")
+    if "of" in (r.get("research") or {}):
         x = r["research"]
-        res.append(f"research {x['passed']}/{x['of']} passed (facts right, done in 180 s; median {x.get('seconds_median')} s)")
-    if ok("memory", "median_s"):
-        res.append(f"memory search median {r['memory']['median_s']} s")
-    if ok("firstword", "first_word_median_s"):
-        res.append(f"hand-off first word median {r['firstword']['first_word_median_s']} s, p90 {r['firstword'].get('first_word_p90_s')} s (target 5 s)")
-    if ok("uptime", "checks"):
-        res.append(f"uptime {r['uptime']['answered']}/{r['uptime']['checks']} health checks")
-    if ok("steer", "passed"):
-        res.append(f"steering {r['steer'].get('passed')}/{r['steer'].get('of')} on {r['steer'].get('phone')}")
-    lines.append("**Results:** " + "; ".join(res) + ".")
-    phones = sorted(set(w for w in (r.get("research") or {}).get("workers") or [] if w) | ({r["steer"]["phone"]} if r.get("steer", {}).get("phone") else set()))
-    lines.append("**Phones:** " + (", ".join(phones) + " ran." if phones else "n/a."))
-    probs = [f"route wrong: {w['text'][:40]!r} went {w['got']}, want {w['want']}" for w in (r.get("route") or {}).get("wrong", [])[:4]]
-    lines.append("**Problems:** " + ("; ".join(probs) if probs else "none found by the script") + ".")
+        res.append(f"research {x['passed']} of {x['of']} passed with the facts right in 3 minutes (median {x.get('seconds_median')} s)")
+    if "median_s" in (r.get("memory") or {}):
+        res.append(f"memory search {r['memory']['median_s']} s a search")
+    if (r.get("firstword") or {}).get("first_word_median_s") is not None:
+        f = r["firstword"]
+        res.append(f"hand-off first word {f['first_word_median_s']} s typical, {f.get('first_word_p90_s')} s slow end (goal 5 s)")
+    if "passed" in (r.get("steer") or {}):
+        res.append(f"steering {r['steer']['passed']} of {r['steer']['of']} on {r['steer'].get('phone')}")
+    up = r.get("uptime") or {}
+    if up.get("checks"):
+        res.append(f"stayed up {up['answered']} of {up['checks']} checks")
+    met = d.get("pass_rate") is not None and d["pass_rate"] >= 0.95 and not missed and not d.get("power_cuts")
+    verdict = ("Passed." if met else "Not passed.") + (f" {round(d['pass_rate'] * 100)}% of the laptop's {d['cases']} cases passed"
+                                                       if d.get("pass_rate") is not None else " No laptop case was scored")
+    verdict += (", and " + ", ".join(names[k] for k in missed) + " did not run." if missed else ".")
+    lines = [f"**Verdict:** {verdict}", "", "## What we tested",
+             f"- **Build:** {build_when() or 'the laptop app'}, with the 9B model through the app's one-at-a-time gate.",
+             "- **Areas:** " + (", ".join(names[k] for k in ran) or "none") + (f". Not run: " + "; ".join(
+                 f"{names[k]} ({r[k]['error']})" for k in missed) if missed else "") + ".",
+             "- **Cases:** made-up only, from the laptop case file (routing, steering, research facts, first word).", "",
+             "## Laptop", "**Results:** " + ("; ".join(res) if res else "nothing measured") + "."]
+    if before:
+        ch = []
+        for k, label in (("pass_rate", "passed"), ("first_try_right", "right first time"), ("route_right", "routes picked right")):
+            if before.get(k) is not None and d.get(k) is not None:
+                ch.append(f"{label} {pct(before[k])} → {pct(d[k])}")
+        lines.append("**What got better:** " + ("; ".join(ch) if ch else "nothing comparable with the last batch") + ".")
+    else:
+        lines.append("**What got better:** first measured batch for the laptop, so this is the starting line.")
+    probs = [f"“{w['text'][:50]}” went {w['got']}, should be {w['want']}" for w in (r.get("route") or {}).get("wrong", [])[:4]]
+    probs += [f"{x['case']}: {x.get('error') or 'missing ' + ', '.join(x.get('facts_missing') or []) if x.get('ok') else 'job ' + str(x.get('state'))}"
+              for x in (r.get("research") or {}).get("runs", []) if not x.get("pass")][:3]
+    if d.get("power_cuts"):
+        probs.insert(0, f"{d['power_cuts']} power cut(s) during the batch")
+    lines.append("**Problems:** " + ("; ".join(probs) if probs else "none found") + ".")
+    lines.append("**Decisions (already made):** (written by Claude)")
+    lines.append(f"**Device line:** passed {pct(d.get('pass_rate'))}, right first time {pct(d.get('first_try_right'))}, routes right "
+                 f"{pct(d.get('route_right'))}, power cuts {d.get('power_cuts') if d.get('power_cuts') is not None else 'not measured'}, "
+                 f"service restarts {d.get('service_starts') if d.get('service_starts') is not None else 'not measured'}.")
+    lines += ["", "## Tokens"]
     tk = r.get("tokens") or {}
     if tk.get("groups"):
-        top = ", ".join(f"{g.get('brain') or '-'}/{g.get('source') or '-'} {g['prompt']}+{g['completion']}" for g in tk["groups"][:5])
-        lines.append(f"**Tokens:** {tk['calls']} calls; prompt+completion by brain/source: {top}.")
+        top = ", ".join(f"{g.get('brain') or '-'} for {g.get('source') or '-'}: {g['prompt']} in, {g['completion']} out" for g in tk["groups"][:5])
+        lines.append(f"- {tk['calls']} model calls on the laptop. Biggest: {top}.")
     else:
-        lines.append("**Tokens:** not measured, because " + (tk.get("why") or "the app's token log had no rows for the batch") + ".")
-    d = r.get("device") or {}
-    if d:
-        tok = d.get("tokens") or {}
-        lines.append(f"**Devices:** laptop on {d.get('build') or '?'}: pass {d.get('pass_rate')}, first try right {d.get('first_try_right')}, "
-                     f"route right {d.get('route_right')}, cuts {d.get('power_cuts')}, service starts {d.get('service_starts')}, "
-                     f"tokens {tok.get('prompt', 'not measured')}+{tok.get('completion', '')}.")
-    lines.append("**Changes I'd make:** (written by Claude from the numbers)")
-    lines.append("**Decisions for next batch:** (written by Claude)")
+        lines.append("- Not measured, because " + (tk.get("why") or "the app's token log had no rows for the batch") + ".")
+    lines += ["", "## Questions and decisions for you", "(written by Claude: Models, Tests, Builds, Safety, Workflow and architecture)"]
     return "\n".join(lines)
 
 
@@ -531,7 +566,8 @@ def main(argv=None) -> int:
     run_dir = HERE.parent.parent / "evalloop" / "runs" / f"{a.run or a.batch}-laptop"
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "results.jsonl").write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in results_rows(r)), encoding="utf-8")
-    text = report(a.batch, r)
+    prev = HERE / "results" / f"batch{a.batch - 1}_laptop_device.json"
+    text = report(a.batch, r, json.loads(prev.read_text(encoding="utf-8")) if prev.exists() else None)
     print(text)
     outbox = Path(os.environ.get("GEEG_DISCORD_OUTBOX") or r"C:\Geeg\discord\outbox")
     if outbox.is_dir():      # cfg's Discord hub posts it in batch-reports (docs/DISCORD.md); made-up cases only, nothing personal

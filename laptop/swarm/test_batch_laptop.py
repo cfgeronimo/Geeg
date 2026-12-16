@@ -18,18 +18,23 @@ class BatchTest(unittest.TestCase):
         s = b.score_routes([(t, r, tool, h.route(t)) for t, r, tool in tools])
         self.assertEqual(s["wrong"], [])
 
-    def test_the_report_has_the_six_sections_in_order(self):
-        r = {"route": {"right": 19, "of": 20, "wrong": [{"text": "x", "got": "direct", "want": "swarm"}]},
-             "steer": {"phone": "P6", "passed": 6, "of": 6}, "uptime": {"answered": 10, "checks": 10}}
-        text = b.report(1, r)
-        heads = ["**Ran:**", "**Results:**", "**Phones:**", "**Problems:**", "**Changes I'd make:**", "**Decisions for next batch:**"]
+    def test_the_report_follows_cfgs_layout_in_order(self):
+        r = {"route": {"right": 19, "of": 20, "rate": 0.95, "wrong": [{"text": "x", "got": "direct", "want": "swarm"}]},
+             "steer": {"phone": "P6", "passed": 6, "of": 6}, "uptime": {"answered": 10, "checks": 10},
+             "device": {"cases": 20, "pass_rate": 0.95, "first_try_right": 0.9, "route_right": 0.95}}
+        text = b.report(2, r, {"pass_rate": 0.8, "first_try_right": 0.7, "route_right": 0.8})
+        heads = ["**Verdict:**", "## What we tested", "## Laptop", "**Results:**", "**What got better:**", "**Problems:**",
+                 "**Decisions (already made):**", "**Device line:**", "## Tokens", "## Questions and decisions for you"]
         self.assertEqual([h for h in heads if h in text], heads)
-        self.assertLess(text.index("**Ran:**"), text.index("**Decisions for next batch:**"))
+        self.assertEqual(sorted(heads, key=text.index), heads)
+        self.assertIn("passed 80% → 95%", text)
         self.assertIn("P6", text)
+        self.assertNotRegex(text, r"\b[0-9a-f]{7,40}\b")      # no hashes
 
     def test_a_step_that_failed_is_named_and_the_report_still_comes(self):
         text = b.report(1, {"route": {"ok": False, "error": "HTTPError 401"}, "uptime": {"checks": 2, "answered": 0}})
-        self.assertIn("route did not run: HTTPError 401", text)
+        self.assertIn("routing (HTTPError 401)", text)
+        self.assertIn("first measured batch", text)
 
     def test_steps_wait_for_another_programs_lock_then_say_not_run(self):
         t = [0.0]
@@ -79,7 +84,7 @@ class BatchTest(unittest.TestCase):
         self.assertEqual((d["cases"], d["pass_rate"], d["first_try_right"], d["route_right"], d["research_redos"]),
                          (3, 0.667, 0.333, 0.9, 1))
         self.assertEqual(d["tokens"], {"calls": 3, "prompt": 105, "completion": 21})
-        self.assertIn("**Devices:** laptop on abc123", b.report(2, {**r, "device": d}))
+        self.assertIn("**Device line:** passed 67%, right first time 33%", b.report(2, {**r, "device": d}))
 
     def test_no_made_up_case_looks_personal(self):
         import screen
