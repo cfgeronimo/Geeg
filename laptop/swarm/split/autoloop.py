@@ -68,7 +68,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import devloop, devtasks, heldout, intake, ladder, models, splitarms, splitlog, splitrun
+from . import devloop, devtasks, heldout, intake, ladder, models, phonereply, splitarms, splitlog, splitrun
 
 TAG = devloop.TAG                       # "split-loop": every Claude call of the loop is metered under it
 PORT = 8775
@@ -86,7 +86,11 @@ YES_KINDS = ("model_swap", "locked_target", "merge_main", "download", "bank_add"
 SETTINGS = {"cases_per_batch": 4, "arms": "ABCD", "sleep_s": 3600.0, "idle_s": 5.0, "budget_s": 300.0, "rpm": 9.0,
             "with_devices": False, "device_profile": "local_live_api_plan", "dry": False, "max_new_cases": 3,
             "max_reruns": 3, "backoff_s": 30.0, "backoff_max_s": 900.0, "rate_backoff_s": 900.0,
-            "judge_max_tokens": 400, "plan_max_tokens": 3000, "coordinator_port": 8771,
+            # the judges are Fable 5.2 / Opus 5.5, thinking always on: thinking counts in max_tokens, so 400 cut the
+            # JSON verdict of long answers ("no verdict"); a verdict that still can't be read is asked once more
+            "judge_max_tokens": 2000, "judge_retry_tokens": 6000, "plan_max_tokens": 3000, "coordinator_port": 8771,
+            # every arm gets what a case takes for granted on the phone (split/casectx.py; a bug fix, so on)
+            "case_context": True,
             # the limit ladder (design 6.6), a switch, off by default: when on, every batch is a ladder batch
             "ladder": dict(ladder.DEFAULTS), "main_chat_needs": {}, "n30_model": None}
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0          # CREATE_NO_WINDOW
@@ -762,6 +766,7 @@ class AutoLoop:
         self.progress_at = clock.time()
         self._posted = 0
         self.roles_file = self.root / "roles.json" if (self.root / "roles.json").exists() else None
+        self.judge_raw: dict = {}
 
     # ----- small helpers -----
     def now(self) -> float:
@@ -1035,12 +1040,20 @@ class AutoLoop:
                 "rerunnable_case_ids": sorted({c["id"] for c in cases if c.get("level") in (4, 5)})[:200],
                 "cfg_steering": [{k: d.get(k) for k in ("focus", "text", "rerun")} for d in open_steers(self.root)]}
 
-    def ask(self, meter, role_name: str, prompt: str, system: str, schema: dict, max_tokens: int) -> dict | None:
+    def ask(self, meter, role_name: str, prompt: str, system: str, schema: dict, max_tokens: int,
+            raw: dict | None = None) -> dict | None:
+        """One role call -> its JSON, or None. raw (a dict) gets the reply's stop_reason and first 500 characters,
+        so a reply that could not be read can be looked at later."""
         r = models.role(role_name, self.roles_file)
         kw = {"model": r["model"], "system": system, "max_tokens": int(max_tokens), "json_schema": schema,
               "cache_system": True, "timeout_s": 180,
               "effort": r.get("effort") or None}      # None is never sent (a model like Haiku refuses any effort)
         rep = meter.complete(prompt, **kw)
+        if raw is not None:
+            raw.clear()
+            raw.update(role=role_name, model=r["model"], max_tokens=int(max_tokens),
+                       stop_reason=(rep or {}).get("stop_reason") if isinstance(rep, dict) else None,
+                       text=str((rep or {}).get("text") or "")[:500] if isinstance(rep, dict) else repr(rep)[:500])
         if not isinstance(rep, dict) or rep.get("stop_reason") == "refusal":
             return None
         j = rep.get("json")
@@ -1431,7 +1444,8 @@ class AutoLoop:
         bdir = self.root / "batches" / cp["batch"]
         rows = splitarms.run_arms([it["case"]], ads, run=f"{cp['batch']}-{i:03d}{tail}", arms=tuple(combo["arms"]),
                                   runs_dir=bdir / "rows", budget_s=float(self.cfg["budget_s"]),
-                                  runner=self.runner(m), job_root=bdir / "jobs" / f"{i:03d}{tail}", log=None)
+                                  runner=self.runner(m), job_root=bdir / "jobs" / f"{i:03d}{tail}", log=None,
+                                  case_context=bool(self.cfg.get("case_context", True)))
         live = combo["profile"] == self.cfg["device_profile"] and not combo.get("groq_only")
         for r in rows:
             r.update(batch=cp["batch"], profile=combo["label"], trial=bool(it.get("trial")), why=it.get("why"))
@@ -1567,7 +1581,10 @@ class AutoLoop:
                 if not c or rid not in rub:
                     r["judged"] = "no rubric"
                     continue
-                data = {"ask": devtasks.case_text(c), "ideal": c.get("ideal", ""), "answer": r.get("answer", "")}
+                # the judge grades what the user gets: the shown text and the calls the phone takes off the reply
+                view, sp = phonereply.for_case(c, r.get("answer", ""))
+                r["tool_calls"] = phonereply.row_calls(sp)
+                data = {"ask": devtasks.case_text(c), "ideal": c.get("ideal", ""), "answer": view}
                 if devtasks.screen(data, names):
                     r["judged"] = "privacy screen"
                     continue
@@ -1576,7 +1593,7 @@ class AutoLoop:
                                        rubric_text=rub[rid].get("text", ""), case=c["id"], area=c.get("area", ""),
                                        level=c.get("level", ""), ask=data["ask"], ideal=data["ideal"],
                                        answer=data["answer"])
-                key = devtasks.verdict_key(c["id"], rid, int(rub[rid].get("v", 1)), r.get("answer", ""))
+                key = devtasks.verdict_key(c["id"], rid, int(rub[rid].get("v", 1)), view)
                 try:
                     v = self.judge_one(meter, prompt, system, c, rid, key, routes)
                 except Exception as e:                  # noqa: BLE001
@@ -1596,6 +1613,8 @@ class AutoLoop:
                               tokens_out=base["tokens_out"] + meter.tokens_out)
                 if v is None:
                     r["judged"] = "no verdict"
+                    if self.judge_raw:
+                        r["judge_raw"] = dict(self.judge_raw)
                     continue
                 r.update(v, judged=True, grade="judge")
                 self.save(cp)
@@ -1604,7 +1623,8 @@ class AutoLoop:
         self.save(cp)
         return True
 
-    JUDGE_FIELDS = ("pass", "score", "judge", "judge_route", "judge_why", "grade", "judged")
+    JUDGE_FIELDS = ("pass", "score", "judge", "judge_route", "judge_why", "grade", "judged", "judge_raw",
+                    "tool_calls")
 
     def sync_results(self, cp: dict) -> int:
         """Write the judges' grades back into the batch's rows/*/split_results.jsonl (splitarms wrote them with
@@ -1631,10 +1651,18 @@ class AutoLoop:
     def judge_one(self, meter, prompt: str, system: str, case: dict, rubric: str, key: str, routes: dict) -> dict | None:
         top = is_top(case, rubric, case.get("level"), routes)
         mt = int(self.cfg["judge_max_tokens"])
+        more = max(int(self.cfg.get("judge_retry_tokens") or 0), mt * 2)
+        self.judge_raw = {}                             # the last unreadable reply, kept in the row on "no verdict"
 
         def score(role_name):
-            j = self.ask(meter, role_name, prompt, system, devtasks.VERDICT_SCHEMA, mt)
+            raw: dict = {}
+            j = self.ask(meter, role_name, prompt, system, devtasks.VERDICT_SCHEMA, mt, raw=raw)
             sc = devtasks.as_score((j or {}).get("score")) if j else None
+            if (j is None and raw.get("stop_reason") != "refusal") or raw.get("stop_reason") == "max_tokens":
+                j = self.ask(meter, role_name, prompt, system, devtasks.VERDICT_SCHEMA, more, raw=raw)  # once more
+                sc = devtasks.as_score((j or {}).get("score")) if j else None
+            if j is None or sc is None:
+                self.judge_raw = raw
             return j, sc
 
         if top:
