@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -82,11 +83,21 @@ fun CallRoute(viewModel: CallViewModel, onEnd: () -> Unit) {
             onEnd()
         },
         onKokoro = viewModel::useKokoro,
+        onPause = viewModel::pause,
+        onResume = viewModel::resume,
+        onRetry = viewModel::retry,
     )
 }
 
 @Composable
-fun CallScreen(state: CallUiState, onEnd: () -> Unit, onKokoro: (Boolean) -> Unit = {}) {
+fun CallScreen(
+    state: CallUiState,
+    onEnd: () -> Unit,
+    onKokoro: (Boolean) -> Unit = {},
+    onPause: () -> Unit = {},
+    onResume: () -> Unit = {},
+    onRetry: () -> Unit = {},
+) {
     val call = state.call
     val listState = rememberLazyListState()
     val live = liveItems(state)
@@ -111,9 +122,36 @@ fun CallScreen(state: CallUiState, onEnd: () -> Unit, onKokoro: (Boolean) -> Uni
         ) {
             items(call.lines.size) { i -> TranscriptLine(call.lines[i]) }
             items(live.size) { i -> live[i]() }
+            if (call.canRetry && !call.paused && call.phase == CallPhase.LISTENING) {
+                item {
+                    androidx.compose.material3.AssistChip(
+                        onClick = onRetry,
+                        label = { Text(stringResource(R.string.call_try_again)) },
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            if (state.active) {
+                // Pause stops Geeg talking and listening; Resume (▶) carries on.
+                androidx.compose.material3.FilledTonalButton(
+                    onClick = if (call.paused) onResume else onPause,
+                    modifier = Modifier.heightIn(min = 56.dp),
+                ) {
+                    if (call.paused) {
+                        androidx.compose.material3.Icon(
+                            androidx.compose.material.icons.Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                        )
+                    } else {
+                        PauseGlyph()
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(if (call.paused) R.string.call_resume else R.string.call_pause))
+                }
+                Spacer(Modifier.width(12.dp))
+            }
             if (state.kokoroAvailable) {
                 Text(
                     stringResource(R.string.call_kokoro),
@@ -145,8 +183,8 @@ private fun liveItems(state: CallUiState): List<@Composable () -> Unit> {
             if (call.lines.isEmpty() && call.said.isNotEmpty()) out += { GeegLine(call.said) }
             if (call.heard.isNotEmpty() && call.heard != lastUser) out += { UserLine(call.heard, partial = true) }
         }
-        CallPhase.THINKING -> out += { ThinkingLine() }
-        CallPhase.SPEAKING -> out += { if (call.said.isEmpty()) ThinkingLine() else GeegLine(call.said) }
+        CallPhase.THINKING -> out += { ThinkingLine(call.step) }
+        CallPhase.SPEAKING -> out += { if (call.said.isEmpty()) ThinkingLine(call.step) else GeegLine(call.said) }
     }
     return out
 }
@@ -156,6 +194,7 @@ private fun StatusPill(state: CallUiState) {
     val text = when {
         state.problem != null -> state.problem
         !state.active -> stringResource(R.string.call_starting)
+        state.call.paused -> stringResource(R.string.call_paused)
         state.call.phase == CallPhase.LISTENING -> stringResource(R.string.call_listening)
         // Before the first word of an answer the transcript shows "Thinking", so the pill says it too.
         state.call.phase == CallPhase.THINKING || state.call.said.isEmpty() -> stringResource(R.string.call_thinking)
@@ -211,13 +250,29 @@ private fun GeegLine(text: String) {
     Text(text, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.fillMaxWidth())
 }
 
-/** "Thinking" with three dots that fade in turn, like the chat apps cfg compared Geeg with. */
+/** Two bars, the pause sign (the core icon set has no Pause icon). */
 @Composable
-private fun ThinkingLine() {
+private fun PauseGlyph() {
+    val color = androidx.compose.material3.LocalContentColor.current
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        repeat(2) { Box(Modifier.size(width = 5.dp, height = 16.dp).clip(RoundedCornerShape(1.dp)).background(color)) }
+    }
+}
+
+/**
+ * "Thinking" with three dots that fade in turn, like the chat apps cfg compared Geeg with; once
+ * Geeg reports a step it says that instead ("Checking the weather").
+ */
+@Composable
+private fun ThinkingLine(stepText: String = "") {
     val t = rememberInfiniteTransition(label = "thinking")
     val step by t.animateFloat(0f, 3f, infiniteRepeatable(tween(1200)), label = "step")
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.call_thinking), color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = FontFamily.Serif)
+        Text(
+            stepText.ifEmpty { stringResource(R.string.call_thinking) },
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontFamily = FontFamily.Serif,
+        )
         Spacer(Modifier.width(6.dp))
         repeat(3) { i ->
             Box(

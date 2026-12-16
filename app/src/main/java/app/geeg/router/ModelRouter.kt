@@ -41,6 +41,7 @@ class ModelRouter(
                 continue
             }
             val model = models.modelFor(provider)
+            app.geeg.providers.step(app.geeg.providers.Steps.asking(provider))
             when (val result = clients.getValue(provider).complete(model, conversation, key)) {
                 is ProviderResult.Success -> {
                     spend.record(provider, result.inputTokens, result.outputTokens)

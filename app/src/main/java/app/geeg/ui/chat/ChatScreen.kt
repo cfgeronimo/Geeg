@@ -1,5 +1,6 @@
 package app.geeg.ui.chat
 
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -38,6 +39,8 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -108,6 +111,9 @@ fun ChatRoute(
         onStartCall = onStartCall,
         onCarryOn = viewModel::carryOn,
         onSomethingElse = viewModel::somethingElse,
+        onRetryStuck = viewModel::retryStuck,
+        onAskAgain = viewModel::askAgain,
+        onContinue = viewModel::continueAnswer,
     ) }
 }
 
@@ -161,8 +167,12 @@ fun ChatScreen(
     onStartCall: (() -> Unit)? = null,
     onCarryOn: () -> Unit = {},
     onSomethingElse: () -> Unit = {},
+    onRetryStuck: () -> Unit = {},
+    onAskAgain: () -> Unit = {},
+    onContinue: () -> Unit = {},
 ) {
     var draft by rememberSaveable { mutableStateOf("") }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
@@ -183,10 +193,14 @@ fun ChatScreen(
                 onPick = onPick,
                 sending = state.sending,
                 onSend = {
+                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                     onSend(draft)
                     draft = ""
                 },
-                onStop = onStop,
+                onStop = {
+                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                    onStop()
+                },
             )
         },
     ) { innerPadding ->
@@ -199,7 +213,15 @@ fun ChatScreen(
                 if (state.items.isEmpty()) {
                     Greeting()
                 } else {
-                    MessageList(state.items, state.sending, state.streaming, onRetry, onOpenSettings)
+                    MessageList(
+                        state = state,
+                        onRetry = onRetry,
+                        onOpenSettings = onOpenSettings,
+                        onRetryStuck = onRetryStuck,
+                        onStop = onStop,
+                        onAskAgain = onAskAgain,
+                        onContinue = onContinue,
+                    )
                 }
             }
         }
@@ -276,17 +298,24 @@ private fun Greeting() {
 
 @Composable
 private fun MessageList(
-    items: List<ChatItem>,
-    sending: Boolean,
-    streaming: String,
+    state: ChatUiState,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
+    onRetryStuck: () -> Unit = {},
+    onStop: () -> Unit = {},
+    onAskAgain: () -> Unit = {},
+    onContinue: () -> Unit = {},
 ) {
+    val items = state.items
+    val sending = state.sending
+    val streaming = state.streaming
     val listState = rememberLazyListState()
-    LaunchedEffect(items.size, sending, streaming.length / 80) {
+    LaunchedEffect(items.size, sending, streaming.length / 80, state.stalled) {
         val rows = items.size + if (sending) 1 else 0
         if (rows > 0) listState.animateScrollToItem(rows - 1)
     }
+    val continuable = canContinue(items)
+    val lastAnswerId = (items.lastOrNull() as? ChatItem.Answer)?.takeIf { !sending }?.id
     LazyColumn(
         modifier = Modifier.widthIn(max = ReadingWidth).fillMaxSize(),
         state = listState,
@@ -294,21 +323,51 @@ private fun MessageList(
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         items(items, key = { it.id }) { item ->
-            when (item) {
-                is ChatItem.User -> UserBubble(item)
-                is ChatItem.Answer -> AnswerRow(item)
-                is Problem -> ProblemRow(item, onRetry, onOpenSettings)
+            // New rows fade and slide in instead of popping, like the big assistant apps.
+            Box(Modifier.animateItem()) {
+                when (item) {
+                    is ChatItem.User -> UserBubble(item)
+                    is ChatItem.Answer -> AnswerRow(item, onAskAgain = if (item.id == lastAnswerId && !item.stopped) onAskAgain else null)
+                    is Problem -> ProblemRow(item, onRetry, onOpenSettings, onContinue = if (continuable) onContinue else null)
+                }
             }
         }
         if (sending) {
-            // The answer appears word by word as the phone model writes it.
+            // While waiting: what Geeg is doing and for how long; then the answer, word by word.
             item(key = "thinking") {
-                if (streaming.isEmpty()) {
-                    ThinkingRow()
-                } else {
-                    SelectionContainer { Text(text = streaming, style = GeegText.Assistant) }
+                Column(Modifier.animateItem(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (streaming.isNotEmpty()) {
+                        SelectionContainer { Text(text = streaming, style = GeegText.Assistant) }
+                    }
+                    if (streaming.isEmpty() || state.stalled) {
+                        ThinkingRow(step = state.step, since = state.workingSince)
+                    }
+                    if (state.stalled) StuckRow(onRetryStuck, onStop)
                 }
             }
+        }
+    }
+}
+
+/** Shown when nothing has moved for a while: say so, and offer Retry and Stop. */
+@Composable
+private fun StuckRow(onRetry: () -> Unit, onStop: () -> Unit) {
+    Column(
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            stringResource(R.string.stuck_title),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onRetry) {
+                Icon(androidx.compose.material.icons.Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(6.dp))
+                Text(stringResource(R.string.retry))
+            }
+            OutlinedButton(onClick = onStop) { Text(stringResource(R.string.stop)) }
         }
     }
 }
@@ -336,7 +395,7 @@ private fun UserBubble(item: ChatItem.User) {
 }
 
 @Composable
-private fun AnswerRow(item: ChatItem.Answer) {
+private fun AnswerRow(item: ChatItem.Answer, onAskAgain: (() -> Unit)? = null) {
     val (shown, links) = answerText(item.text)
     val open = LocalOpenLink.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -350,11 +409,25 @@ private fun AnswerRow(item: ChatItem.Answer) {
                 }
             }
         }
-        Text(
-            text = answerCaption(item),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = if (item.stopped) stringResource(R.string.answer_stopped) else answerCaption(item),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (onAskAgain != null) {
+                val again = stringResource(R.string.ask_again)
+                IconButton(onClick = onAskAgain, modifier = Modifier.size(36.dp).semantics { contentDescription = again }) {
+                    Icon(
+                        androidx.compose.material.icons.Icons.Filled.Refresh,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -391,12 +464,13 @@ private fun attemptCaption(attempt: Attempt): String {
 }
 
 @Composable
-private fun ProblemRow(item: Problem, onRetry: () -> Unit, onOpenSettings: () -> Unit) {
+private fun ProblemRow(item: Problem, onRetry: () -> Unit, onOpenSettings: () -> Unit, onContinue: (() -> Unit)? = null) {
     val needsKey = item.kind == Problem.Kind.NEEDS_KEY
     val title = when (item.kind) {
         Problem.Kind.NEEDS_KEY -> stringResource(R.string.problem_needs_key)
         Problem.Kind.ALL_FAILED -> stringResource(R.string.problem_all_failed)
-        Problem.Kind.STOPPED -> stringResource(R.string.problem_stopped)
+        Problem.Kind.STOPPED ->
+            stringResource(if (onContinue != null) R.string.problem_stopped_partial else R.string.problem_stopped)
         Problem.Kind.UNEXPECTED -> stringResource(R.string.problem_unexpected)
     }
     val details = if (needsKey) {
@@ -420,25 +494,80 @@ private fun ProblemRow(item: Problem, onRetry: () -> Unit, onOpenSettings: () ->
             if (needsKey) {
                 Button(onClick = onOpenSettings) { Text(stringResource(R.string.open_settings)) }
             }
+            if (onContinue != null) {
+                // "Play": carry on from where the answer was stopped.
+                Button(onClick = onContinue) {
+                    Icon(androidx.compose.material.icons.Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text(stringResource(R.string.continue_answer))
+                }
+            }
             OutlinedButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
         }
     }
 }
 
+/**
+ * "Checking memory and projects · 4 s": what Geeg is doing now, with a light sweeping across the
+ * words the way Claude and ChatGPT show their thinking. Before the first step it says "Thinking".
+ */
 @Composable
-private fun ThinkingRow() {
-    val description = stringResource(R.string.thinking)
+internal fun ThinkingRow(step: String = "", since: Long = 0) {
+    val label = step.ifEmpty { stringResource(R.string.thinking_short) }
+    val spoken = step.ifEmpty { stringResource(R.string.thinking) }
+    var seconds by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    LaunchedEffect(since) {
+        seconds = 0L
+        while (since > 0) {
+            kotlinx.coroutines.delay(1_000)
+            seconds = ((System.currentTimeMillis() - since) / 1000).coerceAtLeast(0)
+        }
+    }
     val transition = rememberInfiniteTransition(label = "thinking")
+    val sweep by transition.animateFloat(
+        initialValue = -1f,
+        targetValue = 2f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 1_600)),
+        label = "sweep",
+    )
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    val bright = MaterialTheme.colorScheme.onSurface
+    val brush = androidx.compose.ui.graphics.Brush.linearGradient(
+        colors = listOf(dim, bright, dim),
+        start = androidx.compose.ui.geometry.Offset(sweep * 600f - 200f, 0f),
+        end = androidx.compose.ui.geometry.Offset(sweep * 600f + 200f, 0f),
+    )
     Row(
         modifier = Modifier
             .heightIn(min = 24.dp)
-            .semantics {
-                contentDescription = description
+            .semantics(mergeDescendants = true) {
+                contentDescription = spoken
                 liveRegion = LiveRegionMode.Polite
             },
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        ThinkingDots()
+        androidx.compose.animation.AnimatedContent(
+            targetState = label,
+            transitionSpec = {
+                (androidx.compose.animation.fadeIn(tween(220)) + androidx.compose.animation.slideInVertically { it / 2 }) togetherWith
+                    androidx.compose.animation.fadeOut(tween(160))
+            },
+            label = "step",
+        ) { shown ->
+            Text(shown, style = MaterialTheme.typography.bodyLarge.copy(brush = brush))
+        }
+        if (seconds >= 2) {
+            Text("· ${seconds}s", style = MaterialTheme.typography.labelMedium, color = dim)
+        }
+    }
+}
+
+@Composable
+private fun ThinkingDots() {
+    val transition = rememberInfiniteTransition(label = "dots")
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         repeat(3) { dot ->
             val alpha by transition.animateFloat(
                 initialValue = 0.3f,

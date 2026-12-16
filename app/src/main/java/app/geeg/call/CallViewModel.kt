@@ -38,6 +38,15 @@ class CallViewModel(
 
     private var job: Job? = null
     private var mouth: SherpaMouth? = null
+    private var session: CallSession? = null
+
+    /** Pause: Geeg stops talking and stops listening until [resume]. */
+    fun pause() { session?.pause() }
+
+    fun resume() { session?.resume() }
+
+    /** Try again: asks the last thing cfg said once more, after a turn failed. */
+    fun retry() { session?.retry() }
     private val audio = context.getSystemService(AudioManager::class.java)
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -94,6 +103,7 @@ class CallViewModel(
                     fillerAfterMillis = FILLER_AFTER_MILLIS,
                     onHangUp = { end() },
                 )
+                this@CallViewModel.session = session
                 CallService.start(context)
                 update { copy(active = true, problem = null) }
                 launch { session.state.collectLatest { call -> update { copy(active = true, call = call) } } }
@@ -103,6 +113,7 @@ class CallViewModel(
                 CallLog.problem("call failed", e)
                 update { copy(active = false, problem = "The call could not start: ${e.message}") }
             } finally {
+                session = null
                 endAudio()
             }
         }

@@ -12,6 +12,12 @@
     <string name="greeting">How can I help?</string>
     <string name="composer_hint">Message Geeg</string>
     <string name="thinking">Geeg is thinking</string>
+    <string name="thinking_short">Thinking</string>
+    <string name="stuck_title">This is taking longer than usual. You can retry or stop it.</string>
+    <string name="answer_stopped">Stopped part-way</string>
+    <string name="ask_again">Try again</string>
+    <string name="continue_answer">Continue</string>
+    <string name="problem_stopped_partial">Stopped. Continue picks it up where it left off; Retry starts over.</string>
 
     <string name="model_auto">Auto</string>
     <string name="model_chip_description">Model: %1$s. Change model</string>
@@ -73,6 +79,10 @@
     <string name="call_starting">Starting the call…</string>
     <string name="call_listening">Listening</string>
     <string name="call_thinking">Thinking</string>
+    <string name="call_paused">Paused. Geeg isn\'t listening.</string>
+    <string name="call_pause">Pause</string>
+    <string name="call_resume">Resume</string>
+    <string name="call_try_again">Try again</string>
     <string name="call_speaking">Speaking. Talk to interrupt.</string>
     <string name="call_end">End call</string>
     <string name="resume_title">Where were we: you last asked</string>

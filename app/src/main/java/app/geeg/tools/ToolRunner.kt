@@ -45,6 +45,7 @@ class ToolRunner(
                 return if (RiskyAction.isYes(request)) Outcome.Ran(call, execute(call)) else Outcome.Cancelled()
             }
         }
+        app.geeg.providers.step(app.geeg.providers.Steps.TOOLS)
         val call = rules.matches(request).firstNotNullOfOrNull(registry::check) ?: (if (useModel && !SMALL_TALK.containsMatchIn(request.trim())) viaModel(request) else null) ?: return Outcome.NotATool
         return gate(call, request)
     }
@@ -90,6 +91,7 @@ class ToolRunner(
 
     private suspend fun execute(call: ToolCall): ToolResult {
         val tool = registry[call.tool] ?: return ToolResult.failed("I don't have that tool.")
+        app.geeg.providers.step(app.geeg.providers.Steps.forTool(call.tool))
         val start = System.nanoTime()
         val result = try {
             kotlinx.coroutines.withTimeoutOrNull(toolTimeoutMillis) { tool.run(call.args) }
@@ -108,6 +110,7 @@ class ToolRunner(
 
     private suspend fun viaModel(request: String): ToolCall? {
         val group = pickGroup(request) ?: return null
+        app.geeg.providers.step(app.geeg.providers.Steps.CHOOSING_TOOL)
         val prompt = registry.promptFor(group) + "\nRequest: " + request.trim()
         val reply = askModel(prompt, registry.grammarFor(group)) ?: return null
         return registry.parse(reply)

@@ -126,6 +126,135 @@ class CallSessionTest {
     }
 
     @Test
+    fun theSecondHalfOfASentenceWhileThinkingJoinsTheFirst() = runTest {
+        val saved = mutableListOf<ChatMessage>()
+        val asked = mutableListOf<String>()
+        var calls = 0
+        val call = CallSession(
+            ears = { heard }, mouth = mouth, commands = { CommandResult.Done("") }, scope = backgroundScope,
+            onRemember = { saved += it }, now = { 1_000L },
+            brain = { history, onText ->
+                asked += history.last().text
+                if (++calls == 1) awaitCancellation()
+                onText("On it. ")
+                "On it."
+            },
+        )
+        call.start()
+        runCurrent()
+        heard.emit(Heard.Final("Find out."))
+        runCurrent()
+        heard.emit(Heard.Final("today's Pokémon GO events."))
+        runCurrent()
+
+        assertEquals(listOf("Find out.", "Find out today's Pokémon GO events."), asked)
+        assertEquals(
+            listOf(ChatMessage(ChatMessage.Role.USER, "Find out today's Pokémon GO events."), ChatMessage(ChatMessage.Role.ASSISTANT, "On it.")),
+            saved,
+        )
+        assertEquals(listOf("Find out today's Pokémon GO events.", "On it."), call.state.value.lines.map { it.text })
+    }
+
+    @Test
+    fun aLateSecondSentenceIsANewTurn() = runTest {
+        var clock = 1_000L
+        val asked = mutableListOf<String>()
+        var calls = 0
+        val call = CallSession(
+            ears = { heard }, mouth = mouth, commands = { CommandResult.Done("") }, scope = backgroundScope,
+            now = { clock },
+            brain = { history, onText ->
+                asked += history.last().text
+                if (++calls == 1) awaitCancellation()
+                onText("Okay. ")
+                "Okay."
+            },
+        )
+        call.start()
+        runCurrent()
+        heard.emit(Heard.Final("first thing"))
+        runCurrent()
+        clock += 5_000
+        heard.emit(Heard.Final("something else"))
+        runCurrent()
+
+        assertEquals(listOf("first thing", "something else"), asked)
+    }
+
+    @Test
+    fun pauseStopsGeegAndIgnoresTheMicUntilResume() = runTest {
+        holdSecondSentence = CompletableDeferred()
+        var calls = 0
+        val call = session(backgroundScope) { _, onText ->
+            calls++
+            onText("First part. Second part. ")
+            awaitCancellation()
+        }
+        call.start()
+        runCurrent()
+        heard.emit(Heard.Final("tell me a story"))
+        runCurrent()
+
+        call.pause()
+        runCurrent()
+        assertEquals(1, stops)
+        assertTrue(call.state.value.paused)
+        heard.emit(Heard.Final("are you there"))
+        runCurrent()
+        assertEquals(1, calls)
+
+        call.resume()
+        heard.emit(Heard.Final("are you there"))
+        runCurrent()
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun tryAgainAsksTheSameThingAfterAFailure() = runTest {
+        var calls = 0
+        val call = session(backgroundScope) { history, onText ->
+            if (++calls == 1) error("model broke")
+            onText("It's sunny. ")
+            "It's sunny. ${history.size}"
+        }
+        call.start()
+        runCurrent()
+        heard.emit(Heard.Final("what's the weather"))
+        runCurrent()
+        assertTrue(call.state.value.canRetry)
+
+        call.retry()
+        runCurrent()
+
+        assertEquals(2, calls)
+        assertEquals(false, call.state.value.canRetry)
+        assertEquals(
+            listOf(ChatMessage(ChatMessage.Role.USER, "what's the weather"), ChatMessage(ChatMessage.Role.ASSISTANT, "It's sunny.")),
+            call.history,
+        )
+    }
+
+    @Test
+    fun theStepGeegReportsIsShownWhileItThinks() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val call = session(backgroundScope) { _, onText ->
+            app.geeg.providers.step("Checking the weather")
+            release.await()
+            onText("Sunny. ")
+            "Sunny."
+        }
+        call.start()
+        runCurrent()
+        heard.emit(Heard.Final("what's the weather"))
+        runCurrent()
+        assertEquals(CallPhase.THINKING, call.state.value.phase)
+        assertEquals("Checking the weather", call.state.value.step)
+        release.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("Sunny."), said)
+    }
+
+    @Test
     fun noiseWhileThinkingDoesNotCancelTheAnswer() = runTest {
         val thinking = CompletableDeferred<Unit>()
         val call = session(backgroundScope) { _, onText ->

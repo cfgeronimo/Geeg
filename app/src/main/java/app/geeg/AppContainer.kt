@@ -139,6 +139,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     /** The chat's way in: project requests first (when switched on), then the tools, then the router. */
     suspend fun chatSend(conversation: List<app.geeg.providers.ChatMessage>, pick: Provider?): app.geeg.router.RouteResult {
         if (pick == null || pick == Provider.ON_PHONE) {
+            app.geeg.providers.step(app.geeg.providers.Steps.MEMORY)
             mindLayer.answer(conversation)?.let {
                 return app.geeg.router.RouteResult.Answered(it, Provider.ON_PHONE, "Geeg memory (on phone)", emptyList())
             }

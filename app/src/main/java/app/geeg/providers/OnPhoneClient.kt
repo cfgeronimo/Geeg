@@ -30,6 +30,7 @@ class OnPhoneClient(
         val prompt = system(messages).map { "system" to it } + recent(messages).map { roleOf(it) to it.text }
         val answer = try {
             val stream = coroutineContext[AnswerStream]
+            step(Steps.READING)
             if (stream == null) {
                 engine.chat(file, prompt, MAX_ANSWER_TOKENS)
             } else {
