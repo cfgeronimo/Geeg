@@ -123,6 +123,22 @@ def supervise(conf: dict, spawn=None, sleep=time.sleep, max_restarts: int | None
         PIDFILE.unlink(missing_ok=True)
 
 
+def start_laptop_model(launcher: Path | None = None, popen=subprocess.Popen) -> bool:
+    """Start the laptop's own model (worker L1) with the service, so it is back after sign-in or a crash.
+    C:\\Geeg\\l1.pyw holds the model and its settings; it starts llama-server hidden and does nothing
+    if one is already running. No launcher file means no laptop model, which is fine."""
+    launcher = launcher or ROOT / "l1.pyw"
+    if not launcher.exists():
+        return False
+    try:
+        popen([sys.executable, str(launcher)], cwd=str(launcher.parent),
+              creationflags=0x08000000 if os.name == "nt" else 0)
+        return True
+    except OSError as e:
+        print("could not start the laptop model:", e)
+        return False
+
+
 def run_server(conf: dict, own_pid: bool = True) -> int:
     hide_child_consoles()
     LOG.parent.mkdir(parents=True, exist_ok=True)
@@ -136,6 +152,7 @@ def run_server(conf: dict, own_pid: bool = True) -> int:
     sys.path.insert(0, str(HERE))
     os.chdir(HERE)
     print(time.strftime("%Y-%m-%d %H:%M:%S"), "starting Geeg laptop service")
+    start_laptop_model()
     import laptop_app
     try:
         return laptop_app.main()

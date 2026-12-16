@@ -131,6 +131,11 @@ class LauncherTest(unittest.TestCase):
             self.assertIn("restarting", (d / "log" / "service.log").read_text())
             self.assertFalse((d / "pid").exists())
             self.assertEqual(m.supervise({}, spawn=lambda: 3, sleep=naps.append, max_restarts=1), 3)
+        seen = []
+        self.assertFalse(m.start_laptop_model(d / "none.pyw", popen=lambda *a, **k: seen.append(a)))
+        (d / "l1.pyw").write_text("")
+        self.assertTrue(m.start_laptop_model(d / "l1.pyw", popen=lambda *a, **k: seen.append(a)))
+        self.assertEqual(len(seen), 1)
 
     def test_hide_child_consoles_adds_no_window_flag(self):
         import importlib.util
