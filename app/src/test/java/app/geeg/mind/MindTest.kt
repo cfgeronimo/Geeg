@@ -86,4 +86,21 @@ class MindTest {
         assertEquals(Persona.PROMPT + "\nCALL RULES", system[0])
         assertTrue(system[1], system[1].contains("Current project: Garden"))
     }
+
+    @Test
+    fun aMemoryQuestionPutsTheLaptopsMatchesInFrontOfTheModelAndOthersDoNotAsk() = runTest {
+        val settings = AssistSettingsStore(store.dataStore)
+        settings.set(settings.get().copy(projectsMemory = true, smartConversation = true))
+        var asked = 0
+        val layer = MindLayer(mind, settings, recall = { asked++; listOf(LaptopRecall.Hit("shelves are 40 cm deep", "chat", 0.8, null)) })
+
+        val system = layer.system(listOf(user("what did I decide about the shelves?")))
+        assertTrue(system[1], system[1].contains("(past chat) shelves are 40 cm deep"))
+        layer.system(listOf(user("what's the weather")))
+        assertEquals(1, asked)
+
+        // A laptop search that throws never breaks the answer.
+        val broken = MindLayer(mind, settings, recall = { error("laptop away") })
+        assertEquals(2, broken.system(listOf(user("what did I decide about the shelves?"))).size)
+    }
 }

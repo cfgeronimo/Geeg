@@ -18,6 +18,8 @@ class MindLayer(
     private val lessons: Lessons? = null,
     private val memory: MemoryStore? = null,
     private val intentions: Intentions? = null,
+    /** The laptop's search over memory and past chats (step 7.7); empty when away, slow or off. */
+    private val recall: (suspend (String) -> List<LaptopRecall.Hit>)? = null,
 ) {
     private var reflectedDay = -1L
 
@@ -59,7 +61,15 @@ class MindLayer(
             (if (extraRules.isEmpty()) "" else "\n$extraRules")
         if (!s.smartConversation) return listOf(base)
         val due = if (conversation.isNotEmpty() && s.projectsMemory) intentions?.due().orEmpty() else emptyList()
+        val latest = conversation.lastOrNull()?.takeIf { it.role == ChatMessage.Role.USER }?.text
+        // A memory question asks the laptop's search first; the phone's keyword matches below always stay.
+        val recalled = if (s.projectsMemory && recall != null && latest != null && LaptopRecall.isMemoryQuestion(latest)) {
+            runCatching { LaptopRecall.line(recall.invoke(latest)) }.getOrNull()
+        } else {
+            null
+        }
         val lines = due.map { "First, in one short sentence, remind cfg (they asked you to): $it" } +
+            listOfNotNull(recalled) +
             listOfNotNull(synchronized(mind) { mind.context(conversation) }) +
             cues.lines(conversation, now(), call = extraRules.isNotEmpty())
         return listOf(base, "Keep in mind (don't read this out):\n" + lines.joinToString("\n"))

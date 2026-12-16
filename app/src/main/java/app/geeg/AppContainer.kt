@@ -9,6 +9,7 @@ import app.geeg.commands.CommandingRouter
 import app.geeg.commands.HubCommandRunner
 import app.geeg.keys.ApiKeyStore
 import app.geeg.keys.KeystoreCipher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import app.geeg.keys.SecretCipher
@@ -136,6 +137,20 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         app.geeg.mind.MemorySync(memory, app.geeg.mind.SqliteSyncStore(appContext), post = { body -> postToLaptop("/mind/sync", body) }, notes = plainNotes)
     }
 
+    /** The laptop's read-only copy of the conversations (step 7.7); rides on the memory sync switch. */
+    private val chatSync by lazy { app.geeg.mind.ChatSync(conversation) { body -> postToLaptop("/mind/chats", body) } }
+
+    private val laptopRecall = app.geeg.mind.LaptopRecall { body -> postToLaptop("/mind/search", body, app.geeg.mind.LaptopRecall.TIMEOUT_MS.toInt()) }
+    private val recallScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+
+    /** Asks the laptop's search, giving up after 2 s so a memory question never waits on a slow laptop. */
+    private suspend fun recallFromLaptop(question: String): List<app.geeg.mind.LaptopRecall.Hit> {
+        val up = handoff.state.value.let { it == app.geeg.laptop.LinkState.WIFI || it == app.geeg.laptop.LinkState.USB }
+        if (!handoffOn || !memorySyncOn || !up) return emptyList()
+        val asked = recallScope.async { laptopRecall.search(question) }
+        return kotlinx.coroutines.withTimeoutOrNull(app.geeg.mind.LaptopRecall.TIMEOUT_MS) { asked.await() }.orEmpty()
+    }
+
     /** POSTs JSON to the linked laptop app over the route that works (Wi-Fi address, then USB). Null when none answers. */
     private fun postToLaptop(path: String, body: String, readTimeoutMs: Int = 20_000): app.geeg.mind.MemorySync.Reply? {
         val link = handoff.active() ?: return null
@@ -198,6 +213,17 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
             laptopLinks.importFrom(File(appContext.filesDir, "laptop_link.json"))
             runCatching { app.geeg.mind.Playbook.use(appContext.assets.open(app.geeg.mind.Playbook.ASSET).bufferedReader().use { it.readText() }) }
             launch { handoff.watch({ url -> app.geeg.laptop.Handoff.httpReachable(url) }) }
+            launch {
+                // Past conversations go to the laptop's read-only copy once a minute, while memory is shared.
+                var wasUp = false
+                while (true) {
+                    val up = handoff.state.value.let { it == app.geeg.laptop.LinkState.WIFI || it == app.geeg.laptop.LinkState.USB }
+                    if (up && !wasUp) chatSync.forget()
+                    wasUp = up
+                    if (up && handoffOn && memorySyncOn && laptopLinks.get() != null && chatSync.due()) runCatching { chatSync.syncOnce() }
+                    kotlinx.coroutines.delay(app.geeg.mind.MemorySync.HEARTBEAT_MS)
+                }
+            }
             launch {
                 memorySync.run(
                     enabled = { handoffOn && memorySyncOn && laptopLinks.get() != null },
@@ -289,6 +315,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
             lessons = app.geeg.mind.Lessons(memory),
             memory = memory,
             intentions = app.geeg.mind.Intentions(memory, atHome = { homePlace.atHome() }),
+            recall = { question -> recallFromLaptop(question) },
         )
     }
 
