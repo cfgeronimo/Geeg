@@ -5,8 +5,9 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\n30-calltest.ps1 -Batch b1 [-Levels 1-2] [-Set ladder|noise]
 #       makes D:\Geeg\calltest\<batch>\ with one WAV per question (Piper, the say.ps1 voice, 16 kHz mono 16-bit)
 #       and run.json. Nothing on the phone changes.
-#       -Set noise reads noise.jsonl: "noisy" cases get generated pink noise at about 10 dB SNR, "talk" cases a
-#       second Piper voice reading an unrelated made-up sentence underneath at about 6 dB.
+#       -Set noise reads noise.jsonl: "noisy" cases get generated pink noise 10 dB under the speech, "talk" cases a
+#       second Piper voice reading an unrelated made-up sentence 6 dB under (both levels taken over their louder
+#       20 ms frames, so pauses don't count).
 #   ... -Batch b1 -Push    also copies the WAVs and run.json into Geeg's files/calltest/ (root), after checking
 #                          that no call is running. Start the call within 15 minutes (long-press power).
 #   ... -Batch b1 -Pull    pulls files/calltest/results.jsonl into D:\Geeg\calltest\<batch>\, deletes the WAVs
@@ -86,11 +87,10 @@ public static class CallWav {
         return n == 0 ? 0 : Math.Sqrt(s / n);
     }
 
-    // Speech level: RMS over the louder parts only (20 ms frames above a tenth of the peak frame), so
-    // pauses don't make the noise look quieter than it sounds.
-    static double SpeechRms(short[] s) {
+    // Level of a sound: RMS over its louder parts only (20 ms frames above a tenth of the peak frame), so
+    // pauses don't count. Used for the speech and for the bed alike, so the gap between them is the SNR.
+    static double ActiveRms(double[] d) {
         int f = 320; var frames = new System.Collections.Generic.List<double>();
-        double[] d = Array.ConvertAll(s, v => (double)v);
         for (int i = 0; i + f <= d.Length; i += f) frames.Add(Rms(d, i, i + f));
         if (frames.Count == 0) return Rms(d, 0, d.Length);
         double top = 0; foreach (var r in frames) top = Math.Max(top, r);
@@ -104,8 +104,8 @@ public static class CallWav {
         int lead = leadMs * 16;
         int n = speech.Length + 2 * lead;
         double[] mix = new double[n];
-        double bedRms = Rms(bed, 0, bed.Length);
-        double want = SpeechRms(speech) / Math.Pow(10, snrDb / 20);
+        double bedRms = ActiveRms(bed);
+        double want = ActiveRms(ToDouble(speech)) / Math.Pow(10, snrDb / 20);
         double g = bedRms > 0 ? want / bedRms : 0;
         for (int i = 0; i < n; i++) mix[i] = bed[i % bed.Length] * g;
         for (int i = 0; i < speech.Length; i++) mix[lead + i] += speech[i];
