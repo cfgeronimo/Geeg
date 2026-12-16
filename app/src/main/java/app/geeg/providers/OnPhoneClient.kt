@@ -21,7 +21,18 @@ class OnPhoneClient(
     private val system: suspend (List<ChatMessage>) -> List<String> = { listOf(LOCAL_SYSTEM_PROMPT) },
 ) : ChatClient {
 
+    /**
+     * Reads the start of the prompt [complete] would build for [messages] plus cfg's next message,
+     * without answering, so that answer begins with the reading done. See [app.geeg.local.PhoneWarm].
+     */
+    suspend fun warm(model: String, messages: List<ChatMessage>) {
+        val file = files.fileFor(PhoneModel.byId(model)) ?: return
+        val next = messages + ChatMessage(ChatMessage.Role.USER, app.geeg.local.PhoneWarm.NEXT)
+        engine.warmUp(file, PhonePrompt.build(system(next), recent(next).map { roleOf(it) to it.text }))
+    }
+
     override suspend fun complete(model: String, messages: List<ChatMessage>, apiKey: ApiKey): ProviderResult {
+        app.geeg.local.PhoneWarm.stop()
         val phoneModel = PhoneModel.byId(model)
         val file = files.fileFor(phoneModel)
             ?: return ProviderResult.Failure(

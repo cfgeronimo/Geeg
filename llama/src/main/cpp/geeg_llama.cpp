@@ -141,6 +141,9 @@ int32_t prefixTokens(const llama_model * model, const std::vector<llama_chat_mes
     return std::equal(own.begin(), own.end(), tokens.begin()) ? n : 0;
 }
 
+// Tokens read per step before the newest message; a cancel is seen between steps (about 2 s each on the N30).
+constexpr int32_t PREFIX_CHUNK = 128;
+
 // Length of the longest prefix of [text] that does not end inside a UTF-8 character.
 size_t completeUtf8(const std::string & text) {
     size_t end = text.size();
@@ -242,24 +245,38 @@ static jbyteArray generate(JNIEnv * env, jlong handle, jobjectArray roles, jobje
     int32_t mark = prefixTokens(s->model, messages, messages.size() - 1, prompt, tokens);
     if (mark == 0) mark = prefixTokens(s->model, messages, 1, prompt, tokens);
     if (mark > start) {
-        setTokens(s->batch, tokens.data() + start, mark - start, start);
-        if (llama_process(s->ctx, LLAMA_PROCESS_TYPE_DECODE, s->batch) != 0) {
-            throwIllegalState(env, "The model stopped with an error");
-            return nullptr;
+        // In pieces, so a cancel (a warm-up giving way to a real request) stops within a piece.
+        // What was read before the cancel is still saved and reused.
+        int32_t done = start;
+        while (done < mark && !s->cancelled.load()) {
+            const int32_t n = std::min(PREFIX_CHUNK, mark - done);
+            setTokens(s->batch, tokens.data() + done, n, done);
+            if (llama_process(s->ctx, LLAMA_PROCESS_TYPE_DECODE, s->batch) != 0) {
+                throwIllegalState(env, "The model stopped with an error");
+                return nullptr;
+            }
+            done += n;
         }
-        const size_t size = llama_state_seq_get_size(s->ctx, 0);
-        s->snapState.resize(size);
-        if (size > 0 && llama_state_seq_get_data(s->ctx, s->snapState.data(), size, 0) == size) {
-            s->snapTokens.assign(tokens.begin(), tokens.begin() + mark);
-        } else {
-            s->snapTokens.clear();
-            s->snapState.clear();
+        if (done > start) {
+            const size_t size = llama_state_seq_get_size(s->ctx, 0);
+            s->snapState.resize(size);
+            if (size > 0 && llama_state_seq_get_data(s->ctx, s->snapState.data(), size, 0) == size) {
+                s->snapTokens.assign(tokens.begin(), tokens.begin() + done);
+            } else {
+                s->snapTokens.clear();
+                s->snapState.clear();
+            }
         }
-        start = mark;
+        start = done;
     }
     // reused: taken from the saved memory of the last turn; the rest of the prompt was read now.
-    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "prompt %d tokens, %d reused, %d read now", needed, reused,
-                        needed - reused);
+    if (s->cancelled.load()) {
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "stopped after reading %d of %d tokens (%d reused)", start, needed,
+                            reused);
+    } else {
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "prompt %d tokens, %d reused, %d read now", needed, reused,
+                            needed - reused);
+    }
 
     std::string answer;
     std::string pending;

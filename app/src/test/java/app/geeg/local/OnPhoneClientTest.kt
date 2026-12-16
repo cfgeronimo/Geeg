@@ -5,6 +5,7 @@ import app.geeg.providers.ChatMessage
 import app.geeg.providers.OnPhoneClient
 import app.geeg.providers.ProviderResult
 import java.io.File
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -118,5 +119,55 @@ class OnPhoneClientTest {
             listOf("system" to "rules", "user" to "hi", "assistant" to "Hello.", "system" to "note"),
             PhonePrompt.build(listOf("rules", "note"), history.dropLast(1)),
         )
+    }
+
+    @Test
+    fun theWarmUpReadsExactlyTheStartTheNextAnswerWillUse() = runTest {
+        putModel()
+        var warmed: List<Pair<String, String>> = emptyList()
+        val warming = object : LocalEngine {
+            override suspend fun chat(model: File, messages: List<Pair<String, String>>, maxTokens: Int): String {
+                seen = messages
+                return reply
+            }
+            override suspend fun warmUp(model: File, messages: List<Pair<String, String>>) { warmed = messages }
+        }
+        val phone = OnPhoneClient(warming, files)
+        val history = listOf(
+            ChatMessage(ChatMessage.Role.USER, "plan my saturday"),
+            ChatMessage(ChatMessage.Role.ASSISTANT, "Beach in the morning, tacos after."),
+        )
+        phone.warm(PhoneModel.QWEN35_4B.id, history)
+        phone.complete(PhoneModel.QWEN35_4B.id, history + ChatMessage(ChatMessage.Role.USER, "and sunday?"), key)
+
+        // Everything before cfg's new message is the same, so the engine reuses what the warm-up read.
+        assertEquals(seen.dropLast(1), warmed.dropLast(1))
+        assertEquals("user" to "and sunday?", seen.last())
+    }
+
+    @Test
+    fun aRealQuestionStopsTheWarmUpFirst() = runTest {
+        putModel()
+        var warmStopped = false
+        val slow = object : LocalEngine {
+            override suspend fun chat(model: File, messages: List<Pair<String, String>>, maxTokens: Int) = reply
+            override suspend fun warmUp(model: File, messages: List<Pair<String, String>>) {
+                try { kotlinx.coroutines.awaitCancellation() } finally { warmStopped = true }
+            }
+        }
+        val phone = OnPhoneClient(slow, files)
+        val job = PhoneWarm.start(backgroundScope) { phone.warm(PhoneModel.QWEN35_4B.id, emptyList()) }
+        runCurrent()
+        val result = phone.complete(PhoneModel.QWEN35_4B.id, listOf(ChatMessage(ChatMessage.Role.USER, "hi")), key)
+
+        assertTrue(warmStopped && job.isCancelled)
+        assertEquals("Hello there.", (result as ProviderResult.Success).text)
+    }
+
+    @Test
+    fun warmOnlyWhenThePhoneModelIsThereAndNoCallIsStarting() {
+        assertTrue(PhoneWarm.worthIt(modelOnPhone = true, inCall = false))
+        assertTrue(!PhoneWarm.worthIt(modelOnPhone = false, inCall = false))
+        assertTrue(!PhoneWarm.worthIt(modelOnPhone = true, inCall = true))
     }
 }

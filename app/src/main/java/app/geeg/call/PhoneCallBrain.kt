@@ -36,6 +36,7 @@ class PhoneCallBrain(
 
     override suspend fun reply(history: List<ChatMessage>, onText: (String) -> Unit): String {
         direct(history)?.let { onText(it); return it }
+        app.geeg.local.PhoneWarm.stop()
         val file = modelFile() ?: return fallback(history).also(onText)
         val prompt = app.geeg.local.PhonePrompt.build(
             system(history),
@@ -60,6 +61,8 @@ class PhoneCallBrain(
     }
 
     override suspend fun warmUp() {
+        // The chat's warm-up gives way: the call's greeting must not wait behind it.
+        app.geeg.local.PhoneWarm.stop()
         val file = modelFile() ?: return
         val start = System.nanoTime()
         runCatching { engine.warmUp(file, listOf("system" to system(emptyList()).first(), "user" to "hi")) }

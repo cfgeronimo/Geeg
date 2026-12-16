@@ -10,6 +10,7 @@ import app.geeg.commands.HubCommandRunner
 import app.geeg.keys.ApiKeyStore
 import app.geeg.keys.KeystoreCipher
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
 import app.geeg.keys.SecretCipher
 import app.geeg.providers.ChatGptClient
 import app.geeg.providers.ClaudeClient
@@ -70,6 +71,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     val commandRunner = app.geeg.commands.CommandRunner { command -> laptopCommands.named(command) ?: hubRunner.run(command) }
 
     private val phoneEngine = LlamaEngine()
+    private val onPhoneClient by lazy { OnPhoneClient(phoneEngine, phoneModels) { mindLayer.system(it) } }
 
     /** The Geeg Laptop app's URL and phone token (encrypted). Read from files/laptop_link.json once. */
     val laptopLinks = app.geeg.laptop.LaptopLinkStore(
@@ -109,7 +111,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
                 Provider.CLAUDE to ClaudeClient(),
                 Provider.CHATGPT to ChatGptClient(),
                 Provider.DEEPSEEK to DeepSeekClient(),
-                Provider.ON_PHONE to OnPhoneClient(phoneEngine, phoneModels) { mindLayer.system(it) },
+                Provider.ON_PHONE to onPhoneClient,
                 Provider.LAPTOP to handoff.client(LaptopClient(homeNetwork)) { url ->
                     LaptopClient(homeNetwork, url, allowOffWifi = url.startsWith("http://127.0.0.1"))
                 },
@@ -202,9 +204,37 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
                     connected = { handoff.state.value.let { it == app.geeg.laptop.LinkState.WIFI || it == app.geeg.laptop.LinkState.USB } },
                 )
             }
+            launch { warmPhoneModel() }
             assistSettings.settings.collect {
                 handoffOn = it.laptopHandoff
                 memorySyncOn = it.memorySync
+            }
+        }
+    }
+
+    /**
+     * When the laptop can't answer, the phone model reads the current chat's start in the background
+     * (low priority), so the first answer doesn't spend a minute reading. Any real answer stops it.
+     */
+    private suspend fun warmPhoneModel(): Unit = kotlinx.coroutines.coroutineScope {
+        kotlinx.coroutines.delay(3_000)
+        // Again when the laptop comes or goes: what was read is kept, so a repeat costs little.
+        handoff.state.collectLatest {
+            kotlinx.coroutines.delay(3_000)
+            val modelId = settingsStore.get(Provider.ON_PHONE).modelId
+            val worth = app.geeg.local.PhoneWarm.worthIt(
+                modelOnPhone = phoneModels.fileFor(app.geeg.local.PhoneModel.byId(modelId)) != null,
+                inCall = app.geeg.wakeword.WakeWord.callActive.value,
+            )
+            if (!worth) return@collectLatest
+            val messages = conversation.current.value.map { it.message }
+            app.geeg.local.PhoneWarm.start(this) {
+                val started = System.currentTimeMillis()
+                runCatching {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        onPhoneClient.warm(modelId, messages)
+                    }
+                }.onSuccess { runCatching { android.util.Log.i("GeegWarm", "phone model warm in ${System.currentTimeMillis() - started} ms") } }
             }
         }
     }
