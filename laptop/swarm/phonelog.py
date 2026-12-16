@@ -32,7 +32,9 @@ def path(wid: str, root: Path | None = None) -> Path:
 
 def _under_test() -> bool:
     """Unit tests drive the runners with made-up phones named P1..P8: they must never write the real logs."""
-    return "unittest" in sys.modules and os.environ.get("GEEG_PHONELOG_TESTS") != "real"
+    if os.environ.get("GEEG_PHONELOG_TESTS") == "real":
+        return False
+    return any("unittest" in str(x) or "pytest" in str(x) for x in sys.argv[:1])
 
 
 def event(wid: str, kind: str, root: Path | None = None, now: float | None = None, **kw) -> None:
