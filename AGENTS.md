@@ -24,7 +24,10 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
 1. **The N30 (adb serial de55e241)**
    - Only the N30 thread uses it.
    - Back it up before every install with `tools/n30-backup.ps1`, to D:\Geeg\backups\n30\, and check
-     that the backup opens.
+     that the backup opens. Pass `-Target <commit>` (the build about to go on). The script itself
+     picks: REUSE (data unchanged since the newest verified backup), CHANGED (only the changed files,
+     on top of that backup) or FULL (no usable backup, or a database version changes). Install only
+     when it exits 0.
    - Install only when tests, build and lint pass.
    - Before an install, check that no Geeg call is running (an install restarts the app).
    - Live checks answer "no" at every confirm, and never start a film on cfg's TV.

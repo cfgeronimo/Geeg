@@ -1,7 +1,8 @@
 """Checks an N30 backup made by n30-backup.ps1 and prints a short report.
 
 Usage: py -I n30-backup-check.py <backup folder>
-Extracts the private-data tar to a temp folder, runs PRAGMA integrity_check on every database,
+Extracts the private-data tar to a temp folder (for a changed-files backup, every tar of its chain,
+oldest first, deleting what each DELETED.txt lists: the data as a restore would leave it), runs PRAGMA integrity_check on every database,
 counts rows per table and chat lines, and reads which Settings switches are on.
 """
 import sqlite3
@@ -14,11 +15,25 @@ folder = Path(sys.argv[1])
 out = []
 ok = True
 with tempfile.TemporaryDirectory() as tmp:
-    with tarfile.open(folder / "app-data.tar") as tar:
-        names = tar.getnames()
-        tar.extractall(tmp, filter="data")
-    out.append(f"tar entries: {len(names)}")
+    chain = [folder]
+    while (chain[0] / "BASE.txt").exists():
+        base = folder.parent / (chain[0] / "BASE.txt").read_text(encoding="utf-8-sig").strip()
+        if not (base / "app-data.tar").exists() or base in chain:
+            print(f"base backup missing: {base}\nCHECK FAILED")
+            sys.exit(1)
+        chain.insert(0, base)
     root = Path(tmp)
+    names = []
+    for part in chain:
+        with tarfile.open(part / "app-data.tar") as tar:
+            names = tar.getnames()
+            tar.extractall(tmp, filter="data")
+        deleted = part / "DELETED.txt"
+        if deleted.exists():
+            for line in deleted.read_text(encoding="utf-8-sig").splitlines():
+                if line.strip() and ".." not in line:
+                    (root / line.strip()).unlink(missing_ok=True)
+    out.append(f"tar entries: {len(names)}" + (f" (chain of {len(chain)}: {', '.join(p.name for p in chain)})" if len(chain) > 1 else ""))
     for db in sorted(root.rglob("*.db")):
         con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
         check = con.execute("PRAGMA integrity_check").fetchone()[0]
