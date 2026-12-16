@@ -319,6 +319,9 @@ class Loop:
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
 
+    def close(self):
+        self.db.close()
+
     # ----- 5. held-out and training data -----
     def held(self) -> dict:
         try:
@@ -540,6 +543,13 @@ def main(argv=None) -> int:
         print("\n".join(touched(a.files)))
         return 0
     loop = Loop(a.root)
+    try:
+        return _main(ap, a, loop)
+    finally:
+        loop.close()                 # Windows will not let the folder go while the file is open
+
+
+def _main(ap, a, loop) -> int:
     if a.cmd == "check-heldout":
         leaks = loop.heldout_leaks()
         print(json.dumps({"heldout": len(loop.held()), "training": len(loop.training()), "leaks": leaks}))

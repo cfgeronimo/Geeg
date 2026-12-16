@@ -139,6 +139,7 @@ class SharedStoreTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.store, self.root = Path(self.tmp.name) / "evalloop", Path(self.tmp.name) / "out"
+        self.addCleanup(self.tmp.cleanup)          # runs after the loops' own close (cleanups run last in, first out)
         (self.store / "bank").mkdir(parents=True)
         (self.store / "runs" / "r1").mkdir(parents=True)
         cases = [
@@ -165,12 +166,10 @@ class SharedStoreTest(unittest.TestCase):
         (self.store / "verdicts.jsonl").write_text(json.dumps({"key": k, "pass": False, "why": "stiff refusal", "cause": "tone",
                                                                "corrected": "Why did the test cross the road? To pass."}) + "\n")
 
-    def tearDown(self):
-        self.tmp.cleanup()
-
     def run_it(self):
         cases, results = evalloop.from_store(self.store, "r1")
         loop = evalloop.Loop(self.root, now=lambda: 1_800_000_000)
+        self.addCleanup(loop.close)
         return loop, loop.run(cases, results, run_id="r1", shared=True)
 
     def test_the_key_is_the_one_the_brain_side_documents(self):
