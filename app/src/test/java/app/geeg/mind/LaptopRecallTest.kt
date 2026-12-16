@@ -143,4 +143,58 @@ class LaptopRecallTest {
             assertFalse(q, LaptopRecall.isMemoryQuestion(q))
         }
     }
+
+    private fun hit(text: String, score: Double) = LaptopRecall.Hit(text, "memory", score, null, 0.35)
+
+    @Test
+    fun theSorterPicksNoLookAQuickLookOrADeepLookBeforeAnySearch() {
+        for (q in listOf("what's the weather", "call Alysia", "15 percent of 80", "hi", "thanks", "write a plan for a beach day",
+            "how do I reset my router", "what is the capital of France", "set a timer for my eggs")) {
+            assertEquals(q, LaptopRecall.Look.NONE, LaptopRecall.sort(q))
+        }
+        for (q in listOf("where's my passport", "what is our wifi password", "who is my dentist", "what do you know about Sam", "do you remember the paint colour")) {
+            assertEquals(q, LaptopRecall.Look.QUICK, LaptopRecall.sort(q))
+        }
+        for (q in listOf("What did I decide about the garage shelves?", "when did I order the brackets", "what do you know about everything I planned for the trip")) {
+            assertEquals(q, LaptopRecall.Look.DEEP, LaptopRecall.sort(q))
+        }
+    }
+
+    @Test
+    fun theMatchesCanTurnAQuickLookIntoADeepOne() {
+        val q = "what do you know about Sam"
+        // Clear, short, well apart: a quick look is enough.
+        assertEquals(LaptopRecall.Depth.SHORT, LaptopRecall.depthFor(q, listOf(hit("Sam is the plumber", 0.8), hit("b", 0.6), hit("c", 0.5))))
+        // The best match only just counts.
+        assertEquals(LaptopRecall.Depth.DEEP, LaptopRecall.depthFor(q, listOf(hit("Sam is the plumber", 0.41))))
+        // Three matches too close to tell apart.
+        assertEquals(LaptopRecall.Depth.DEEP, LaptopRecall.depthFor(q, listOf(hit("a", 0.8), hit("b", 0.79), hit("c", 0.77))))
+        // The quick look would cut the best note off.
+        assertEquals(LaptopRecall.Depth.DEEP, LaptopRecall.depthFor(q, listOf(hit("x".repeat(300), 0.8))))
+        // A decision or date question.
+        assertEquals(LaptopRecall.Depth.DEEP, LaptopRecall.depthFor("when did I order the brackets", listOf(hit("ordered", 0.8))))
+        assertEquals(LaptopRecall.Depth.SHORT, LaptopRecall.depthFor(q, emptyList()))
+    }
+
+    @Test
+    fun theDeepLineShowsMoreButStaysBounded() {
+        val many = (1..6).map { hit("x".repeat(900) + it, 1.0 - it / 20.0) }
+        val deep = LaptopRecall.line(many, LaptopRecall.Depth.DEEP)!!
+        assertTrue(deep.startsWith("You looked further"))
+        assertEquals(3, Regex("""\(memory\)""").findAll(deep).count())
+        assertTrue(deep.length.toString(), deep.length < 1_350)
+        assertTrue(deep.length > LaptopRecall.line(many)!!.length)
+    }
+
+    @Test
+    fun lookFurtherAndUnsureAnswersAreRecognised() {
+        for (t in listOf("look further", "Dig deeper.", "can you look again", "hey geeg, check again", "are you sure?", "keep looking", "have a deeper look")) {
+            assertTrue(t, LaptopRecall.askedToLookFurther(t))
+        }
+        for (t in listOf("look at the weather", "what's the weather", "search for pizza places", "yes")) assertFalse(t, LaptopRecall.askedToLookFurther(t))
+        for (a in listOf("I don't have a note about that.", "I'm not sure what you decided.", "I can't find anything on the shelves.")) {
+            assertTrue(a, LaptopRecall.soundsUnsure(a))
+        }
+        assertFalse(LaptopRecall.soundsUnsure("You decided on 40 cm deep shelves."))
+    }
 }

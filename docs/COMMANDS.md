@@ -183,6 +183,17 @@ The sections below were written as the plan. Where they differ, this is what the
 - **Tests:** retrieval ranking with fixtures.
 - **Status:** planned; `LearningLog` built (off).
 
+### 11a. Question sorter and the deeper look — "look further" (Dec 16)
+
+- **Reads:** every chat or call turn that reaches the phone model, with "Projects and memory" and "Smart conversation" on.
+- **Decides:** rules only (`LaptopRecall.sort`): no look-up for commands, sums and small talk; a quick look (best 2 matches, 200 characters) for questions about cfg's own things; a deep look (best 3, two at 450 characters) for decisions, dates and history. After the search a quick look still turns deep when the best match only just counts, three matches are within 0.05, or the best note would be cut off (`depthFor`). "Look further", "dig deeper", "are you sure?" look again, deeply, into the last memory question. In chat, an answer that says Geeg doesn't know after a quick look gets one deeper look before cfg sees it. Never more than one deeper look.
+- **Source:** the laptop's `/mind/search` (2 s limit); the phone's own keyword matches always stay.
+- **Fallbacks:** laptop away or slow → the phone's keyword matches only; no matches → says so.
+- **Needs yes:** nothing (reads only).
+- **Learns:** nothing.
+- **Tests:** `LaptopRecallTest` (sorter, depth, sizes, phrases), `MindTest.geegLooksDeeperByItselfAndWhenAsked`.
+- **Status:** coded, not built or installed. In a call Geeg says "Let me look further." first.
+
 ## 12. Live voice call (phase 12, other thread)
 
 Turn-taking, barge-in and end-of-speech timing belong there. It reuses `SpokenReply`,
