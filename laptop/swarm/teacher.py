@@ -7,7 +7,7 @@ teacher is off. Only work packets reach the teacher (task, the phone's attempt, 
   TEACHER=claude  (default) Claude through the laptop app's /helm/complete route on cfg's plan, at most
                   TEACHER_DAILY_CAP calls a day; when Claude is off, resting or capped it falls back to the local
                   model only if it can take C:\Geeg\heavy.lock, else the job waits (TEACHER_FALLBACK=none: never)
-  TEACHER=local   the laptop's own model, only through a gated route from the laptop app (none yet: unavailable)
+  TEACHER=local   the laptop's own model, only through the laptop app's gated queue (POST /handoff on :8770)
   TEACHER=off     no teacher; lessons already in the pool keep working
 
   py teacher.py run [N]     teach up to N waiting jobs now (the coordinator also does this every 2 minutes)
@@ -22,16 +22,20 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
-MODE = os.environ.get("TEACHER", "claude").lower()
+MODE = os.environ.get("TEACHER", "off").lower()  # off until told (GPU power-cap check first)
 # Claude only. The laptop's own model is never called straight on its port (laptop load rule, 2026-12-16: the
 # laptop cut out while its model answered a direct request); until the laptop app offers a gated route,
 # "local" is unavailable and the job waits for a later pass. TEACHER_FALLBACK=local only tries that route.
 FALLBACK = os.environ.get("TEACHER_FALLBACK", "none").lower()
 DAILY_CAP = int(os.environ.get("TEACHER_DAILY_CAP", "200"))
 HELM_URL = os.environ.get("TEACHER_HELM_URL", "http://127.0.0.1:8770/helm/complete")
+# the laptop app's single gate to its model: one answer at a time, waits while heavy.lock is held elsewhere
+HANDOFF_URL = os.environ.get("TEACHER_HANDOFF_URL", "http://127.0.0.1:8770/handoff")
+LOCAL_WAIT_S = float(os.environ.get("TEACHER_LOCAL_WAIT_S", "600"))  # then the lesson waits for a later pass
 LAPTOP_CONF = Path(os.environ.get("GEEG_ROOT", r"C:\Geeg")) / "laptop.json"
 SLOW_S = 300            # a job slower than this is worth a look even if it passed
 PER_PASS = 2            # jobs taught per pass, one call at a time
@@ -67,9 +71,11 @@ class Unavailable(Exception):
 class Teacher:
     """Pluggable: `backends` is tried in order; claude falls back to local."""
 
-    def __init__(self, db, lock, mode: str = MODE, post=None, cap: int = DAILY_CAP, fallback: str = FALLBACK):
+    def __init__(self, db, lock, mode: str = MODE, post=None, cap: int = DAILY_CAP, fallback: str = FALLBACK,
+                 get=None, wait_s: float = LOCAL_WAIT_S, clock=time.time):
         self.db, self.lock, self.mode, self.cap, self.fallback = db, lock, mode, cap, fallback
-        self.post = post or _post
+        self.post, self.get = post or _post, get or _get
+        self.wait_s, self.clock = wait_s, clock
         with self.lock:
             self.db.executescript(SCHEMA)
 
@@ -98,8 +104,35 @@ class Teacher:
         return body.get("text", ""), "claude:" + str(body.get("model") or "opus")
 
     def local(self, messages: list[dict]) -> tuple[str, str]:
-        """No gated route to the laptop model exists yet: never post to its port. The lesson stays queued."""
-        raise Unavailable("laptop model: no gated route yet")
+        """The laptop model through the laptop app's queue (never its own port): one request at a time, the
+        privacy gate on the text first, the daily cap as for Claude, a total wait limit (then: queued for later).
+        No heavy.lock here: the queue itself waits while another program holds it."""
+        if self.calls_today() >= self.cap:
+            raise Unavailable("daily cap reached")
+        tok = _helm_token()
+        if not tok:
+            raise Unavailable("no laptop app token")
+        import privacy
+        if privacy.screen(json.dumps(messages)):
+            raise Unavailable("privacy gate")
+        t0 = self.clock()
+        code, body = self.post(HANDOFF_URL, {"messages": messages, "worker": "L1", "kind": "QUICK_ANSWER",
+                                             "max_tokens": 300, "source": "teacher"}, tok)
+        if code != 201 or not body.get("id"):
+            raise Unavailable(f"handoff {code}")
+        self._count_call()
+        hid, state = str(body["id"]), str(body.get("state") or "")
+        while not body.get("final"):
+            if self.clock() - t0 > self.wait_s:
+                raise Unavailable("laptop model: wait limit, queued for later")
+            code, got = self.get(f"{HANDOFF_URL}/{urllib.parse.quote(hid)}?"
+                                 + urllib.parse.urlencode({"since": state, "wait": 25}), tok)
+            if code != 200:
+                raise Unavailable(f"handoff {code}")
+            body, state = got, str(got.get("state") or state)
+        if body.get("error") or not body.get("text"):
+            raise Unavailable(f"laptop model: {str(body.get('error') or 'no answer')[:80]}")
+        return body["text"], "local:" + str(body.get("model") or "laptop")
 
     def ask(self, messages: list[dict]) -> tuple[str, str]:
         order = {"claude": (self.claude,) + ((self.local,) if self.fallback == "local" else ()),
@@ -206,6 +239,17 @@ def _post(url: str, body: dict, token: str | None, timeout: float = 180) -> tupl
         return e.code, {}
     except (urllib.error.URLError, OSError, ValueError):
         return 599, {}  # not reachable
+
+
+def _get(url: str, token: str | None, timeout: float = 40) -> tuple[int, dict]:
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"} if token else {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        return e.code, {}
+    except (urllib.error.URLError, OSError, ValueError):
+        return 599, {}
 
 
 def main() -> int:

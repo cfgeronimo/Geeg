@@ -782,6 +782,69 @@ class TeacherTest(unittest.TestCase):
         self.assertFalse(any("helm" in u for u, _ in self.calls))
         self.assertEqual(self.teacher.Teacher(self.db, self.lock, mode="off").run_once(self.hub.wm), [])
 
+    def handoff_stub(self, mode):
+        """A stand-in for the laptop app's /handoff queue: ok | error | slow."""
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        seen = self.seen = []
+        reply = json.dumps({"lessons": ["Subtract a numeral's value when a larger one follows it."],
+                            "hint": "Check subtractive pairs."})
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _send(self, code, d):
+                b = json.dumps(d).encode()
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                seen.append(("POST", self.path, body, self.headers.get("Authorization", "")))
+                self._send(201, {"id": "t7", "state": "queued", "final": False})
+
+            def do_GET(self):
+                seen.append(("GET", self.path, None, ""))
+                n = sum(1 for x in seen if x[0] == "GET")
+                if mode == "slow" or n < 2:
+                    return self._send(200, {"id": "t7", "state": f"working{n}", "final": False})
+                if mode == "error":
+                    return self._send(200, {"id": "t7", "state": "done", "final": True, "error": "model busy"})
+                self._send(200, {"id": "t7", "state": "done", "final": True, "text": reply, "model": "laptop-9B"})
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        return f"http://127.0.0.1:{srv.server_address[1]}/handoff"
+
+    def test_local_teacher_goes_through_the_gated_queue(self):
+        self.failed_job()
+        old = self.teacher.HANDOFF_URL, self.teacher._helm_token
+        self.teacher._helm_token = lambda: "x" * 30
+        try:
+            for mode in ("ok", "error", "slow"):
+                self.teacher.HANDOFF_URL = self.handoff_stub(mode)
+                tick = iter(range(0, 10000, 200))  # each clock read moves 200 s: the slow case hits the limit
+                t = self.teacher.Teacher(self.db, self.lock, mode="local", wait_s=600,
+                                         clock=(lambda: next(tick)) if mode == "slow" else time.time)
+                self.db.execute("DELETE FROM teacher_done")
+                out = t.run_once(self.hub.wm)
+                post = [x for x in self.seen if x[0] == "POST"]
+                self.assertEqual(len(post), 1, mode)                            # one request at a time
+                self.assertEqual(post[0][1], "/handoff")
+                self.assertEqual((post[0][2]["worker"], post[0][2]["source"]), ("L1", "teacher"))
+                self.assertTrue(post[0][3].startswith("Bearer "))
+                if mode == "ok":
+                    self.assertEqual(out[0]["model"], "local:laptop-9B")
+                    self.assertIn("since=working1", [x[1] for x in self.seen if x[0] == "GET"][-1])
+                else:
+                    self.assertIn("error", out[0], mode)                       # not taught: waits for later
+                    self.assertEqual(self.db.execute("SELECT COUNT(*) FROM teacher_done").fetchone()[0], 0)
+        finally:
+            self.teacher.HANDOFF_URL, self.teacher._helm_token = old
+        self.assertTrue(self.teacher.HANDOFF_URL.startswith("http://127.0.0.1:8770/"))
+
     def test_no_swarm_code_names_the_laptop_model_port(self):
         import re
         import subprocess
