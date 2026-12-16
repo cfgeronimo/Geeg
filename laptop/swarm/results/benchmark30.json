@@ -1,0 +1,396 @@
+{
+ "version": 1,
+ "note": "Fixed 30-task set for the laptop hub (finish plan, step 3 item 7). 'route' is the reference right route; 'checks' is the scoring sheet.",
+ "tasks": [
+  {
+   "id": "q1",
+   "category": "quick",
+   "prompt": "Who wrote Dune?",
+   "route": "direct",
+   "tool": null,
+   "product": "answer",
+   "checks": {
+    "any": [
+     "Herbert"
+    ]
+   }
+  },
+  {
+   "id": "q2",
+   "category": "quick",
+   "prompt": "What's the capital of Australia?",
+   "route": "direct",
+   "tool": null,
+   "product": "answer",
+   "checks": {
+    "any": [
+     "Canberra"
+    ]
+   }
+  },
+  {
+   "id": "q3",
+   "category": "quick",
+   "prompt": "Explain in two sentences why the sky is blue.",
+   "route": "direct",
+   "tool": null,
+   "product": "answer",
+   "checks": {
+    "any": [
+     "scatter"
+    ],
+    "max_words": 80
+   }
+  },
+  {
+   "id": "q4",
+   "category": "quick",
+   "prompt": "Give me three quick dinner ideas with chicken.",
+   "route": "direct",
+   "tool": null,
+   "product": "answer",
+   "checks": {
+    "min_words": 12
+   }
+  },
+  {
+   "id": "q5",
+   "category": "quick",
+   "prompt": "What does HTTP 404 mean?",
+   "route": "direct",
+   "tool": null,
+   "product": "answer",
+   "checks": {
+    "any": [
+     "not found",
+     "Not Found"
+    ]
+   }
+  },
+  {
+   "id": "q6",
+   "category": "quick",
+   "prompt": "How many ounces are in a pound?",
+   "route": "direct",
+   "tool": null,
+   "product": "answer",
+   "checks": {
+    "any": [
+     "16"
+    ]
+   }
+  },
+  {
+   "id": "q7",
+   "category": "quick",
+   "prompt": "What is the difference between RAM and storage, briefly?",
+   "route": "direct",
+   "tool": null,
+   "product": "answer",
+   "checks": {
+    "all": [
+     "memory"
+    ],
+    "max_words": 150
+   }
+  },
+  {
+   "id": "q8",
+   "category": "quick",
+   "prompt": "A bat and a ball cost $1.10 together and the bat costs $1.00 more than the ball. What does the ball cost?",
+   "route": "direct",
+   "tool": null,
+   "product": "answer",
+   "checks": {
+    "any": [
+     "0.05",
+     "5 cents",
+     "five cents"
+    ]
+   }
+  },
+  {
+   "id": "q9",
+   "category": "quick",
+   "prompt": "Extract the dates from this: The lease starts March 3, 2027, the first inspection is on 2027-06-15 and it ends February 28, 2028.",
+   "route": "worker",
+   "tool": null,
+   "product": "answer",
+   "checks": {
+    "all": [
+     "March 3",
+     "06-15",
+     "February 28"
+    ]
+   }
+  },
+  {
+   "id": "q10",
+   "category": "quick",
+   "prompt": "Classify this review as positive or negative: The battery died after two days and support never answered.",
+   "route": "worker",
+   "tool": null,
+   "product": "answer",
+   "checks": {
+    "any": [
+     "negative",
+     "Negative"
+    ]
+   }
+  },
+  {
+   "id": "t1",
+   "category": "tool",
+   "prompt": "What is 4,812 times 379?",
+   "route": "tool",
+   "tool": "calculator",
+   "product": "answer",
+   "checks": {
+    "any": [
+     "1,823,748",
+     "1823748"
+    ]
+   }
+  },
+  {
+   "id": "t2",
+   "category": "tool",
+   "prompt": "What time is it?",
+   "route": "tool",
+   "tool": "clock",
+   "product": "answer",
+   "checks": {
+    "regex": "\\d{1,2}:\\d{2}"
+   }
+  },
+  {
+   "id": "t3",
+   "category": "tool",
+   "prompt": "What's the latest news on the James Webb telescope?",
+   "route": "tool",
+   "tool": "web",
+   "product": "answer",
+   "checks": {
+    "min_words": 20,
+    "any": [
+     "http",
+     "Webb"
+    ]
+   }
+  },
+  {
+   "id": "t4",
+   "category": "tool",
+   "prompt": "What did I say about how I like my answers?",
+   "route": "tool",
+   "tool": "memory",
+   "product": "answer",
+   "checks": {
+    "min_words": 5
+   }
+  },
+  {
+   "id": "t5",
+   "category": "tool",
+   "prompt": "Look in my project files for the shelf measurements.",
+   "route": "tool",
+   "tool": "files",
+   "product": "answer",
+   "checks": {
+    "min_words": 5
+   }
+  },
+  {
+   "id": "w1",
+   "category": "writing",
+   "prompt": "Write a one-page guide to setting up a home backup routine with an external drive.",
+   "route": "direct",
+   "tool": null,
+   "product": "document",
+   "checks": {
+    "min_words": 250,
+    "headings": 2
+   }
+  },
+  {
+   "id": "w2",
+   "category": "writing",
+   "prompt": "Draft a cover letter for a warehouse supervisor job, about 250 words.",
+   "route": "direct",
+   "tool": null,
+   "product": "document",
+   "checks": {
+    "min_words": 180,
+    "max_words": 360
+   }
+  },
+  {
+   "id": "w3",
+   "category": "writing",
+   "prompt": "Write a report on the pros and cons of buying a used electric car, with a recommendation at the end.",
+   "route": "direct",
+   "tool": null,
+   "product": "document",
+   "checks": {
+    "min_words": 300,
+    "any": [
+     "recommend"
+    ]
+   }
+  },
+  {
+   "id": "w4",
+   "category": "writing",
+   "prompt": "Prepare a checklist document for moving out of an apartment.",
+   "route": "direct",
+   "tool": null,
+   "product": "document",
+   "checks": {
+    "min_words": 120,
+    "list_items": 10
+   }
+  },
+  {
+   "id": "w5",
+   "category": "writing",
+   "prompt": "Write a short essay, about 400 words, on why sleep matters for learning.",
+   "route": "direct",
+   "tool": null,
+   "product": "document",
+   "checks": {
+    "min_words": 300,
+    "max_words": 560
+   }
+  },
+  {
+   "id": "c1",
+   "category": "code",
+   "prompt": "Write a Python function slugify(title) that makes a URL slug, with unit tests.",
+   "route": "direct",
+   "tool": null,
+   "product": "code",
+   "checks": {
+    "language": "python",
+    "tests_pass": true
+   }
+  },
+  {
+   "id": "c2",
+   "category": "code",
+   "prompt": "Build a Python command-line tool that counts words, lines and characters in a text file, with unit tests.",
+   "route": "direct",
+   "tool": null,
+   "product": "code",
+   "checks": {
+    "language": "python",
+    "tests_pass": true
+   }
+  },
+  {
+   "id": "c3",
+   "category": "code",
+   "prompt": "Create a Python module with a function that parses durations like '1h30m' into seconds, with unit tests.",
+   "route": "direct",
+   "tool": null,
+   "product": "code",
+   "checks": {
+    "language": "python",
+    "tests_pass": true
+   }
+  },
+  {
+   "id": "c4",
+   "category": "code",
+   "prompt": "Write a Python class for a fixed-size LRU cache with get and put, with unit tests.",
+   "route": "direct",
+   "tool": null,
+   "product": "code",
+   "checks": {
+    "language": "python",
+    "tests_pass": true
+   }
+  },
+  {
+   "id": "c5",
+   "category": "code",
+   "prompt": "Write a Python script that reads a CSV of expenses (date, category, amount) and prints the total per category, with unit tests.",
+   "route": "direct",
+   "tool": null,
+   "product": "code",
+   "checks": {
+    "language": "python",
+    "tests_pass": true
+   }
+  },
+  {
+   "id": "r1",
+   "category": "research",
+   "prompt": "Research and compare lithium iron phosphate and lead acid batteries for a small home backup, with cost, lifespan and safety for each of them.",
+   "route": "swarm",
+   "tool": null,
+   "product": "answer",
+   "checks": {
+    "all": [
+     "cost",
+     "lifespan",
+     "safety"
+    ],
+    "min_words": 150
+   }
+  },
+  {
+   "id": "r2",
+   "category": "research",
+   "prompt": "Do a deep dive and compare three ways to back up family photos: an external drive, a home NAS and a cloud service, for each of cost, effort and risk.",
+   "route": "swarm",
+   "tool": null,
+   "product": "answer",
+   "checks": {
+    "all": [
+     "NAS",
+     "cloud",
+     "cost"
+    ],
+    "min_words": 150
+   }
+  },
+  {
+   "id": "r3",
+   "category": "research",
+   "prompt": "Research and compare heat pumps, gas furnaces and electric baseboard heating for a small house, with running cost, upfront cost and comfort for each of them.",
+   "route": "swarm",
+   "tool": null,
+   "product": "answer",
+   "checks": {
+    "all": [
+     "heat pump",
+     "furnace",
+     "baseboard"
+    ],
+    "min_words": 150
+   }
+  },
+  {
+   "id": "i1",
+   "category": "image",
+   "prompt": "Draw a simple logo for a coffee shop called Clay Cup.",
+   "route": "tool",
+   "tool": "image",
+   "product": "image",
+   "checks": {
+    "image": true
+   }
+  },
+  {
+   "id": "i2",
+   "category": "image",
+   "prompt": "Generate an image of a red bicycle leaning on a brick wall.",
+   "route": "tool",
+   "tool": "image",
+   "product": "image",
+   "checks": {
+    "image": true
+   }
+  }
+ ]
+}

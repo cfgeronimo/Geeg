@@ -423,6 +423,30 @@ class HttpTest(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"{}")
 
+    def test_hub_logs_handoffs_and_v1_and_sends_small_jobs_to_a_phone(self):
+        from hub import Hub
+        from triage import Triage
+        t = Triage(self.s.db, self.s.lock, a.classify, ["QUICK_ANSWER", "LONG_RESEARCH", "BIG_THINKING"], None, a._KIND_RULES)
+        hub = Hub(self.s.db, self.s.lock, t, lambda: a.phone_state(self.s, self.l), lambda kind, d: self.l.fits(kind, d))
+        self.srv.RequestHandlerClass = a.make_app_handler(self.s, self.l, self.jobs, TOKEN, PHONE, triage=t, hub=hub)
+        code, v = self.call("/handoff", {"text": "Extract the dates from this: starts March 3, ends June 15.", "swarm": "auto"}, tok=PHONE)
+        self.assertEqual((code, v["triage"]["route"]), (201, "worker"))
+        for _ in range(10):
+            code, v = self.call(f"/handoff/{v['id']}?since={v['state']}&wait=5", tok=PHONE)
+            if v["final"]:
+                break
+        self.assertRegex(v["worker"], r"^P\d")                       # the laptop model was kept free
+        code, r = self.call("/v1/chat/completions", {"model": "geeg-auto", "messages": [{"role": "user", "content": "What is 17 times 23?"}]}, tok=PHONE)
+        self.assertEqual(code, 200)
+        asked = json.dumps(self.f.calls[-1][1]["messages"])
+        self.assertIn("17 times 23 = 391", asked)                    # the exact result rode along in the user's message
+        code, log = self.call("/hub/log")
+        self.assertEqual([(x["source"], x["route"], x["tool"]) for x in log["rows"]], [("n30", "tool", "calculator"), ("n30", "worker", None)])
+        self.assertTrue(all(x["ok"] == 1 and x["worker"] for x in log["rows"]))
+        self.assertEqual(self.call("/hub/log", tok=PHONE)[0], 401)   # the log is for the Desktop only
+        code, d = self.call("/hub/route?text=draw+a+red+bicycle", tok=PHONE)
+        self.assertEqual((d["route"], d["tool"], d["product"]), ("tool", "image", "image"))
+
     def test_auto_handoff_is_triaged(self):
         from triage import Triage
         t = Triage(self.s.db, self.s.lock, a.classify, ["QUICK_ANSWER", "LONG_RESEARCH", "BIG_THINKING"], None, a._KIND_RULES)

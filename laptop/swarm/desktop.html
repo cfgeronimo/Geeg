@@ -270,7 +270,7 @@
 
   <!-- TASKS -->
   <section id="tasks" hidden><div class="page">
-    <h1>Tasks &amp; jobs</h1><p class="sub">Hand-offs from the N30, swarm jobs and test prompts.</p>
+    <h1>Tasks &amp; jobs</h1><p class="sub">Everything Geeg was asked, from the phone, this app or a worker, and where each request went.</p>
     <label for="text">Send a task</label><textarea id="text"></textarea>
     <div class="row">
       <div><label for="skind">Kind</label><select id="skind"><option value="">Guess from the text</option></select></div>
@@ -279,6 +279,9 @@
       <div style="flex:0 0 auto"><button class="btn primary" id="go">Send task</button></div>
     </div>
     <pre id="out" class="card mute" style="white-space:pre-wrap">The answer shows here.</pre>
+    <h2>Hub log</h2>
+    <p class="sub" id="hubtoday"></p>
+    <div class="scroll" style="max-height:340px"><table><thead><tr><th>When</th><th>From</th><th>Request</th><th>Went to</th><th>Why</th><th>Answered by</th><th>Time</th><th></th></tr></thead><tbody id="hubt"></tbody></table></div>
     <h2>Jobs</h2>
     <div class="scroll"><table><thead><tr><th>#</th><th>State</th><th>Kind</th><th>Goal</th><th>Result</th></tr></thead><tbody id="jt"></tbody></table></div>
     <h2>Tasks</h2>
@@ -777,7 +780,12 @@ async function loadWorkers() {
 }
 $("kind").onchange = loadWorkers;
 async function loadTasks() {
-  const [ts, js] = await Promise.all([api("/tasks"), api("/jobs")]);
+  const [ts, js, hb] = await Promise.all([api("/tasks"), api("/jobs"), api("/hub/log?limit=60").catch(() => ({ rows: [], today: {} }))]);
+  const FROM = { n30: "Phone", desktop: "This app", worker: "Worker" }, RT = { direct: "Brain", tool: "Tool", worker: "One phone", swarm: "Swarm" };
+  $("hubtoday").textContent = Object.keys(hb.today).length ? "Last 24 hours: " + Object.entries(hb.today).map(([r, v]) => `${RT[r] || r} ${v.n}${v.avg_s != null ? ` (about ${v.avg_s} s)` : ""}`).join(", ") + "." : "";
+  $("hubt").innerHTML = hb.rows.map(r => `<tr><td class="nw">${ago(r.at)}</td><td>${esc(FROM[r.source] || r.source)}</td><td>${esc(cut(r.text, 70))}</td>
+    <td class="nw">${esc(RT[r.route] || r.route || "")}${r.tool ? " · " + esc(r.tool) : ""}${r.product && r.product !== "answer" ? " · " + esc(r.product) : ""}</td><td>${esc(cut(r.note, 60))}</td>
+    <td class="nw">${esc(r.worker || "")}</td><td class="nw">${r.seconds != null ? r.seconds + " s" : ""}</td><td>${r.ok === 1 ? '<span class="ok">done</span>' : r.ok === 0 ? '<span class="bad">failed</span>' : ""}</td></tr>`).join("") || `<tr><td colspan="8" class="mute">Nothing yet.</td></tr>`;
   $("tt").innerHTML = ts.map(t => { let a = ""; try { a = JSON.parse(t.result || "{}").text; } catch {}
     return `<tr><td>${t.id}</td><td>${esc(t.state)}</td><td class="nw">${esc(kl(t.request.kind))}</td><td>${esc(t.worker || "")}</td>
     <td>${esc(cut(t.request.prompt || (t.request.messages || []).slice(-1)[0]?.content, 90))}</td><td>${esc(cut(a || t.error, 140))}</td></tr>`; }).join("");

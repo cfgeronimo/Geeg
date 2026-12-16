@@ -283,3 +283,39 @@ Task-logic brief, item 7 (part):
 - Sidebar search (`GET /chat/conversations?q=`, titles and message text), double-click the title to rename.
 - Keys: Enter sends, Shift+Enter new line, Esc stops or cancels an edit, Ctrl+K searches chats.
 Not built yet: the right-side panel for long code and documents, moving system pages under Settings, a light theme.
+
+## The hub: one route and one log for every request (2026-12-16)
+
+cfg's definition of the finished laptop app (2026-12-16): the main hub for all tasks and requests; it delegates
+and distributes properly, writes the prompts, and produces complete answers and products with whichever model
+is chosen. Measurable items are in the finish plan, step 3.
+
+**Routing, `hub.py`.** `Hub.route(text, picked)` returns `{route, tool, product, kind, needs, target, why}`:
+- `direct`: the chosen brain answers (Claude at the helm, else the laptop model, or a model picked by name).
+- `tool`: one tool first. `calculator` and `clock` need no model: the exact result is handed to the brain to word
+  the answer. `web` turns the search on. `memory` and `files` use the recall the chat already does. `image` is
+  recognised but not installed yet.
+- `worker`: one phone alone, for small jobs on a text the request carries (extract, classify, translate,
+  summarise a pasted text), or when the request names a phone. Needs a phone that is up, cool and not on hold.
+- `swarm`: research and comparisons with several parts, when at least two phones are usable.
+`product` is answer, document, code, spreadsheet or image. A pick by name always wins; only the calculator and
+clock still run first. With Claude at the helm, Auto keeps a splittable job with Claude (measured faster and
+more accurate than the swarm); the swarm is used when picked or when Claude is off.
+
+**One log.** Table `hub_log` in `swarm.db`: when, source (`n30`, `desktop`, `worker`), text, route, tool, product,
+who answered, seconds, ok, and a reference (`chat:<id>`, `t<id>`, `j<id>`, `v1`). Chat turns, `/v1` hand-offs and
+`/handoff` all write to it; queued work is closed when it finishes. `GET /hub/log` (Desktop token) feeds the
+"Hub log" table on the Tasks page; `GET /hub/route?text=` shows a route without running it.
+
+**Prompt builder, `prompts.py`.** Job pieces (plan, parts, check, merge) carry a `spec`: role, goal, context
+(most useful first), constraints, output format, how it is checked. The dispatcher calls
+`prompts.build(spec, model, n_ctx)` once the worker is known. Profiles: `claude` (XML sections, long context, no
+example), `qwen` (plain labels, one example, thinking only for hard kinds), `gemma` (no system turn), `cloud`
+(Markdown sections), `generic`. Only the context that fits the worker's window is sent.
+
+**Slow parts.** A job part that runs over 150 s on one worker (`part_deadline_s` knob) is cancelled there and
+moved to the strongest model; seen live when one part sat 414 s on a phone.
+
+**Benchmark.** `results/benchmark30.json`: 30 fixed tasks (10 quick, 5 tool, 5 writing, 5 code, 3 research,
+2 image) with the reference route and a scoring sheet each. `test_hub.py` requires at least 27 of 30 routes
+right with the laptop model down (30 of 30 today). Product scoring is the next piece.

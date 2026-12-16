@@ -62,16 +62,19 @@ from learner import DEFAULT_KIND, MIN_MODEL_B, Learner, model_key, model_size_b,
 from vault import Vault
 import web_mind
 import chat
+import prompts
 from chat import ChatEngine
 from helm import Helm
 from relay import Relays
 from triage import Triage
+from hub import Hub
 from mind import Mind
 
 HERE = Path(__file__).resolve().parent
 LAPTOP_ID = "L1"
 LAPTOP_URL = os.environ.get("GEEG_LAPTOP_MODEL_URL", "http://127.0.0.1:8091")
 MAX_PARTS = 6
+PART_DEADLINE_S = 150      # a job part that runs longer than this on one worker is moved
 WAIT_MAX_S = 30
 HEAT_EVERY_S = 30
 
@@ -202,6 +205,15 @@ def prompt_of(req: dict) -> str:
     return next((m.get("content", "") for m in reversed(msgs) if m.get("role") == "user"), "")
 
 
+def phone_state(store: c.Store, learner: Learner, now: float | None = None) -> list[dict]:
+    """What the hub needs to know about each phone before it sends work there."""
+    now = now or time.time()
+    busy = store.busy_workers()
+    return [{"id": w["id"], "model": w.get("model"), "up": c.is_available(w, now), "busy": w["id"] in busy,
+             "hot": learner.too_hot(w), "held": w["id"] in learner.held, "size_b": model_size_b(w.get("model"))}
+            for w in store.workers() if re.fullmatch(r"P\d+", w["id"])]
+
+
 def ask_l1(store: c.Store, fetch=c.http_json):
     """The triage's short question to the laptop model: thinking off, 80 tokens, a JSON schema. None when L1 is down."""
     def ask(prompt: str, schema: dict):
@@ -277,7 +289,14 @@ class LearningDispatcher(c.Dispatcher):
     def run(self, t: dict, w: dict):
         # phones often run a 2,048-token window: trim persona + history so the prompt fits
         n_ctx = chat.ctx_for(w, self.fetch, self.__dict__.setdefault("_ctx", {}))
-        t = {**t, "request": chat.fit_request(t["request"], n_ctx)}
+        req = t["request"]
+        if isinstance(req.get("spec"), dict):      # shaped for this worker's model family, with only the context that fits
+            built = prompts.build(req["spec"], w.get("model"), n_ctx, min(int(req.get("max_tokens", 256)), max(96, n_ctx // 3)))
+            req = {**{k: v for k, v in req.items() if k != "prompt"}, "messages": built["messages"]}
+            req.setdefault("thinking", False)      # job pieces stay quick; the spec can ask for thinking by name
+            if req["spec"].get("thinking"):
+                req["thinking"] = True
+        t = {**t, "request": chat.fit_request(req, n_ctx)}
         self._tl.extra = {k: t["request"][k] for k in ("response_format",) if k in t["request"]}
         try:
             super().run(t, w)
@@ -333,7 +352,8 @@ class Jobs:
         if parts:
             self._start_parts(jid, parts[:MAX_PARTS])
         else:
-            tid = self.store.add_task({"prompt": PLAN_PROMPT.format(n=MAX_PARTS, goal=goal, kinds=", ".join(PART_KINDS)),
+            plan = PLAN_PROMPT.format(n=MAX_PARTS, goal=goal, kinds=", ".join(PART_KINDS))
+            tid = self.store.add_task({"prompt": plan, "spec": {"kind": "plan", "goal": plan},
                                        "kind": "plan", "max_tokens": 500, "job": jid, "biggest": True,
                                        "response_format": PLAN_FORMAT})
             self._set(jid, plan_task=tid)
@@ -367,13 +387,20 @@ class Jobs:
             if any(d["verdict"] is None for d in deps):
                 continue
             prompt = p["prompt"]
+            kind = p.get("kind") or j["kind"]
+            spec = {"kind": kind, "goal": p["prompt"], "context": [], "constraints": [],
+                    "check": "Another model checks that the answer does everything the instruction asks and does not stop mid-sentence."}
             got = [(d, task_text(self.store.get(d["task_id"]))) for d in deps if d["verdict"] in ("pass", "unchecked")]
             if got:
                 prompt += "\n\nResults from earlier parts that you can use:\n" + "\n\n".join(
                     f"[{d['prompt'][:100]}]\n{txt[:1500]}" for d, txt in got)
+                spec["context"] = [{"title": f"Result of an earlier part ({d['prompt'][:100]})", "text": txt[:1500]} for d, txt in got]
             if len(j["parts"]) > 1:      # small models ramble until they are cut off; the merge does the writing
                 prompt += "\n\nBe brief: at most 150 words, facts and numbers only, no introduction."
-            tid = self.store.add_task({"prompt": prompt, "kind": p.get("kind") or j["kind"],
+                spec["constraints"] = ["Facts and numbers only, no introduction."]
+                spec["output"] = {"words": 150}
+                spec["context"].append({"title": "The whole job this part belongs to (for orientation only)", "text": j["goal"][:600]})
+            tid = self.store.add_task({"prompt": prompt, "spec": spec, "kind": kind,
                                        "max_tokens": j["max_tokens"], "job": j["id"]}, verify=bool(j["check_parts"]))
             self._part(j["id"], p["idx"], task_id=tid)
 
@@ -498,7 +525,11 @@ class Jobs:
                 if failed:
                     body += "\n\nParts that failed (say these are missing): " + "; ".join(failed)
                 # merging is where small models lose the most: always the biggest model that is up
-                tid = self.store.add_task({"prompt": MERGE_PROMPT.format(goal=j["goal"], parts=body), "kind": "merge",
+                merge = MERGE_PROMPT.format(goal=j["goal"], parts=body)
+                tid = self.store.add_task({"prompt": merge, "kind": "merge",
+                                           "spec": {"kind": "merge", "goal": merge, "constraints": [
+                                               "Answer the job completely: a finished answer, never an outline of one.",
+                                               "Use only what the parts say. Where they disagree or something is missing, say so."]},
                                            "max_tokens": max(512, j["max_tokens"]), "job": jid, "biggest": True})
                 self._set(jid, state="merging", merge_task=tid)
             return
@@ -548,6 +579,15 @@ class Jobs:
         if t["state"] in ("failed", "cancelled"):
             return self._part(j["id"], p["idx"], verdict="fail")
         if t["state"] not in ("awaiting_verification", "completed"):
+            # a part stuck on a slow phone holds the whole job up: past its deadline it moves to the strongest model
+            limit = self.learner.knob("part_deadline_s", PART_DEADLINE_S)
+            if t["state"] in ("assigned", "running") and p["redo"] < 2 and time.time() - (t.get("updated") or time.time()) > limit:
+                slow = t.get("worker")
+                req = dict(t["request"], avoid=list(dict.fromkeys((t["request"].get("avoid") or []) + ([slow] if slow else []))), biggest=True)
+                self.store.transition(t["id"], "cancelled", f"over {int(limit)} s on {slow}", expect={"assigned", "running"})
+                self.learner.record_quality(kind, self.worker_model(slow), False, 0.5, req_tokens(t["request"]))
+                self._part(j["id"], p["idx"], task_id=self.store.add_task(req, verify=bool(j["check_parts"])), check_task=None,
+                           redo=2, note=f"too slow on {slow}, moved to the strongest model")
             return
         res = json.loads(t["result"]) if t.get("result") else {}
         producer = res.get("worker") or t.get("worker")
@@ -569,7 +609,8 @@ class Jobs:
                 self.store.transition(t["id"], "completed", "strongest model, hard checks only", expect={"awaiting_verification"})
                 return self._part(j["id"], p["idx"], verdict="unchecked", note=f"escalated to {producer}")
             # 2) a checker on another worker, at least as big as the producer when one is up
-            ct = self.store.add_task({"prompt": CHECK_PROMPT.format(task=p["prompt"], answer=task_text(t)),
+            check = CHECK_PROMPT.format(task=p["prompt"], answer=task_text(t))
+            ct = self.store.add_task({"prompt": check, "spec": {"kind": "check", "goal": check},
                                       "kind": "check", "max_tokens": 80, "avoid": [producer], "job": j["id"],
                                       "min_b": model_size_b(self.worker_model(producer)),
                                       "response_format": CHECK_FORMAT})
@@ -621,7 +662,8 @@ def with_persona(msgs: list[dict], vault: Vault | None) -> list[dict]:
 
 def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, phone_token: str = "",
                      vault: Vault | None = None, exps: Experiments | None = None, tests: TestRunner | None = None,
-                     mind: Mind | None = None, engine: ChatEngine | None = None, triage: Triage | None = None):
+                     mind: Mind | None = None, engine: ChatEngine | None = None, triage: Triage | None = None,
+                     hub: Hub | None = None):
     helm = getattr(engine, "helm", None)
     mctx = {"mind": mind, "engine": engine, "learner": learner, "store": store, "tests": tests, "helm": helm,
             "relays": getattr(engine, "relays", None)}
@@ -671,6 +713,12 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             if parts == ["pair"]:
                 return self.gate(False) and self.send(200, {"url": f"http://{c.HOST}:{c.PORT}", "phone_token": phone_token,
                                                             "note": "Enter these in Geeg on the N30 when the laptop is switched on there."})
+            if parts == ["hub", "log"] and hub:      # everything Geeg was asked, from any device, and where it went
+                hub.settle(lambda ref: handoff_view(store, jobs, ref))
+                return self.gate(False) and self.send(200, {"rows": hub.recent(min(int(q.get("limit", 100) or 100), 500), q.get("source") or None),
+                                                            "today": hub.summary()})
+            if parts == ["hub", "route"] and hub:    # where a request would go, without running it
+                return self.gate(True) and self.send(200, hub.route(urllib.parse.unquote_plus(q.get("text", "")), q.get("picked") or "auto"))
             if parts == ["triage"] and triage:      # what Geeg would do with this request, without running it
                 return self.gate(True) and self.send(200, triage.decide(urllib.parse.unquote_plus(q.get("text", ""))))
             if parts == ["tests"] and tests:
@@ -852,18 +900,30 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             if b.get("cloud"):
                 msgs = b["messages"] if isinstance(b.get("messages"), list) else [{"role": "user", "content": text}]
                 return self.paid(str(b["cloud"]), with_persona(msgs, vault), mt)
-            how = None
-            if b.get("swarm") == "auto" and triage:     # Geeg decides: straight answer unless the job really splits
-                how = triage.decide(text)
+            how, want_worker = None, None
+            if b.get("swarm") == "auto" and (hub or triage):     # Geeg decides: straight answer unless the job really splits
+                how = hub.route(text) if hub else triage.decide(text)
+                swarm = (how.get("route") or how.get("mode")) == "swarm"
                 kind = how["kind"] if b.get("kind") not in MIN_MODEL_B else kind
-                b = {**b, "swarm": how["mode"] == "swarm", "needs_approval": b.get("needs_approval") or how["needs_confirm"]}
+                if how.get("route") == "worker":
+                    want_worker = how.get("target")
+                    b = {**b, "phones_first": True}
+                b = {**b, "swarm": swarm, "needs_approval": b.get("needs_approval") or how["needs_confirm"]}
+            hid = hub.log(str(b.get("source") or source), text, how if how and "route" in how else
+                          {"route": "swarm" if b.get("swarm") else "direct", "kind": kind, "why": "as asked"}) if hub else 0
             if b.get("swarm"):
                 jid = jobs.add(text, None, "research" if kind == "LONG_RESEARCH" else kind, True, mt, source)
+                if hub:
+                    hub.finish(hid, ref=public_id("j", jid))
                 return {**handoff_view(store, jobs, public_id("j", jid)), "triage": how}
             req = {"kind": kind, "max_tokens": mt, "thinking": bool(b.get("thinking", kind in ("BIG_THINKING", "LONG_RESEARCH")))}
             req["messages"] = with_persona(b["messages"] if isinstance(b.get("messages"), list)
                                            else [{"role": "user", "content": text}], vault)
-            tid = store.add_task(req, needs_approval=bool(b.get("needs_approval")))
+            if b.get("phones_first"):      # a small given-text job: keep the laptop model free for the brain's work
+                req["avoid"] = [LAPTOP_ID]
+            tid = store.add_task(req, want_worker=want_worker, needs_approval=bool(b.get("needs_approval")))
+            if hub:
+                hub.finish(hid, ref=public_id("t", tid))
             v = handoff_view(store, jobs, public_id("t", tid))
             return {**v, "triage": how} if how else v
 
@@ -910,6 +970,16 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             kind = model[5:] if model.startswith("geeg-") and model[5:] in MIN_MODEL_B else classify(text)
             mt = int(b.get("max_tokens") or b.get("max_completion_tokens") or 512)
             v = None
+            hid, t0 = 0, time.time()
+            if hub and model == "geeg-auto":      # the hub's log and its no-model helpers (calculator, clock) cover the N30's hand-offs too
+                d = hub.route(text)
+                hid = hub.log("n30", text, d, ref="v1")
+                extra = hub.run_helper(d["tool"], text) if d["tool"] in ("calculator", "clock") else None
+                if extra:      # inside the user's own message, so the phone's system text and the chat template stay as they are
+                    i = max((k for k, m in enumerate(msgs) if isinstance(m, dict) and m.get("role") == "user"), default=None)
+                    if i is not None and isinstance(msgs[i].get("content"), str):
+                        msgs = list(msgs)
+                        msgs[i] = {**msgs[i], "content": msgs[i]["content"] + "\n\n(Tool result, exact, use it as it is: " + extra + ")"}
             if model == "geeg-auto" and helm is not None and helm.ready():
                 # Claude at the helm (cfg, 2026-12-16): the N30's hand-offs go to it first, local models are the fallback
                 try:
@@ -934,6 +1004,10 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             while not v["final"] and v["state"] != "awaiting_verification" and time.time() < end:
                 time.sleep(0.5)
                 v = handoff_view(store, jobs, v["id"])
+            if hub and hid:
+                hub.finish(hid, worker=v.get("worker"), model=v.get("helm_model") or model_key(jobs.worker_model(v.get("worker"))),
+                           seconds=round(time.time() - t0, 1), ok=v["text"] is not None, ref=v["id"],
+                           **({"note": str(v["error"])[:200]} if v.get("error") else {}))
             if v["text"] is None:
                 return self.send(502, {"error": {"message": f"geeg: {v['state']}: {v['error'] or 'no answer'}"}})
             # the N30 shows this as "who answered": worker and model, e.g. "P2 qwen3.5-2b-q8"
@@ -1091,9 +1165,11 @@ def main() -> int:
     triage = Triage(store.db, store.lock, classify, [k for k in MIN_MODEL_B if k.isupper()], ask_l1(store), _KIND_RULES,
                     lambda kind: kind in (learner.knobs.get("swarm_off") or [])
                     or learner.swarm_loses("research" if kind == "LONG_RESEARCH" else kind))
-    engine.jobs, engine.triage = jobs, triage
+    hub = Hub(store.db, store.lock, triage, lambda: phone_state(store, learner), lambda kind, d: learner.fits(kind, d))
+    threading.Thread(target=c.loop, args=(lambda: hub.settle(lambda ref: handoff_view(store, jobs, ref)), 3, stop), daemon=True).start()
+    engine.jobs, engine.triage, engine.hub = jobs, triage, hub
     handler = make_app_handler(store, learner, jobs, token, phone_token, vault, exps, tests,
-                                                                 mind, engine, triage)
+                                                                 mind, engine, triage, hub)
     srv = ThreadingHTTPServer((c.HOST, c.PORT), handler)
     # `adb reverse` delivers the N30's USB route to 127.0.0.1, so listen there too (tokens still apply)
     if c.HOST not in ("127.0.0.1", "0.0.0.0", "localhost", ""):

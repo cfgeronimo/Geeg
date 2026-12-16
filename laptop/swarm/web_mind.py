@@ -219,7 +219,7 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
                 if isinstance(b.get("min_model_b"), dict):
                     k["min_model_b"] = {kk: float(v) for kk, v in b["min_model_b"].items() if kk in MIN_MODEL_B}
                 for name, lo, hi in (("time_weight", 0, 2), ("hot_c", 60, 110), ("warm_c", 50, 100), ("size_prior", 0, 4),
-                                     ("decay_per_day", 0.5, 1), ("pool_cap", 1, 8), ("baseline_rate", 0, 1), ("baseline_min", 5, 200)):
+                                     ("decay_per_day", 0.5, 1), ("part_deadline_s", 30, 1200), ("pool_cap", 1, 8), ("baseline_rate", 0, 1), ("baseline_min", 5, 200)):
                     if name in b:
                         k[name] = min(hi, max(lo, float(b[name])))
                 if isinstance(b.get("swarm_off"), list):      # kinds that never go to the swarm

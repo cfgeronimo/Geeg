@@ -167,7 +167,7 @@ class ChatEngine:
     def __init__(self, mind, vault, learner, store, classify, post=None, search=web_search, streamer=stream_llama,
                  helm=None):
         self.helm = helm
-        self.jobs = self.triage = None      # laptop_app sets these: swarm jobs from chat, and who decides
+        self.jobs = self.triage = self.hub = None      # laptop_app sets these: swarm jobs from chat, and who decides
         self.sleep = time.sleep
         self.mind, self.vault, self.learner, self.store = mind, vault, learner, store
         self.classify, self.search, self.streamer = classify, search, streamer
@@ -295,6 +295,25 @@ class ChatEngine:
         think = opts.get("thinking", "auto")
         think = (kind in THINK_KINDS) if think == "auto" else bool(think)
         web = []
+        want = opts.get("model") or "auto"
+        route, hid, helper = None, 0, None
+        if self.hub is not None and not raw:      # the hub: one route and one log line for every request
+            route = self.hub.route(text, want)
+            hid = self.hub.log(str(opts.get("source") or "desktop"), text, route, ref=f"chat:{cid}")
+            emit("route", route)
+            if route["tool"] in ("calculator", "clock"):
+                helper = self.hub.run_helper(route["tool"], text)
+                emit("step", {"text": "Using the " + route["tool"]})
+            elif route["tool"] == "web":
+                opts = {**opts, "web": True}
+            if route["route"] == "worker" and want == "auto":
+                phones = {d["id"] for d in self.hub.usable(route["kind"])}
+                ws = [w for w in self.store.workers(with_token=True) if w["id"] in phones]
+                w = next((w for w in ws if w["id"] == route["target"]), None) or (
+                    self.learner.pick({"request": {"kind": route["kind"], "prompt": text}}, ws) if ws else None)
+                if w:
+                    want = w["id"]
+                    emit("step", {"text": "A small job: sending it to one phone", "worker": w["id"]})
         if opts.get("web"):
             emit("step", {"text": "Searching the web"})
             web = self.search(text)
@@ -304,16 +323,23 @@ class ChatEngine:
             msgs = self.messages(conv, keep)[1:]
         else:
             keep, used = self.context(conv, text, web, lambda s: emit("step", {"text": s}))
+            if helper:      # an exact result from a tool: the model words the answer, it does not redo the work
+                keep = (keep + "\n\n" if keep else "Keep in mind:\n\n") + "Tool result, exact, use it as it is: " + helper
             msgs = self.messages(conv, keep)
-        want = opts.get("model") or "auto"
         reasoning, answer = [], []
         meta = {"kind": kind, "thinking": think, **used}
+        if route:
+            meta["route"] = {k: route[k] for k in ("route", "tool", "product", "why")}
         try:
             helmed = False
             if want == "helm" and (self.helm is None or not self.helm.ready()):
                 st = self.helm.status() if self.helm else {}
                 raise RuntimeError("Claude isn't ready: " + (st.get("last_error") or (
                     "the Claude app isn't installed on this laptop" if not st.get("installed") else "switch it on in Settings")))
+            if route and route["tool"] == "image":
+                raise RuntimeError("I can't make pictures on the laptop yet. The image maker isn't installed.")
+            # with Claude at the helm, Auto stays with Claude even for a job that would split: measured here, one
+            # strong model beats the swarm on time and accuracy. The swarm is used when picked, or when Claude is off.
             if want in ("auto", "helm") and not raw and self.helm is not None and self.helm.ready():
                 emit("step", {"text": "Thinking", "worker": "Claude", "model": self.helm.conf()["model"]})
                 try:
@@ -328,8 +354,8 @@ class ChatEngine:
                     del answer[:]
                     emit("step", {"text": "Claude isn't available, using the laptop's own model"})
                     meta["helm_error"] = str(e)[:200]
-            swarm = not helmed and not raw and self.jobs is not None and (
-                want == "swarm" or (want == "auto" and self.triage is not None and self.triage.decide(text)["mode"] == "swarm"))
+            swarm = not helmed and not raw and self.jobs is not None and (want == "swarm" or (want == "auto" and (
+                route["route"] == "swarm" if route else self.triage is not None and self.triage.decide(text)["mode"] == "swarm")))
             if helmed:
                 pass
             elif swarm:
@@ -396,6 +422,9 @@ class ChatEngine:
             meta["error"] = str(e)[:300]
         meta["seconds"] = round(time.time() - t0, 1)
         meta["stopped"] = stop.is_set()
+        if hid:
+            self.hub.finish(hid, worker=meta.get("worker"), model=meta.get("model"), seconds=meta["seconds"],
+                            ok=bool(answer) and not meta.get("error"), **({"note": meta["error"][:200]} if meta.get("error") else {}))
         if steps:
             meta["steps"] = steps[-30:]
         if "reasoning" in marks:
