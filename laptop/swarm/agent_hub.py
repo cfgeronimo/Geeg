@@ -535,6 +535,17 @@ class AgentHub:
                              "preempted" if r["state"] == "preempted" or f("preempted") else "done" if f("ok") else "failed", json.dumps({"text": str(f("result", ""))[:50000],
                              "sources": f("sources", []), "files": f("files", [])}),
                              int(bool(f("verified"))), now, tid))
+        try:  # token counts per model call for the laptop's token log (counts only)
+            import swarmtokens
+            src = "swarm" if str(r["type"]).endswith("_part") else "agent"
+            calls = [c for c in (body.get("calls") or []) if isinstance(c, dict)]
+            for c in calls:
+                swarmtokens.call(w["id"], src, tid, timings=c, seconds=c.get("s"), model=r["model"], kind=r["type"])
+            if not calls and (f("prompt_tokens") or f("gen_tokens")):
+                swarmtokens.call(w["id"], src, tid, timings={"prompt_n": f("prompt_tokens"), "predicted_n": f("gen_tokens")},
+                                 seconds=f("seconds"), model=r["model"], kind=r["type"])
+        except Exception:
+            pass
         if self.ctx and "ctx_held" in body:
             self.ctx.set_held(w["id"], body.get("ctx_held"))
         if self.ctx and body.get("ctx_missing"):  # the phone lost a block: send it again in full

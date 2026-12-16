@@ -128,6 +128,8 @@ def run(run_id: str, cases: list[dict], post, get, token: str, url: str, root: P
         tests_ok = test_phone(c, text) if c.get("tests") and test_phone else None
         fixed, cause = evalbrain.fixed(c, text, tests_ok)
         use = (getattr(ask, "usage", None) or {}) if got else {}
+        import swarmtokens
+        swarmtokens.call("L1", "bake", c["id"], usage=use, seconds=secs, model=model, run=run_id)
         rows.append({"case": c["id"], "trial": 1, "phone": "L1", "answer": text or None, "ms": int(secs * 1000),
                      "fixed": fixed, "cause": cause or None, "error": err,
                      "model": (model or DEFAULT_MODEL).removesuffix(".gguf"), "device": DEVICE,

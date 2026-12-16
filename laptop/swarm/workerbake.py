@@ -128,6 +128,7 @@ class Worker:
         t = time.time()
         with urllib.request.urlopen(req, timeout=LIMIT_S) as r:
             out = json.loads(r.read())
+        self.last = {"timings": out.get("timings"), "usage": out.get("usage"), "s": time.time() - t}
         return out["choices"][0]["message"].get("content") or "", time.time() - t
 
     def guards(self) -> int:
@@ -191,6 +192,10 @@ def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] 
                     privacy.gate(got, "evalloop results")
                 except privacy.Refused:
                     got, err = "", "privacy gate"
+                if not err and getattr(wk, "last", None):
+                    import swarmtokens
+                    swarmtokens.call(wk.id, "bake", c["id"], timings=wk.last.get("timings"), usage=wk.last.get("usage"),
+                                     seconds=wk.last.get("s"), model=model, run=run_id)
                 tests_ok = wk.run_tests(evalapp.code_of(got) + "\n\n" + c["tests"]) if c.get("tests") and got else None
                 fixed, cause = evalbrain.fixed(c, got, tests_ok)
                 rows.append({"case": c["id"], "trial": 1, "phone": wk.id, "answer": got or None,

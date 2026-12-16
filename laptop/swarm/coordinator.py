@@ -591,6 +591,12 @@ class Dispatcher:
         except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
             self.fail(tid, t["attempts"] + 1, t["max_attempts"], f"{w['id']}: {e}"[:500])
             return
+        try:  # counts only, for the laptop's token log
+            import swarmtokens
+            swarmtokens.call(w["id"], "swarm", tid, timings=res.get("timings"), usage=res.get("usage"),
+                             model=w.get("model"), kind="task")
+        except Exception:
+            pass
         result = json.dumps({"text": text, "reasoning": msg.get("reasoning_content"), "usage": res.get("usage"), "timings": res.get("timings"),
                              "worker": w["id"]})
         to = "awaiting_verification" if t["verify"] else "completed"

@@ -284,6 +284,8 @@ def steered(run, body: dict, tries: int = 4) -> dict:
             continue
         t = r.get("timings") or {}
         run.calls.append({"cache_n": int(t.get("cache_n", 0)), "prompt_n": int(t.get("prompt_n", 0)),
+                          "predicted_n": int(t.get("predicted_n", 0)),
+                          "s": round(float(t.get("predicted_ms", 0) or 0) / 1000 + float(t.get("prompt_ms", 0) or 0) / 1000, 2),
                           "notes": len(run.notes)})
         return r
     return llm_post(dict(body, messages=msgs))
