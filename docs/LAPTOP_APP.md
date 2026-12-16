@@ -631,3 +631,29 @@ cfg, 1:31 AM, after the graphics card cut out 35 to 60 s into full power: no pow
 ## Tests that run on a worker phone
 
 A Python shard is the `laptop/` tree from `git archive` (never a plain copy): cfg's starter memory, the benchmark results and the worker list are left out by `.gitattributes`; the 30 made-up benchmark tasks go along. All test files pass from such an archive; the tests that need a left-out file skip, and the starter-memory test uses a made-up seed it writes itself.
+
+## Each worker as a thread (cfg, Dec 16)
+
+On the Workers page a device opens as a thread, like a chat thread: every task it was given (who sent it, the
+question, its thought process folded, its answer, time and speed), the task it is on right now with its thinking
+and its text appearing as they are written, the test farm's and the eval loop's cases and answers on that phone,
+and one box underneath. While the device is writing, the box steers that task: the answer stops, the device gets
+what it wrote so far plus the note, and carries on. The task keeps its number, so a job part or a hand-off from
+the phone never notices. With nothing running the box sends a new task to that device only. The old event log and
+the direct chat sit folded under the thread.
+
+How it works (`threads.py`): the dispatcher's model call is streamed (`chat.stream_llama`) into a live entry per
+task, kept in memory; the finished thinking is kept with the task's result as before. At most 4 steers per task.
+
+| Call | What it does |
+|---|---|
+| `GET /devices/<id>/thread` | the thread: `tasks` (oldest first), `live`, `testing` |
+| `GET /devices/<id>/live?task=&text=&thinking=&feed=` | only what is new since those positions |
+| `POST /devices/<id>/steer {"text"}` | a note to the running task, else a new task for that device (laptop token only) |
+| `POST /devices/<id>/feed` | test runners post lines: `{"source": farm, eval, bake or together, "run", "kind": start, case, answer, thinking, log, done or error, "case", "text", "n", "of", "ok", "ms", "model"}` or `{"lines": [...]}` (laptop token only; made-up test data only) |
+| `GET /devices/<id>/feed/ask?run=` | a runner asks between cases: `{}`, `{"stop": true}` or `{"skip": "<case>"}`; taken once |
+| `POST /devices/<id>/tests {"stop": true}` or `{"skip": "<case>"}` | the page's Stop tests and Skip buttons |
+
+A run shows as "testing" on the device's card from its `start` line until its `done` line, or until it has been
+quiet for 5 minutes.
+

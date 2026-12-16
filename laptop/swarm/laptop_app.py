@@ -71,6 +71,7 @@ import heavy
 import crashlog
 import precompute
 import ctxsend
+import threads
 from imagegen import Images
 from memsync import Sync
 import ladder as ladder_mod
@@ -287,6 +288,9 @@ class LearningDispatcher(c.Dispatcher):
         super().__init__(store, fetch, backoff_s)
         self.learner = learner
         self.helm = None          # laptop_app sets it: job pieces marked brain="helm" go to Claude while it is at the helm
+        self.live = None          # threads.Live: with a streamer, every task's thinking and text show as they are written
+        self.streamer = None      # chat.stream_llama on the laptop; None = one plain call per task, as before
+        self.steer_note = None
         self._tl = threading.local()
         inner = self.fetch
 
@@ -295,6 +299,11 @@ class LearningDispatcher(c.Dispatcher):
             extra = getattr(self._tl, "extra", None)
             if extra and isinstance(body, dict) and "messages" in body:
                 body = {**body, **extra}
+            entry = getattr(self._tl, "entry", None)
+            if entry is not None and self.streamer and isinstance(body, dict) and "messages" in body:
+                n_ctx = getattr(self._tl, "n_ctx", 0)
+                fit = (lambda msgs: chat.fit_request({"messages": msgs, "max_tokens": body.get("max_tokens", 256)}, n_ctx)["messages"]) if n_ctx else None
+                return threads.ask(self.streamer, url.rsplit("/v1/chat/completions", 1)[0], token, body, timeout, entry, fit, self.steer_note)
             return inner(url, token, body, timeout=timeout)
         self.fetch = fetch_with_extras
 
@@ -451,10 +460,14 @@ class LearningDispatcher(c.Dispatcher):
             self._tl.extra = {**self._tl.extra, "t_max_predict_ms": held["t_max_predict_ms"]}
         if gate is not None:
             gate.acquire(background=background)
+        self._tl.n_ctx = n_ctx
+        self._tl.entry = self.live.start(t["id"], w["id"]) if self.live is not None and self.streamer else None
         try:
             super().run(t, w)
         finally:
-            self._tl.extra = None
+            self._tl.extra = self._tl.entry = None
+            if self.live is not None:
+                self.live.end(t["id"])
             if gate is not None:
                 gate.release()
         after = self.store.get(t["id"]) or {}
@@ -1584,6 +1597,9 @@ def main() -> int:
     print(f"recovered {store.recover()} in-flight task(s)")
     stop = threading.Event()
     disp = LearningDispatcher(store, learner)
+    # every worker as a thread: tasks are streamed so the page shows the thinking and the text as they are written
+    store.live, store.feed = threads.Live(), threads.Feed(store.db, store.lock)
+    disp.live, disp.streamer, disp.steer_note = store.live, chat.stream_llama, store.feed.steer_note
     threading.Thread(target=c.loop, args=(lambda: c.heartbeat_once(store), c.HEARTBEAT_S, stop), daemon=True).start()
     threading.Thread(target=c.loop, args=(disp.tick, 1, stop), daemon=True).start()
     threading.Thread(target=c.loop, args=(jobs.tick, 1, stop), daemon=True).start()

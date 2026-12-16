@@ -65,6 +65,14 @@
   .log .t { color:var(--mute); } .log .e { color:var(--bad); } .log .g { color:var(--ok); }
   .dchat { border:1px solid var(--line); border-radius:8px; height:300px; overflow:auto; padding:10px 12px; background:var(--bg); }
   .dchat .msg { margin-bottom:12px; }
+  .thread { border:1px solid var(--line); border-radius:8px; height:min(56vh, 560px); min-height:320px; overflow:auto; padding:14px 16px; background:var(--bg); }
+  .thread .msg { margin-bottom:14px; } .thread .from { font-size:12px; color:var(--mute); margin-bottom:3px; }
+  .thread .msg.user .bubble { max-width:90%; } .thread .tl { font:12.5px/1.5 ui-monospace, Consolas, monospace; color:var(--mute); margin:0 0 6px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .thread .caret > :last-child::after, .thread .caret:empty::after { content:"▍"; color:var(--clay); animation:blink 1s steps(2) infinite; } @keyframes blink { 50% { opacity:0; } }
+  @media (prefers-reduced-motion: reduce) { .thread .caret > :last-child::after, .thread .caret:empty::after { animation:none; } }
+  .teststrip { margin-top:10px; padding:8px 12px; border:1px solid var(--line); border-radius:8px; background:var(--raised); font-size:14px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .teststrip progress { width:160px; } .tag { font-size:12px; border-radius:999px; padding:1px 9px; background:var(--raised); color:var(--mute); }
+  details.more { margin-top:14px; } details.more > summary { cursor:pointer; color:var(--mute); }
   /* chat */
   #chat { display:flex; height:100%; }
   .convs { width:250px; flex:none; border-right:1px solid var(--line); overflow:auto; padding:14px 10px; }
@@ -238,7 +246,7 @@
 
   <!-- WORKERS -->
   <section id="workers" hidden><div class="page">
-    <h1>Workers</h1><p class="sub">What each device is doing right now. Pick one to see its live log, steer it, or chat with it directly.</p>
+    <h1>Workers</h1><p class="sub">What each device is doing right now. Pick one to open its thread: its tasks, what it is thinking and writing as it happens, its test runs, and a box to steer it.</p>
     <div class="devs" id="devs"></div>
     <div class="card" id="devpanel" hidden>
       <div class="row" style="align-items:center">
@@ -249,6 +257,11 @@
           <button class="btn small ghost" id="dvclose">Close</button>
         </div>
       </div>
+      <div class="teststrip" id="dvtest" hidden></div>
+      <div class="thread" id="dvthread" style="margin-top:12px" aria-live="polite" aria-label="This device's thread"></div>
+      <label for="dvsteer" id="dvsteerlabel">Steer it</label>
+      <div class="row"><input id="dvsteer" placeholder="" style="flex:3 1 200px"><button class="btn small primary" id="dvsteerbtn" style="flex:0 0 auto">Send</button></div>
+      <details class="more" id="dvmore"><summary>Event log and direct chat</summary>
       <div class="devgrid" style="margin-top:12px">
         <div><label style="margin-top:0">Live log</label><div class="log" id="dvlog" aria-live="polite"></div>
           <label for="dvtask">Give it a task (goes only to this device)</label>
@@ -256,6 +269,7 @@
         <div><label style="margin-top:0">Direct chat <span class="mute">(straight to this model, no memory or persona)</span></label><div class="dchat" id="dvchat"></div>
           <div class="row"><input id="dvsay" placeholder="Message this device" style="flex:3 1 200px"><button class="btn small primary" id="dvsaybtn" style="flex:0 0 auto">Send</button><button class="btn small ghost" id="dvnew" style="flex:0 0 auto">New chat</button></div></div>
       </div>
+      </details>
     </div>
     <h2>Who would get each kind of task</h2>
     <div class="row"><div style="flex:0 1 300px"><label for="kind">Kind of task</label><select id="kind"></select></div></div>
@@ -760,8 +774,8 @@ const stamp = at => new Date(at * 1000).toLocaleTimeString([], { hour12: false }
 async function loadDevices() {
   const ds = await api("/devices");
   $("devs").innerHTML = ds.map(d => { const cls = d.status === "on hold" ? "hold" : d.status;
-    const line = d.doing ? `${esc(kl(d.doing.kind || "task"))} · ${d.doing.seconds} s · ${esc(cut(d.doing.prompt, 70))}` : d.up ? (d.held ? "Takes only what you send it." : "Ready.") : esc(cut(d.note || "Not answering.", 70));
-    return `<button class="dev" data-d="${esc(d.id)}" aria-pressed="${DEV === d.id}"><span class="st ${cls}">${esc(d.status)}</span><b>${esc(d.id)}</b>
+    const line = d.doing ? `${esc(kl(d.doing.kind || "task"))} · ${d.doing.seconds} s · ${esc(cut(d.doing.prompt, 70))}` : d.testing ? `Testing${d.testing.of ? ` · ${d.testing.done} of ${d.testing.of}` : ""}${d.testing.asking ? " · " + esc(cut(d.testing.asking, 60)) : ""}` : d.up ? (d.held ? "Takes only what you send it." : "Ready.") : esc(cut(d.note || "Not answering.", 70));
+    return `<button class="dev" data-d="${esc(d.id)}" aria-pressed="${DEV === d.id}"><span class="st ${d.testing && !d.doing ? "working" : cls}">${d.testing && !d.doing ? "testing" : esc(d.status)}</span><b>${esc(d.id)}</b>
       <small>${esc(d.model)}</small><small>${line}</small>
       <small>${d.temp_c != null ? Math.round(d.temp_c) + " °C · " : ""}${d.tg_tps ? d.tg_tps.toFixed(1) + " t/s · " : ""}today ${d.day.ok} done${d.day.bad ? ", " + d.day.bad + " failed" : ""}${d.waiting ? " · " + d.waiting + " waiting" : ""}</small></button>`; }).join("");
   for (const b of $("devs").querySelectorAll("[data-d]")) b.onclick = () => openDevice(b.dataset.d);
@@ -786,6 +800,7 @@ function devChatRender(msgs) {
 }
 async function openDevice(id, fresh) {
   DEV = id; DEVLOGAT = 0; $("dvlog").innerHTML = ""; $("devpanel").hidden = false;
+  TH = { task: null, text: 0, thinking: 0, feed: 0, sig: "", busy: false }; $("dvthread").innerHTML = ""; $("dvtest").hidden = true; loadThread(true).catch(e => toast(e.message));
   const conv = await api(`/devices/${id}/chat`, fresh ? { new: true } : {}); DEVCONV = conv.id; devChatRender(conv.messages || []);
   await Promise.all([loadDevices(), loadDevLog()]);
 }
@@ -814,6 +829,77 @@ async function devSay() {
 }
 $("dvsaybtn").onclick = devSay; $("dvsay").addEventListener("keydown", e => { if (e.key === "Enter") devSay(); });
 setInterval(() => { if (page === "workers") { loadDevices().catch(() => {}); loadDevLog().catch(() => {}); } }, 2000);
+// ----- a device as a thread: tasks, live thinking and text, test lines, steer -----
+let TH = { task: null, text: 0, thinking: 0, feed: 0, sig: "", busy: false };
+const FROMWHO = { manual: "You", n30: "Geeg, from the phone", phone: "Geeg, from the phone", desktop: "Geeg, from this app", v1: "Geeg", job: "A swarm job", geeg: "Geeg", evalloop: "Eval loop", bench: "Benchmark", teacher: "Practice" };
+const thinkHtml = (t, open) => t ? `<details class="think"${open ? " open" : ""}><summary>${open ? "Thinking" : "Thought process"}</summary><div>${esc(t)}</div></details>` : "";
+function taskHtml(t) {
+  const st = t.state === "completed" ? '<span class="ok">done</span>' : t.state === "failed" ? '<span class="bad">failed</span>' : esc(t.state.replace(/_/g, " "));
+  const steers = (t.steers || []).map(x => `<div class="msg user"><div class="from">You steered · ${stamp(x.at)}</div><div class="bubble">${esc(x.text)}</div></div>`).join("");
+  return `<div class="msg user" data-task="${t.task}"><div class="from">${esc(FROMWHO[t.from] || t.from)}${t.job ? " · job " + esc(t.job) : ""} · ${esc(kl(t.kind || "task"))} · #${t.task} · ${stamp(t.at)}</div><div class="bubble">${esc(cut(t.ask, 1200))}</div></div>${steers}` +
+    (["queued", "assigned", "running"].includes(t.state) ? (t.state === "queued" ? `<div class="tl">#${t.task} is waiting for this device.</div>` : "") :
+    `<div class="msg assistant">${thinkHtml(t.thinking)}<div class="bubble">${t.answer ? md(t.answer) : '<span class="mute">No answer.</span>'}</div>${t.error ? `<div class="bad">${esc(cut(t.error, 300))}</div>` : ""}<div class="tools"><span>${st}${t.seconds != null ? " · " + t.seconds + " s" : ""}${t.tps ? " · " + t.tps.toFixed(1) + " t/s" : ""}</span></div></div>`);
+}
+function feedHtml(f) {
+  const tag = `<span class="tag">${esc(f.source || "test")}</span>`;
+  if (f.kind === "case") return `<div class="msg user"><div class="from">${tag} ${esc(f.case || "")}${f.n && f.of ? ` · ${f.n} of ${f.of}` : ""} · ${stamp(f.at)}</div><div class="bubble">${esc(cut(f.text, 1200))}</div></div>`;
+  if (f.kind === "answer") return `<div class="msg assistant"><div class="bubble">${f.text ? md(f.text) : '<span class="mute">No answer.</span>'}</div><div class="tools"><span>${tag} ${esc(f.case || "")} · ${f.ok === true ? '<span class="ok">passed</span>' : f.ok === false ? '<span class="bad">failed</span>' : "to be judged"}${f.ms ? " · " + (f.ms / 1000).toFixed(1) + " s" : ""}</span></div></div>`;
+  if (f.kind === "thinking") return `<div class="msg assistant">${thinkHtml(f.text)}</div>`;
+  const head = f.kind === "start" ? `Run ${f.run || ""} started${f.of ? ", " + f.of + " cases" : ""}${f.model ? " · " + f.model : ""}` : f.kind === "done" ? `Run ${f.run || ""} finished` : "";
+  return `<div class="tl"><span>${stamp(f.at)}</span> ${tag} ${f.kind === "error" ? '<span class="bad">' : "<span>"}${esc(head)}${head && f.text ? ": " : ""}${esc(f.text || "")}</span></div>`;
+}
+function testStrip(t) {
+  const el = $("dvtest"); if (!t) { el.hidden = true; return; } el.hidden = false;
+  const sig = JSON.stringify([t.run, t.done, t.of, t.passed, t.failed, t.case]); if (el.dataset.sig === sig) return; el.dataset.sig = sig;
+  el.innerHTML = `<b>Testing</b><span>${esc(t.source)} run ${esc(t.run || "")}${t.model ? " · " + esc(t.model) : ""}</span>${t.of ? `<progress max="${t.of}" value="${t.done}" aria-label="Test progress"></progress>` : ""}<span>${t.done}${t.of ? " of " + t.of : ""} done · <span class="ok">${t.passed} passed</span>${t.failed ? ` · <span class="bad">${t.failed} failed</span>` : ""}</span>` +
+    `${t.case ? `<span class="mute">Now: ${esc(t.case)}</span>` : ""}<span style="margin-left:auto; display:flex; gap:8px">${t.case ? `<button class="btn small" id="dvskip">Skip this case</button>` : ""}<button class="btn small" id="dvtstop">Stop tests on this phone</button></span>`;
+  if ($("dvskip")) $("dvskip").onclick = async () => { await api(`/devices/${DEV}/tests`, { skip: t.case }); toast("It skips that case when it gets to the next one."); };
+  $("dvtstop").onclick = async () => { await api(`/devices/${DEV}/tests`, { stop: true }); toast("The tests on this phone stop after the current case."); };
+}
+function liveDraw(l) {
+  let el = $("thlive");
+  if (!l || !l.running) { if (el) el.remove(); return; }
+  if (!el) { $("dvthread").insertAdjacentHTML("beforeend", `<div class="msg assistant" id="thlive"><details class="think" open hidden><summary>Thinking</summary><div></div></details><div class="bubble caret"></div><div class="tools"><span id="thlivemeta"></span></div></div>`); el = $("thlive"); el._text = ""; }
+  if (l.thinking) { const d = el.querySelector("details"); d.hidden = false; d.querySelector("div").textContent += l.thinking; d.querySelector("div").scrollTop = 1e9; }
+  if (l.text_at < el._text.length) el._text = "";            // steered: it starts its answer again
+  if (l.text) { el._text += l.text; el.querySelector(".bubble").innerHTML = md(el._text); if (el.querySelector("details")) el.querySelector("details").open = false; }
+  $("thlivemeta").textContent = `#${l.task} · writing · ${Math.round(l.seconds)} s${l.waiting ? " · your note is next" : ""}`;
+}
+async function loadThread(force) {
+  if (!DEV || TH.busy) return; TH.busy = true;
+  try {
+    const dev = DEV, box = $("dvthread"), stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 40;
+    const same = TH.task != null ? `&task=${TH.task}&text=${TH.text}&thinking=${TH.thinking}` : "";
+    const r = await api(`/devices/${dev}/live?feed=${TH.feed}${same}`); if (dev !== DEV) return;
+    const l = r.live, lt = l && l.running ? l.task : null;
+    if (force || lt !== TH.task) {                               // a task began or ended: draw the thread again, then the live one
+      const [t, feed] = await Promise.all([api(`/devices/${dev}/thread`), api(`/devices/${dev}/feed`)]); if (dev !== DEV) return;
+      const open = new Set([...box.querySelectorAll("details[open]")].map(d => d.closest("[data-k]")?.dataset.k));
+      const items = [...t.tasks.map(x => ({ at: x.at, k: "t" + x.task, html: taskHtml(x) })), ...feed.map(f => ({ at: f.at, k: "f" + f.id, html: feedHtml(f) }))].sort((a, b) => a.at - b.at);
+      box.innerHTML = items.map(i => `<div data-k="${i.k}">${i.html}</div>`).join("") || '<p class="mute">Nothing yet. Send this device something below, or wait for Geeg to hand it work.</p>';
+      for (const d of box.querySelectorAll("[data-k]")) if (open.has(d.dataset.k)) d.querySelector("details")?.setAttribute("open", "");
+      TH.feed = feed.length ? feed[feed.length - 1].id : TH.feed; TH.task = lt; TH.text = TH.thinking = 0;
+      if (lt != null) { const full = (await api(`/devices/${dev}/live?feed=${TH.feed}`)).live; if (full && full.running && full.task === lt) { liveDraw(full); TH.text = full.text_at; TH.thinking = full.thinking_at; } }
+      testStrip(t.testing);
+    } else {
+      if (r.feed.length) { const html = r.feed.map(f => `<div data-k="f${f.id}">${feedHtml(f)}</div>`).join(""); const lv = $("thlive"); lv ? lv.insertAdjacentHTML("beforebegin", html) : box.insertAdjacentHTML("beforeend", html); TH.feed = r.feed[r.feed.length - 1].id; box.querySelector("p.mute")?.remove(); }
+      if (l && l.running) { liveDraw(l); TH.text = l.text_at; TH.thinking = l.thinking_at; }
+      testStrip(r.testing);
+    }
+    const busy = lt != null;
+    $("dvsteerlabel").textContent = busy ? `Steer task #${lt} while it writes` : "Send it a task";
+    $("dvsteer").placeholder = busy ? "For example: shorter, and answer in a list" : "For example: summarize this in two lines…";
+    if (stick || force) box.scrollTop = box.scrollHeight;
+  } finally { TH.busy = false; }
+}
+async function devSteer() {
+  const text = $("dvsteer").value.trim(); if (!text || !DEV) return; $("dvsteer").value = "";
+  try { const r = await api(`/devices/${DEV}/steer`, { text }); toast(r.steered ? `Task #${r.steered} takes your note and carries on.` : `Task #${r.task} sent to ${DEV}.`); loadThread(true); } catch (e) { toast(e.message); }
+}
+$("dvsteerbtn").onclick = devSteer; $("dvsteer").addEventListener("keydown", e => { if (e.key === "Enter") devSteer(); });
+setInterval(() => { if (page === "workers" && DEV) loadThread().catch(() => {}); }, 1000);
+setInterval(() => { if (page === "workers" && DEV && TH.task == null) loadThread(true).catch(() => {}); }, 8000);
+
 
 async function loadWorkers() {
   loadDevices().catch(e => toast(e.message));

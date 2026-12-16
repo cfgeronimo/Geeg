@@ -185,6 +185,8 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
 
         # ---------- devices: what each one is doing, its log, hold, steer, its own chat ----------
         if parts and parts[0] == "devices":
+            if method == "POST" and parts[2:3] in (["feed"], ["steer"], ["tests"]) and h.auth_level() != "full":
+                return send(403, {"error": "this needs the laptop's own token"})      # steering and the test feed are not the phone's to send
             return devices(send, method, parts[1:], q, b, mind, learner, store)
 
         # ---------- chat ----------
@@ -382,10 +384,17 @@ def _prompt(req: dict) -> str:
     return next((m.get("content", "") for m in reversed(req.get("messages") or []) if m.get("role") == "user"), "")
 
 
+import threads
+
+
 def devices(send, method, parts, q, b, mind, learner, store):
     ws = {w["id"]: w for w in store.workers()}
     now = time.time()
     held = learner.held
+    live = getattr(store, "live", None)
+    feed = getattr(store, "feed", None)
+    if feed is None:
+        feed = store.feed = threads.Feed(store.db, store.lock)
     if not parts:
         with store.lock:
             running = [dict(r) for r in store.db.execute(
@@ -409,7 +418,7 @@ def devices(send, method, parts, q, b, mind, learner, store):
             out.append({"id": wid, "model": model_key(w.get("model")), "ram_gb": w.get("ram_gb"), "up": up,
                         "note": w.get("last_error"), "last_seen": w.get("last_seen"), "held": wid in held,
                         "status": "off" if not up else "working" if doing else "on hold" if wid in held else "idle",
-                        "doing": doing, "temp_c": sp.get("temp_c"), "tg_tps": sp.get("tg_tps"),
+                        "doing": doing, "testing": feed.testing(wid), "temp_c": sp.get("temp_c"), "tg_tps": sp.get("tg_tps"),
                         "waiting": next((x["n"] for x in waiting if x["w"] == wid), 0),
                         "day": next(({"ok": x["ok"] or 0, "bad": x["bad"] or 0} for x in day if x["w"] == wid), {"ok": 0, "bad": 0})})
         return send(200, out)
@@ -417,6 +426,37 @@ def devices(send, method, parts, q, b, mind, learner, store):
     if wid not in ws:
         return send(404, {"error": "no such device"})
     act = parts[1] if len(parts) > 1 else ""
+    if act == "thread" and method == "GET":      # this device as a thread: its tasks with thinking and answer, the live one, its test run
+        return send(200, threads.thread(store, wid, live, feed, _int(q.get("limit")) or 30, _prompt))
+    if act == "live" and method == "GET":        # only what is new since the page last looked: thinking, text, test lines
+        e = live.of_worker(wid) if live else None
+        same = e is not None and str(e["task"]) == str(q.get("task") or "")
+        return send(200, {"live": live.view(e, _int(q.get("text")) or 0 if same else 0, _int(q.get("thinking")) or 0 if same else 0) if live else None,
+                          "feed": feed.since(wid, _int(q.get("feed")) or 0), "testing": feed.testing(wid)})
+    if act == "feed" and parts[2:] == ["ask"] and method == "GET":      # a test runner asks, between cases, whether cfg said stop or skip
+        return send(200, feed.take(wid, q.get("run", "")))
+    if act == "feed" and method == "GET":
+        return send(200, feed.since(wid, _int(q.get("after")) or 0))
+    if act == "feed" and method == "POST":       # the test farm and the eval loop tell what this phone is doing (made-up test data only)
+        return send(201, {"added": feed.add(wid, b.get("lines") if isinstance(b.get("lines"), list) else b)})
+    if act == "tests" and method == "POST":      # cfg's word to the run on this phone: {"stop": true} or {"skip": "<case>"}
+        what = {"stop": True} if b.get("stop") else {"skip": str(b["skip"])} if b.get("skip") else None
+        if what is None:
+            return send(400, {"error": "need stop or skip"})
+        feed.tell(wid, what)
+        feed.add(wid, {"source": (feed.testing(wid) or {}).get("source"), "run": (feed.testing(wid) or {}).get("run"), "kind": "log",
+                       "text": "cfg: stop the tests on this phone" if b.get("stop") else f"cfg: skip {what['skip']}"})
+        return send(200, {"told": what})
+    if act == "steer" and method == "POST":      # a note to the task it is writing now; with nothing running it is a new task for it
+        text = str(b.get("text") or "").strip()
+        if not text:
+            return send(400, {"error": "need text"})
+        tid = live.steer(wid, text) if live else None
+        if tid is not None:
+            return send(200, {"steered": tid})
+        tid = store.add_task({"prompt": text, "kind": str(b.get("kind") or "chat"), "max_tokens": int(b.get("max_tokens") or 400),
+                              "source": "manual"}, want_worker=wid, max_attempts=1)
+        return send(201, {"task": tid})
     if act == "log" and method == "GET":
         after = float(q.get("after") or 0)
         with store.lock:
