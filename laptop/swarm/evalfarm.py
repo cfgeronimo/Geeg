@@ -39,7 +39,9 @@ def load_bank(root: Path = ROOT) -> list[dict]:
         for line in p.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if line and not line.startswith("#"):
-                out.append(json.loads(line))
+                c = json.loads(line)
+                if not c.get("split_only"):     # command goals never go to a phone: no film, no real text
+                    out.append(c)
     return out
 
 
@@ -118,14 +120,17 @@ def replay_items(items: list[dict], phones_api, only: list[str] | None = None, f
     parts = tf.split(list(byid), len(free), tf.load_timings(farm / "timings.json"))
     out: dict[str, list[dict]] = {}
     tf.hold([p["id"] for p in free], farm)
+    import waves
+    gate = waves.default_gate()  # the shared power gate: in waves, a lease per phone (design 3.12)
     try:
         def go(ph, ids):
-            out[ph["id"]] = phones_api.replay(ph, [byid[i] for i in ids], f"eval-{int(time.time())}")
+            with gate.slot(ph["id"]):
+                out[ph["id"]] = phones_api.replay(ph, [byid[i] for i in ids], f"eval-{int(time.time())}")
         ths = [threading.Thread(target=go, args=(free[j], ids), daemon=True) for j, ids in enumerate(parts)]
         for t in ths:
             t.start()
         for t in ths:
-            t.join(1800)
+            t.join(1800 * waves.rounds(len(ths)))
     finally:
         tf.hold([], farm)
     return out

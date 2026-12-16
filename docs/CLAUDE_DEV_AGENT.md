@@ -272,7 +272,8 @@ Notes:
    - Short progress lines go to the outbox as `dev-<stamp>.md`.
    - Everything is scrubbed first. Reports carry ids, areas, counts and money, never answers or case text. Emails, phone numbers, addresses and deny-list names become slots.
 5. **Your yes.** Anything that needs your yes is added to `cfg_yes.jsonl` with an id and posted once as `report-yes-<id>.md`: a model swap on a device, a locked target change, a merge to main, downloads, adding trial cases to the bank, prompt changes. The loop never waits for the answer.
-6. **Inbox.** The Discord bridge writes files to `inbox/*.json` in the form `{"cmd": "play"|"stop"|"pause"|"status"|"yes"|"no", "id"?, "by"}`. Each file is applied, then deleted. "yes" and "no" only record your answer; nothing is applied by the loop.
+6. **Inbox.** The Discord bridge writes files to `inbox/*.json` in the form `{"cmd": "play"|"stop"|"pause"|"status"|"steer"|"run"|"yes"|"no", "id"?, "by"}`. Each file is applied, then deleted. "yes" and "no" only record your answer; nothing is applied by the loop.
+   - `{"cmd": "run", "set": "commands"}` makes the next batch run the command goals (`evalloop/bank/commands.jsonl`, every case, arms A and B, API stand-ins only, never the phones) and presses play if the loop was stopped. It works only with `"commands_run": true` in `settings.json` (off by default); `"commands_arms"` changes the arms. With the switch on, a steer whose text is just "run commands" (or focus `["commands"]` alone) does the same. See docs/COMMANDS.md section 16.
 
 **Crash resume**
 - On start, an unfinished `checkpoint.json` carries on from its case index, and finished cases are skipped.

@@ -376,14 +376,43 @@ class GuardsTest(unittest.TestCase):
         for i in range(1, 9):
             store.upsert_worker({"id": f"P{i}", "serial": f"P{i}", "ip": "127.0.0.1", "token": "t", "ram_gb": 6})
             store.mark_seen(f"P{i}", True, now=now)
-        d = c.Dispatcher(store, max_busy=5, other_busy=lambda: {"P1", "P2", "P3"})
+        d = c.Dispatcher(store, max_busy=5, other_busy=lambda: {"P1"})
+        self.assertEqual(d.max_busy, 3)                 # GEEG_MAX_BUSY above 3 is capped at the gate's 3
         d.run = lambda t, w: None
         ids = [store.add_task({"prompt": str(i)}) for i in range(4)]
         d.tick(now)
         states = [store.get(i)["state"] for i in ids]
-        self.assertEqual(states.count("assigned"), 2)   # 3 busy with agent jobs + 2 = 5
+        self.assertEqual(states.count("assigned"), 2)   # 1 busy with an agent job + 2 = 3
         store.db.close()
         tmp.cleanup()
+
+    def test_dispatcher_takes_a_shared_gate_lease(self):
+        import waves
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store = c.Store(Path(tmp.name) / "s.db")
+        self.addCleanup(store.db.close)
+        now, t = time.time(), [1000.0]
+        for i in range(1, 9):
+            store.upsert_worker({"id": f"P{i}", "serial": f"P{i}", "ip": "127.0.0.1", "token": "t", "ram_gb": 6})
+            store.mark_seen(f"P{i}", True, now=now)
+        g = waves.SharedGate(Path(tmp.name) / "gate", clock=lambda: t[0], heavy=lambda: False)
+        for i, ph in enumerate(("P5", "P6", "P7")):     # another process (workerbake, say) holds 3 leases
+            t[0] += 30
+            self.assertIsNotNone(g.try_acquire(ph, "workerbake", i)[0])
+        t[0] += 30
+        d = c.Dispatcher(store, gate=g, fetch=lambda *a, **k: {"choices": [{"message": {"content": "ok"}}]})
+        tid = store.add_task({"prompt": "x"})
+        self.assertEqual(d.tick(now), [])               # in-process nothing is busy, but the gate says busy3
+        self.assertEqual(store.get(tid)["state"], "queued")
+        g.release("P7", "workerbake", 2)
+        for th in d.tick(now):
+            th.join(10)
+        self.assertEqual(store.get(tid)["state"], "completed")
+        held = g.leases()
+        self.assertEqual(sorted(held), ["P5", "P6"])    # the dispatcher's lease went back after the answer
+        log = [json.loads(x) for x in (Path(tmp.name) / "gate" / "gate.log").read_text().splitlines()]
+        self.assertEqual(log[-1]["holder"], "dispatcher")
 
     def test_worker_deletes_job_files(self):
         import os, sys
@@ -545,9 +574,19 @@ class WorkMemoryTest(unittest.TestCase):
         self.assertTrue(out["verified"])
         self.assertGreater(n, 1)
         self.assertTrue(any(m["kind"] == "fix" for m in out["memory"]))
-        # P2 gets the same kind of task again (practice: the fix is still on trial): its packet carries P1's fix,
-        # and now it passes first time
+        # a practice job reads and writes no pool (design 3.8 guard 4): P2 still fails it, the pool is unchanged
+        before = self.hub.wm.count()
         self.hub.submit({"type": "coding", "prompt": prompt, "worker": "P2", "lane": "practice",
+                         "extra": {"hidden_tests": hidden, "template": "write-run"}})
+        out, n = run_job(self.ws[1], fixes_on_retry=False)
+        self.assertFalse(out["verified"])
+        self.assertEqual(self.hub.wm.count(), before)
+        # once P1's fix is proven for the family (a lesson arm, design steps 15 and 18), P2's real job carries it
+        # and passes first time
+        hid = next(i["hid"] for i in self.hub.wm.items() if i["kind"] == "fix")
+        for _ in range(3):
+            self.hub.wm.credit([hid], True, "m")
+        self.hub.submit({"type": "coding", "prompt": prompt, "worker": "P2",
                          "extra": {"hidden_tests": hidden, "template": "write-run"}})
         out, n = run_job(self.ws[1], fixes_on_retry=False)
         self.assertTrue(out["verified"])
@@ -837,6 +876,7 @@ class TeacherTest(unittest.TestCase):
         files = subprocess.run(["git", "ls-files", "*.py", "*.pyw", "*.sh", "*.json"], cwd=here, capture_output=True,
                                text=True).stdout.split()
         refuses = {"sandbox.py",   # names :8091 only in the list of live ports it refuses to touch
+                   "teacher2.py",  # names :8091 only as FORBIDDEN_PORT, the port it refuses
                    "split/adapters.py",   # names it only as the one port every adapter refuses
                    # the laptop app's own gate (laptop line): the only code allowed to reach :8091
                    "chat.py", "l1ctl.py", "laptop_app.py"}
@@ -883,6 +923,8 @@ class CheckTest(unittest.TestCase):
         def fake(body, timeout=900, wait_s=600):
             self.judged.append(body)
             return {"choices": [{"message": {"content": judge_reply}}]}
+        real = self.agent.llm_post
+        self.addCleanup(setattr, self.agent, "llm_post", real)   # put it back: later test files use the real one
         self.agent.llm_post = fake
         return self.agent.check(self.agent.Run(), {"prompt": "task", "extra": {"check": c}}, self.cwd)
 
@@ -994,8 +1036,12 @@ class LanesTest(unittest.TestCase):
         self.assertTrue(self.hub.next_for(self.ws[1]))
 
     def test_practice_only_when_idle_and_stops_for_real_work(self):
-        suite = {"coding": [{"name": "c1", "prompt": "write f", "hidden": "assert 1"}]}
+        suite = {"coding": [{"name": "c1", "prompt": "write f", "hidden": "assert 1"}],
+                 "reasoning": [{"name": "r1", "prompt": "what is 6 times 7", "answer": 42}]}
         ok = lambda w, now: True  # noqa: E731
+        self.assertEqual(self.hub.settings()["practice"], "off")                       # off by default
+        self.assertEqual(self.hub.practice_once(self.ws, suite, available=ok), [])
+        self.hub.settings({"practice": "on"})
         self.hub.submit({"type": "shell", "prompt": "true"})
         self.assertEqual(self.hub.practice_once(self.ws, suite, available=ok), [])   # real work waiting
         self.hub.next_for(self.ws[0])
@@ -1003,6 +1049,8 @@ class LanesTest(unittest.TestCase):
         self.assertEqual(len(ids), 1)                                                  # P1 is busy
         p = self.hub.next_for(self.ws[1])
         self.assertEqual((p["lane"], p["task"]), ("practice", ids[0]))
+        self.assertNotIn("hidden_tests", p["extra"])                                   # never copied (guard 3)
+        self.assertTrue(p["extra"]["memory_off"])                                      # guard 4
         self.hub.max_busy = 2
         self.hub.submit({"type": "shell", "prompt": "urgent"})       # all slots busy: the practice job stops
         self.assertEqual(self.hub.still(self.ws[1], ids[0]), {"go": False, "note": []})
@@ -1053,6 +1101,7 @@ class ContextJobTest(unittest.TestCase):
         def fake(body, timeout=900, wait_s=600):
             self.prompts.append(body)
             return {"choices": [{"message": {"content": "done"}}], "timings": {"cache_n": 300, "prompt_n": 100}}
+        self.addCleanup(setattr, agent, "llm_post", agent.llm_post)
         agent.llm_post = fake
 
     def tearDown(self):
@@ -1181,6 +1230,21 @@ class PoolStatesTest(unittest.TestCase):
         self.hub.wm.close()
         self.tmp.cleanup()
 
+    def tried(self, w, passed):
+        """A trial lesson tried on this phone's family (practice no longer carries the pool, design 3.8 guard 4;
+        trial lessons get their uses from lesson arms later): the hub's credit rule, called directly."""
+        items = [i["hid"] for i in self.hub.wm.items() if self.hub.wm.state_for(i["hid"], self.ah.model_family(w["model"]))
+                 == "trial"]
+        self.hub.wm.credit(items, bool(passed), self.ah.model_family(w["model"]))
+        return items
+
+    def test_practice_job_carries_no_pool_and_changes_nothing(self):
+        self.hub.pool_push([{"kind": "lesson", "ttype": "reasoning", "topic": "pencils dollars",
+                             "text": "Divide the money by the price of one pencil.", "evidence": "seed"}])
+        hid = self.hub.wm.items()[0]["hid"]
+        self.assertEqual(self.graded(self.ws[0], "practice", True), [])
+        self.assertEqual(self.hub.wm.families(hid), {})
+
     def graded(self, w, lane, passed):
         """A graded reasoning job (known answer) on this phone; returns the pool items its packet carried."""
         self.hub.submit({"type": "reasoning", "prompt": "How many pencils for 2.80 dollars at 0.40 each?",
@@ -1199,7 +1263,7 @@ class PoolStatesTest(unittest.TestCase):
         for w in self.ws:
             self.assertEqual(self.graded(w, "real", True), [])            # trial: not on real work
             n = 0
-            while self.graded(w, "practice", False):                       # practice tries it; it hurts
+            while self.tried(w, False):                                    # a trial use; it hurts
                 n += 1
                 self.assertLessEqual(n, 5)
             fam = self.ah.model_family(w["model"])
@@ -1213,8 +1277,8 @@ class PoolStatesTest(unittest.TestCase):
                              "text": "Divide the money by the price of one pencil.", "evidence": "seed"}])
         hid = self.hub.wm.items()[0]["hid"]
         qwen, gemma = self.ws
-        self.graded(qwen, "practice", True)
-        self.graded(qwen, "practice", True)
+        self.tried(qwen, True)
+        self.tried(qwen, True)
         self.assertEqual(self.hub.wm.state_for(hid, "qwen"), "proven")
         self.assertEqual(self.graded(qwen, "real", True), [hid])           # proven: now on real work for qwen
         self.assertEqual(self.graded(gemma, "real", True), [])             # not yet for gemma
