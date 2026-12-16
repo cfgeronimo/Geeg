@@ -36,6 +36,18 @@ from learner import model_key, model_size_b
 
 THINK_KINDS = {"BIG_THINKING", "LONG_RESEARCH", "CODE_OR_BUILD"}
 KEEP_RECENT = 16
+
+
+def plain_answer(m: dict) -> bool:
+    """True when this stored answer was written with nothing of cfg's in front of the model."""
+    meta = m.get("meta")
+    return isinstance(meta, dict) and not (meta.get("memories") or meta.get("files") or meta.get("past") or meta.get("model") == "memory"
+                                           or meta.get("product") or meta.get("job"))
+
+
+def off_laptop(w: dict) -> bool:
+    """A worker phone (P1…) or a free hosted model (C1…): nothing personal goes there."""
+    return bool(re.fullmatch(r"[PC]\d+", str(w.get("id") or "")))
 SUMMARIZE_AFTER = 24
 REMEMBER = re.compile(r"^\s*(?:geeg,?\s*)?(?:please\s+)?(?:remember|note)\s+(?:that\s+)?(.{3,})$", re.I | re.S)
 TEACH = re.compile(r"^\s*(?:from now on|always|never|next time)\b(.{3,})$", re.I | re.S)
@@ -290,6 +302,7 @@ class ChatEngine:
                 hits = []
             if hits:
                 used["recalled"] += len(hits)
+                used["past"] = len(hits)
                 parts.append("From cfg's past conversations (use what answers the question, say when it was if a date is given):\n" + "\n".join(
                     f"- ({time.strftime('%Y-%m-%d', time.localtime(h['at'])) if h['at'] else 'undated'}) {h['text'][:600]}" for h in hits))
         pid = conv.get("project")
@@ -327,11 +340,28 @@ class ChatEngine:
                 f"- {w['title']} — {w['snippet']} ({w['url']})" for w in web))
         return ("Keep in mind:\n\n" + "\n\n".join(parts)) if parts else "", used
 
-    def messages(self, conv: dict, keep: str) -> list[dict]:
+    def messages(self, conv: dict, keep: str, clean: bool = False) -> list[dict]:
+        """clean: for a worker phone or a hosted model. Earlier turns go along only when their answer was written
+        without cfg's memory, files, project or past chats; the rest stay on the laptop with the memory itself."""
         msgs = [{"role": "system", "content": self.system_text()}]
         if keep:
             msgs.append({"role": "system", "content": keep})
         hist = [m for m in conv["messages"] if m["id"] > (conv.get("summarized_upto") or 0)][-KEEP_RECENT:]
+        if clean:
+            last = max((i for i, m in enumerate(hist) if m["role"] == "user"), default=None)
+            ok, turn = [], []
+            for i, m in enumerate(hist + [None]):
+                if m is None or m["role"] == "user":      # a turn: cfg's line and the answers to it
+                    answers = [x for x in turn if x["role"] == "assistant"]
+                    if turn and answers and not conv.get("project") and all(plain_answer(x) for x in answers):
+                        ok += turn
+                    turn = []
+                if m is not None:
+                    if i == last:
+                        ok.append(m)      # the request itself
+                    elif last is None or i < last:
+                        turn.append(m)
+            hist = ok
         msgs += [{"role": m["role"], "content": m["content"]} for m in hist
                  if m["role"] in ("user", "assistant") and not m["content"].startswith("(No answer:")]
         return msgs
@@ -463,12 +493,15 @@ class ChatEngine:
                     and route["tool"] in (None, "calculator", "clock")):
                 diff = ladder_mod.difficulty(text, route["kind"], route.get("est_parts") or 1)
                 personal = bool(used["files"]) or bool(conv.get("project")) or bool(recalled)
+                # anything of cfg's in the prompt (the memory block is there on nearly every turn): the answer may quote
+                # it, so only Claude or the code checks may look at that answer, never a worker phone
+                private = personal or bool(used["memories"]) or bool(conv.get("summary"))
                 bare = None
-                if route["route"] == "worker" or (diff <= 1 and not personal):
-                    bare = self.messages(conv, "Keep in mind:\n\nTool result, exact, use it as it is: " + helper if helper else "")
+                if not personal and (route["route"] == "worker" or diff <= 1):
+                    bare = self.messages(conv, "Keep in mind:\n\nTool result, exact, use it as it is: " + helper if helper else "", clean=True)
                 if diff >= 1:
                     lr = self.climb(text, route["kind"] if route["route"] == "worker" else kind, msgs, bare, diff, helper, emit, stop,
-                                    float(opts.get("budget_s") or ladder_mod.BUDGET_S), int(opts.get("max_tokens") or 700))
+                                    float(opts.get("budget_s") or ladder_mod.BUDGET_S), int(opts.get("max_tokens") or 700), personal=private)
                     if bare is not None and not (lr and lr.get("level") == "phone"):
                         threading.Thread(target=self._practice_quietly, args=(text, route["kind"] if route["route"] == "worker" else kind, bare),
                                          daemon=True).start()
@@ -480,6 +513,9 @@ class ChatEngine:
                             answer.append(lr["text"])
                             emit("token", {"text": lr["text"]})
                             meta.update(model=lr["model"], worker=lr["by"], checked_by=lr.get("checked_by") or None)
+                            if lr.get("level") == "phone":      # the phone saw none of it
+                                meta.update(memories=[], files=[])
+                                meta.pop("past", None)
                             pictured = True
                         elif lr["climbs"]:
                             emit("step", {"text": "Moving up to " + lr["top_label"]})
@@ -529,9 +565,10 @@ class ChatEngine:
                 meta.update(model=model_key(w.get("model")), worker=w["id"])
                 if w["id"][:1] in ("C", "P") and w["id"][1:].isdigit() and not raw:
                     # a hosted model or a worker phone: your memory and project files stay on the laptop, only the chat goes out
-                    msgs = self.messages(conv, "")
+                    msgs = self.messages(conv, "", clean=True)
                     meta.update(memories=[], files=[])
-                    emit("step", {"text": "Memory and files kept on the laptop"})
+                    meta.pop("past", None)
+                    emit("step", {"text": "Memory, files and earlier personal turns kept on the laptop"})
                 emit("step", {"text": "Thinking" if think else "Writing", "worker": w["id"], "model": meta["model"]})
                 started = [False]
 
@@ -620,9 +657,12 @@ class ChatEngine:
 
     # ----- smallest first, checked, then escalate (ladder.py) -----
     def climb(self, question: str, kind: str, full: list[dict], bare: list[dict] | None, diff: int, exact: str | None, emit,
-              stop: threading.Event, budget: float, max_tokens: int = 700) -> dict | None:
+              stop: threading.Event, budget: float, max_tokens: int = 700, personal: bool = True) -> dict | None:
         """Runs the levels below the top. None: nothing below the top to try. bare: the messages without anything
-        personal, for a worker phone; None keeps phones out (the request needs cfg's memory or files)."""
+        personal, for a worker phone; None keeps phones out (the request needs cfg's memory or files).
+        personal: `full` held something of cfg's (memory, files, a project, past chats, a hand-off from the phone), so
+        the laptop model's answer may quote it. Such an answer is checked by Claude or by the code checks alone; it is
+        never sent to a worker phone to be checked."""
         now = time.time()
         ws = {w["id"]: w for w in self.store.workers(with_token=True)}
         l1 = ws.get("L1") if "L1" in ws and c.is_available(ws["L1"], now) and "L1" not in self.learner.held and not self.learner.too_hot(ws["L1"]) else None
@@ -650,7 +690,7 @@ class ChatEngine:
                               "check": check, "check_label": "L1" if l1 else "Claude"})
         if l1:
             other = None
-            if not helm and self.hub is not None:      # no Claude: a phone of another model family gives the second opinion
+            if not helm and not personal and self.hub is not None:      # no Claude: a phone of another model family gives the second opinion
                 fam = prompts.family(l1.get("model"))
                 checkers = [ws[d["id"]] for d in self.hub.usable("check") if d["id"] in ws]
                 # another family first; failing that the biggest phone still catches slips, though not shared mistakes

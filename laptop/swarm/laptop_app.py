@@ -91,6 +91,9 @@ PRODUCT_TYPES = {".md": "text/markdown; charset=utf-8", ".html": "text/html; cha
                  ".py": "text/plain; charset=utf-8", ".txt": "text/plain; charset=utf-8", ".png": "image/png",
                  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+HANDOFF = "laptop app hand-off"      # the heavy lock's holder name while a hand-off from the phone runs
+V1_QUEUE_S = 45             # how long a hand-off waits for its turn and for the heavy lock
+V1_QUEUE_CALL_S = 8         # the same in a live call, where cfg is listening to silence
 V1_JOB_WAIT_S = 140         # how long an N30 hand-off waits for a swarm job before the brain answers alone
 PART_DEADLINE_S = 90       # a job part that runs longer than this on one worker is moved
 WAIT_MAX_S = 30
@@ -296,7 +299,7 @@ class LearningDispatcher(c.Dispatcher):
                     th.start()
                     started.append(th)
                 continue
-            if (t["request"].get("job") or t["request"].get("test_run")) and (heavy.other(now=now) or {}).get("who") not in (None, "bench"):
+            if (t["request"].get("job") or t["request"].get("test_run")) and (heavy.other(now=now) or {}).get("who") not in (None, "bench", HANDOFF):
                 continue                  # another session has the laptop's one heavy turn: background work waits for it
             avoid = set(t["request"].get("avoid") or [])
             held = self.learner.held      # on hold: only work cfg sends to that device by name
@@ -853,6 +856,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             "recall": getattr(engine, "recall", None), "imports": getattr(engine, "imports", None)}
     Base = c.make_handler(store, token)
     cloud_lock = threading.Lock()   # one paid request at a time
+    v1_turn = threading.Lock()      # one hand-off from the phone at a time; the next one waits its turn
     page = (HERE / "desktop.html").read_bytes() if (HERE / "desktop.html").exists() else b"<h1>Geeg</h1>"
 
     class H(Base):
@@ -1162,9 +1166,30 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
 
         # ----- OpenAI-compatible -----
         def chat(self, b: dict):
+            """A hand-off from the phone obeys the laptop load rule: one at a time, behind any other heavy job, and it
+            holds the heavy lock while a model on this laptop works. When the lock stays taken, nothing on the laptop's
+            GPU is used: Claude answers when it is on, otherwise the phone is told the laptop is busy."""
             msgs = b.get("messages")
             if not isinstance(msgs, list) or not msgs:
                 return self.send(400, {"error": {"message": "need messages"}})
+            call = bool(isinstance(b.get("geeg"), dict) and b["geeg"].get("call"))
+            end = time.time() + (V1_QUEUE_CALL_S if call else V1_QUEUE_S)
+            if not v1_turn.acquire(timeout=max(0.1, end - time.time())):
+                return self.send(503, {"error": {"message": "geeg: the laptop is busy with another question"}})
+            local = False
+            try:
+                while True:
+                    local = heavy.room() is None and heavy.take("phone hand-off", HANDOFF)
+                    if local or time.time() >= end:
+                        break
+                    time.sleep(0.5)
+                return self.chat_turn(b, msgs, local)
+            finally:
+                if local:
+                    heavy.release(HANDOFF)
+                v1_turn.release()
+
+        def chat_turn(self, b: dict, msgs: list, local: bool):
             model = str(b.get("model") or "geeg-auto")
             text = prompt_of(b)
             kind = model[5:] if model.startswith("geeg-") and model[5:] in MIN_MODEL_B else classify(text)
@@ -1174,7 +1199,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             if hub and model == "geeg-auto":      # the hub's log and its no-model helpers (calculator, clock) cover the N30's hand-offs too
                 d = hub.route(text)
                 hid = hub.log("n30", text, d, ref="v1")
-                if d["route"] == "swarm":
+                if d["route"] == "swarm" and local:
                     # the chosen brain plans and merges, the phones and the laptop model do the parts. The phone waits
                     # about three minutes at most, so parts get a short deadline and the brain answers alone if it runs long.
                     jid = jobs.add(text, None, "research" if d["kind"] == "LONG_RESEARCH" else d["kind"], True, max(mt, 700), "v1",
@@ -1200,7 +1225,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                         msgs = list(msgs)
                         msgs[i] = {**msgs[i], "content": msgs[i]["content"] + "\n\n(Tool result, exact, use it as it is: " + extra + ")"}
             g = b.get("geeg") if isinstance(b.get("geeg"), dict) else {}
-            if (v is None and model == "geeg-auto" and hub and engine is not None and getattr(engine, "ladder", None) is not None
+            if (v is None and local and model == "geeg-auto" and hub and engine is not None and getattr(engine, "ladder", None) is not None
                     and d["route"] == "direct" and d["product"] == "answer" and d["tool"] in (None, "calculator", "clock")):
                 # smallest first for the N30's hand-offs too: the laptop model answers, another device checks, Claude only
                 # when that fails. No worker phone here: the phone's own messages can carry cfg's memory.
@@ -1231,6 +1256,11 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                 pass
             elif model.startswith("cloud-"):
                 v = self.paid(model[6:], with_persona(msgs, vault), mt)
+            elif not local:      # another heavy job has the laptop and Claude is not there: the phone answers by itself
+                h = heavy.other(HANDOFF)
+                if hub and hid:
+                    hub.finish(hid, seconds=round(time.time() - t0, 1), ok=False, note="laptop busy: " + (h["what"] if h else heavy.room() or "busy"))
+                return self.send(503, {"error": {"message": "geeg: the laptop is busy" + (f" with {h['what']}" if h else "")}})
             elif model == "geeg-swarm":
                 v = handoff_view(store, jobs, public_id("j", jobs.add(text, None, "research", True, mt, "v1")))
             else:

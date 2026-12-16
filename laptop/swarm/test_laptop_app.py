@@ -423,6 +423,28 @@ class HttpTest(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"{}")
 
+    def test_a_phone_handoff_waits_its_turn_behind_a_heavy_job(self):
+        import heavy
+        body = {"model": "geeg-auto", "messages": [{"role": "user", "content": "Say hello in French."}]}
+        old = a.V1_QUEUE_S
+        a.V1_QUEUE_S = 1
+        try:
+            self.assertTrue(heavy.take("a build", "n30 thread"))
+            before, t0 = len(self.f.calls), time.time()
+            code, r = self.call("/v1/chat/completions", body, tok=PHONE)
+            self.assertEqual(code, 503)                                  # no Claude here: the phone answers by itself
+            self.assertIn("busy with a build", r["error"]["message"])
+            self.assertGreaterEqual(time.time() - t0, 0.9)               # it waited for its turn first
+            self.assertEqual(heavy.holder()["who"], "n30 thread")        # and never took the lock from the build
+            self.assertEqual(len(self.f.calls), before)                  # no model was asked meanwhile
+            heavy.release("n30 thread")
+            code, r = self.call("/v1/chat/completions", body, tok=PHONE)
+            self.assertEqual(code, 200)
+            self.assertIsNone(heavy.holder())                            # given back afterwards
+        finally:
+            a.V1_QUEUE_S = old
+            heavy.release("n30 thread")
+
     def test_hub_logs_handoffs_and_v1_and_sends_small_jobs_to_a_phone(self):
         from hub import Hub
         from triage import Triage

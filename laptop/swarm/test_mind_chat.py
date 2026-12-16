@@ -746,7 +746,8 @@ class FitTest(unittest.TestCase):
                        streamer=fs)
         cid = m.new_conversation()["id"]
         for i in range(12):                 # a long chat: a phone gets no memory, so the history is what must be cut
-            m.add_message(cid, "user" if i % 2 == 0 else "assistant", f"turn {i}: " + "the shelves are deep " * 150)
+            m.add_message(cid, "user" if i % 2 == 0 else "assistant", f"turn {i}: " + "the shelves are deep " * 150,
+                          None if i % 2 == 0 else {"worker": "P5", "memories": [], "files": []})      # answered by a phone: may go along
         evs = []
         e.turn(cid, "In one sentence, what can you do?", {"model": "P5", "thinking": False}, lambda ev, d: evs.append((ev, d)))
         body = fs.bodies[0]
@@ -816,6 +817,25 @@ class PracticeTest(unittest.TestCase):
         e, l, _ = self.make("Isaac Asimov wrote Dune.", '{"pass": false, "why": "wrong author"}')
         self.assertEqual(e.practice("Who wrote Dune?", "QUICK_ANSWER", self.BARE)["result"], "fail")
         self.assertEqual(l.quality("QUICK_ANSWER", "Qwen3.5-2B.Q4_K_M.gguf"), (0, 1))
+
+    def test_a_phone_gets_no_earlier_turn_that_used_anything_personal(self):
+        e, l, calls = self.make("x", "{}")
+        conv = {"messages": [
+            {"id": 1, "role": "user", "content": "what is the test word?", "meta": None},
+            {"id": 2, "role": "assistant", "content": "The test word is plum-tango.", "meta": {"worker": "L1", "memories": [7], "files": []}},
+            {"id": 3, "role": "user", "content": "capital of Australia?", "meta": None},
+            {"id": 4, "role": "assistant", "content": "Canberra.", "meta": {"worker": "P1", "memories": [], "files": []}},
+            {"id": 5, "role": "user", "content": "what did I say about the shed?", "meta": None},
+            {"id": 6, "role": "assistant", "content": "You chose the green one.", "meta": {"worker": "L1", "memories": [], "files": [], "past": 2}},
+            {"id": 7, "role": "user", "content": "and of Canada?", "meta": None}]}
+        sent = json.dumps(e.messages(conv, "", clean=True)[1:])
+        self.assertNotIn("plum-tango", sent)
+        self.assertNotIn("test word", sent)              # cfg's own line of that turn stays too
+        self.assertNotIn("green one", sent)
+        self.assertIn("Canberra", sent)
+        self.assertIn("and of Canada?", sent)
+        self.assertNotIn("Canberra", json.dumps(e.messages(dict(conv, project=3), "", clean=True)[1:]))      # a project chat: only the request
+        self.assertIn("plum-tango", json.dumps(e.messages(conv, "")))                                        # the laptop model keeps it all
 
     def test_no_practice_on_a_held_phone_or_when_switched_off(self):
         e, l, calls = self.make("x", "{}")
