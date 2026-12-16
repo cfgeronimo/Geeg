@@ -146,9 +146,12 @@ class AppPhones:
             return "model could not be placed in the app's folder"
         return None
 
-    def run_cases(self, ph, name: str | None, timeout: float, model: str | None = None) -> str:
-        """name None: the app's own built-in cases (tool, sorter, recall, ...; chat skipped without a model)."""
-        args = (["-e", "cases", name] if name else []) + (["-e", "model", model] if model else [])
+    def run_cases(self, ph, name: str | None, timeout: float, model: str | None = None,
+                  memory_pack: str | None = None) -> str:
+        """name None: the app's own built-in cases (tool, sorter, recall, ...; chat skipped without a model).
+        memory_pack: a pack file already in FILES, loaded into the memory store before the first case."""
+        args = (["-e", "cases", name] if name else []) + (["-e", "model", model] if model else []) \
+            + (["-e", "memory_pack", memory_pack] if memory_pack else [])
         out = str(self.p.adb(ph["serial"], "shell", "am", "instrument", "-w", "-r", "-e", "class",
                              "app.geeg.farm.FarmReplayTest", *args, tf.RUNNER, check=False, timeout=timeout))
         log = tf.FARM / "evalapp" / f"{ph['id']}.log"   # the runner's own words, for when a phone gives no answers
@@ -238,14 +241,45 @@ def prepare(ph, apk, test_apk, model: Path, api, tfp, apk_fast=None) -> str | No
     return None
 
 
-def play(ph, items, api, tfp, run_id, log, feed=None, model: str | None = None) -> dict:
+PACK_KINDS = ("PERSON", "FACT", "NOTE", "PREFERENCE", "EVENT")
+
+
+def make_pack(items: int, out_dir: Path | None = None, rows: list[dict] | None = None) -> Path:
+    """evalbrain's made-up memory pack of `items` facts as a JSON-lines file, only {"category","text"} with an allowed
+    category, through the privacy gate (raises privacy.Refused)."""
+    import evalbrain
+    import privacy
+    rows = rows if rows is not None else evalbrain.memory_pack(items)
+    keep = [{"category": str(r["category"]), "text": str(r["text"])} for r in rows
+            if str(r.get("category")) in PACK_KINDS and str(r.get("text", "")).strip()]
+    privacy.gate(keep, "eval/memory_pack")
+    p = Path(out_dir or tempfile.gettempdir()) / f"memory-pack-{len(keep)}.jsonl"
+    p.write_text("".join(json.dumps(r) + "\n" for r in keep), encoding="utf-8")
+    return p
+
+
+def pack_setup(rows: list[dict]) -> tuple[list[dict], int | None]:
+    """Takes the app's "_memory_pack" setup line out of the results: (case rows, M items in memory or None)."""
+    m, keep = None, []
+    for r in rows:
+        if r.get("id") == "_memory_pack":
+            hit = re.search(r"(\d+)\s+items in memory", str(r.get("got") or r.get("text") or r))
+            m = int(hit[1]) if hit else m
+        else:
+            keep.append(r)
+    return keep, m
+
+
+def play(ph, items, api, tfp, run_id, log, feed=None, model: str | None = None, pack: Path | None = None) -> dict:
     """The phone's share of cases in chunks; stops the phone on no answers or an answer over 180 s. Lines go to the
     laptop app's device thread; between chunks cfg may stop the phone or skip a case there."""
     import evalbrain
     from feed import NoFeed
     feed = feed or NoFeed()
     pid = ph["id"]
-    st = {"phone": pid, "rows": [], "stopped": None, "partial": False}
+    st = {"phone": pid, "rows": [], "stopped": None, "partial": False, "memory_items": None}
+    if pack:
+        api.push_file(ph, pack, FILES, pack.name)
     name = f"cases-{run_id}-{pid}.jsonl"
     cases_file = Path(tempfile.gettempdir()) / name
     todo, n = list(items), 0
@@ -279,8 +313,12 @@ def play(ph, items, api, tfp, run_id, log, feed=None, model: str | None = None) 
                 feed.line(pid, "case", case=it["id"], text=it.get("say") or "\n---\n".join(it.get("turns") or []))
             cases_file.write_text("".join(json.dumps(c) + "\n" for c in phone_cases(part)), encoding="utf-8")
             api.push_file(ph, cases_file, FILES, name)
-            api.run_cases(ph, name, timeout=CASE_LIMIT_MS / 1000 * len(part) + 120, model=model)
-            got = api.results(ph)
+            api.run_cases(ph, name, timeout=CASE_LIMIT_MS / 1000 * len(part) + 120, model=model,
+                          **({"memory_pack": pack.name} if pack else {}))
+            got, m = pack_setup(api.results(ph))
+            if m is not None:
+                st["memory_items"] = m
+                feed.line(pid, "setup", text=f"memory pack: {m} items in memory")
             st["rows"] += got
             byid = {i["id"]: i for i in part}
             for r in got:
@@ -317,7 +355,10 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
         root: Path = ef.ROOT, sh=ef._sh, push: bool = True, farm: Path = tf.FARM, log=print,
         sets: tuple[str, ...] = ("dev", "regression", "heldout"), meta: dict | None = None,
         limit: int | None = None, case_files: list[Path] | None = None, only_ids: list[str] | None = None,
-        feed=None, apk_fast: str | None = None, nonmodel: tuple[str, ...] = (), tier: int | None = 1) -> dict:
+        feed=None, apk_fast: str | None = None, nonmodel: tuple[str, ...] = (), tier: int | None = 1,
+        pack_items: int = 0) -> dict:
+    """pack_items > 0: preload evalbrain's made-up memory pack of that size (tier 2+; install fresh per tier) and
+    write meta.json memory_items from what the app reports it holds."""
     allowed: list = []
     bad = tf.scan_apk(apk, allowed) + tf.scan_apk(test_apk, allowed) + (tf.scan_apk(apk_fast, allowed) if apk_fast else [])
     if bad:
@@ -342,6 +383,7 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
     shares = split_by_area(items, [p["id"] for p in free])
     byid = {p["id"]: p for p in free}
     states: dict[str, dict] = {}
+    pack = make_pack(pack_items) if pack_items else None
     tf.hold(list(shares) + [p["id"] for p in small], farm)
     t0 = time.time()
     app_rows: list[dict] = []
@@ -371,7 +413,7 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
                 ready.append(pid)
 
         def one(pid):
-            states[pid] = play(byid[pid], shares[pid], api, tfp, run_id, log, feed, model.name)
+            states[pid] = play(byid[pid], shares[pid], api, tfp, run_id, log, feed, model.name, pack)
         threads = [threading.Thread(target=one, args=(pid,), daemon=True) for pid in ready]
         for th in threads:
             th.start()
@@ -426,8 +468,12 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
             [{k: r.get(k) for k in ("phone", "id", "kind", "pass", "ms", "error")} for r in app_rows], indent=1) + "\n")
     (root / "runs" / run_id / "run.json").write_text(json.dumps(
         {"run": run_id, "model": model.name, "phones": sorted(states), "sets": list(sets), **(meta or {})}, indent=1) + "\n")
+    held = {p: st.get("memory_items") for p, st in states.items() if st.get("memory_items") is not None}
+    if pack and held:  # what the app says it holds, not what was asked for; the smallest if phones differ
+        meta = dict(meta or {}, memory_items=min(held.values()), memory_items_by_phone=held)
     if meta and "memory_items" in meta:  # the memory tier evalbrain scores against
-        (root / "runs" / run_id / "meta.json").write_text(json.dumps({"memory_items": meta["memory_items"]}) + "\n")
+        (root / "runs" / run_id / "meta.json").write_text(json.dumps(
+            {k: meta[k] for k in ("memory_items", "memory_items_by_phone") if k in meta}) + "\n")
     sh([sys.executable, "evalbrain.py", "packet", "--run", run_id]
        + [x for p in (case_files or []) for x in ("--cases", str(Path(p).resolve()))], HERE)
     if push:

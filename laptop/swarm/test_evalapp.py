@@ -177,3 +177,52 @@ class EvalAppTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PackApi(Api):
+    """The farm app's memory-pack setup line (stub): "_memory_pack", kind setup, "N added, M items in memory"."""
+
+    def __init__(self, held=17, **kw):
+        super().__init__(**kw)
+        self.held, self.packs = held, []
+
+    def push_file(self, ph, local, remote_dir, name):
+        if name.startswith("memory-pack-"):
+            self.packs.append((ph["id"], name, Path(local).read_text(encoding="utf-8")))
+            return
+        super().push_file(ph, local, remote_dir, name)
+
+    def run_cases(self, ph, name, timeout, model=None, memory_pack=None):
+        self.log.append(("cases", ph["id"], memory_pack))
+
+    def results(self, ph):
+        out = super().results(ph)
+        return ([{"id": "_memory_pack", "kind": "setup", "ms": 900,
+                  "got": f"12 added, {self.held} items in memory"}] + out) if out else out
+
+
+class MemoryPackTest(EvalAppTest):
+    def test_pack_is_pushed_named_on_each_run_and_meta_has_what_the_app_holds(self):
+        api = PackApi(held=17)
+        self.go(api, pack_items=12)
+        self.assertTrue(api.packs)
+        for _, name, body in api.packs:
+            rows = [json.loads(l) for l in body.splitlines()]
+            self.assertTrue(rows and all(set(r) == {"category", "text"} for r in rows))
+            self.assertTrue(all(r["category"] in ea.PACK_KINDS for r in rows))
+        self.assertTrue(all(x[2] and x[2].startswith("memory-pack-") for x in api.log if x[0] == "cases"))
+        meta = json.loads((self.root / "runs" / "r1" / "meta.json").read_text())
+        self.assertEqual(meta["memory_items"], 17)                   # the app's count, not the 12 asked for
+        self.assertNotIn("_memory_pack", {r["case"] for r in self.rows()})
+
+    def test_no_pack_no_flag(self):
+        api = PackApi()
+        self.go(api)
+        self.assertFalse(api.packs)
+        self.assertTrue(all(x[2] is None for x in api.log if x[0] == "cases"))
+
+    def test_only_allowed_categories_and_fields_go_out(self):
+        p = ea.make_pack(0, Path(self.tmp.name), rows=[{"category": "FACT", "text": "The made-up shed code is 1",
+                                                        "secret": 1}, {"category": "CONTACT", "text": "x"}])
+        self.assertEqual([json.loads(l) for l in p.read_text().splitlines()],
+                         [{"category": "FACT", "text": "The made-up shed code is 1"}])
