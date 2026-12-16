@@ -564,7 +564,8 @@ def audited(key: str, every: int) -> bool:
 
 
 def grade_open(ctx: Ctx, results=None, run=None, bank=None, evalloop=None, use_cache: bool = True,
-               limit: int | None = None, max_tokens: int = 400) -> dict:
+               limit: int | None = None, max_tokens: int = 2000) -> dict:
+    # max_tokens: the judges (Fable 5.2, Opus 5.5) think before the verdict and thinking counts here; 400 cut it
     ev = Path(evalloop or EVALLOOP)
     path = Path(results) if results else ev / "runs" / str(run) / "split_results.jsonl"
     if not path.exists():

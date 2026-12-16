@@ -54,6 +54,8 @@ COSTS = ("free_local", "free_cloud", "plan_capped", "paid_dev", "paid")
 # unless cfg picks it (ClaudeApi(dev_ok=True), a profile with "purpose": "test", or GEEG_PAID_DEV=1).
 ROLES = ("step", "plan", "check", "merge")
 LAPTOP_MODEL_PORT = 8091            # the laptop 9B's own llama-server: refused for every adapter (only :8770 may call it)
+TOOLS_MARK = "PHONE TOOLS"          # split/casectx.py's tools block: a system text with it gives the model the phone's tools
+THINK_ROOM = 2000                   # extra max_tokens for a model whose thinking is always on (it counts as output)
 _LOCK = threading.Lock()
 
 
@@ -169,8 +171,11 @@ class Adapter:
     def system_for(self, system: str) -> str:
         """A stand-in for a small local model is told to answer like one (laptop_app.SIM_SYSTEM in spirit)."""
         if self.simulated and 0 < self.size_b <= 9:
+            # a case run with the phone's tools (casectx) gives them in the system text: then "no tools" would be false
+            how = ("with no web of your own and no thinking aloud; the phone tools below are yours"
+                   if TOOLS_MARK in (system or "") else "with no tools, no web and no thinking aloud")
             note = (f"You are standing in for a small local {self.size_b:g}-billion-parameter model in a test. Answer "
-                    "the way such a model would: plainly and briefly, with no tools, no web and no thinking aloud.")
+                    f"the way such a model would: plainly and briefly, {how}.")
             return (note + "\n\n" + system).strip()
         return system
 
@@ -587,6 +592,13 @@ class ClaudeApi(Adapter):
     def allowed(self) -> bool:
         return self.cost != "paid_dev" or self.dev_ok or os.environ.get("GEEG_PAID_DEV") == "1"
 
+    def room(self, max_tokens) -> int:
+        """max_tokens to send: a model whose thinking is always on (Fable 5.2, Opus 5.5) spends output tokens on
+        thinking first, so a small budget (a 400-token merge, a 20-token pick) came back cut or empty; it gets
+        THINK_ROOM more."""
+        n = int(max_tokens)
+        return n + THINK_ROOM if (_models.MODELS.get(self.model) or {}).get("thinking") == "always" else n
+
     def module(self):
         if self.api is None:
             self.api = load_claudeapi()
@@ -615,7 +627,7 @@ class ClaudeApi(Adapter):
         api = self.module()
         t0 = time.monotonic()
         try:
-            r = api.complete(prompt, model=self.model, system=system, max_tokens=int(max_tokens),
+            r = api.complete(prompt, model=self.model, system=system, max_tokens=self.room(max_tokens),
                              json_schema=json_schema, effort=self.effort, cache_system=self.cache_system,
                              timeout_s=timeout_s, tag=self.tag)
         except Exception as e:                          # noqa: BLE001 - mapped below

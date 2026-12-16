@@ -35,7 +35,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import adapters as adapters_mod
-from . import codeops, splitrun
+from . import casectx, codeops, splitrun
 
 EVALLOOP = Path(__file__).resolve().parents[3] / "evalloop"
 BANK = EVALLOOP / "bank"
@@ -213,9 +213,11 @@ def dry_adapters() -> dict:
 
 # ---------- the loop ----------
 def run_arms(cases: list[dict], ads: dict, *, run: str, arms=ARMS, runs_dir=RUNS, budget_s: float = 300,
-             names=(), runner=None, job_root=None, log=print) -> list[dict]:
+             names=(), runner=None, job_root=None, log=print, case_context: bool = True) -> list[dict]:
     """Every case in every arm, one after another. split_results.jsonl starts empty for this batch, and each row
-    is appended as it is made, so a stopped run keeps what it has."""
+    is appended as it is made, so a stopped run keeps what it has. case_context: every arm gets what the case
+    takes for granted on the phone (casectx: saved facts, and the phone's tools for a "tools" case), the same
+    text in every arm; False sends the bare "say" as before."""
     runner = runner or splitrun.run_task
     out_dir = Path(runs_dir) / run
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -225,9 +227,13 @@ def run_arms(cases: list[dict], ads: dict, *, run: str, arms=ARMS, runs_dir=RUNS
     for case in cases:
         if paused:
             break
+        cx = casectx.for_case(case) if case_context else {"text": ""}
+        ctx = cx["text"]
         for arm in arms:
             kw = {"arm": arm, "names": names, "budget_s": budget_s, "expected_answer": case.get("ideal"),
                   "tests": case.get("tests")}
+            if ctx:
+                kw["context"] = ctx
             if job_root:
                 kw["job_dir"] = Path(job_root) / f"{case.get('id')}-{arm}"
             t0 = time.monotonic()
@@ -248,6 +254,8 @@ def run_arms(cases: list[dict], ads: dict, *, run: str, arms=ARMS, runs_dir=RUNS
                    "fallback": bool(rep.get("fallback"))}
             if rep.get("error"):
                 row["error"] = rep["error"]
+            if ctx:
+                row["context"] = {k: cx[k] for k in ("tools", "facts", "dropped")}
             rows.append(row)
             with (out_dir / RESULTS).open("a", encoding="utf-8", newline="\n") as fh:
                 fh.write(json.dumps(row, ensure_ascii=False) + "\n")
