@@ -3,6 +3,7 @@ package app.geeg.farm
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import app.geeg.Farm
+import app.geeg.llama.PhoneTokens
 import app.geeg.GeegApplication
 import app.geeg.call.CALL_RULES
 import app.geeg.call.SentenceChunker
@@ -61,7 +62,7 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
         // No "expect": the raw answer is only recorded, for a judge outside the phone.
         val expect = case.optJSONObject("expect") ?: JSONObject()
         val start = System.nanoTime()
-        val tokensBefore = app.geeg.llama.PhoneTokens.totals()
+        val tokensBefore = PhoneTokens.totals()
         var got = ""
         var pass = false
         try {
@@ -127,10 +128,10 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
                         // Passed through untouched for the judge: the case's own area and rubric.
                         .apply { case.opt("area")?.let { put("area", it) }; case.opt("rubric")?.let { put("rubric", it) } }
                         .apply {
-                            val t = app.geeg.llama.PhoneTokens.totals()
+                            val t = PhoneTokens.totals()
                             put("prompt_tokens", t[0] - tokensBefore[0]).put("completion_tokens", t[2] - tokensBefore[2])
                         }
-                        .put("tokens", app.geeg.llama.PhoneTokens.totals().let { t ->
+                        .put("tokens", PhoneTokens.totals().let { t ->
                             JSONObject().put("prompt", t[0] - tokensBefore[0]).put("reused", t[1] - tokensBefore[1])
                                 .put("written", t[2] - tokensBefore[2]).put("answers", t[3] - tokensBefore[3])
                         })
