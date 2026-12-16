@@ -320,7 +320,8 @@ class Job:
             return {"ok": False, "answer": "", "vote_key": None, "retryable": False, "why": f"privacy: {e}"}
         chk = self.checker_for([device])
         v = verify.verify_step(step, r.get("text", ""), finish=r.get("finish"),
-                               ask_checker=self.ask_fn(chk, "check", CHECK_TOKENS, step) if chk else None)
+                               ask_checker=self.ask_fn(chk, "check", CHECK_TOKENS, step) if chk else None,
+                               code_settles=os.environ.get("GEEG_SPLIT_CODE_SETTLES") == "1")
         text = answer_text(v["value"]) if v["ok"] else ""
         self.log.event("result", step=step["id"], step_kind=step["kind"], device=device, copy=copy, ok=v["ok"],
                        seconds=r.get("seconds"), why=v["why"], red_flag=v["red_flag"], answer=text[:2000])

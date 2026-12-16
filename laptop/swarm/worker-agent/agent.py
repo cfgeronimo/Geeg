@@ -36,6 +36,7 @@ NOTE_BUDGET = 1400  # characters of work memory a prompt may carry (small phones
 
 
 _N_CTX = []
+_SLOTS: list = []   # the server's parallel slots from /props (PARALLEL in serve.conf), 1 when unknown
 
 
 def note_budget() -> int:
@@ -48,6 +49,7 @@ def note_budget() -> int:
             with _open(req, timeout=5) as r:
                 p = json.loads(r.read())
             _N_CTX.append(int(p.get("default_generation_settings", {}).get("n_ctx") or p.get("n_ctx") or 0))
+            _SLOTS[:] = [int(p.get("total_slots") or 1)]
         except Exception:
             return NOTE_BUDGET
     return int(_N_CTX[0] * 0.10 * 4) if _N_CTX[0] else NOTE_BUDGET
@@ -422,7 +424,7 @@ class Run:
 
     def llm(self, messages: list[dict], max_tokens: int = 700, temperature: float = 0.3) -> str:
         r = steered(self, {"messages": messages, "max_tokens": max_tokens, "temperature": temperature,
-                           "chat_template_kwargs": {"enable_thinking": False}})
+                           "cache_prompt": True, "chat_template_kwargs": {"enable_thinking": False}})
         t = r.get("timings", {})
         self.prompt_tokens += int(t.get("prompt_n", 0))
         self.gen_tokens += int(t.get("predicted_n", 0))
@@ -499,13 +501,21 @@ def coding(run: Run, task: dict, cwd: Path) -> dict:
                "Assert only small cases you can check by hand (short inputs, short expected values); never type long expected lists. "
                "Reply with one ```python code block and nothing else.")
     notes = memory_for(task, ("fix", "pattern", "failed", "lesson", "note"), task["prompt"])
+    extra = ""
     if notes:
         run.tool("work_memory", f"{len(notes)} items")
-        sys_msg += "\n\nNotes from earlier jobs (checked by tests; use them if they fit):\n" + "\n---\n".join(
+        extra += "\n\nNotes from earlier jobs (checked by tests; use them if they fit):\n" + "\n---\n".join(
             f"[{n['kind']}] {n['text']}" for n in notes)
     if (task.get("extra") or {}).get("hint"):
-        sys_msg += "\n\nTip: " + task["extra"]["hint"]
-    msgs = [{"role": "system", "content": sys_msg}, {"role": "user", "content": task["prompt"]}]
+        extra += "\n\nTip: " + task["extra"]["hint"]
+    if switch(task, "worker_stable_prefix"):
+        # speed plan Part 2 item 1: the system line stays the same on every job, so the phone's prompt cache keeps it;
+        # the per-job notes go in the user turn, before the task
+        msgs = [{"role": "system", "content": sys_msg},
+                {"role": "user", "content": (extra.strip() + "\n\nTask:\n" if extra else "") + task["prompt"]}]
+    else:
+        sys_msg += extra
+        msgs = [{"role": "system", "content": sys_msg}, {"role": "user", "content": task["prompt"]}]
     tries = 3 if task["template"] == "write-test-fix" else 1
     first_err = ""
     code, rc, out = "", 1, ""
@@ -516,6 +526,7 @@ def coding(run: Run, task: dict, cwd: Path) -> dict:
             if e.code != 400 or not notes:
                 raise
             msgs[0]["content"] = sys_msg.split("\n\nNotes from earlier jobs")[0]  # too long for the context
+            msgs[1]["content"] = task["prompt"]
             notes = []
             task["_used"] = []
             reply = run.llm(msgs, max_tokens=1000, temperature=0.2)
@@ -791,6 +802,12 @@ def n_ctx() -> int:
     return _N_CTX[0] if _N_CTX and _N_CTX[0] else 2048
 
 
+def slots() -> int:
+    """This phone's parallel slots from /props (cached with n_ctx), 1 when the server can't say."""
+    note_budget()
+    return _SLOTS[0] if _SLOTS else 1
+
+
 def think_budget(task: dict) -> int:
     """The thinking arm (D7): level 3 or more, switch worker_think, sampling.think; 200 tokens on 2B, 250 on 4B,
     none on 0.8B."""
@@ -814,6 +831,8 @@ def prof_call(run: Run, msgs: list, samp: dict, speeds, think: int = 0, model: s
     body = {"messages": msgs, "max_tokens": samp["max_tokens"], "temperature": samp["temperature"],
             "top_p": samp["top_p"], "top_k": samp["top_k"], "presence_penalty": samp["presence_penalty"],
             "cache_prompt": True, "chat_template_kwargs": {"enable_thinking": bool(think)}}
+    if samp.get("stop"):
+        body["stop"] = samp["stop"]
     if model:
         body["model"] = model
     t0 = time.time()
@@ -876,9 +895,17 @@ def code_job(run: Run, task: dict, cwd: Path) -> dict:
 
     def draw(n: int, second: bool, extra: list | None = None, repair: bool = False) -> dict:
         sm = wp.sampling(task, second=second)
+        if switch(task, "worker_code_stop"):
+            sm["stop"] = wp.CODE_STOP              # stop at the closing fence (Part 2, item 3)
         r = prof_call(run, msgs + (extra or []), sm, speeds, model=kind_model("code"))
         reply = r["choices"][0]["message"]["content"] or ""
-        code = wp.code_of(reply)
+        code = wp.code_of(reply, bare=switch(task, "worker_code_bare"))
+        if code is None and sm.get("stop") and "```" not in reply:
+            # the stop hit a bare opening fence (prose, then ```): ask again once without it
+            sm.pop("stop")
+            r = prof_call(run, msgs + (extra or []), sm, speeds, model=kind_model("code"))
+            reply = r["choices"][0]["message"]["content"] or ""
+            code = wp.code_of(reply, bare=switch(task, "worker_code_bare"))
         d = {"n": n, "t": sm["temperature"], "tokens": int((r.get("timings") or {}).get("predicted_n", 0)),
              "s": r["s"], "code": code, "reply": reply, "repair": repair, "watchdog": bool(r.get("watchdog"))}
         if code is None:
@@ -888,9 +915,18 @@ def code_job(run: Run, task: dict, cwd: Path) -> dict:
         drafts.append(d)
         return d
 
-    d1 = draw(1, second=False)
+    if codepipe and k >= 2 and switch(task, "worker_parallel_draws") and slots() >= 2:
+        # speed plan Part 2 item 5: with two server slots, drafts 1 and 2 run at the same time (batched, so nearly
+        # the cost of one) instead of draft 2 waiting for draft 1 to fail
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(2) as ex:
+            f1, f2 = ex.submit(draw, 1, False), ex.submit(draw, 2, True)
+            d1, _ = f1.result(), f2.result()
+        drafts.sort(key=lambda d: d["n"])
+    else:
+        d1 = draw(1, second=False)
     passed = lambda d: d.get("own") and d["own"][0] == d["own"][1] and d["own"][1] > 0  # noqa: E731
-    while codepipe and len(drafts) < k and not passed(drafts[-1]) and budget.second_ok(drafts[-1]["s"]):
+    while codepipe and len(drafts) < k and not any(passed(d) for d in drafts) and budget.second_ok(drafts[-1]["s"]):
         draw(len(drafts) + 1, second=True)
     last = drafts[-1]
     if codepipe and not any(passed(d) for d in drafts) and int(pipe.get("max_repairs", 1)) > 0 \

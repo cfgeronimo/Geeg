@@ -336,12 +336,15 @@ VITALS_CMD = ("su -c 'M=0; for z in /sys/class/thermal/thermal_zone*; do case $(
               "echo c=$M b=$(cat /sys/class/power_supply/battery/temp 2>/dev/null) "
               "l=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null) "
               "v=$(cat /sys/class/power_supply/battery/voltage_now 2>/dev/null) "
-              "m=$(sed -n \"s/^MemAvailable: *\\([0-9]*\\).*/\\1/p\" /proc/meminfo)'")
+              "m=$(sed -n \"s/^MemAvailable: *\\([0-9]*\\).*/\\1/p\" /proc/meminfo) "
+              "h=$(sed -n \"s/^HEAT_CPU_C=\\\"*\\([0-9]*\\).*/\\1/p\" /data/geeg/serve.conf 2>/dev/null | tail -1)'")
 
 
 def is_cooling(v: dict, was_cooling: bool) -> bool:
     cpu, batt, mem = v.get("cpu_c"), v.get("batt_c"), v.get("mem_mb")
-    cpu_lim, batt_lim = (COOL_CPU_C, COOL_BATT_C) if was_cooling else (HOT_CPU_C, HOT_BATT_C)
+    hot_cpu = v.get("cpu_hot") or HOT_CPU_C   # the phone's own HEAT_CPU_C (speed plan step B), else 85
+    cool_cpu = hot_cpu - (HOT_CPU_C - COOL_CPU_C)
+    cpu_lim, batt_lim = (cool_cpu, COOL_BATT_C) if was_cooling else (hot_cpu, HOT_BATT_C)
     hot = (cpu is not None and cpu >= cpu_lim) or (batt is not None and batt >= batt_lim)
     return hot or (mem is not None and mem < MIN_FREE_MB)
 
@@ -351,7 +354,7 @@ def parse_vitals(out: str) -> dict:
     the battery driver gives tenths of a degree."""
     def deg(x: int) -> float:
         return x / 1000 if x > 1000 else x / 10 if x > 150 else float(x)
-    f = dict(re.findall(r"\b([cbmlv])=(-?\d+)", out or ""))
+    f = dict(re.findall(r"\b([cbmlvh])=(-?\d+)", out or ""))
     v = {}
     if int(f.get("c", 0)) > 0:
         v["cpu_c"] = round(deg(int(f["c"])), 1)
@@ -361,6 +364,8 @@ def parse_vitals(out: str) -> dict:
         v["mem_mb"] = int(f["m"]) // 1024
     if "l" in f:
         v["level"] = int(f["l"])
+    if "h" in f and 70 <= int(f["h"]) <= 109:   # same bounds as the phone's guard
+        v["cpu_hot"] = float(f["h"])
     if "v" in f and int(f["v"]) > 0:
         x = int(f["v"])
         v["batt_mv"] = x // 1000 if x > 100000 else x  # µV or mV

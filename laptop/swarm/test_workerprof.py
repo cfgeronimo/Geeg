@@ -225,3 +225,92 @@ class Pipeline(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CodeStop(unittest.TestCase):
+    """Part 2 items 3 and 4 (speed research): stop at the closing fence, keep fenceless drafts (switches)."""
+    @staticmethod
+    def server_cut(reply: str) -> str:
+        """What llama-server returns with stop CODE_STOP: the text before the first stop string."""
+        for s in wp.CODE_STOP:
+            i = reply.find(s)
+            if i >= 0:
+                reply = reply[:i]
+        return reply
+
+    def test_stop_never_cuts_the_asserts(self):
+        for reply in (GOOD, WRONG, NAMEERR, GOOD + "\nThat adds one.\n", "Sure:\n" + GOOD + "\n\nDone.",
+                      "```py\nx = 1\nassert x == 1\n```\n"):
+            self.assertEqual(wp.code_of(self.server_cut(reply)), wp.code_of(reply), reply)
+            self.assertIn("assert", wp.code_of(self.server_cut(reply)))
+
+    def test_opening_fence_never_matches_the_stop(self):
+        self.assertEqual(self.server_cut("```python\ndef f():\n    pass"), "```python\ndef f():\n    pass")
+
+    def test_bare_code_only_with_switch(self):
+        bare = "def inc(x):\n    return x + 1\n\nassert inc(1) == 2"
+        self.assertIsNone(wp.code_of(bare))
+        self.assertEqual(wp.code_of(bare, bare=True), bare)
+        self.assertIsNone(wp.code_of("I think the answer is to add one.", bare=True))
+        self.assertIsNone(wp.code_of("x = 1", bare=True))            # nothing defined or asserted
+
+
+class CodeStopLive(Pipeline):
+    def test_stop_sent_only_with_switch(self):
+        agent.work(self.job())
+        self.assertNotIn("stop", Script.seen[-1])
+        Script.seen.clear()
+        Script.replies = [{"content": GOOD[:-3]}]                    # the server dropped the closing fence
+        out = agent.work(self.job(sw={"worker_code_stop": True}))
+        self.assertEqual(Script.seen[0]["stop"], wp.CODE_STOP)
+        self.assertEqual((out["status"], out["drafts"][0]["own_tests"]), ("done", "2/2"))
+
+    def test_bare_opening_fence_asks_again_without_stop(self):
+        Script.replies = [{"content": "Here is the code:"}, {"content": GOOD}]
+        out = agent.work(self.job(sw={"worker_code_stop": True}))
+        self.assertEqual(len(Script.seen), 2)
+        self.assertNotIn("stop", Script.seen[1])
+        self.assertEqual(out["status"], "done")
+
+
+class StablePrefix(Pipeline):
+    """Part 2 item 1: with worker_stable_prefix the old coding path keeps one system line for every job."""
+    def old_job(self, hint: str, stable: bool) -> dict:
+        return self.job(template="write-run", extra={"hint": hint},
+                        sw={"worker_profile": False, "worker_stable_prefix": stable})
+
+    def test_system_line_is_the_same_across_jobs(self):
+        agent.work(self.old_job("use a loop", True))
+        agent.work(self.old_job("use recursion", True))
+        a, b = Script.seen[0]["messages"], Script.seen[1]["messages"]
+        self.assertEqual(a[0]["content"], b[0]["content"])
+        self.assertIn("use a loop", a[1]["content"])
+        self.assertTrue(a[1]["content"].endswith("Write inc(x)."))
+        self.assertTrue(Script.seen[0]["cache_prompt"])
+
+    def test_switch_off_keeps_the_old_prompt(self):
+        agent.work(self.old_job("use a loop", False))
+        m = Script.seen[0]["messages"]
+        self.assertIn("Tip: use a loop", m[0]["content"])
+        self.assertEqual(m[1]["content"], "Write inc(x).")
+
+
+class ParallelDraws(Pipeline):
+    """Part 2 item 5: with two server slots and worker_parallel_draws, drafts 1 and 2 go out together."""
+    def pjob(self):
+        return self.job(sw={"worker_codepipe": True, "worker_parallel_draws": True}, pipeline={"k": 2},
+                        budget={"k_cap": 2, "wall_s": 600})
+
+    def test_two_slots_send_both_drafts_at_once(self):
+        agent._N_CTX[:], agent._SLOTS[:] = [4096], [2]
+        Script.replies = [{"content": GOOD}, {"content": GOOD}]
+        out = agent.work(self.pjob())
+        self.assertEqual([d["n"] for d in out["drafts"]], [1, 2])
+        self.assertEqual(len(Script.seen), 2)
+        self.assertEqual(out["self_check"], "pass")
+
+    def test_one_slot_keeps_one_after_another(self):
+        agent._N_CTX[:], agent._SLOTS[:] = [4096], [1]
+        Script.replies = [{"content": GOOD}]
+        out = agent.work(self.pjob())
+        self.assertEqual(len(out["drafts"]), 1)                # draft 1 passed: no second draw

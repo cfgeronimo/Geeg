@@ -489,8 +489,9 @@ def _tier_choice(pool: list[dict], pick) -> dict | None:
 
 # ---------- one step, all its checks ----------
 def verify_step(step: dict, result_text: str, *, finish: str | None = None, ask_checker=None,
-                codeops_run=codeops.run, tests: str | None = None) -> dict:
-    """Run the step's checks in order, stop at the first fail.
+                codeops_run=codeops.run, tests: str | None = None, code_settles: bool = False) -> dict:
+    """Run the step's checks in order, stop at the first fail. code_settles (switch GEEG_SPLIT_CODE_SETTLES, speed
+    research Part 2 item 7): a step that a code check (math, dates, exec) already passed skips the checker model.
     -> {ok, value, vote_key, code_verified, checker, why, red_flag}"""
     ok_fmt, value, key, fmt_why = normalize(step, result_text)
     out = {"ok": True, "value": value, "vote_key": key, "code_verified": False, "checker": None, "why": "",
@@ -526,7 +527,7 @@ def verify_step(step: dict, result_text: str, *, finish: str | None = None, ask_
                 return fail(why)
             if ok:
                 out["code_verified"] = True
-        elif c == "checker" and ask_checker is not None:
+        elif c == "checker" and ask_checker is not None and not (code_settles and out["code_verified"]):
             ok, why = checker(step, value if isinstance(value, str) else result_text, ask_checker)
             out["checker"] = ok
             if ok is False:
