@@ -186,6 +186,64 @@ class FakeClaudeApi:
         return self._answer({"prompt": prompt, "model": model, "system": system, "max_tokens": max_tokens,
                              "json_schema": json_schema, "effort": effort, "tag": tag, "batch": False}, False)
 
+    def converse(self, messages: list, *, model: str = DEFAULT_MODEL, system=None, tools: list | None = None,
+                 max_tokens: int = 32000, effort: str | None = "medium", thinking: str | None = "summarized",
+                 tag: str = "", on_event=None, cancel=None, timeout_s: float = 300, http=None) -> dict:
+        """claudechat.converse() offline. The responder gets {"messages", "model", "system", "tools", "effort",
+        "tag", "converse": True} and returns: text; a list of content blocks (text, thinking, tool_use); a dict with
+        "content" (blocks) and/or "text", "stop_reason"; or an exception. Text and thinking stream to on_event in
+        small pieces; a tool_use announces itself with ("tool", {"id", "name"})."""
+        if not messages:
+            raise ClaudeAPIError("nothing to ask")
+        sys_text = json.dumps(system or "") + json.dumps(tools or [])
+        self._reserve(worst_case(model, json.dumps(messages), sys_text, max_tokens), tag)
+        req = {"messages": json.loads(json.dumps(messages)), "model": model, "system": system, "tools": tools,
+               "effort": effort, "thinking": thinking, "tag": tag, "converse": True}
+        self.calls.append(req)
+        reply = self.responder(req) if self.responder is not None else None
+        _raise_if_error(reply)
+        stop = None
+        if isinstance(reply, dict):
+            stop = reply.get("stop_reason")
+            content = list(reply.get("content") or ([{"type": "text", "text": reply["text"]}] if reply.get("text")
+                                                     else []))
+        elif isinstance(reply, list):
+            content = list(reply)
+        else:
+            content = [{"type": "text", "text": "ok" if reply is None else str(reply)}]
+        content = [dict(b) for b in content]
+        for b in content:
+            if b.get("type") == "tool_use":
+                b.setdefault("id", f"toolu_{len(self.calls)}_{content.index(b)}")
+                b.setdefault("input", {})
+        stop = stop or ("tool_use" if any(b.get("type") == "tool_use" for b in content) else "end_turn")
+        emit = on_event or (lambda kind, data: None)
+        stopped = False
+        for b in content:
+            if cancel is not None and cancel.is_set():
+                stopped = True
+                break
+            k = b.get("type")
+            if k in ("text", "thinking"):
+                s = b.get("text" if k == "text" else "thinking") or ""
+                for i in range(0, len(s), 12):
+                    if cancel is not None and cancel.is_set():
+                        stopped = True
+                        break
+                    emit(k, {"text": s[i:i + 12]})
+            elif k == "tool_use":
+                emit("tool", {"id": b["id"], "name": b.get("name")})
+        tin = (len(json.dumps(messages)) + len(sys_text)) // 4
+        tout = len(json.dumps(content)) // 4
+        pin, pout, _ = price_of(model)
+        cost = round((tin * pin + tout * pout) / 1e6, 8)
+        self.ledger.append((tag or "", cost, self._today()))
+        if stopped:
+            content, stop = [b for b in content if b.get("type") == "text"], "stopped"
+        return {"content": content, "stop_reason": stop, "stop_details": None, "model": model,
+                "usage": {"input_tokens": tin, "output_tokens": tout}, "cost_usd": cost,
+                "request_id": f"req_{len(self.calls)}", "stopped": stopped}
+
     def batch_submit(self, requests: list[dict], *, tag: str = "", http=None) -> str:
         if not requests:
             raise ClaudeAPIError("no requests")

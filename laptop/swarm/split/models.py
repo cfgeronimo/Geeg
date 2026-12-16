@@ -65,6 +65,8 @@ ROLES: dict[str, dict] = {
     "cheap_judge": {"model": "claude-sonnet-5-5", "effort": "low"},
     "l1_standin": {"model": "claude-haiku-5-5", "effort": None},           # the laptop 9B while l1.off is there
     "log_triage": {"model": "claude-haiku-5-5", "effort": None},
+    "test_agent": {"model": "claude-opus-5-5", "effort": "medium"},        # the built-in testing agent's chat
+    "test_agent_planner": {"model": "claude-fable-5-2", "effort": "medium"},   # its "plan the next batches" asks
 }
 
 SUBJECTS: tuple[str, ...] = tuple(MODELS)       # all eight, rotated as phone / laptop stand-ins and helm
