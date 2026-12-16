@@ -702,6 +702,7 @@ async function loadHelm() {
     `<span class="warn">On, but paused: ${esc(cut(h.last_error, 220))} Local models answer meanwhile.</span> <button class="btn small" id="helmretry">Try again</button>`;
   const u = h.used || {}, l = h.loaded || {};
   if (h.on && u.turns) $("helmstate").innerHTML += `<div class="mute" style="margin-top:6px">Today on your plan: ${u.turns} answer${u.turns === 1 ? "" : "s"}, about ${(u.input + u.output).toLocaleString()} tokens. ` +
+    (h.plan?.used != null ? `Your plan's usage window is ${Math.round(h.plan.used * 100)}% used; Geeg steps back to the laptop model at ${Math.round((h.handover_at || 0.85) * 100)}%. ` : "") +
     `${(l.tools || 0) + (l.mcp_servers || 0) ? '<span class="warn">Tools or connectors were loaded, which should not happen.</span>' : "No tools or connectors loaded."}</div>`;
   if ($("helmretry")) $("helmretry").onclick = async () => { await api("/helm", { on: true }); toast("Claude will be tried on the next message."); loadHelm(); };
 }

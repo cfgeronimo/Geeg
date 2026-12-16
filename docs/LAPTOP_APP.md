@@ -319,3 +319,8 @@ moved to the strongest model; seen live when one part sat 414 s on a phone.
 **Benchmark.** `results/benchmark30.json`: 30 fixed tasks (10 quick, 5 tool, 5 writing, 5 code, 3 research,
 2 image) with the reference route and a scoring sheet each. `test_hub.py` requires at least 27 of 30 routes
 right with the laptop model down (30 of 30 today). Product scoring is the next piece.
+
+**Plan usage.** The Claude command reports the plan's usage window with each answer (`rate_limit_event`). The
+helm keeps the highest share in `GET /helm` → `plan.used`; at `handover_at` (default 0.85, `POST /helm
+{"handover_at": 0.9}`) or when the plan says anything but "allowed", the current answer stands and the helm
+rests 30 minutes, so the laptop model answers and builds keep their share. Settings shows the share.

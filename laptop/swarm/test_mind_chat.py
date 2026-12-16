@@ -523,6 +523,21 @@ class HelmTest(unittest.TestCase):
         h.complete([{"role": "user", "content": "again"}])
         self.assertEqual(len([c for c in fake.calls if c[1:3] == ["auth", "status"]]), 1)    # not on every turn
 
+    def test_the_helm_steps_back_when_the_plan_is_nearly_used_up(self):
+        def lines(share):
+            return [delta("ok"), {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 1797606000,
+                    "unifiedWindows": {"seven_day": {"utilization": share, "resetsAt": 1797606000, "status": "allowed"}},
+                    "usageScopes": {"others": {"x": {"utilization": 0.2}}}}}, {"type": "result", "is_error": False, "result": "ok"}]
+        h, _ = self.make(FakeClaude(lines(0.36)))
+        h.complete([{"role": "user", "content": "hi"}])
+        self.assertTrue(h.ready())
+        self.assertEqual(h.status()["plan"]["used"], 0.36)
+        h.popen = FakeClaude(lines(0.9))
+        self.assertEqual(h.complete([{"role": "user", "content": "hi"}])["text"], "ok")     # this answer still stands
+        self.assertFalse(h.ready())                                                          # the next go to the laptop model
+        self.assertIn("90%", h.status()["last_error"])
+        self.assertEqual(h.set(handover_at=0.95)["handover_at"], 0.95)
+
     def test_a_sign_in_that_is_not_the_plan_stops_the_helm(self):
         from helm import Helm, HelmError
         fake = FakeClaude([delta("x"), {"type": "result", "is_error": False, "result": "x"}])

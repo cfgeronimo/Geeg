@@ -74,7 +74,7 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
                 if not h.gate(False):      # switching the brain is cfg's call, from the Desktop only
                     return
                 return send(200, helm.set(b.get("on") if "on" in b else None, b.get("model"),
-                                           b.get("args") if isinstance(b.get("args"), list) else None))
+                                           b.get("args") if isinstance(b.get("args"), list) else None, b.get("handover_at")))
             return send(200, helm.status())
 
         # ---------- the laptop's own model (L1): see it, start it, stop it ----------

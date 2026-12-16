@@ -40,6 +40,8 @@ STRIP_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", 
 PLAN_AUTH = ("claude.ai", "oauth_token")
 AUTH_EVERY_S = 3 * 3600
 EFFORTS = ("low", "medium", "high")
+HANDOVER_AT = 0.85       # share of the plan's usage window at which Geeg steps back, so builds keep their share
+HANDOVER_REST_S = 1800   # then look again after this long
 # Where Claude is and what it can do there. Without this it took the phone's persona at its word and
 # offered alarms and Wi-Fi switches from the laptop.
 WHERE = {
@@ -84,13 +86,15 @@ class Helm:
         self.auth = {"at": 0.0, "method": "", "ok": True}
         self.loaded: dict = {}            # what the last run started with: tools, connectors, plugins (all should be 0)
         self.used = {"day": "", "turns": 0, "input": 0, "output": 0, "last": {}}     # what Geeg cost the plan today
+        self.plan: dict = {}              # the plan's own usage window, as the command reports it: {"used", "resets_at", "status"}
 
     # ----- settings -----
     def conf(self) -> dict:
-        d = {"on": False, "model": DEFAULT_MODEL, **(self._get() or {})}
+        d = {"on": False, "model": DEFAULT_MODEL, "handover_at": HANDOVER_AT, **(self._get() or {})}
         return d
 
-    def set(self, on: bool | None = None, model: str | None = None, args: list | None = None) -> dict:
+    def set(self, on: bool | None = None, model: str | None = None, args: list | None = None,
+            handover_at: float | None = None) -> dict:
         d = self.conf()
         if on is not None:
             d["on"] = bool(on)
@@ -99,7 +103,9 @@ class Helm:
             d["model"] = str(model)[:80]
         if isinstance(args, list):      # the CLI's flags, should they change; [] goes back to the defaults
             d["args"] = [str(a) for a in args][:40]
-        self._save({k: d[k] for k in ("on", "model", "args") if k in d and (k != "args" or d[k])})
+        if isinstance(handover_at, (int, float)) and not isinstance(handover_at, bool):
+            d["handover_at"] = min(1.0, max(0.3, float(handover_at)))
+        self._save({k: d[k] for k in ("on", "model", "args", "handover_at") if k in d and (k != "args" or d[k])})
         return self.status()
 
     def exe(self) -> str | None:
@@ -116,7 +122,7 @@ class Helm:
         resting = max(0, round(self.rest_until - time.time()))
         return {"on": d["on"], "model": d["model"], "args": d.get("args") or DEFAULT_ARGS, "installed": bool(self.exe()), "ready": self.ready(),
                 "resting_s": resting, "last_error": self.last_error, "sign_in": self.auth["method"],
-                "loaded": self.loaded, "used": self.used}
+                "loaded": self.loaded, "used": self.used, "plan": self.plan, "handover_at": d["handover_at"]}
 
     def ready(self) -> bool:
         return bool(self.conf()["on"] and self.exe() and time.time() >= self.rest_until)
@@ -173,6 +179,22 @@ class Helm:
         if not self.auth["ok"]:
             self._fail("Claude on this laptop is not signed in with the plan" + (f" (it uses {method})" if method else "")
                        + ". Sign in with the Claude plan, then switch Claude on again.")
+
+    def _plan(self, info) -> None:
+        if not isinstance(info, dict):
+            return
+        shares, resets = [], [info.get("resetsAt")]
+        for w in (info.get("unifiedWindows") or {}).values():
+            if isinstance(w, dict):
+                shares.append(w.get("utilization"))
+                resets.append(w.get("resetsAt"))
+        for group in (info.get("usageScopes") or {}).values():
+            for w in (group or {}).values() if isinstance(group, dict) else []:
+                if isinstance(w, dict):
+                    shares.append(w.get("utilization"))
+        shares = [float(x) for x in shares if isinstance(x, (int, float))]
+        self.plan = {"used": max(shares) if shares else 0.0, "status": info.get("status"),
+                     "resets_at": next((r for r in resets if isinstance(r, (int, float))), None)}
 
     def _note(self, final: dict) -> dict:
         u = final.get("usage") if isinstance(final.get("usage"), dict) else {}
@@ -240,6 +262,8 @@ class Helm:
                                 on_text(d["text"])
                     elif t == "result":
                         final = ev
+                    elif t == "rate_limit_event":
+                        self._plan(ev.get("rate_limit_info"))
                     elif t == "system" and ev.get("subtype") == "init":
                         self.loaded = {k: len(ev.get(k) or []) for k in ("tools", "mcp_servers", "plugins", "skills",
                                                                          "slash_commands") if isinstance(ev.get(k), list)}
@@ -266,6 +290,12 @@ class Helm:
         if not text:
             return self._fail((err or f"Claude gave no answer (exit {p.returncode})").strip()[:300])
         self.last_error = ""
+        at = float(self.conf()["handover_at"])
+        if self.plan and (self.plan.get("used", 0) >= at or self.plan.get("status") not in (None, "allowed")):
+            # this answer stands; the next ones go to the laptop model until the plan has room again
+            self.last_error = (f"Your Claude plan's usage is at {round(self.plan.get('used', 0) * 100)}%, so the laptop model "
+                               f"answers for now and builds keep their share.")
+            self.rest_until = time.time() + HANDOVER_REST_S
         return {"text": text, "model": model, "label": self.label(), "seconds": round(time.time() - t0, 1), "usage": usage}
 
     def complete(self, messages: list[dict], max_tokens: int = 0, timeout: float = 300, where: str = "handoff",
