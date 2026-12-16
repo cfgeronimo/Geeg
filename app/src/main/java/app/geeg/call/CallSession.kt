@@ -109,7 +109,19 @@ class CallSession(
                 }
             }
         }
-        ears.hear().collect(::onHeard)
+        try {
+            ears.hear().collect(::onHeard)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The microphone could not be opened (busy, or the permission was taken away): say so
+            // instead of sitting on a silent call.
+            CallLog.problem("microphone did not start", e)
+            turn?.join()
+            _state.update { it.copy(phase = CallPhase.SPEAKING, heard = "", said = MIC_PROBLEM) }
+            mouth.say(MIC_PROBLEM)
+            _state.update { it.copy(phase = CallPhase.LISTENING) }
+        }
     }
 
     /** Everything Geeg has written for the current turn, to tell its own echo from cfg's words. */
@@ -327,16 +339,17 @@ class CallSession(
 
     private var fillerCount = 0
 
-    private companion object {
-        const val MAX_TURNS = 20
-        const val MAX_LINES = 60
+    companion object {
+        const val MIC_PROBLEM = "I can't hear you. The microphone didn't start, so end the call and try again in a moment."
+        private const val MAX_TURNS = 20
+        private const val MAX_LINES = 60
 
         /** A second half that arrives this soon after the first, before Geeg has said a word, joins it. */
-        const val MERGE_MILLIS = 4_000L
-        const val FILLER_MARK = "\u0000"
-        const val BYE = "Okay, talk soon."
-        val FILLERS = listOf("Mm, one sec.", "Let me think.", "Okay, hang on.", "Hmm, good question.")
-        val GOODBYE = Regex(
+        private const val MERGE_MILLIS = 4_000L
+        private const val FILLER_MARK = "\u0000"
+        private const val BYE = "Okay, talk soon."
+        private val FILLERS = listOf("Mm, one sec.", "Let me think.", "Okay, hang on.", "Hmm, good question.")
+        private val GOODBYE = Regex(
             "^(?:ok(?:ay)?,? )?(?:bye|bye bye|goodbye|good bye|hang up|end (?:the )?call|talk (?:to you )?later|" +
                 "see you(?: later)?|see ya|that'?s all(?: for now)?|i'?m done)(?:,? geeg)?[.!]*$",
         )

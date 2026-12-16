@@ -146,6 +146,34 @@ class SafeAndMeasurableTest {
     }
 
     @Test
+    fun openMoonfinAndPlayAFilmGoesToTheLaptopNotToAppOpen() = runTest {
+        // cfg, Dec 15: "Open moonfin and play Grand Budapest Hotel" failed twice with app.open.
+        val opened = mutableListOf<String>()
+        val appOpen = object : Tool {
+            override val name = "app.open"
+            override val group = ToolGroup.PHONE
+            override val description = "Opens an app."
+            override val params = listOf(Param("name", Param.Type.TEXT, "which app"))
+            override suspend fun run(args: Map<String, String>): ToolResult {
+                opened += args["name"].orEmpty()
+                return ToolResult.failed("I can't find an app called ${args["name"]}.")
+            }
+        }
+        val runner = ToolRunner(ToolRegistry(listOf(appOpen)), ToolRules()) { _, _ -> null }
+        val sent = mutableListOf<String>()
+        runner.media = { sent += it; "Playing The Grand Budapest Hotel on the Apple TV." }
+
+        val o = runner.handle("Open moonfin and play Grand Budapest Hotel")
+        assertEquals("Playing The Grand Budapest Hotel on the Apple TV.", (o as ToolRunner.Outcome.Cancelled).spoken)
+        assertEquals(listOf("Open moonfin and play Grand Budapest Hotel"), sent)
+        assertTrue(opened.isEmpty())
+        // Opening an app is still just that.
+        assertTrue(runner.handle("open spotify") is ToolRunner.Outcome.Ran)
+        assertEquals(listOf("spotify"), opened)
+        assertEquals(1, sent.size)
+    }
+
+    @Test
     fun playAMovieIsNotSentToSpotify() {
         val rules = ToolRules()
         listOf("play a movie", "play the movie Heat", "play the next episode", "play Heat on the tv")

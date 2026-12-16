@@ -43,6 +43,20 @@ class CallSessionTest {
     )
 
     @Test
+    fun aMicrophoneThatCannotStartIsSaidOutLoudInsteadOfASilentCall() = runTest {
+        val call = CallSession(
+            ears = { kotlinx.coroutines.flow.flow { throw IllegalStateException("startRecording() called on an uninitialized AudioRecord") } },
+            mouth = mouth, commands = { CommandResult.Done("") }, scope = backgroundScope,
+            brain = { _, _ -> "" }, greeting = "Yo, what's going on?",
+        )
+        val job = call.start()
+        runCurrent()
+        assertEquals(listOf("Yo, what's going on?", CallSession.MIC_PROBLEM), said)
+        assertEquals(CallSession.MIC_PROBLEM, call.state.value.said)
+        assertTrue(job.isCompleted)
+    }
+
+    @Test
     fun answersSentenceBySentenceAndRemembersTheTurn() = runTest {
         val call = session(backgroundScope) { _, onText ->
             listOf("Paris is the ", "capital. It is in ", "France.").forEach(onText)

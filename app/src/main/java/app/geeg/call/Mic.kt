@@ -42,6 +42,10 @@ class PhoneMic : Mic {
             AudioFormat.ENCODING_PCM_16BIT,
             bufferSize,
         )
+        if (r.state != AudioRecord.STATE_INITIALIZED) {
+            r.release()
+            throw IllegalStateException("The microphone could not be opened.")
+        }
         echo = if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(r.audioSessionId) else null
         echo?.enabled = true
         r.startRecording()

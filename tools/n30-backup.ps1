@@ -12,6 +12,9 @@ param(
     [string]$Serial = "de55e241",
     [string]$Root = "D:\Geeg\backups\n30",
     [int]$Keep = 10,
+    # cfg's "Hey Geeg" voice samples (Sound Recorder files named with "geeg"). Kept here, outside the
+    # rotating backups, and never in the repo.
+    [string]$Voice = "D:\Geeg\voice-samples\n30",
     # Also unpack the backup into a fresh temp folder on the laptop and check the counts match.
     [switch]$RestoreTest
 )
@@ -100,3 +103,12 @@ if ($RestoreTest) {
 
 # 6. Keep the newest $Keep backups.
 Get-ChildItem $Root -Directory | Sort-Object Name -Descending | Select-Object -Skip $Keep | Remove-Item -Recurse -Force
+
+# 7. cfg's wake-word samples: copy any new Sound Recorder file named with "geeg" (the phone keeps its copy).
+New-Item -ItemType Directory -Force $Voice | Out-Null
+$samples = Phone "find /sdcard/Music/Recordings -type f -iname '*geeg*' 2>/dev/null"
+foreach ($s in @($samples | Where-Object { $_ -and $_.Trim() })) {
+    $s = $s.Trim()
+    $dest = Join-Path $Voice ([IO.Path]::GetFileName($s))
+    if (-not (Test-Path $dest)) { & $adb -s $Serial pull $s $dest | Out-Null; Write-Output "Voice sample copied: $dest" }
+}

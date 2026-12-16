@@ -54,14 +54,21 @@ object RootShell {
     /** Grants Geeg one of its own declared permissions through root, so there is no prompt to tap. */
     fun grant(permission: String) = permission in grantable && run("pm grant app.geeg $permission")
 
+    /**
+     * True while the Phone tools switch is on ([app.geeg.RootGrants.apply] keeps it in step). The two
+     * calls below only turn access back on while it is: with the switch off, reading "what's playing"
+     * used to re-enable the notification listener behind cfg's back.
+     */
+    @Volatile var toolsOn = false
+
     /** Turns on Geeg's notification listener (read notifications, see what's playing). */
-    fun allowListener() = run("cmd notification allow_listener app.geeg/app.geeg.tools.GeegNotificationListener")
+    fun allowListener() = toolsOn && run("cmd notification allow_listener app.geeg/app.geeg.tools.GeegNotificationListener")
 
     /** "All files" access for the file tools (read only in Geeg's code). */
     fun allFiles() = run("appops set --uid app.geeg MANAGE_EXTERNAL_STORAGE allow")
 
     /** Adds Geeg's screen reader to the enabled accessibility services, keeping the others. */
-    fun allowAccessibility() = run(
+    fun allowAccessibility() = toolsOn && run(
         "s=\$(settings get secure enabled_accessibility_services); c=app.geeg/app.geeg.tools.GeegAccessibility; " +
             "case \"\$s\" in *\$c*) ;; null|'') settings put secure enabled_accessibility_services \$c ;; " +
             "*) settings put secure enabled_accessibility_services \"\$s:\$c\" ;; esac; settings put secure accessibility_enabled 1",

@@ -54,7 +54,9 @@ class ToolRunner(
         app.geeg.providers.step(app.geeg.providers.Steps.TOOLS)
         val ruled = rules.matches(request).firstNotNullOfOrNull(registry::check)
         // Films, shows and the media server belong to the laptop app when it is linked (its own words come back).
-        if (ruled == null && (asksForVideo(request) || app.geeg.laptop.LaptopCommands.isMedia(request))) {
+        // "open moonfin and play X" matches the app.open rule, but it is a film request.
+        val filmViaApp = ruled?.tool == "app.open" && app.geeg.laptop.LaptopCommands.isMedia(request) && PLAY_WORD.containsMatchIn(request)
+        if ((ruled == null || filmViaApp) && (asksForVideo(request) || app.geeg.laptop.LaptopCommands.isMedia(request))) {
             media?.invoke(request.trim())?.let { return Outcome.Cancelled(it) }
         }
         // No phone tool plays video; the model would pick Spotify ("Playing movie on Spotify").
@@ -168,6 +170,8 @@ class ToolRunner(
             """^(?:hey |ok |okay )?(?:geeg,? )?(?:please |can you |could you |would you )*(?:play|put on|watch|start)\b(?!.*\bon spotify\b).*(?:\b(?:movie|film|episode|tv show|series|video)s?\b|\bon (?:the )?(?:tv|apple tv|jellyfin|moonfin)\b)""",
             RegexOption.IGNORE_CASE,
         )
+
+        private val PLAY_WORD = Regex("""\b(play|watch|put on|resume|continue)\b""", RegexOption.IGNORE_CASE)
 
         /** Said when cfg asks for a movie or show: no Geeg tool can play video yet. */
         const val VIDEO_REPLY = "I can't play movies or shows yet. Open Moonfin on the Apple TV to pick one."
