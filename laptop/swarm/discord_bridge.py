@@ -1615,17 +1615,26 @@ def run_forever(make_bridge=None, sleep=time.sleep, tries: int | None = None) ->
 
 
 def install(run=None) -> list[str]:
-    """Windows: a scheduled task that starts the bridge at logon and checks every 5 minutes (a second start just leaves,
-    so this only ever brings a stopped bridge back). Survives reboots, power cuts and crashes; no window shows."""
+    """Windows, no admin needed: a scheduled task that checks every 5 minutes, also on battery (after a power cut the
+    laptop runs on battery) and with no time limit, plus a Startup-folder shortcut for the start at sign-in. A second
+    start just leaves (the lock), so this only ever brings a stopped bridge back. No window shows."""
     import subprocess
     run = run or (lambda cmd: subprocess.run(cmd, capture_output=True, text=True, creationflags=0x08000000 if os.name == "nt" else 0))
     exe = Path(sys.executable)
     pyw = exe.with_name("pythonw.exe") if exe.with_name("pythonw.exe").exists() else exe
-    action = f'"{pyw}" "{HERE / "discord_bridge.py"}" run'
-    out = []
-    for name, sched in ((TASK, ["/SC", "MINUTE", "/MO", "5"]), (TASK + " at logon", ["/SC", "ONLOGON"])):
-        r = run(["schtasks", "/Create", "/F", "/TN", name, "/TR", action, *sched, "/RL", "LIMITED"])
-        out.append(f"{name}: {'ok' if getattr(r, 'returncode', 1) == 0 else (getattr(r, 'stderr', '') or 'failed').strip()[:200]}")
+    script = HERE / "discord_bridge.py"
+    ps = (f"$a = New-ScheduledTaskAction -Execute '{pyw}' -Argument '\"{script}\" run' -WorkingDirectory '{HERE}'; "
+          "$t = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5); "
+          "$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
+          "-ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew -StartWhenAvailable; "
+          f"Register-ScheduledTask -TaskName '{TASK}' -Action $a -Trigger $t -Settings $s -Force | Out-Null")
+    r = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps])
+    out = [f"{TASK}: {'ok' if getattr(r, 'returncode', 1) == 0 else (getattr(r, 'stderr', '') or 'failed').strip()[:200]}"]
+    lnk = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / f"{TASK}.lnk"
+    ps2 = (f"$w = New-Object -ComObject WScript.Shell; $l = $w.CreateShortcut('{lnk}'); $l.TargetPath = '{pyw}'; "
+           f"$l.Arguments = '\"{script}\" run'; $l.WorkingDirectory = '{HERE}'; $l.WindowStyle = 7; $l.Save()")
+    r = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps2])
+    out.append(f"Startup shortcut: {'ok' if getattr(r, 'returncode', 1) == 0 else (getattr(r, 'stderr', '') or 'failed').strip()[:200]}")
     return out
 
 

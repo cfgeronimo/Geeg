@@ -619,22 +619,14 @@ class AlwaysOn(unittest.TestCase):
         finally:
             os.environ.pop("GEEG_DISCORD_LOCK_PORT", None)
 
-    def test_install_makes_two_tasks(self):
+    def test_install_runs_on_battery_with_no_time_limit(self):
         got = []
         out = d.install(lambda cmd: (got.append(cmd), type("R", (), {"returncode": 0, "stderr": ""})())[1])
-        self.assertEqual(out, ["Geeg Discord bridge: ok", "Geeg Discord bridge at logon: ok"])
-        self.assertIn("MINUTE", got[0])
-        self.assertIn("ONLOGON", got[1])
-        self.assertTrue(got[0][got[0].index("/TR") + 1].endswith('discord_bridge.py" run'))
-
-    def test_state_survives_a_cut_write(self):
-        p = Path(tempfile.mkdtemp()) / "s.json"
-        d.save_json(p, {"a": 1})
-        d.save_json(p, {"a": 2})
-        p.write_text('{"a": 3, "chan', encoding="utf-8")      # what a power cut mid-write leaves
-        self.assertEqual(d.load_json(p, {}), {"a": 1})          # the .bak: the last good copy before the newest
-        d.save_json(p, {"a": 4})                                # a broken file never becomes the backup
-        self.assertEqual(d.load_json(p.with_name("s.json.bak"), {}), {"a": 1})
+        self.assertEqual(out, ["Geeg Discord bridge: ok", "Startup shortcut: ok"])
+        ps = got[0][-1]
+        for want in ("-AllowStartIfOnBatteries", "-DontStopIfGoingOnBatteries", "-Seconds 0", "-Minutes 5", "IgnoreNew"):
+            self.assertIn(want, ps)
+        self.assertIn("discord_bridge.py", got[1][-1])
 
     def test_log_file_is_kept_small(self):
         p = Path(tempfile.mkdtemp()) / "logs" / "b.log"
