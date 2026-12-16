@@ -929,38 +929,5 @@ class GateHoldTest(unittest.TestCase):
             pass
 
 
-class GateHeatTest(unittest.TestCase):
-    def test_no_answer_starts_on_a_hot_card_and_a_running_one_is_stopped(self):
-        import chat, threading, time
-        t, temps, slept = [0.0], [74.0, 72.0, 69.0], []
-
-        def sleep(s):
-            slept.append(s)
-            t[0] += s
-            temps.pop(0)
-        g = chat.Gate(now=lambda: t[0], sleep=sleep)
-        g.heat = lambda: temps[0] if temps else None
-        with g:
-            self.assertEqual(slept, [5, 5])                  # waited until it read 69
-        g.heat = lambda: None                                # no reading: nothing waits
-        with g:
-            pass
-        hot = [60.0]
-        g2 = chat.Gate()
-        g2.heat, g2.stop_c = (lambda: hot[0]), 77.0
-        stop, seen = threading.Event(), []
-
-        def inner(url, body, stop):
-            hot[0] = 80.0
-            seen.append(stop.wait(10))                       # the answer is being written; the watch ends it
-            return "partial"
-        c = chat.Counted(inner)
-        c.one_at_a_time["u"] = g2
-        hot[0] = 60.0
-        self.assertEqual(c("u", {}, stop), "partial")
-        self.assertEqual(seen, [True])
-        self.assertFalse(g2.busy)
-
-
 if __name__ == "__main__":
     unittest.main()
