@@ -90,12 +90,17 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
    - Every farm and eval run, gating runs included, uses all 8 worker phones. A phone is dropped only
      for a crash, low charge, being off adb or a bug, and the report names it with the reason. Each
      phone keeps a running log at `C:\Geeg\workers\<ID>\phone.log`.
-   - Report sections, each with a bold label, in this order:
+   - Report sections, each with a bold label, in this order (Tokens added at 3:50 AM PT):
      - **Ran:** device, build, what was tested.
      - **Results:** counts and scores.
      - **Phones:** ran, dropped, why ("n/a" for laptop-only runs).
      - **Problems:** crashes, power cuts, failing areas, per-phone log signs.
      - **Changes I'd make.**
+     - **Tokens** (cfg, 3:50 AM PT): totals per source, meaning Opus (the laptop helm), Claude grading
+       and judging, and the local models on the N30, the laptop and each worker phone (P1–P8). Then
+       tokens per case and per area and level, the change from the last batch, and the biggest
+       spenders. Put ideas to cut them under "Changes I'd make". Where a number can't be measured,
+       write "not measured" and say why.
      - **Decisions for next batch:** numbered questions with 2 to 4 options each, your pick first.
        Mark anything that needs cfg's yes or hands with [cfg], naming the device.
    - The next batch waits on large decisions until cfg answers: a model swap, a download, dropping
