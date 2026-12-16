@@ -1,0 +1,141 @@
+"""Eval loop run on the farm build (stubs only): what goes to a phone, area split, results, cleanup, worker back."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import evalapp as ea
+import testfarm as tf
+from test_testfarm import FakePhones, mkapk, phone
+
+BANK = [
+    {"id": "chat-r02", "area": "chat", "set": "regression", "kind": "chat", "must": True,
+     "turns": ["remember that the bins go out on Thursday", "when do the bins go out"], "expect": {"all": ["Thursday"]}},
+    {"id": "chat-d02", "area": "chat", "set": "dev", "kind": "chat", "say": "hey", "rubric": "natural",
+     "ideal": "a short warm hello"},
+    {"id": "coding-d01", "area": "coding", "set": "dev", "kind": "chat", "say": "Write is_even(n).",
+     "expect": {"all": ["def is_even"]}, "tests": "assert is_even(4) and not is_even(7)"},
+    {"id": "tasks-d01", "area": "tasks", "set": "dev", "kind": "chat", "say": "set a timer for 5 minutes",
+     "expect": {"any": ["timer", "5 minutes"]}},
+]
+GOT = {"chat-r02": "They go out on Thursday.", "chat-d02": "Hey! Good to hear from you.",
+       "coding-d01": "```python\ndef is_even(n):\n    return n % 2 == 0\n```", "tasks-d01": "Timer set for 5 minutes."}
+
+
+class WakePhones(FakePhones):
+    def wake(self, ph): pass
+
+
+class Api:
+    def __init__(self, ram=4_000_000, slow=None, empty=None):
+        self.ram, self.slow, self.empty = ram, slow, empty or set()
+        self.pushed, self.log, self.workers = [], [], {}
+        self.pending = {}
+
+    def free_kb(self, ph): return self.ram
+    def storage_kb(self, ph): return 10_000_000
+    def stop_worker(self, ph): self.workers[ph["id"]] = "stopped"; self.log.append(("stop", ph["id"]))
+    def start_worker(self, ph): self.workers[ph["id"]] = "up"; self.log.append(("start", ph["id"]))
+
+    def push_file(self, ph, local, remote_dir, name):
+        body = Path(local).read_text(encoding="utf-8", errors="replace") if name.endswith(".jsonl") else ""
+        self.pushed.append((ph["id"], remote_dir, name, body))
+        if name.endswith(".jsonl"):
+            self.pending[ph["id"]] = [json.loads(l) for l in body.splitlines()]
+
+    def run_cases(self, ph, name, timeout): self.log.append(("cases", ph["id"]))
+
+    def results(self, ph):
+        if ph["id"] in self.empty:
+            return []
+        out = []
+        for c in self.pending.pop(ph["id"], []):
+            base = c["id"].split("~")[0]
+            out.append({"id": c["id"], "kind": "chat", "pass": True, "got": GOT[base],
+                        "ms": 200_000 if self.slow == ph["id"] else 1500})
+        return out
+
+    def run_tests(self, ph, code):
+        self.log.append(("tests", ph["id"]))
+        return "def is_even" in code and "assert" in code
+
+    def cleanup(self, ph): self.log.append(("cleanup", ph["id"])); return True
+
+
+class EvalAppTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        d = Path(self.tmp.name)
+        self.root = d / "evalloop"
+        (self.root / "bank").mkdir(parents=True)
+        (self.root / "bank" / "all.jsonl").write_text("".join(json.dumps(c) + "\n" for c in BANK))
+        self.apk, self.tapk, self.model = d / "a.apk", d / "t.apk", d / "Made-up-model.Q4_0.gguf"
+        mkapk(self.apk, {"assets/x.txt": "made-up"})
+        mkapk(self.tapk, {"classes.dex": "x"})
+        self.model.write_bytes(b"gguf")
+        self.cmds = []
+        ea.device_name = lambda ph: f"Made-up device {ph['id']}"
+
+    def go(self, api, phones=None, **kw):
+        fake = WakePhones(phones or [phone(1), phone(2), phone(7)])
+        out = ea.run("r1", str(self.apk), str(self.tapk), self.model, api=api, tfp=fake, root=self.root,
+                     sh=lambda c, cwd: self.cmds.append(c) or 0, farm=Path(self.tmp.name) / "farm", log=lambda m: None,
+                     **kw)
+        return out, fake
+
+    def rows(self):
+        return [json.loads(l) for l in (self.root / "runs" / "r1" / "results.jsonl").read_text().splitlines()]
+
+    def test_only_safe_fields_reach_the_phone(self):
+        api = Api()
+        self.go(api)
+        sent = [json.loads(l) for _, _, n, b in api.pushed if n.endswith(".jsonl") for l in b.splitlines()]
+        self.assertTrue(sent)
+        for c in sent:
+            self.assertLessEqual(set(c), set(ea.CASE_FIELDS))
+            self.assertNotIn("expect", c)
+            self.assertNotIn("tests", c)
+
+    def test_results_carry_model_device_ms_and_code_checks(self):
+        out, _ = self.go(Api())
+        rows = self.rows()
+        self.assertEqual(sorted(r["trial"] for r in rows if r["case"] == "chat-r02"), [1, 2, 3])
+        by = {r["case"]: r for r in rows}
+        self.assertEqual(by["coding-d01"]["fixed"], "pass")                     # tests ran on the phone
+        self.assertEqual(by["chat-d02"]["fixed"], "open")
+        self.assertEqual(by["tasks-d01"]["fixed"], "pass")
+        self.assertEqual(by["chat-d02"]["model"], "Made-up-model.Q4_0")
+        self.assertTrue(by["chat-d02"]["device"].startswith("Made-up device"))
+        self.assertEqual(by["chat-d02"]["ms"], 1500)
+        self.assertEqual(self.cmds[0][1:], ["evalbrain.py", "packet", "--run", "r1"])
+        self.assertEqual(out["answers"], len(rows))
+
+    def test_every_phone_is_cleaned_and_its_worker_restarted(self):
+        api = Api(empty={"P2"})
+        out, _ = self.go(api)
+        for pid in out["phones"]:
+            self.assertEqual(api.workers[pid], "up")
+            self.assertIn(("cleanup", pid), api.log)
+        self.assertEqual(out["phones"]["P2"]["stopped"], "the app gave no answers (model not loaded?)")
+
+    def test_low_ram_or_slow_phone_is_stopped_and_named(self):
+        out, _ = self.go(Api(ram=1_000_000))
+        self.assertTrue(all(v["stopped"] == "not enough free RAM for the model" for v in out["phones"].values()))
+        out, _ = self.go(Api(slow="P1"))
+        self.assertEqual(out["phones"]["P1"]["stopped"], "an answer took over 180 s")
+
+    def test_n30_and_phones_outside_the_list_never_take_part(self):
+        api = Api()
+        out, _ = self.go(api, phones=[phone(1), phone(5), phone(9, serial="de55e241")])
+        self.assertEqual(set(out["phones"]), {"P1"})
+
+    def test_area_split_keeps_areas_together(self):
+        items = [{"id": f"{a}{i}", "area": a} for a in ("chat", "tasks", "coding") for i in range(6)]
+        parts = ea.split_by_area(items, ["P1", "P2", "P3"])
+        self.assertEqual(sorted(len(v) for v in parts.values()), [6, 6, 6])
+        self.assertTrue(all(len({i["area"] for i in v}) == 1 for v in parts.values()))
+
+
+if __name__ == "__main__":
+    unittest.main()
