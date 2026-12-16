@@ -16,6 +16,10 @@
 - Existing material to fold into the bank: 39 replay cases (N30 branch app/src/androidTest/assets/farm/cases.jsonl),
   16 laptop cases (laptop branch laptop/swarm/evalcases.jsonl), the 195-phrase replay, the 34-question memory test.
 
+## Dec 16 11:40Z
+- Grading v2: 0-4 scores, fail tags, levels 1-5, memory area (GRADING.md). Bank 223 cases. Batch 1 waits for the coordinator's go; the run that started as b1 is a dry run.
+- Memory cases need the farm app to start a fresh chat on a "[new chat]" turn (asked the N30 thread).
+
 ## Next
 1. First full run on farm build c3181f4 (cases pushed with -e cases <file>.jsonl, answers in farm_results.jsonl "got").
    Model file goes in /sdcard/Android/data/app.geeg.test/files/models/ (the live N30 runs Gemma 4 E2B i1-Q4_0;

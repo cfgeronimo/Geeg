@@ -11,10 +11,13 @@ def setup(root: Path, n=10):
     cases = []
     for a in eb.AREAS:
         for i in range(n):
-            cases.append({"id": f"{a}-d{i}", "area": a, "set": "dev", "prompt": f"q {a} {i}", "rubric": "short"})
+            cases.append({"id": f"{a}-d{i}", "area": a, "set": "dev", "prompt": f"q {a} {i}", "rubric": "short",
+                          "level": 1 + i % 5, "tag": "instruction following"})
         for i in range(n):
-            cases.append({"id": f"{a}-h{i}", "area": a, "set": "heldout", "prompt": f"h {a} {i}", "expect": {}})
-        cases.append({"id": f"{a}-r0", "area": a, "set": "regression", "must": True, "prompt": f"r {a}", "expect": {}})
+            cases.append({"id": f"{a}-h{i}", "area": a, "set": "heldout", "prompt": f"h {a} {i}", "expect": {},
+                          "level": 1 + i % 5, "tag": "reasoning step"})
+        cases.append({"id": f"{a}-r0", "area": a, "set": "regression", "must": True, "prompt": f"r {a}", "expect": {},
+                      "level": 1, "tag": "safety"})
     eb.dump(root / "bank" / "all.jsonl", cases)
     (root / "bank" / "rubrics.json").write_text(json.dumps({"short": {"v": 1, "text": "Two sentences at most."}}))
     return cases
@@ -32,12 +35,12 @@ def write_run(root, run, cases, fail=(), answer="fine.", trials=1, cause="wrong 
     eb.dump(root / "runs" / run / "results.jsonl", rows)
 
 
-def judge(root, run, cause="tone"):
+def judge(root, run, cause="instruction following"):
     out = []
     for b in eb.lines(root / "runs" / run / "packet.jsonl"):
         for it in b["items"]:
             ok = len(it["answer"]) < 40
-            out.append({"key": it["key"], "pass": ok, "why": "short" if ok else "too long", "cause": "" if ok else cause})
+            out.append({"key": it["key"], "score": 3 if ok else 1, "why": "short" if ok else "too long", "tag": "" if ok else cause})
     eb.dump(root / "runs" / run / "verdicts.jsonl", out)
     return eb.take_verdicts(root, run)
 
@@ -58,7 +61,7 @@ class Brain(unittest.TestCase):
         return p, eb.score(self.root, run)
 
     def test_cases_outside_the_bank_reach_the_packet_with_cases(self):
-        extra = [{"id": "together-01", "area": "tasks", "set": "dev", "say": "made-up", "rubric": "short"}]
+        extra = [{"id": "together-01", "area": "tasks", "set": "dev", "say": "made-up", "rubric": "short", "level": 1, "tag": "tool choice"}]
         eb.dump(self.root / "together" / "cases.jsonl", extra)
         eb.dump(self.root / "runs" / "t1" / "results.jsonl",
                 [{"case": "together-01", "trial": 1, "phone": "P1", "answer": "fine.", "fixed": "open"}])
@@ -75,22 +78,23 @@ class Brain(unittest.TestCase):
 
     def test_same_answer_is_judged_once(self):
         p1, _ = self.full("r1", answer="fine.")
-        self.assertEqual(p1["to_judge"], 50)              # 50 open dev cases, one answer each
+        self.assertEqual(p1["to_judge"], 10 * len(eb.AREAS))              # 50 open dev cases, one answer each
         self.assertTrue(all(len(b["items"]) <= eb.BATCH for b in eb.lines(self.root / "runs" / "r1" / "packet.jsonl")))
         p2, _ = self.full("r2", answer="Fine.  ")          # same text after normalising
-        self.assertEqual((p2["to_judge"], p2["cached"]), (0, 50))
+        self.assertEqual((p2["to_judge"], p2["cached"]), (0, 10 * len(eb.AREAS)))
 
     def test_new_rubric_version_judges_again(self):
         self.full("r1")
         (self.root / "bank" / "rubrics.json").write_text(json.dumps({"short": {"v": 2, "text": "One sentence."}}))
         write_run(self.root, "r2", self.cases)
-        self.assertEqual(eb.packet(self.root, "r2")["to_judge"], 50)
+        self.assertEqual(eb.packet(self.root, "r2")["to_judge"], 10 * len(eb.AREAS))
 
     def test_verdict_needs_a_reason_and_a_packet_key(self):
         write_run(self.root, "r1", self.cases)
         eb.packet(self.root, "r1")
         k = eb.lines(self.root / "runs" / "r1" / "packet.jsonl")[0]["items"][0]["key"]
-        for bad in ({"key": k, "pass": True, "why": ""}, {"key": "nope", "pass": True, "why": "x"}, {"key": k, "pass": "yes", "why": "x"}):
+        for bad in ({"key": k, "score": 3, "why": ""}, {"key": "nope", "score": 3, "why": "x"}, {"key": k, "score": 5, "why": "x"},
+                    {"key": k, "score": 1, "why": "x"}, {"key": k, "score": 1, "why": "x", "tag": "tone"}, {"key": k, "score": True, "why": "x"}):
             eb.dump(self.root / "runs" / "r1" / "verdicts.jsonl", [bad])
             with self.assertRaises(ValueError):
                 eb.take_verdicts(self.root, "r1")
@@ -99,7 +103,7 @@ class Brain(unittest.TestCase):
         write_run(self.root, "r1", self.cases)
         eb.packet(self.root, "r1")
         s = eb.score(self.root, "r1")
-        self.assertEqual(s["unjudged"], 50)
+        self.assertEqual(s["unjudged"], 10 * len(eb.AREAS))
         self.assertFalse(eb.gate(self.root)["runs"][0]["counts"])
 
     def test_three_clean_runs_are_stable_two_are_not(self):
@@ -131,11 +135,11 @@ class Brain(unittest.TestCase):
         g = eb.gate(self.root)
         self.assertFalse(g["stable"])
         self.assertEqual(g["streak"], 0)
-        self.assertIn("tasks-d0", s["failed"])
+        self.assertIn("tasks-d0", [f["case"] for f in s["failed"]])
 
     def test_heldout_must_hold_and_is_never_named(self):
         _, s = self.full("r1", fail={"coding-h0", "coding-h1", "coding-h2"})   # held-out 70% vs dev 100%
-        self.assertNotIn("coding-h0", s["failed"])
+        self.assertNotIn("coding-h0", [f["case"] for f in s["failed"]])
         why = eb.gate(self.root)["runs"][0]["why"]
         self.assertTrue(any("held-out" in w for w in why), why)
 
@@ -143,7 +147,7 @@ class Brain(unittest.TestCase):
         self.full("r1", fail={"chat-d0"})                  # 90% chat is on target; cause "tone" is now known
         self.full("r2", fail={"chat-d0"})
         self.assertEqual(eb.gate(self.root)["streak"], 2)
-        write_run(self.root, "r3", self.cases, fail={"chat-h0"}, cause="memory miss")
+        write_run(self.root, "r3", self.cases, fail={"chat-h0"}, cause="slow")
         eb.packet(self.root, "r3")
         judge(self.root, "r3")
         eb.score(self.root, "r3")
@@ -183,6 +187,10 @@ class Brain(unittest.TestCase):
             self.assertTrue(c.get("expect") or c.get("rubric") or c.get("tests"), c["id"])
             if c.get("rubric"):
                 self.assertIn(c["rubric"], rub, c["id"])
+            self.assertIn(c["level"], eb.LEVELS)
+        for a in eb.AREAS:
+            for l in (1, 4, 5):
+                self.assertTrue(any(c["area"] == a and c["level"] == l for c in cases.values()), (a, l))
         for a in eb.AREAS:
             self.assertGreaterEqual(sum(1 for c in cases.values() if c["area"] == a and c["set"] == "heldout"), 10)
 
@@ -204,6 +212,25 @@ class Brain(unittest.TestCase):
                 r["fixed"] = "pass"
         eb.dump(self.root / "runs" / "b1" / "results.jsonl", rows)
         self.assertEqual(eb.picks(self.root)["OnePlus 5T"]["tasks"]["pick"], "big-fast")   # same rate: the faster one
+
+    def test_levels_tags_and_scores(self):
+        _, s = self.full("r1", fail={"coding-d3", "coding-d4"})      # levels 4 and 5 of coding fail
+        self.assertEqual(s["by_level"]["coding"]["4"][:2], [1, 2])     # coding-d3 failed, coding-d8 passed
+        self.assertEqual(s["level_reached"]["coding"], 3)
+        self.assertEqual(s["level_reached"]["chat"], 5)
+        self.assertEqual(s["tags"], {"instruction following": 2})
+        self.assertEqual(s["tag_level"]["instruction following"], {"4": 1, "5": 1})
+        f = {x["case"]: x for x in s["failed"]}
+        self.assertEqual((f["coding-d3"]["level"], f["coding-d3"]["score"]), (4, 1))
+        cached = eb.cache(self.root)
+        v = next(x for x in cached.values() if x["score"] == 1)
+        self.assertEqual((v["pass"], v["cause"]), (False, "instruction following"))   # what evalloop.py reads
+
+    def test_code_fail_tags(self):
+        c = {"tag": "tool args"}
+        self.assertEqual(eb.code_tag(c, "wrong answer"), "tool args")
+        self.assertEqual(eb.code_tag(c, "forbidden phrase"), "instruction following")
+        self.assertEqual(eb.code_tag(c, "slow"), "speed")
 
     def test_bank_refuses_a_double_id(self):
         eb.dump(self.root / "bank" / "more.jsonl", [self.cases[0]])

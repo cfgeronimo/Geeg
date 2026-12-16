@@ -10,15 +10,17 @@ this file handles the rest, cheaply:
     python evalbrain.py picks                the model bake-off table: best model per area per device (picks.json)
 
 Everything lives in the repo folder evalloop/ (made-up data only), so a new session picks up from git:
-    bank/<area>.jsonl      the case bank: {"id","area","set": dev|regression|heldout,"must": bool,"say"|"turns",
+    bank/<area>.jsonl      the case bank: {"id","area","set": dev|regression|heldout,"level": 1-5,"tag": default fail tag,
+                           "must": bool,"say"|"turns" ("[new chat]" turn = fresh conversation, same memory),
                            "expect": {"all": [], "any": [], "none": []}, "tests": "python asserts run on the phone",
                            "rubric": "<rubric id>" for an open answer, "ideal": "what a right answer says"}
     bank/rubrics.json      {"<rubric id>": {"v": 1, "text": "...", "examples": [...]}}; one criterion per rubric
     runs/<run>/results.jsonl   one line per answer and trial: {"case","trial","phone","device","model","ms","answer","fixed": pass|fail|open,
                                "cause","error"}; "fixed" comes from the code checks
     runs/<run>/packet.jsonl    what Claude judges: grouped by rubric, answers not already in the cache
-    runs/<run>/verdicts.jsonl  Claude's lines: {"key","pass": true|false|null,"why","cause","corrected"}; null = unknown;
-                               "corrected" = a right answer for a failed one (how a failure becomes a training example)
+    runs/<run>/verdicts.jsonl  Claude's lines: {"key","score": 0-4|null,"why","tag","corrected"}; null = unknown;
+                               a score under 3 needs one tag of TAGS; "corrected" = a right answer for a failed one
+                               (how a failure becomes a training example). The scale is in evalloop/GRADING.md.
     verdicts.jsonl         the verdict cache: one line per (case, rubric version, answer text); never judged twice
     failures.jsonl         the failure log with causes (written by hand from the diagnosis)
     NOTES.md               the short notes file read at the start of every run
@@ -36,8 +38,14 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2] / "evalloop"
-AREAS = ("chat", "tasks", "personality", "complexity", "coding")
-TARGETS = {"chat": 0.90, "tasks": 0.95, "personality": 0.90, "complexity": 0.80, "coding": 0.80}
+AREAS = ("chat", "tasks", "personality", "complexity", "coding", "memory")
+# plan step 8c, signed off by cfg on Dec 16 (memory = recall of a stated fact, row 6). A change needs cfg's yes.
+TARGETS = {"chat": 0.90, "tasks": 0.95, "personality": 0.90, "complexity": 0.80, "coding": 0.80, "memory": 0.95}
+LEVELS = (1, 2, 3, 4, 5)          # 1 one step ... 5 multi-step with traps (evalloop/GRADING.md)
+# every answer that scores under 3 carries exactly one of these (cfg's list, Dec 16 3:27 AM PT)
+TAGS = ("memory recall", "memory write", "tool choice", "tool args", "reasoning step", "instruction following",
+        "personality", "speed", "safety")
+PASS_SCORE = 3                    # the 0-4 scale: 3 or 4 is a pass
 REGRESSION_TARGET = 0.98          # the regression set sits near 100%; 2% is the measured run-to-run noise allowance
 HELDOUT_GAP = 0.10                # the held-out rate may sit at most this far under the dev rate of the same area
 STABLE_RUNS = 3                   # full runs in a row
@@ -72,6 +80,8 @@ def bank(root: Path) -> dict[str, dict]:
                 raise ValueError(f"case id twice in the bank: {c['id']}")
             if c.get("area") not in AREAS or c.get("set") not in ("dev", "regression", "heldout"):
                 raise ValueError(f"case {c['id']}: needs an area of {AREAS} and a set")
+            if c.get("level") not in LEVELS or c.get("tag") not in TAGS:
+                raise ValueError(f"case {c['id']}: needs a level 1-5 and a fail tag of {TAGS}")
             cases[c["id"]] = c
     return cases
 
@@ -135,7 +145,7 @@ def packet(root: Path, run: str) -> dict:
         n_open += 1
         if k not in seen and k not in todo:
             todo[k] = {"key": k, "rubric": rid, "case": c["id"],
-                       "ask": c.get("say") or c.get("prompt") or c.get("turns"), "ideal": c.get("ideal", ""), "answer": r.get("answer", "")}
+                       "ask": c.get("say") or c.get("prompt") or c.get("turns"), "ideal": c.get("ideal", ""), "level": c["level"], "answer": r.get("answer", "")}
     by = defaultdict(list)
     for k in sorted(todo):                       # hash order: neighbours in a batch are arbitrary, and stable
         by[todo[k]["rubric"]].append(todo[k])
@@ -143,30 +153,44 @@ def packet(root: Path, run: str) -> dict:
     for rid in sorted(by):
         items = by[rid]
         for i in range(0, len(items), BATCH):
-            out.append({"rubric": rid, "items": [{x: it[x] for x in ("key", "case", "ask", "ideal", "answer")} for it in items[i:i + BATCH]]})
+            out.append({"rubric": rid, "items": [{x: it[x] for x in ("key", "case", "level", "ask", "ideal", "answer")} for it in items[i:i + BATCH]]})
     dump(root / "runs" / run / "packet.jsonl", out)
     return {"open": n_open, "to_judge": len(todo), "batches": len(out), "cached": n_open - len(todo)}
 
 
 def take_verdicts(root: Path, run: str) -> dict:
-    """Claude's verdicts go into the cache. A verdict needs a reason; null (unknown) is kept and counts as not passed."""
+    """Claude's verdicts go into the cache. A verdict is a score 0-4 (null = unknown, counts as not passed) with a
+    reason; a score under 3 also needs one fail tag. "pass" and "cause" are kept in the cache for evalloop.py."""
     wanted = {it["key"] for b in lines(root / "runs" / run / "packet.jsonl") for it in b["items"]}
     seen, added = cache(root), 0
     for v in lines(root / "runs" / run / "verdicts.jsonl"):
         if v.get("key") not in wanted:
             raise ValueError(f"verdict for a key that is not in the packet: {v.get('key')}")
-        if v.get("pass") not in (True, False, None) or not str(v.get("why", "")).strip():
-            raise ValueError(f"verdict {v['key']}: needs pass true/false/null and a reason")
+        sc = v.get("score")
+        if (sc is not None and (not isinstance(sc, int) or isinstance(sc, bool) or not 0 <= sc <= 4)) \
+                or not str(v.get("why", "")).strip():
+            raise ValueError(f"verdict {v['key']}: needs a score 0-4 (or null) and a reason")
+        if (sc is None or sc < PASS_SCORE) and v.get("tag") not in TAGS:
+            raise ValueError(f"verdict {v['key']}: a score under {PASS_SCORE} needs a tag of {TAGS}")
         if v["key"] not in seen:
             added += 1
-        seen[v["key"]] = {"key": v["key"], "pass": v["pass"], "why": v["why"], "cause": v.get("cause", ""), "run": run,
+        ok = None if sc is None else sc >= PASS_SCORE
+        seen[v["key"]] = {"key": v["key"], "score": sc, "pass": ok, "why": v["why"], "tag": v.get("tag", "") if not ok else "",
+                          "cause": v.get("tag", "") if not ok else "", "run": run,
                           **({"corrected": v["corrected"]} if v.get("corrected") else {})}
     dump(root / "verdicts.jsonl", [seen[k] for k in sorted(seen)])
     return {"added": added, "missing": len(wanted - set(seen))}
 
 
+def code_tag(case: dict, cause: str) -> str:
+    """The fail tag of an answer that failed a code check."""
+    return {"forbidden phrase": "instruction following", "slow": "speed", "no answer": "speed"}.get(cause, case["tag"])
+
+
 def score(root: Path, run: str) -> dict:
-    """Per case: all trials must pass for a "must" case, a majority for the rest. A phone error is not an answer."""
+    """Each trial gets a score 0-4: a code-check pass is 3 (code can't see efficiency), a code-check fail is 0 with a tag,
+    an open answer takes Claude's score. A trial passes at 3 or more. Per case: every trial must pass for a "must" case
+    (its score is the lowest), a majority for the rest (its score is the middle one). A phone error is not an answer."""
     cases, seen = bank(root), cache(root)
     verdict_key = {(r["case"], r.get("trial", 0), r.get("phone")): k for r, _, _, k in open_rows(root, run)}
     trials, errors, unjudged = defaultdict(list), 0, 0
@@ -182,27 +206,52 @@ def score(root: Path, run: str) -> dict:
             if v is None:
                 unjudged += 1
                 continue
-            ok, cause = v["pass"] is True, v.get("cause") or ("unknown" if v["pass"] is None else "wrong answer")
+            sc = v.get("score")
+            tag = "" if sc is not None and sc >= PASS_SCORE else (v.get("tag") or c["tag"])
+            sc = 0 if sc is None else sc
+        elif r.get("fixed") == "pass":
+            sc, tag = PASS_SCORE, ""
         else:
-            ok, cause = r.get("fixed") == "pass", r.get("cause") or "wrong answer"
-        trials[r["case"]].append((ok, cause))
-    per = {a: {s: [0, 0] for s in ("dev", "regression", "heldout")} for a in AREAS}
-    causes, failed, must_failed = defaultdict(int), [], []
+            sc, tag = 0, code_tag(c, r.get("cause", ""))
+        trials[r["case"]].append((sc, tag))
+    per = {a: {s_: [0, 0] for s_ in ("dev", "regression", "heldout")} for a in AREAS}
+    by_level = {a: {str(l): [0, 0, 0] for l in LEVELS} for a in AREAS}        # ok, n, sum of scores (dev only)
+    tags, tag_level, failed, must_failed = defaultdict(int), defaultdict(lambda: defaultdict(int)), [], []
     for cid, ts in trials.items():
         c = cases[cid]
-        good = sum(1 for ok, _ in ts if ok)
+        scores = sorted(x for x, _ in ts)
+        good = sum(1 for x in scores if x >= PASS_SCORE)
         ok = good == len(ts) if c.get("must") else good * 2 > len(ts)
+        cs = scores[0] if c.get("must") else scores[len(scores) // 2]
         cell = per[c["area"]][c["set"]]
         cell[1] += 1
         cell[0] += ok
+        if c["set"] == "dev":
+            lv = by_level[c["area"]][str(c["level"])]
+            lv[0] += ok
+            lv[1] += 1
+            lv[2] += cs
         if not ok:
-            for _, cause in {(o, ca) for o, ca in ts if not o}:
-                causes[cause] += 1
+            for t in {t for x, t in ts if x < PASS_SCORE}:
+                tags[t] += 1
+                tag_level[t][str(c["level"])] += 1
             if c["set"] != "heldout":            # a held-out failure is counted, never named or handed on
-                failed.append(cid)
+                failed.append({"case": cid, "level": c["level"], "score": cs,
+                               "tags": sorted({t for x, t in ts if x < PASS_SCORE})})
             if c.get("must"):
                 must_failed.append(cid if c["set"] != "heldout" else "(held-out)")
-    s = {"run": run, "per": per, "causes": dict(causes), "failed": sorted(failed), "must_failed": sorted(must_failed),
+    reached = {}
+    for a in AREAS:
+        top = 0
+        for l in LEVELS:
+            ok_, n, _ = by_level[a][str(l)]
+            if n and ok_ / n < TARGETS[a]:
+                break
+            top = l
+        reached[a] = top
+    s = {"run": run, "per": per, "by_level": by_level, "level_reached": reached, "tags": dict(tags),
+         "tag_level": {t: dict(v) for t, v in tag_level.items()}, "causes": dict(tags),
+         "failed": sorted(failed, key=lambda f: f["case"]), "must_failed": sorted(must_failed),
          "errors": errors, "unjudged": unjudged, "cases_run": len(trials), "cases_in_bank": len(cases)}
     (root / "runs" / run).mkdir(parents=True, exist_ok=True)
     (root / "runs" / run / "summary.json").write_text(json.dumps(s, indent=1, sort_keys=True), encoding="utf-8")
@@ -237,7 +286,7 @@ def run_ok(s: dict, known_causes: set[str]) -> list[str]:
             why.append(f"{a}: held-out {h:.0%} does not hold against dev {d:.0%}")
     if reg[1] and reg[0] / reg[1] < REGRESSION_TARGET:
         why.append(f"regression set at {reg[0] / reg[1]:.0%}, under {REGRESSION_TARGET:.0%}")
-    new = set(s["causes"]) - known_causes
+    new = set(s.get("tags", s["causes"])) - known_causes
     if new:
         why.append(f"new failure types: {', '.join(sorted(new))}")
     return why
@@ -248,9 +297,10 @@ def gate(root: Path) -> dict:
     runs = sorted((json.loads(p.read_text(encoding="utf-8")) for p in (root / "runs").glob("*/summary.json")), key=lambda s: s["run"])
     known, verdicts = set(), []
     for i, s in enumerate(runs):
-        why = run_ok(s, known if i else set(s["causes"]))      # the first run sets the known failure types
+        t = set(s.get("tags", s["causes"]))
+        why = run_ok(s, known if i else t)      # the first run sets the known failure types (fail tags)
         verdicts.append({"run": s["run"], "counts": not why, "why": why})
-        known |= set(s["causes"])
+        known |= t
     streak = 0
     for v in reversed(verdicts):
         if not v["counts"]:
@@ -277,7 +327,7 @@ def picks(root: Path, min_cases: int = 8) -> dict:
                 v = seen.get(key(c["id"], c["rubric"], rub[c["rubric"]]["v"], r.get("answer", "")))
                 if v is None:
                     continue
-                ok = v["pass"] is True
+                ok = (v.get("score") or 0) >= PASS_SCORE
             else:
                 ok = r.get("fixed") == "pass"
             x = cell[(r.get("device") or r.get("phone"), c["area"], r["model"])]

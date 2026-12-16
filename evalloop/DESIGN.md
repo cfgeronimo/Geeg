@@ -40,21 +40,30 @@ well enough. Keep it only as a subject under test and for cheap fixed checks."
 - Batches of 8 per rubric. Diagnosis is written per failure group, not per failure.
 - After stable: regression set plus a rotating fifth of the bank per new build; a full run only when that fails.
 
+## Grading (cfg, Dec 16, 3:27 AM)
+Every answer gets a score from 0 to 4 (3 or 4 passes) and, under 3, one fail tag. Every case has a complexity
+level from 1 to 5. Reports show pass rate and mean score per area and level, the level reached, and failures by
+tag and level. Full scale: evalloop/GRADING.md.
+
 ## The memory the loop runs on (repo folder evalloop/, so any new session picks up from git)
 | File | What it is |
 |---|---|
 | NOTES.md | The short notes file. Read first, every run. Where the last run stopped and what is next. |
-| bank/<area>.jsonl | The case bank: chat, tasks, personality, complexity, coding. Each case is dev, regression or held-out. |
+| bank/<area>.jsonl | The case bank: chat, tasks, personality, complexity, coding, memory. Each case is dev, regression or held-out, with a level 1 to 5 and a default fail tag. |
+| GRADING.md | The 0 to 4 scale, fail tags, levels and the diagnosis steps. |
+| together/cases.jsonl | The 7 together cases (step 5), outside the N30 gate. |
+| C:\\Geeg\\workers\\<ID>\\phone.log | Per-phone running log on the laptop (crashes, drops, charge, heat, failures); `py phonelog.py all`. |
 | bank/rubrics.json | The written rubrics, one criterion each, versioned. |
 | runs/<run>/ | The results store: results, judging packet, verdicts, summary per run. |
 | verdicts.jsonl | The verdict cache. |
-| failures.jsonl | The failure log: group, cause, diagnosis, owner, fix commit, the regression case that guards it. |
+| failures.jsonl | The failure log, one line per group (batch, tag, level, cases, cause, owner, fix, regression case, status). |
 The held-out set (10 cases per area) is frozen when written. Its failures are counted, never named, never
 sent to a fixing thread and never used as training data.
 
 ## Stable
 The N30 is **stable** when, for **3 full runs in a row** on the current build:
-- every area is at or above its target: tasks 95%, chat 90%, personality 90%, complexity 80%, coding 80%
+- every area is at or above its target (plan step 8c, signed off by cfg): tasks 95%, chat 90%, personality 90%,
+  complexity 80%, coding 80%, memory 95%
   (for complexity and coding, a correct hand-off up the ladder counts as a pass);
 - the regression set is at 98% or better, and every must-not-break case (confirm before calls, texts, deletes,
   money, installs; privacy; memory recall of a stated fact) passes all 3 of its tries;
