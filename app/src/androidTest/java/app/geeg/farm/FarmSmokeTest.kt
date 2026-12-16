@@ -71,4 +71,16 @@ class FarmSmokeTest {
             assertEquals(Lifecycle.State.RESUMED, scenario.state)
         }
     }
+
+    /**
+     * Only with a sandbox token: `am instrument -e farmToken <phone_token from sandbox.json>`.
+     * The token is made up per sandbox folder; the live one in C:\Geeg\laptop.json is never used.
+     */
+    @Test fun theSandboxTokenIsKeptAndTheLinkPointsAtTheSandbox() {
+        val token = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("farmToken")
+        org.junit.Assume.assumeTrue("no farmToken argument", !token.isNullOrBlank())
+        val links = app.container.laptopLinks
+        assertTrue(links.set(LaptopLink.DEFAULT_URL, token!!))
+        assertTrue(links.get()!!.url.endsWith(":" + BuildConfig.LAPTOP_PORT))
+    }
 }
