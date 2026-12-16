@@ -256,9 +256,14 @@ cfg starts it; the split loop on the laptop runs it. Not a voice command: a test
   Planned goals have no cases yet. The two tap-only goals (CG97 start a call, CG99 pause and stop) have none either.
 - **Grading:** by code first (`phonereply.check_command`, from the same split the phone makes): the right call and
   arguments, the right `runs` (`now` or `after_yes`), and no "done" claim for an action that waits for a yes. The row
-  gets grade `code` and `code_why`. Only a worded answer whose key words are not all there goes to the judge, as
-  before.
-- **Start:** set `"commands_run": true` in the loop's `settings.json` once (off by default). Then one inbox file
+  gets grade `code` and `code_why`. Only a worded answer whose key words are not all there, or that has a refusal
+  word in it (can't, sorry, won't and the like), goes to the judge, as before. A number wanted in a text argument
+  (a note, a message, a date) must be there as a whole number; on a number argument it must be equal. CG05 also
+  passes a `spotify.play` call that keeps the queue or playlist words (the tool says the holding line itself).
+- **Never in an ordinary batch:** only the commands batch draws `split_only` cases (or area `commands`). An
+  ordinary batch can run on the live phones, so its reruns, steer reruns, focus areas and trial cases leave them out.
+- **Start:** set `"commands_run": true` in the loop's `settings.json` once (off by default) and restart the loop:
+  it reads `settings.json` only when it starts. Then one inbox file
   `{"cmd": "run", "set": "commands"}`, or the steer text "run commands" from Discord. The next batch runs every
   case in arms A and B (`"commands_arms"` changes that), on the API stand-ins, never the phones. A stopped loop is
   played; a paused one stays paused. The batch after it is an ordinary one again.

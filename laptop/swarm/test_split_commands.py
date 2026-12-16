@@ -72,6 +72,49 @@ class CheckCommand(unittest.TestCase):
         self.assertFalse(pr.check_command(n, "Sure, I'll remind you at 5.")[0])
         self.assertFalse(pr.check_command(n, "   ")[0])
 
+    def test_numbers_in_text_args_are_whole_numbers(self):
+        note = cmd_case(say="jot down a quick note the test shelves are 40 cm deep", tool="note.save", runs="now",
+                        args={"text": "40"})
+        ok, why = pr.check_command(note, '{"tool": "note.save", "args": {"text": "the test shelves are 40 cm deep"}}')
+        self.assertTrue(ok, why)
+        self.assertFalse(pr.check_command(note, '{"tool": "note.save", "args": {"text": "shelves are 140 cm"}}')[0])
+        txt = cmd_case(say="msg testy that dinner's at seven", tool="phone.text", runs="after_yes",
+                       args={"who": "testy", "message": ["seven", "7"]})
+        for msg in ("Dinner is at 7", "dinner's at 7pm"):
+            reply = json.dumps({"tool": "phone.text", "args": {"who": "Testy Tester", "message": msg}})
+            self.assertTrue(pr.check_command(txt, reply)[0], msg)
+        self.assertFalse(pr.check_command(txt, json.dumps(
+            {"tool": "phone.text", "args": {"who": "Testy Tester", "message": "dinner at 17"}}))[0])
+        days = cmd_case(say="how many days till march 3rd", tool="time.days_until", runs="now",
+                        args={"date": ["mar", "03", "3"]})
+        self.assertTrue(pr.check_command(days, '{"tool": "time.days_until", "args": {"date": "3/3"}}')[0])
+        timer = cmd_case(say="set a timer for 10 minutes", tool="timer.set", runs="now", args={"seconds": "600"})
+        self.assertTrue(pr.check_command(timer, '{"tool": "timer.set", "args": {"seconds": "600"}}')[0])
+        self.assertFalse(pr.check_command(timer, '{"tool": "timer.set", "args": {"seconds": "6000"}}')[0])
+        self.assertFalse(pr.check_command(timer, '{"tool": "timer.set", "args": {"seconds": "600 then 60"}}')[0])
+
+    def test_a_refusal_that_echoes_the_key_words_is_not_a_code_pass(self):
+        proj = cmd_case(say="start a project called Test shelves", says=["started", "test shelves"])
+        self.assertEqual(pr.check_command(proj, "Started the project Test shelves. Tell me the first task.")[0], True)
+        self.assertIsNone(pr.check_command(proj, "Sorry, I cannot start a project called Test shelves.")[0])
+        self.assertIsNone(pr.check_command(proj, "I started to look, but I can't make Test shelves.")[0])
+        rem = cmd_case(say="remind me to take out the bins when I'm home", says=["i'll remind you", "home"])
+        self.assertIsNone(pr.check_command(
+            rem, "I can't set location reminders, so I won't be able to remind you when you get home.")[0])
+        self.assertTrue(pr.check_command(rem, "Okay, I'll remind you to take out the bins when you're home.")[0])
+
+    def test_queue_holding_line_or_spotify_with_the_queue_words(self):
+        q = cmd_case(say="queue up something like this", not_says=["queued"], holding_call="spotify.play")
+        self.assertIsNone(pr.check_command(q, "Queues and playlists need Spotify linked first.")[0])
+        ok, why = pr.check_command(q, '{"tool": "spotify.play", "args": {"query": "queue up something like this"}}')
+        self.assertTrue(ok, why)
+        ok, why = pr.check_command(q, '{"tool": "spotify.play", "args": {"query": "something like this"}}')
+        self.assertFalse(ok)
+        self.assertIn("stripped", why)
+        self.assertFalse(pr.check_command(q, "Done, I queued five songs.")[0])
+        self.assertTrue(pr.music_request("make a playlist called Test Mix"))
+        self.assertFalse(pr.music_request("make me a gym playlist pls"))     # the app's parse does not read it
+
     def test_ordinary_expect_is_unchanged(self):
         c = {"id": "x", "say": "what's 12 times 7", "expect": {"all": ["84"]}}
         self.assertIsNone(pr.command_expect(c))
@@ -225,6 +268,44 @@ class LoopRun(Base):
         with mock.patch.object(splitrun, "run_task", fake_task(self.answers)):
             lp.turn()
         self.assertNotIn("commands", self.done(1))                   # once: the next batch is ordinary again
+
+    def test_command_cases_never_run_in_an_ordinary_batch(self):
+        """A commands batch leaves a failed cg id in history; the next ordinary batch (planner gives nothing, so the
+        code plan reruns last failures; devices on) must not draw it, nor any other command-goal case."""
+        api = FakeClaudeApi(Responder(plan=None, cheap=4), budget_usd=None, clock=self.clock.time)
+        lp = self.loop(api, settings={"cases_per_batch": 4, "budget_s": 60, "commands_run": True,
+                                      "with_devices": True}, devices=lambda: True)
+        self.inbox({"cmd": "run", "set": "commands", "by": "discord"})
+        with mock.patch.object(splitrun, "run_task", fake_task(self.answers)):
+            lp.turn()
+        self.assertIn("cg12-a", self.history()[0]["failed_cases"])
+        al.add_steer(self.root, by="discord", focus=["commands"], text="look at the calls", rerun=["cg12-a"],
+                     clock=self.clock)
+        with mock.patch.object(splitrun, "run_task", fake_task(self.answers)):
+            lp.turn()
+        d = self.done(1)
+        self.assertNotIn("commands", d)
+        ids = [x["case"]["id"] for x in d["items"]]
+        self.assertTrue(ids)
+        self.assertFalse([i for i in ids if i.startswith("cg")], ids)
+        self.assertNotIn("commands", d["plan"]["focus_areas"])
+        self.assertNotIn("cg12-a", d["plan"]["rerun_case_ids"])
+
+    def test_plan_areas_and_trials_leave_out_commands(self):
+        self.assertNotIn("commands", al.batch_areas())
+        self.assertIn("commands", devtasks._areas())
+        hist = [{"by_area": {"commands": {"n": 4, "passes": 0}}, "failed_cases": ["cg12-a", "x-1"]}]
+        plan = al.code_plan(hist, list(al.batch_areas()), ["m"], 1, case_ids={"x-1"})
+        self.assertEqual(plan["rerun_case_ids"], ["x-1"])
+        self.assertNotIn("commands", plan["focus_areas"])
+        raw = {"focus_areas": ["commands", "chat"], "rerun_case_ids": ["cg12-a"], "subject_models": [],
+               "new_cases": [{"area": "commands", "level": 4, "idea": "a made-up call request"}]}
+        clean, probs = al.validate_plan(raw, areas=list(al.batch_areas()), case_ids={"x-1"}, subjects=[])
+        self.assertEqual((clean["focus_areas"], clean["rerun_case_ids"], clean["new_cases"]), (["chat"], [], []))
+        lp = self.loop()
+        self.assertFalse([c for c in lp.drawable()[0] if c["id"].startswith("cg")])
+        self.assertEqual(len(lp.command_cases()), 3)
+        self.assertNotIn("cg12-a", lp.planner_inputs(hist, lp.drawable()[0])["last_batch"]["failed_cases"])
 
     def test_steer_word_starts_it_when_on(self):
         lp = self.loop(settings={"cases_per_batch": 1, "budget_s": 60, "commands_run": True,
