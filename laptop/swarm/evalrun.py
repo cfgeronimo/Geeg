@@ -1,0 +1,112 @@
+"""One line per eval round (cfg: "Automate the entire test and just show me results").
+
+    py evalrun.py --build <commit> --models serving|<gguf,...> --phones all|P1,P2 [--sets dev,regression,heldout]
+                  [--via app|workers|laptop] [--no-push]
+
+via app (default): the farm build on the phones (evalapp), once per model; run ids <date>-NN-<model tag>
+via workers: the worker servers' own llama-server (workerbake), library models that fit each phone
+via laptop: the laptop model through the laptop app's /handoff (laptopbake), 50-case slice
+Each run: replay, code checks, privacy gate on every answer, packet, commit and push of evalloop/runs/<run>/.
+heavy.lock for app runs, holds and cleanup inside try/finally. "serving" = the file the live N30 serves.
+Prints one line per run.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+MODELS = Path(r"C:\Models")
+SERVING = "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0.gguf"
+APP_MODELS = ("Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0.gguf", "Huihui-gemma-4-E2B-it-abliterated.Q4_K_M.gguf",
+              "Huihui-Qwen3.5-4B-abliterated.i1-Q4_0.gguf", "Huihui-Qwen3.5-4B-abliterated.Q4_K_M.gguf")
+APK = Path(r"C:\projects\Geeg\app\build\outputs\apk")
+ALL = ("P1", "P2", "P3", "P4", "P5", "P6", "P7")
+
+
+def find_model(name: str) -> Path | None:
+    for d in (MODELS, MODELS / "library"):
+        if (d / name).exists():
+            return d / name
+    return None
+
+
+def next_ids(day: str, models: list[str], root: Path) -> list[str]:
+    import workerbake as wb
+    used = [p.name for p in (root / "runs").glob(f"{day}-*")] if (root / "runs").exists() else []
+    n = max([int(x.split("-")[1]) for x in used if x.split("-")[1].isdigit()] or [0]) + 1
+    return [f"{day}-{n:02}-{wb.tag(m)}" if len(models) > 1 else f"{day}-{n:02}" for m in models]
+
+
+def line(out: dict) -> str:
+    if "phones" in out and isinstance(out["phones"], dict):
+        parts = [f"{p}: {v['answers']} answers, median {v['median_s']} s" + (f", stopped ({v['stopped']})"
+                 if v["stopped"] else "") + ("" if v.get("clean") else ", NOT CLEAN") for p, v in out["phones"].items()]
+        return (f"{out['run']}: {out['answers']} answers, {out['errors']} errors; code checks pass {out['pass']} / "
+                f"fail {out['fail']} / open {out['open']}; " + "; ".join(parts))
+    return json.dumps(out)
+
+
+def main(argv: list[str], app=None, bake=None, laptop=None, log=print, root: Path | None = None) -> int:
+    import argparse
+    import evalfarm as ef
+    a = argparse.ArgumentParser()
+    a.add_argument("--build", required=True)
+    a.add_argument("--models", default="serving")
+    a.add_argument("--phones", default="all")
+    a.add_argument("--sets", default="dev,regression,heldout")
+    a.add_argument("--via", choices=("app", "workers", "laptop"), default="app")
+    a.add_argument("--apk", default=str(APK / "farm" / "app-farm.apk"))
+    a.add_argument("--test-apk", default=str(APK / "androidTest" / "farm" / "app-farm-androidTest.apk"))
+    a.add_argument("--no-push", action="store_true")
+    o = a.parse_args(argv)
+    root = root or ef.ROOT
+    phones = ALL if o.phones == "all" else tuple(o.phones.split(","))
+    sets = tuple(o.sets.split(","))
+    meta = {"build": o.build}
+    day = time.strftime("%Y%m%d")
+    if o.via == "app":
+        names = [SERVING] if o.models == "serving" else list(APP_MODELS) if o.models == "all" else o.models.split(",")
+        missing = [n for n in names if n not in APP_MODELS or not find_model(n)]
+        if missing:
+            log(f"not run: the test app does not accept or the laptop does not have {', '.join(missing)}")
+            names = [n for n in names if n not in missing]
+        if app is None:
+            import evalapp
+            from heavylock import heavy
+
+            def app(run_id, model, **kw):
+                with heavy(f"eval loop run {run_id} (farm build, model on the phones)"):
+                    return evalapp.run(run_id, o.apk, o.test_apk, model, **kw)
+        for run_id, name in zip(next_ids(day, names, root), names):
+            out = app(run_id, find_model(name), phones=tuple(p for p in phones if p != "P8" or "P8" in o.phones),
+                      sets=sets, meta=meta, push=not o.no_push)
+            log(line(out))
+            if out.get("refused"):
+                return 2
+        return 0
+    if o.via == "workers":
+        import provision as p
+        import workerbake as wb
+        ws = p.load_workers()
+        pick = [(w, ws[w]) for w in phones if w in ws and ws[w]["serial"] != "de55e241"]
+        cases = wb.single_turn(ef.load_bank(root), sets)
+        for r in (bake or wb.run)(pick, cases, None if o.models in ("all", "serving") else o.models.split(","),
+                                  push=not o.no_push, log=lambda m: None):
+            log(json.dumps(r))
+        return 0
+    import laptopbake as lb
+    if laptop is None:
+        import teacher
+        laptop = lambda run_id, cases, **kw: lb.run(run_id, cases, teacher._post, teacher._get,  # noqa: E731
+                                                    teacher._helm_token(), teacher.HANDOFF_URL, **kw)
+    log(json.dumps(laptop(f"{day}-bake-L1", lb.slice50(ef.load_bank(root)), push=not o.no_push)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

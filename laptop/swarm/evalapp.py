@@ -216,13 +216,14 @@ def play(ph, items, api, tfp, run_id, log) -> dict:
 
 
 def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, phones=MODEL_PHONES,
-        root: Path = ef.ROOT, sh=ef._sh, push: bool = True, farm: Path = tf.FARM, log=print) -> dict:
+        root: Path = ef.ROOT, sh=ef._sh, push: bool = True, farm: Path = tf.FARM, log=print,
+        sets: tuple[str, ...] = ("dev", "regression", "heldout"), meta: dict | None = None) -> dict:
     allowed: list = []
     bad = tf.scan_apk(apk, allowed) + tf.scan_apk(test_apk, allowed)
     if bad:
         return {"refused": bad}
     api, tfp = api or AppPhones(), tfp or tf.Phones()
-    cases = {c["id"]: c for c in ef.load_bank(root)}
+    cases = {c["id"]: c for c in ef.load_bank(root) if c.get("set", "dev") in sets}
     items = ef.trials(list(cases.values()))
     free = [p for p in tfp.list() if p["id"] in phones and tf.eligible(p) in (None, "busy")
             and (p.get("batt_level") or 0) >= 20]
@@ -283,6 +284,8 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
                          "device": devices.get(pid, pid)})
     rows.sort(key=lambda r: (r["case"], r["trial"]))
     ef.write_results(run_id, rows, root)
+    (root / "runs" / run_id / "run.json").write_text(json.dumps(
+        {"run": run_id, "model": model.name, "phones": sorted(states), "sets": list(sets), **(meta or {})}, indent=1) + "\n")
     sh([sys.executable, "evalbrain.py", "packet", "--run", run_id], HERE)
     if push:
         repo = root.parent

@@ -1,0 +1,260 @@
+"""Model bake-off straight at the worker phones' own llama-server (an experiment, never a swap).
+
+    py workerbake.py run [--phones P1,P5] [--models all|<file,...>] [--sets dev]
+
+For each phone (at most 5 side by side, P8 only when named), for each library model that fits its RAM:
+  4 GB: 0.8B Q8_0, 2B Q4_K_M; 6 GB: + 2B Q8_0, 4B i1-IQ4_XS, 4B Q3_K_M; 8 GB and the Pixel 4: + 4B Q4_K_M
+  1. hold the phone from jobs; note its serving model (serve.conf MODEL) and which model files it already has
+  2. push the model if missing (sha256 checked; one push at a time across phones), point serve.conf at it, restart
+     the server through the worker loop (its memory guard, heat and battery pauses stay on; no mlock)
+  3. the bank's single-turn cases (memory-recall cases skipped: they need the app) as plain chat requests:
+     temperature 0, a short neutral system line, max 400 tokens, thinking off, 180 s limit
+  4. code tests for "tests" cases in Termux on the same phone; evalbrain.fixed(); privacy.gate() on every answer
+  5. evalloop/runs/<date>-bake-<phone>-<model tag>/results.jsonl, packet, commit, push
+Every change goes into /data/geeg/tune/undo.sh with its undo line (copied to C:\\Geeg\\workers\\<ID>\\). Finally the
+phone's serving model goes back, the server must answer, and models this run pushed are deleted again.
+No call to the laptop model or to any judge model.
+"""
+from __future__ import annotations
+
+import json
+import re
+import statistics
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import evalfarm as ef  # noqa: E402
+
+LIB = Path(r"C:\Models\library")
+TIERS = {
+    4: ["Huihui-Qwen3.5-0.8B-abliterated.Q8_0.gguf", "Huihui-Qwen3.5-2B-abliterated.Q4_K_M.gguf"],
+    6: ["Huihui-Qwen3.5-2B-abliterated.Q8_0.gguf", "Huihui-Qwen3.5-4B-abliterated.i1-IQ4_XS.gguf",
+        "Huihui-Qwen3.5-4B-abliterated.Q3_K_M.gguf"],
+    8: ["Huihui-Qwen3.5-4B-abliterated.Q4_K_M.gguf"],
+}
+SYSTEM = "You are a helpful assistant. Answer clearly and briefly."
+MEMORY_MARKS = ("4421", "oat milk", "Sam Sample", "40 cm", "beach")
+LIMIT_S = 180
+MAX_SIDE_BY_SIDE = 5
+GIT = threading.Lock()
+
+
+def fits(ram_gb: int, name: str) -> list[str]:
+    """The library models this phone may try, smallest tier first."""
+    tier = 8 if ram_gb >= 8 or "pixel 4" in name.lower() else 6 if ram_gb >= 6 else 4
+    return [m for t in sorted(TIERS) if t <= tier for m in TIERS[t]]
+
+
+def tag(model: str) -> str:
+    return re.sub(r"[^A-Za-z0-9.]+", "-", model.replace("Huihui-", "").replace("-abliterated", "")
+                  .removesuffix(".gguf")).strip("-")
+
+
+def single_turn(cases: list[dict], sets: tuple[str, ...]) -> list[dict]:
+    return [c for c in cases if "say" in c and c.get("set", "dev") in sets
+            and not any(m in json.dumps(c) for m in MEMORY_MARKS)]
+
+
+class Worker:
+    """One phone's server, over adb and its USB forward (a fake replaces it in tests)."""
+
+    def __init__(self, wid: str, w: dict):
+        import provision as p
+        self.p, self.id, self.s = p, wid, w["serial"]
+        self.url = f"http://127.0.0.1:{18090 + int(wid[1:])}"
+        wj = p.GEEG_ROOT / "workers" / wid / "worker.json"
+        self.token = json.loads(wj.read_text())["token"] if wj.exists() else ""
+        self.pushed: list[str] = []
+
+    def undo(self, change: str, undo: str) -> None:
+        self.p.su(self.s, "mkdir -p /data/geeg/tune && "
+                          f"echo {json.dumps('# ' + change)} >> /data/geeg/tune/undo.sh && "
+                          f"echo {json.dumps(undo)} >> /data/geeg/tune/undo.sh", check=False)
+        local = self.p.GEEG_ROOT / "workers" / self.id / "undo.sh"
+        out = self.p.su(self.s, "cat /data/geeg/tune/undo.sh", check=False)
+        local.write_text(str(out), newline="\n")
+
+    def serving(self) -> str:
+        out = str(self.p.su(self.s, "sed -n 's/^MODEL=\"*\\([^\"]*\\)\"*$/\\1/p' /data/geeg/serve.conf", check=False))
+        return out.strip()
+
+    def has(self) -> set[str]:
+        return set(str(self.p.su(self.s, "ls /data/geeg/models", check=False)).split())
+
+    def push(self, model: str) -> None:
+        self.p.push_root_file(self.s, LIB / model, f"/data/geeg/models/{model}", "600")
+        self.pushed.append(model)
+        self.undo(f"bake-off pushed {model}", f"rm -f /data/geeg/models/{model}")
+
+    def switch(self, model: str) -> None:
+        old = self.serving()
+        self.p.su(self.s, f"sed -i 's/^MODEL=.*/MODEL=\"{model}\"/' /data/geeg/serve.conf; "
+                          "pkill -f [/]data/geeg/bin/llama-server", check=False)
+        if model != old:
+            self.undo(f"bake-off serve {model}", f"sed -i 's/^MODEL=.*/MODEL=\"{old}\"/' /data/geeg/serve.conf; "
+                                                 "pkill -f /data/geeg/bin/llama-server")
+
+    def ready(self, wait_s: int = 240) -> bool:
+        end = time.time() + wait_s
+        while time.time() < end:
+            try:
+                req = urllib.request.Request(self.url + "/health", headers={"Authorization": f"Bearer {self.token}"})
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    if r.status == 200:
+                        return True
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(5)
+        return False
+
+    def chat(self, say: str) -> tuple[str, float]:
+        body = {"messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": say}],
+                "temperature": 0, "max_tokens": 400, "chat_template_kwargs": {"enable_thinking": False}}
+        req = urllib.request.Request(self.url + "/v1/chat/completions", json.dumps(body).encode(),
+                                     {"Content-Type": "application/json", "Authorization": f"Bearer {self.token}"})
+        t = time.time()
+        with urllib.request.urlopen(req, timeout=LIMIT_S) as r:
+            out = json.loads(r.read())
+        return out["choices"][0]["message"].get("content") or "", time.time() - t
+
+    def guards(self) -> int:
+        """How many memory-guard stops the worker log holds (a rise during a model's run means it tripped)."""
+        out = str(self.p.su(self.s, "grep -c 'memory guard' /data/geeg/worker.log", check=False)).strip()
+        return int(out) if out.isdigit() else 0
+
+    def run_tests(self, code: str) -> bool:
+        import evalapp
+        return evalapp.AppPhones.run_tests(self, {"serial": self.s}, code)
+
+    def remove_pushed(self) -> None:
+        for m in self.pushed:
+            self.p.su(self.s, f"rm -f /data/geeg/models/{m}", check=False)
+        self.pushed = []
+
+
+def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] | None, push_lock, log,
+               root: Path, sh, push: bool, day: str) -> list[dict]:
+    """All models for one phone; the phone always ends on the model it started with."""
+    import evalbrain
+    import privacy
+    import evalapp
+    lines = []
+    start = wk.serving()
+    have = wk.has()
+    try:
+        for model in [m for m in fits(ram_gb, name) if not models or m in models]:
+            run_id = f"{day}-bake-{wk.id}-{tag(model)}"
+            stopped, rows = None, []
+            if model not in have:
+                with push_lock:  # bytes one phone at a time
+                    wk.push(model)
+            wk.switch(model)
+            g0 = wk.guards()
+            if not wk.ready():
+                stopped = "server did not come up with this model"
+            for c in cases if not stopped else []:
+                try:
+                    got, secs = wk.chat(c["say"])
+                    err = None
+                except Exception as e:  # noqa: BLE001
+                    got, secs, err = "", LIMIT_S, f"{type(e).__name__}"
+                try:
+                    privacy.gate(got, "evalloop results")
+                except privacy.Refused:
+                    got, err = "", "privacy gate"
+                tests_ok = wk.run_tests(evalapp.code_of(got) + "\n\n" + c["tests"]) if c.get("tests") and got else None
+                fixed, cause = evalbrain.fixed(c, got, tests_ok)
+                rows.append({"case": c["id"], "trial": 1, "phone": wk.id, "answer": got or None,
+                             "ms": int(secs * 1000), "fixed": fixed, "cause": cause or None, "error": err,
+                             "model": model.removesuffix(".gguf"), "device": f"{name} {ram_gb}GB"})
+                if secs >= LIMIT_S:
+                    stopped = "an answer took over 180 s"
+                    break
+                if wk.guards() > g0:
+                    stopped = "memory guard tripped"
+                    break
+            ef.write_results(run_id, rows, root)
+            with GIT:  # phones run side by side; one git or packet step at a time
+                sh([sys.executable, "evalbrain.py", "packet", "--run", run_id], HERE)
+                if push:
+                    repo = root.parent
+                    sh(["git", "add", f"evalloop/runs/{run_id}"], repo)
+                    sh(["git", "commit", "-q", "-m", f"Eval loop bake-off {run_id} (worker server, code checks)"], repo)
+            ms = [r["ms"] for r in rows]
+            line = {"run": run_id, "phone": wk.id, "model": model, "answered": sum(1 for r in rows if not r["error"]),
+                    "median_s": round(statistics.median(ms) / 1000, 1) if ms else None,
+                    "pass": sum(r["fixed"] == "pass" for r in rows), "fail": sum(r["fixed"] == "fail" for r in rows),
+                    "open": sum(r["fixed"] == "open" for r in rows), "stopped": stopped}
+            log(json.dumps(line))
+            lines.append(line)
+    finally:
+        wk.switch(start)
+        back = wk.ready()
+        ok = False
+        if back:
+            try:
+                ok = bool(wk.chat("Say OK.")[0].strip())
+            except Exception:  # noqa: BLE001
+                ok = False
+        wk.remove_pushed()
+        lines.append({"phone": wk.id, "restored": start, "answers": ok})
+    return lines
+
+
+def run(phones: list[tuple[str, dict]], cases: list[dict], models: list[str] | None = None, make=Worker,
+        root: Path = ef.ROOT, sh=ef._sh, push: bool = True, log=print, farm: Path | None = None) -> list[dict]:
+    import testfarm as tf
+    farm = farm or tf.FARM
+    day = time.strftime("%Y%m%d")
+    out: list[dict] = []
+    push_lock = threading.Lock()
+    tf.hold([wid for wid, _ in phones], farm)
+    try:
+        for i in range(0, len(phones), MAX_SIDE_BY_SIDE):
+            ths = []
+            for wid, w in phones[i:i + MAX_SIDE_BY_SIDE]:
+                def go(wid=wid, w=w):
+                    out.extend(bake_phone(make(wid, w), int(w.get("ram_gb") or 4), w.get("model") or wid, cases,
+                                          models, push_lock, log, root, sh, push, day))
+                ths.append(threading.Thread(target=go, daemon=True))
+            for t in ths:
+                t.start()
+            for t in ths:
+                t.join()
+    finally:
+        tf.hold([], farm)
+        if push:
+            sh(["git", "push", "-q"], root.parent)
+    return out
+
+
+def main(argv: list[str]) -> int:
+    import argparse
+    import provision as p
+    import testfarm as tf
+    a = argparse.ArgumentParser()
+    a.add_argument("cmd", choices=("run",))
+    a.add_argument("--phones", default="P1,P2,P3,P4,P5,P6,P7")
+    a.add_argument("--models", default="all")
+    a.add_argument("--sets", default="dev")
+    o = a.parse_args(argv)
+    ws = p.load_workers()
+    live = {ph["id"]: ph for ph in tf.Phones().list()}
+    pick = [(wid, ws[wid]) for wid in o.phones.split(",") if wid in ws and wid in live
+            and tf.eligible(live[wid]) in (None, "busy") and (live[wid].get("batt_level") or 0) >= 20
+            and ws[wid]["serial"] != "de55e241"]
+    cases = single_turn(ef.load_bank(), tuple(o.sets.split(",")))
+    from heavylock import heavy
+    with heavy("model bake-off at the worker servers"):
+        out = run(pick, cases, None if o.models == "all" else o.models.split(","))
+    print(json.dumps(out))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
