@@ -111,9 +111,11 @@ class Client:
         return "".join(answer), meta, route
 
 
-def run(client: Client, tasks: list[dict], brain: str, routes_only: bool = False, say=print) -> dict:
+def run(client: Client, tasks: list[dict], brain: str, routes_only: bool = False, say=print, rest: float = 0, sleep=time.sleep) -> dict:
     rows = []
-    for t in tasks:
+    for n, t in enumerate(tasks):
+        if n and rest and not routes_only:
+            sleep(rest)      # a breather between tasks: this laptop cuts out under long full load
         row = {"id": t["id"], "category": t["category"]}
         t0 = time.time()
         try:
@@ -149,6 +151,7 @@ def main(argv=None) -> int:
     ap.add_argument("--only", default="")
     ap.add_argument("--routes", action="store_true")
     ap.add_argument("--skip-images", action="store_true")
+    ap.add_argument("--rest", type=float, default=20, help="seconds to rest between tasks")
     a = ap.parse_args(argv)
     conf = json.loads(Path(os.environ.get("GEEG_CONF") or r"C:\Geeg\laptop.json").read_text(encoding="utf-8"))
     tasks = json.loads(TASKS.read_text(encoding="utf-8"))["tasks"]
@@ -156,7 +159,7 @@ def main(argv=None) -> int:
         tasks = [t for t in tasks if t["id"] in a.only.split(",")]
     if a.skip_images:
         tasks = [t for t in tasks if t["category"] != "image"]
-    out = run(Client(a.url, conf["token"]), tasks, a.brain, a.routes)
+    out = run(Client(a.url, conf["token"]), tasks, a.brain, a.routes, rest=a.rest)
     name = f"benchmark30-{'routes' if a.routes else re.sub(r'[^A-Za-z0-9]+', '', a.brain)}-{time.strftime('%Y%m%d-%H%M%S')}.json"
     (HERE / "results" / name).write_text(json.dumps(out, indent=1), encoding="utf-8")
     line = {k: v for k, v in out.items() if k != "rows"}

@@ -1213,6 +1213,21 @@ def heat_once(store: c.Store, learner: Learner, su=None, parse=None):
             pass
 
 
+def gpu_once(store: c.Store, learner: Learner, run=subprocess.run):
+    """The laptop's graphics card temperature (nvidia-smi, hidden). Past the gpu_hot_c knob the laptop model gets no
+    new work until it has cooled: this laptop switched itself off under long full load (23 times in 30 days)."""
+    try:
+        r = run(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"], capture_output=True, text=True,
+                timeout=10, creationflags=0x08000000 if os.name == "nt" else 0)
+        t = float((r.stdout or "").strip().splitlines()[0])
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+    w = next((w for w in store.workers() if w["id"] == LAPTOP_ID), None)
+    if w:
+        learner.record_temp(LAPTOP_ID, w.get("model"), t)
+    return t
+
+
 def main() -> int:
     token = os.environ.get("GEEG_SWARM_TOKEN", "")
     phone_token = os.environ.get("GEEG_PHONE_TOKEN", "")
@@ -1294,6 +1309,7 @@ def main() -> int:
         threading.Thread(target=c.loop, args=(phone_link, PHONE_LINK_EVERY_S, stop), daemon=True).start()
     if os.environ.get("GEEG_HEAT", "1") == "1":
         threading.Thread(target=c.loop, args=(lambda: heat_once(store, learner), HEAT_EVERY_S, stop), daemon=True).start()
+    threading.Thread(target=c.loop, args=(lambda: gpu_once(store, learner), 10, stop), daemon=True).start()
     triage = Triage(store.db, store.lock, classify, [k for k in MIN_MODEL_B if k.isupper()], ask_l1(store), _KIND_RULES,
                     lambda kind: kind in (learner.knobs.get("swarm_off") or [])
                     or learner.swarm_loses("research" if kind == "LONG_RESEARCH" else kind))

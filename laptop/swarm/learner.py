@@ -39,6 +39,7 @@ MIN_MODEL_B = {
 }
 DEFAULT_KIND = "QUICK_ANSWER"
 HOT_C = 90.0
+GPU_HOT_C = 83.0
 WARM_C = 80.0
 TIME_WEIGHT = 0.5
 TIME_SCALE = 60.0
@@ -281,6 +282,8 @@ class Learner:
             return True
         t = self.speed(w["id"], w.get("model"))["temp_c"]
         t = t if t is not None else w.get("temp_c")
+        if w["id"] == "L1":      # the laptop's graphics card: this laptop cuts out under long full load, so it rests earlier
+            return t is not None and t >= self.knob("gpu_hot_c", GPU_HOT_C)
         return t is not None and t >= self.knob("hot_c", HOT_C)
 
     def reserve(self, wid: str, seconds: float = 90):
