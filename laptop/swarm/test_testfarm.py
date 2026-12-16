@@ -199,8 +199,7 @@ class FarmTest(unittest.TestCase):
         mkapk(self.apk, {"assets/other/playbook.md": body})                   # same bytes, other path
         self.assertEqual(len(tf.scan_apk(self.apk, [], allow)), 1)
         self.assertEqual(tf.load_allow()["assets/mind/playbook.md"],
-                         {"7f375b059f1556925d950ade17d330dcce63bc00e00c90239cb4a15014e63ee7",
-                          "33a69f380782e09c961404d97ebc55207a285dde7ab21f080a2958072fa70af2"})
+                         {"842493342b8ee628639898b13c9ff4e9f1d15095bdb544e46fceaad290df8290"})
         # the second (CRLF) hash: allowed at that path only; no line-ending normalising in the scanner
         crlf = body.replace(b"\n", b"\r\n")
         both = {"assets/mind/playbook.md": {hashlib.sha256(body).hexdigest(), hashlib.sha256(crlf).hexdigest()}}

@@ -55,6 +55,8 @@ def phone_cases(items: list[dict]) -> list[dict]:
     return out
 
 
+# Long coding answers on the slower phones (batch 1: 137-140 s on P3 and P7) count as slow over 90 s
+PHONE_LIMIT_MS = {("P3", "coding"): 90_000, ("P7", "coding"): 90_000}
 # Slower model phones take a smaller share and no long-answer area while a faster phone is free (dry run: P4's
 # median 29.4 s against 12-24 s on the others).
 SPEED = {"P4": 0.6}
@@ -511,7 +513,8 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
             tests_ok = api.run_tests(byid[pid], code_of(got) + "\n\n" + case["tests"]) \
                 if case.get("tests") and got else None
             fixed, cause = evalbrain.fixed(case, got, tests_ok)
-            if case.get("limit_ms") and (r.get("ms") or 0) > case["limit_ms"] and fixed != "fail":
+            lim = case.get("limit_ms") or PHONE_LIMIT_MS.get((pid, case.get("area")))
+            if lim and (r.get("ms") or 0) > lim and fixed != "fail":
                 fixed, cause = "fail", "slow"
             rows.append({"case": item["_case"], "trial": item["_trial"], "phone": pid, "answer": got or None,
                          "ms": r.get("ms"), "fixed": fixed, "cause": cause or None, "error": err,

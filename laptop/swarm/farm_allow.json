@@ -1,14 +1,8 @@
 [
  {
   "path": "assets/mind/playbook.md",
-  "sha256": "7f375b059f1556925d950ade17d330dcce63bc00e00c90239cb4a15014e63ee7",
-  "reason": "general how-to rules only; names the owner's handle but holds no fact about anyone (checked at cd9dcbb)",
-  "date": "2026-12-16"
- },
- {
-  "path": "assets/mind/playbook.md",
-  "sha256": "33a69f380782e09c961404d97ebc55207a285dde7ab21f080a2958072fa70af2",
-  "reason": "same text as 7f375b05... with CRLF line endings (git autocrlf at build)",
+  "sha256": "842493342b8ee628639898b13c9ff4e9f1d15095bdb544e46fceaad290df8290",
+  "reason": "general working rules plus the owner's handle, nothing personal (read whole at f180d2f by the coordinator; 2969 bytes); replaces 7f375b05... and its CRLF copy 33a69f38...",
   "date": "2026-12-16"
  }
 ]
