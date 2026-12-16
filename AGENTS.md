@@ -66,3 +66,5 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
 - **What must you hold before a heavy laptop job?** `C:\Geeg\heavy.lock`. N30 builds write it but
   don't wait for it.
 - **What may be sent to a worker phone?** Only task text and work-only memory, never anything personal.
+- Test farm (finish plan step 8): the farm build is `gradlew :app:assembleFarm :app:assembleFarmAndroidTest` (package `app.geeg.test`, test package `app.geeg.test.test`, runner `androidx.test.runner.AndroidJUnitRunner`, sandbox laptop port from `-PfarmPort`, default 8779). It goes on worker phones only and kills itself on the N30. Tests are in `app/src/androidTest`.
+- Install gate: the live N30 gets a build only when the farm report for that exact commit is all green (phone shards plus any laptop reruns), the JVM tests, build and lint passed on the laptop, and the backup is verified. Any red or missing shard means no install.

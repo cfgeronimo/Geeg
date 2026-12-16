@@ -19,7 +19,8 @@ data class LaptopLink(val url: String, val token: ApiKey) {
     override fun toString() = "LaptopLink($url, token=•••)"
 
     companion object {
-        const val DEFAULT_URL = "http://192.168.1.7:8770"
+        /** Port 8770 in the live app; the farm build (app.geeg.test) uses the laptop sandbox port. */
+        const val DEFAULT_URL = "http://192.168.1.7:" + app.geeg.BuildConfig.LAPTOP_PORT
 
         /** Model name the laptop app reads as "pick the machine and model yourself". */
         const val AUTO_MODEL = "geeg-auto"
@@ -199,7 +200,7 @@ class Handoff(
 
     companion object {
         /** The laptop app over the USB cable: the laptop runs adb reverse tcp:8770 tcp:8770. */
-        const val USB_URL = "http://127.0.0.1:8770"
+        const val USB_URL = "http://127.0.0.1:" + app.geeg.BuildConfig.LAPTOP_PORT
         const val WATCH_EVERY_MS = 20_000L
 
         /** Connect limit for [probe] checks: the laptop answers in well under 100 ms on home Wi-Fi or USB. */

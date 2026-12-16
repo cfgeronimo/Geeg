@@ -98,19 +98,37 @@ android {
         versionName = "0.1.0"
         // Only the N30's arm64 (llama and speech-android ship nothing else); drops ~7 MB of 32-bit copies.
         ndk { abiFilters += "arm64-v8a" }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // The live app talks to the laptop app on 8770. The farm build below overrides both.
+        buildConfigField("boolean", "FARM", "false")
+        buildConfigField("String", "LAPTOP_PORT", "\"8770\"")
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
         }
+        // Finish plan step 8: the test-farm build for the worker phones. Its own package name
+        // (app.geeg.test), made-up seed memory, the laptop sandbox port instead of the live 8770,
+        // no root grants, and it refuses to start on the N30. Build: gradlew :app:assembleFarm
+        // :app:assembleFarmAndroidTest. Sandbox port: -PfarmPort=NNNN (default 8779).
+        create("farm") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".test"
+            matchingFallbacks += "debug"
+            buildConfigField("boolean", "FARM", "true")
+            buildConfigField("String", "LAPTOP_PORT", "\"${(project.findProperty("farmPort") ?: "8779")}\"")
+        }
     }
+    // Instrumented tests (app/src/androidTest) run against the farm build only, never the live package.
+    testBuildType = "farm"
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         // Both llama.cpp and sherpa-onnx bring the C++ runtime.
@@ -148,6 +166,12 @@ dependencies {
     implementation(libs.openai.java)
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.compose.ui.test.manifest)
+
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation(libs.kotlinx.coroutines.test)
 
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.junit)
