@@ -5,7 +5,8 @@ The phones never call the teacher or Claude: they only read lessons from the poo
 teacher is off. Only work packets reach the teacher (task, the phone's attempt, errors, test output: no personal data).
 
   TEACHER=claude  (default) Claude through the laptop app's /helm/complete route on cfg's plan, at most
-                  TEACHER_DAILY_CAP calls a day; falls back to the local model when Claude is off, resting or capped
+                  TEACHER_DAILY_CAP calls a day; with TEACHER_FALLBACK=local it falls back to the local model
+                  when Claude is off, resting or capped (off by default since the laptop resets of 2026-12-16)
   TEACHER=local   the laptop's own model (llama-server on :8091)
   TEACHER=off     no teacher; lessons already in the pool keep working
 
@@ -25,6 +26,7 @@ import urllib.request
 from pathlib import Path
 
 MODE = os.environ.get("TEACHER", "claude").lower()
+FALLBACK = os.environ.get("TEACHER_FALLBACK", "").lower()  # "local" to fall back to the laptop's own model
 DAILY_CAP = int(os.environ.get("TEACHER_DAILY_CAP", "200"))
 HELM_URL = os.environ.get("TEACHER_HELM_URL", "http://127.0.0.1:8770/helm/complete")
 LOCAL_URL = os.environ.get("TEACHER_LOCAL_URL", "http://127.0.0.1:8091/v1/chat/completions")
@@ -63,8 +65,8 @@ class Unavailable(Exception):
 class Teacher:
     """Pluggable: `backends` is tried in order; claude falls back to local."""
 
-    def __init__(self, db, lock, mode: str = MODE, post=None, cap: int = DAILY_CAP):
-        self.db, self.lock, self.mode, self.cap = db, lock, mode, cap
+    def __init__(self, db, lock, mode: str = MODE, post=None, cap: int = DAILY_CAP, fallback: str = FALLBACK):
+        self.db, self.lock, self.mode, self.cap, self.fallback = db, lock, mode, cap, fallback
         self.post = post or _post
         with self.lock:
             self.db.executescript(SCHEMA)
@@ -94,6 +96,9 @@ class Teacher:
         return body.get("text", ""), "claude:" + str(body.get("model") or "opus")
 
     def local(self, messages: list[dict]) -> tuple[str, str]:
+        import heavylock
+        if heavylock.held():  # the laptop's model is heavy work: not while another heavy job runs
+            raise Unavailable("heavy.lock held")
         code, body = self.post(LOCAL_URL, {"messages": messages, "max_tokens": 600, "temperature": 0.2,
                                            "chat_template_kwargs": {"enable_thinking": False}}, None, timeout=600)
         if code != 200:
@@ -102,7 +107,8 @@ class Teacher:
         return body["choices"][0]["message"]["content"] or "", "local:" + name
 
     def ask(self, messages: list[dict]) -> tuple[str, str]:
-        order = {"claude": (self.claude, self.local), "local": (self.local,)}.get(self.mode, ())
+        order = {"claude": (self.claude,) + ((self.local,) if self.fallback == "local" else ()),
+                 "local": (self.local,)}.get(self.mode, ())
         err = "teacher off"
         for b in order:
             try:

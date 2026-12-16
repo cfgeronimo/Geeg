@@ -132,4 +132,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from heavylock import heavy
+    with heavy("worker suite " + " ".join(sys.argv[1:])):  # one heavy laptop-side job at a time
+        sys.exit(main(sys.argv[1:]))

@@ -747,7 +747,7 @@ class TeacherTest(unittest.TestCase):
         try:
             for code in (429, 503, 502, 404, 599):
                 self.db.execute("DELETE FROM teacher_done") if code != 429 else None
-                t = self.teacher.Teacher(self.db, self.lock, mode="claude", post=self.fake_post(code))
+                t = self.teacher.Teacher(self.db, self.lock, mode="claude", post=self.fake_post(code), fallback="local")
                 out = t.run_once(self.hub.wm)
                 self.assertEqual(out[0]["model"], "local:Qwen-9B", code)
         finally:
@@ -755,8 +755,11 @@ class TeacherTest(unittest.TestCase):
 
     def test_daily_cap_and_off(self):
         self.failed_job()
-        t = self.teacher.Teacher(self.db, self.lock, mode="claude", post=self.fake_post(200), cap=0)
+        t = self.teacher.Teacher(self.db, self.lock, mode="claude", post=self.fake_post(200), cap=0, fallback="local")
         self.assertEqual(t.run_once(self.hub.wm)[0]["model"], "local:Qwen-9B")
+        self.db.execute("DELETE FROM teacher_done")
+        t = self.teacher.Teacher(self.db, self.lock, mode="claude", post=self.fake_post(200), cap=0)
+        self.assertEqual(t.run_once(self.hub.wm)[0]["error"], "daily cap reached")  # no local fallback by default
         self.assertFalse(any("helm" in u for u, _ in self.calls))
         self.db.execute("DELETE FROM teacher_done")
         self.assertEqual(self.teacher.Teacher(self.db, self.lock, mode="off").run_once(self.hub.wm), [])
