@@ -87,7 +87,7 @@ def listing(mind, family: str) -> list[dict]:
     """Every lesson with its state and counts for this model family (for the Memory page and for tests)."""
     ready(mind)
     out, lt = [], learned_texts(mind)
-    for m in mind.q("SELECT id, text, source, pinned, updated FROM memory WHERE forgotten=0 AND category='LESSON' ORDER BY updated DESC"):
+    for m in mind.q("SELECT id, text, source, pinned, updated FROM memory WHERE forgotten=0 AND superseded IS NULL AND category='LESSON' ORDER BY updated DESC"):
         m["origin"] = origin(mind, m["id"])
         n = counts(mind, m["id"], family)
         out.append({**m, **n, "state": state_of(m["source"], n, is_learned(m, lt))})
@@ -97,7 +97,7 @@ def listing(mind, family: str) -> list[dict]:
 def core(mind, family: str, cap_tokens: int = CAP_TOKENS) -> list[dict]:
     """The always-on block: the lines about cfg first, then lessons inside the cap. cfg's own lessons come before
     proven ones (best record first), then at most two on trial. Retired lessons stay out."""
-    about = mind.q("SELECT id, category, text FROM memory WHERE forgotten=0 AND category<>'LESSON' AND (pinned=1 OR category='SELF') "
+    about = mind.q("SELECT id, category, text FROM memory WHERE forgotten=0 AND superseded IS NULL AND category<>'LESSON' AND (pinned=1 OR category='SELF') "
                    "ORDER BY pinned DESC, updated DESC LIMIT ?", (ABOUT,))
     ls = listing(mind, family)
     order = ([l for l in ls if l["pinned"]] + [l for l in ls if l["state"] == "cfg" and not l["pinned"]]

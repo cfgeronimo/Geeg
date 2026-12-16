@@ -150,6 +150,10 @@ class Mind:
         with self.lock:
             self.db.execute("PRAGMA journal_mode=WAL")
             self.db.executescript(SCHEMA)
+            # superseded: a newer item says otherwise (the N30's flag, Mem0's pattern). Kept and shown on the Memory
+            # page, never used in answers or searches. Batch 1 scored memory 65% with replaced facts still in use.
+            if "superseded" not in {r[1] for r in self.db.execute("PRAGMA table_info(memory)")}:
+                self.db.execute("ALTER TABLE memory ADD COLUMN superseded REAL")
 
     def q(self, sql: str, args=()) -> list[dict]:
         with self.lock:
@@ -201,7 +205,7 @@ class Mind:
         return self.get(mid)
 
     def get(self, mid: int) -> dict | None:
-        r = self.q("SELECT id, category, text, source, created, updated, uses, last_used, pinned, forgotten "
+        r = self.q("SELECT id, category, text, source, created, updated, uses, last_used, pinned, forgotten, superseded "
                    "FROM memory WHERE id=?", (mid,))
         return r[0] if r else None
 
@@ -225,7 +229,7 @@ class Mind:
         return self.get(mid)
 
     def list(self, category: str | None = None, forgotten: bool = False, limit: int = 500) -> list[dict]:
-        sql = ("SELECT id, category, text, source, created, updated, uses, last_used, pinned, forgotten FROM memory "
+        sql = ("SELECT id, category, text, source, created, updated, uses, last_used, pinned, forgotten, superseded FROM memory "
                "WHERE forgotten=?" + (" AND category=?" if category else "") + " ORDER BY pinned DESC, updated DESC LIMIT ?")
         return self.q(sql, (int(forgotten), category, limit) if category else (int(forgotten), limit))
 
@@ -236,14 +240,14 @@ class Mind:
         if ws:
             match = " OR ".join(f'"{w}"' for w in ws[:12])
             for r in self.q("SELECT m.id, bm25(memory_fts) AS bm FROM memory_fts JOIN memory m ON m.id=memory_fts.rowid "
-                            "WHERE memory_fts MATCH ? AND m.forgotten=0 ORDER BY bm LIMIT 40", (match,)):
+                            "WHERE memory_fts MATCH ? AND m.forgotten=0 AND m.superseded IS NULL ORDER BY bm LIMIT 40", (match,)):
                 cands[r["id"]] = {"kw": -r["bm"]}
         qv = None
         if self.embed and query.strip():
             v = self.embed([query])
             qv = v[0] if v else None
         if qv:
-            for r in self.q("SELECT id, vec FROM memory WHERE forgotten=0 AND vec IS NOT NULL"):
+            for r in self.q("SELECT id, vec FROM memory WHERE forgotten=0 AND superseded IS NULL AND vec IS NOT NULL"):
                 c = cosine(qv, unpack(r["vec"]))
                 if c > 0.35:
                     cands.setdefault(r["id"], {})["cos"] = c
@@ -270,7 +274,7 @@ class Mind:
 
     def core(self, limit: int = 8) -> list[dict]:
         """Always in mind: pinned items, then SELF and LESSON (how cfg wants things done)."""
-        return self.q("SELECT id, category, text FROM memory WHERE forgotten=0 AND (pinned=1 OR category IN ('LESSON','SELF')) "
+        return self.q("SELECT id, category, text FROM memory WHERE forgotten=0 AND superseded IS NULL AND (pinned=1 OR category IN ('LESSON','SELF')) "
                       "ORDER BY pinned DESC, CASE category WHEN 'LESSON' THEN 0 ELSE 1 END, updated DESC LIMIT ?", (limit,))
 
     # ---------- suggestions (teaching by approval) ----------

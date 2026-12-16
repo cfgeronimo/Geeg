@@ -29,6 +29,19 @@ ORIGINS = ("cfg", "geeg", "laptop", "seed")
 USES_SID = 1_000_000_000      # use-count reports are numbered apart from memory suggestions
 
 
+def superseded_at(v, now: float) -> float | None:
+    """The phone's "superseded" flag: true, or when (seconds or milliseconds). None or false: the item is current."""
+    if v is None or v is False or v == 0:
+        return None
+    if v is True:
+        return now
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return now
+    return f / 1000 if f > 1e11 else f
+
+
 class Sync:
     def __init__(self, mind, now=time.time):
         self.mind, self.now = mind, now
@@ -170,13 +183,14 @@ class Sync:
         cat = re.sub(r"[^A-Z_]", "", ch["category"].upper())[:20] or "NOTE"
         vals = (cat, text, float(ch.get("updated") or now), int(bool(ch.get("pinned"))), vec)
         mid = row[0]["mid"] if row else None
+        sup = superseded_at(ch.get("superseded"), now)
         if mid and self.mind.get(mid):
-            self.mind.x("UPDATE memory SET category=?, text=?, updated=?, pinned=?, vec=?, forgotten=0 WHERE id=?", (*vals, mid))
+            self.mind.x("UPDATE memory SET category=?, text=?, updated=?, pinned=?, vec=?, forgotten=0, superseded=? WHERE id=?", (*vals, sup, mid))
         else:
             # the same words saved on the laptop before the link: the phone's copy takes its place
             self.mind.x("DELETE FROM memory WHERE lower(text)=lower(?) AND id NOT IN (SELECT mid FROM synced WHERE mid IS NOT NULL)", (text,))
-            mid = self.mind.x("INSERT INTO memory(category, text, source, created, updated, pinned, vec) VALUES(?,?,?,?,?,?,?)",
-                              (cat, text, dev, float(ch.get("created") or now), *vals[2:])).lastrowid
+            mid = self.mind.x("INSERT INTO memory(category, text, source, created, updated, pinned, vec, superseded) VALUES(?,?,?,?,?,?,?,?)",
+                              (cat, text, dev, float(ch.get("created") or now), *vals[2:], sup)).lastrowid
         origin = ch.get("origin") if ch.get("origin") in ORIGINS else None
         self.mind.x("INSERT INTO synced(device, rid, v, mid, gone, gen, origin) VALUES(?,?,?,?,0,?,?) ON CONFLICT(device, rid) DO UPDATE SET "
                     "v=excluded.v, mid=excluded.mid, gone=0, gen=excluded.gen, origin=COALESCE(excluded.origin, origin)",

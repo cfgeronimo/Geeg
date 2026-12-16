@@ -39,9 +39,27 @@ class BatchTest(unittest.TestCase):
         self.assertEqual(held["who"], "eval loop")
         self.assertIsNone(b.wait_free(30, lambda s: None, lambda: {"who": "laptop app hand-off"}))
 
+    def test_the_case_file_loads_and_scores_ladder_levels(self):
+        routes = b.load_cases("laptop_route")
+        self.assertGreaterEqual(len(routes), 30)
+        self.assertEqual({len(b.load_cases(k)) >= 5 for k in ("laptop_research", "laptop_firstword", "laptop_steer")}, {True})
+        h = test_hub.make()
+        got = [(c["say"], c["expect"]["route"], c["expect"].get("tool"), h.route(c["say"]), c["expect"].get("ladder"), c["id"])
+               for c in routes if c["expect"].get("ladder") is not None]
+        s = b.score_routes(got)
+        self.assertEqual(len(s["cases"]), len(got))
+        self.assertGreaterEqual(s["right"], len(got) - 3)       # the offline hub; misses are findings for the batch
+
+    def test_research_facts_are_checked_without_case_or_commas(self):
+        e = {"all": ["299792458", "1983"], "any": ["speed of light"], "any2": ["metre", "meter"]}
+        self.assertTrue(b.facts_found("Since 1983 the Metre uses the Speed of Light, 299,792,458 m/s.", e)["ok"])
+        self.assertEqual(b.facts_found("It uses light.", e)["missing"], ["299792458", "1983", "one of speed of light", "one of metre/meter"])
+
     def test_no_made_up_case_looks_personal(self):
         import screen
-        for t, _, _ in b.ROUTE_CASES:
+        texts = [t for t, _, _ in b.ROUTE_CASES] + [c["say"] for k in ("laptop_route", "laptop_research", "laptop_firstword", "laptop_steer")
+                                                    for c in b.load_cases(k)]
+        for t in texts:
             if "remember" in t:
                 continue
             self.assertIsNone(screen.looks_personal(t), t)

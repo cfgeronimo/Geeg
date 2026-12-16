@@ -48,6 +48,16 @@ class SyncTest(unittest.TestCase):
         _, a = self.call(since=5, changes=[put(7, "3", 1, "x")])
         self.assertTrue(a["need_full"])
 
+    def test_a_superseded_item_is_kept_but_never_found(self):
+        self.full(put(0, "1", 1, "Parks on level 3"), put(0, "2", 1, "Parks on level 5 now"), head=1)
+        self.call(since=1, changes=[put(2, "1", 2, "Parks on level 3", superseded=1797300000000)])     # milliseconds from the phone
+        found = [m["text"] for m in self.m.search("where do I park")]
+        self.assertEqual(found, ["Parks on level 5 now"])
+        old = self.m.q("SELECT superseded, forgotten FROM memory WHERE text='Parks on level 3'")[0]
+        self.assertEqual((old["superseded"], old["forgotten"]), (1797300000, 0))                    # kept, shown on the page
+        self.call(since=2, changes=[put(3, "1", 3, "Parks on level 3", superseded=False)])          # the phone took it back
+        self.assertEqual(len(self.m.search("where do I park level 3")), 2)
+
     def test_full_sync_in_pages_drops_what_the_phone_no_longer_has(self):
         self.full(put(0, "1", 1, "one fact"), put(0, "2", 1, "two fact"), put(0, "3", 1, "three fact"), head=3)
         self.full(put(0, "1", 1, "one fact"), head=9, more=True)

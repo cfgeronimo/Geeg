@@ -259,7 +259,7 @@ class Recall:
     def sync_memory(self) -> int:
         """The synced memory items are in the index too, so one search covers everything. -> texts changed."""
         n, live = 0, set()
-        for m in self.mind.q("SELECT id, category, text, updated FROM memory WHERE forgotten=0"):
+        for m in self.mind.q("SELECT id, category, text, updated FROM memory WHERE forgotten=0 AND superseded IS NULL"):
             live.add(str(m["id"]))
             n += 1 if self.put("memory", str(m["id"]), m["category"].lower(), m["text"], m["updated"]) else 0
         for r in self.mind.q("SELECT DISTINCT ref FROM recall_doc WHERE source='memory'"):

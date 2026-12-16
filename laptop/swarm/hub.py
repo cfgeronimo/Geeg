@@ -120,10 +120,17 @@ class Hub:
                 and (kind is None or self.fits(kind, d))]
 
     def route(self, text: str, picked: str = "auto") -> dict:
-        """picked: what cfg chose in the picker ('auto', 'helm', 'swarm', a device id…). A choice by name wins."""
+        """picked: what cfg chose in the picker ('auto', 'helm', 'swarm', a device id…). A choice by name wins.
+        "level" is where the smallest-first ladder starts a direct answer (0 small talk … 3 hard): benchmark row 9."""
+        import ladder
         text = (text or "").strip()
         t = self.triage.decide(text) if self.triage else {"kind": "QUICK_ANSWER", "mode": "direct", "needs_web": False,
                                                           "needs_confirm": False, "est_parts": 1, "by": "rule"}
+        d = self._route(text, picked, t)
+        d.setdefault("level", ladder.difficulty(text, t["kind"], t.get("est_parts") or 1))
+        return d
+
+    def _route(self, text: str, picked: str, t: dict) -> dict:
         product = product_of(text)
         needs = [n for n, on in (("image", product == "image"), ("code", product == "code"), ("web", bool(WEB.search(text)) or t["needs_web"]),
                                  ("long_context", len(text) > 6000)) if on]

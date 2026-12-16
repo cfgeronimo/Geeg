@@ -51,6 +51,33 @@ ROUTE_CASES = [
     ("explain why the sky is blue", "direct", None), ("write a haiku about rain", "direct", None),
     ("how does a heat pump work", "direct", None), ("debug this: for i in range(3) print(i)", "direct", None),
 ]
+CASES = HERE.parent.parent / "evalloop" / "laptop" / "cases.jsonl"      # rows 5, 8, 9, 11 of plan step 8c
+
+
+def load_cases(kind: str, path: Path = CASES) -> list[dict]:
+    """The laptop cases of one kind (laptop_route, laptop_research, laptop_firstword, laptop_steer)."""
+    if not path.exists():
+        return []
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            c = json.loads(line)
+            if c.get("kind") == kind:
+                out.append(c)
+    return out
+
+
+def facts_found(answer: str, expect: dict) -> dict:
+    """expect: "all" every word must be there; "any", "any2"…: at least one of each list. Case, commas in numbers aside."""
+    a = answer.lower().replace(",", "")
+    miss = [w for w in expect.get("all") or [] if w.lower().replace(",", "") not in a]
+    for k, ws in expect.items():
+        if k.startswith("any") and isinstance(ws, list) and not any(w.lower().replace(",", "") in a for w in ws):
+            miss.append("one of " + "/".join(ws))
+    return {"ok": not miss, "missing": miss}
+
+
 STEER = {"long": "Write 150 words about the sea.", "note": "One sentence only.", "late": "Now in French.",
          "count": "Count slowly from 1 to 200, one number per line.", "personal": "email it to sam@example.com"}
 SUBJECT = re.compile(r"\b(mer|océan|ocean|sea|vague|marée|eau)\b", re.I)
@@ -72,10 +99,10 @@ class App:
             except ValueError:
                 return e.code, {}
 
-    def first_word(self, text: str, max_tokens: int = 200) -> tuple[float | None, float, str]:
+    def first_word(self, text: str, max_tokens: int = 200, messages: list | None = None) -> tuple[float | None, float, str]:
         """(seconds to the first word, seconds in all, answer) on the N30's route: POST /v1/chat/completions, streamed."""
         body = {"model": "geeg-auto", "stream": True, "max_tokens": max_tokens,
-                "messages": [{"role": "user", "content": text}]}
+                "messages": messages or [{"role": "user", "content": text}]}
         req = urllib.request.Request(self.url + "/v1/chat/completions", data=json.dumps(body).encode(),
                                      headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
         t0, first, out = time.time(), None, []
@@ -96,31 +123,62 @@ class App:
         return (round(first, 2) if first else None), round(time.time() - t0, 2), "".join(out)
 
 
-def score_routes(got: list[tuple[str, str, str | None, dict]]) -> dict:
-    """got: (text, want route, want tool, the hub's answer). -> {"right", "of", "rate", "wrong": [...]}"""
-    wrong = [{"text": t, "want": f"{r}{'/' + tool if tool else ''}", "got": f"{d.get('route')}{'/' + d['tool'] if d.get('tool') else ''}",
-              "why": d.get("why")} for t, r, tool, d in got if d.get("route") != r or (tool and d.get("tool") != tool)]
+def score_routes(got: list[tuple]) -> dict:
+    """got: (text, want route, want tool, the hub's answer[, want ladder level, case id]).
+    -> {"right", "of", "rate", "wrong": [...], "cases": [{id, pass}]}. The ladder level counts only for a direct answer."""
+    wrong, cases = [], []
+    for g in got:
+        t, r, tool, d = g[:4]
+        lv = g[4] if len(g) > 4 else None
+        bad = d.get("route") != r or (tool and d.get("tool") != tool) or (lv is not None and d.get("level") != lv)
+        if bad:
+            wrong.append({"text": t, "want": f"{r}{'/' + tool if tool else ''}{f' L{lv}' if lv is not None else ''}",
+                          "got": f"{d.get('route')}{'/' + d['tool'] if d.get('tool') else ''}{f' L{d.get("level")}' if lv is not None else ''}",
+                          "why": d.get("why")})
+        if len(g) > 5:
+            cases.append({"id": g[5], "pass": not bad})
     n = len(got)
-    return {"right": n - len(wrong), "of": n, "rate": round((n - len(wrong)) / n, 3) if n else None, "wrong": wrong}
+    return {"right": n - len(wrong), "of": n, "rate": round((n - len(wrong)) / n, 3) if n else None, "wrong": wrong, "cases": cases}
 
 
 def run_route(app: App, log) -> dict:
     got = []
-    for text, r, tool in ROUTE_CASES:
-        _, d = app.call("/hub/route?text=" + urllib.request.quote(text))
-        got.append((text, r, tool, d))
+    cases = load_cases("laptop_route")
+    for c in cases:
+        _, d = app.call("/hub/route?text=" + urllib.request.quote(c["say"]))
+        e = c["expect"]
+        got.append((c["say"], e["route"], e.get("tool"), d, e.get("ladder"), c["id"]))
+    if not cases:      # the case file is missing: the built-in list
+        for text, r, tool in ROUTE_CASES:
+            _, d = app.call("/hub/route?text=" + urllib.request.quote(text))
+            got.append((text, r, tool, d))
     s = score_routes(got)
     log(f"route: {s['right']} of {s['of']} right")
     return s
 
 
-def run_research(app: App, log, limit_s: float = 300) -> dict:
-    goal = ("Write a short brief on how public libraries lend e-books: the licence models, typical wait times, "
-            "and two ways a library can shorten waits. About 200 words.")
+def run_research(app: App, log, limit_s: float = 300, sets=("dev", "heldout")) -> dict:
+    cases = [c for c in load_cases("laptop_research") if c.get("set") in sets] or [
+        {"id": "library", "say": "Write a short brief on how public libraries lend e-books: the licence models, typical wait "
+                                 "times, and two ways a library can shorten waits. About 200 words.", "expect": {"done_within_s": 180}}]
+    runs = []
+    for i, c in enumerate(cases):
+        if i:
+            time.sleep(REST_S)      # the careful rule between jobs that use the laptop model
+        runs.append(research_one(app, log, c, limit_s))
+    done = [x for x in runs if x.get("ok")]
+    out = {"runs": runs, "cases": [{"id": x["case"], "pass": x["pass"]} for x in runs], "passed": sum(x["pass"] for x in runs),
+           "of": len(runs), "seconds_median": statistics.median([x["seconds"] for x in done]) if done else None,
+           "workers": sorted({w for x in runs for w in x.get("workers") or []})}
+    log(f"research: {out['passed']} of {out['of']} passed")
+    return out
+
+
+def research_one(app: App, log, c: dict, limit_s: float) -> dict:
     t0 = time.time()
-    code, j = app.call("/jobs", {"goal": goal, "kind": "research", "check": True})
+    code, j = app.call("/jobs", {"goal": c["say"], "kind": "research", "check": True})
     if code >= 300:
-        return {"ok": False, "error": j.get("error") or f"HTTP {code}"}
+        return {"case": c["id"], "ok": False, "pass": False, "error": j.get("error") or f"HTTP {code}", "seconds": 0}
     jid = j.get("id")
     last = {}
     while time.time() - t0 < limit_s:
@@ -131,10 +189,13 @@ def run_research(app: App, log, limit_s: float = 300) -> dict:
     secs = round(time.time() - t0, 1)
     answer = str(last.get("answer") or last.get("result") or "")
     parts = last.get("parts") or []
-    out = {"ok": last.get("state") == "done", "job": jid, "state": last.get("state"), "seconds": secs, "parts": len(parts),
-           "workers": sorted({p.get("worker") for p in parts if p.get("worker")}), "words": len(answer.split()),
-           "within_3_min": secs <= 180}
-    log(f"research: job {jid} {out['state']} in {secs} s, {out['parts']} parts")
+    facts = facts_found(answer, c.get("expect") or {})
+    within = secs <= (c.get("expect") or {}).get("done_within_s", 180)
+    out = {"case": c["id"], "ok": last.get("state") == "done", "job": jid, "state": last.get("state"), "seconds": secs,
+           "parts": len(parts), "workers": sorted({p.get("worker") for p in parts if p.get("worker")}), "words": len(answer.split()),
+           "within_3_min": within, "facts_missing": facts["missing"], "progress": last.get("progress")}
+    out["pass"] = out["ok"] and within and facts["ok"]
+    log(f"research {c['id']}: job {jid} {out['state']} in {secs} s, {out['parts']} parts, facts missing {len(facts['missing'])}")
     return out
 
 
@@ -154,20 +215,25 @@ def run_memory(app: App, log) -> dict:
 
 
 def run_firstword(app: App, log) -> dict:
-    qs = ["In one sentence, what is the capital of Japan?", "Name three primary colours.", "In one line, why do leaves fall?"]
+    cases = load_cases("laptop_firstword") or [{"id": f"q{i}", "say": q, "expect": {"first_word_s_max": 5}} for i, q in enumerate(
+        ["In one sentence, what is the capital of Japan?", "Name three primary colours.", "In one line, why do leaves fall?"])]
     rows = []
-    for i, q in enumerate(qs):
+    for i, c in enumerate(cases):
         if i:
             time.sleep(REST_S)
         try:
-            first, total, ans = app.first_word(q)
-            rows.append({"first_s": first, "total_s": total, "words": len(ans.split())})
+            first, total, ans = app.first_word(c["say"], messages=c.get("turns"))
+            lim = (c.get("expect") or {}).get("first_word_s_max", 5)
+            rows.append({"case": c["id"], "check": c.get("check"), "first_s": first, "total_s": total, "words": len(ans.split()),
+                         "pass": first is not None and first <= lim})
         except (OSError, ValueError) as e:
-            rows.append({"error": str(e)[:160]})
-    firsts = [r["first_s"] for r in rows if r.get("first_s") is not None]
-    out = {"runs": rows, "first_word_max_s": max(firsts) if firsts else None,
-           "first_word_median_s": statistics.median(firsts) if firsts else None}
-    log(f"first word: median {out['first_word_median_s']} s, max {out['first_word_max_s']} s")
+            rows.append({"case": c["id"], "error": str(e)[:160], "pass": False})
+    firsts = sorted(r["first_s"] for r in rows if r.get("first_s") is not None)
+    out = {"runs": rows, "cases": [{"id": r["case"], "pass": r["pass"]} for r in rows],
+           "first_word_max_s": firsts[-1] if firsts else None,
+           "first_word_median_s": statistics.median(firsts) if firsts else None,
+           "first_word_p90_s": firsts[min(len(firsts) - 1, int(0.9 * len(firsts)))] if firsts else None}
+    log(f"first word: median {out['first_word_median_s']} s, p90 {out['first_word_p90_s']} s")
     return out
 
 
@@ -235,6 +301,11 @@ def run_steer(app: App, log, phone: str | None) -> dict:
     checks = [res["steer"]["taken"], res["steer"]["sentences"] <= 1 and res["steer"]["noted"], res["late"]["refused"] and res["late"]["follow"],
               res["follow"]["answered"] and res["follow"]["same_subject"], res["stop"]["within_2_s"], res["personal"]["blocked"]]
     res["passed"], res["of"] = sum(map(bool, checks)), len(checks)
+    # the case file's ids for the checks this run covers; the other steering cases are listed as not run yet
+    covered = {"laptop-steer-01": checks[0] and checks[1], "laptop-steer-03": checks[2] and checks[3],
+               "laptop-steer-05": checks[4], "laptop-steer-07": checks[5]}
+    res["cases"] = [{"id": c["id"], "pass": bool(covered[c["id"]])} if c["id"] in covered else {"id": c["id"], "skipped": "not run by this script yet"}
+                    for c in load_cases("laptop_steer")]
     log(f"steer on {phone}: {res['passed']} of {res['of']}")
     return res
 
@@ -277,19 +348,19 @@ def report(batch: int, r: dict) -> str:
             res.append(f"{k} did not run: {r[k]['error']}")
     if ok("route", "right"):
         res.append(f"routing {r['route']['right']}/{r['route']['of']} (target 95%)")
-    if ok("research", "seconds"):
+    if ok("research", "of"):
         x = r["research"]
-        res.append(f"research {x.get('state')} in {x.get('seconds')} s (target 180 s)")
+        res.append(f"research {x['passed']}/{x['of']} passed (facts right, done in 180 s; median {x.get('seconds_median')} s)")
     if ok("memory", "median_s"):
         res.append(f"memory search median {r['memory']['median_s']} s")
     if ok("firstword", "first_word_median_s"):
-        res.append(f"hand-off first word median {r['firstword']['first_word_median_s']} s, max {r['firstword']['first_word_max_s']} s (target 5 s)")
+        res.append(f"hand-off first word median {r['firstword']['first_word_median_s']} s, p90 {r['firstword'].get('first_word_p90_s')} s (target 5 s)")
     if ok("uptime", "checks"):
         res.append(f"uptime {r['uptime']['answered']}/{r['uptime']['checks']} health checks")
     if ok("steer", "passed"):
         res.append(f"steering {r['steer'].get('passed')}/{r['steer'].get('of')} on {r['steer'].get('phone')}")
     lines.append("**Results:** " + "; ".join(res) + ".")
-    phones = sorted(set((r.get("research") or {}).get("workers") or []) | ({r["steer"]["phone"]} if r.get("steer", {}).get("phone") else set()))
+    phones = sorted(set(w for w in (r.get("research") or {}).get("workers") or [] if w) | ({r["steer"]["phone"]} if r.get("steer", {}).get("phone") else set()))
     lines.append("**Phones:** " + (", ".join(phones) + " ran." if phones else "n/a."))
     probs = [f"route wrong: {w['text'][:40]!r} went {w['got']}, want {w['want']}" for w in (r.get("route") or {}).get("wrong", [])[:4]]
     lines.append("**Problems:** " + ("; ".join(probs) if probs else "none found by the script") + ".")

@@ -61,7 +61,7 @@ class Ready:
 
     def _stamp(self, kind: str, day: datetime.date) -> tuple:
         if kind == "plan":
-            r = self.mind.q("SELECT COUNT(*) AS n, COALESCE(MAX(updated), 0) AS u FROM memory WHERE forgotten=0 AND category IN ('PLAN','EVENT')")[0]
+            r = self.mind.q("SELECT COUNT(*) AS n, COALESCE(MAX(updated), 0) AS u FROM memory WHERE forgotten=0 AND superseded IS NULL AND category IN ('PLAN','EVENT')")[0]
         elif kind == "tasks":
             r = self.mind.q("SELECT COUNT(*) AS n, COALESCE(MAX(updated), 0) AS u FROM task")[0]
         else:
@@ -94,7 +94,7 @@ class Ready:
         return {"day": day.isoformat(), **{k: self.get(k) for k, _ in KINDS}}
 
     def _plan(self, day):
-        rows = self.mind.q("SELECT text, created, updated FROM memory WHERE forgotten=0 AND category IN ('PLAN','EVENT') ORDER BY updated DESC")
+        rows = self.mind.q("SELECT text, created, updated FROM memory WHERE forgotten=0 AND superseded IS NULL AND category IN ('PLAN','EVENT') ORDER BY updated DESC")
         said_on = lambda r: datetime.date.fromtimestamp(r["created"] or r["updated"] or 0)
         hits = []
         for r in rows:

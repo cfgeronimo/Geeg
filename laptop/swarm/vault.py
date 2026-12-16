@@ -192,7 +192,12 @@ CREATE TABLE IF NOT EXISTS backups (device TEXT, name TEXT, stamp TEXT, path TEX
     def system_prompt(self) -> str:
         p = self.persona()
         s = p["style"]
-        lessons = p["lessons"] + (self.lesson_source() if self.lesson_source else [])
+        seen, lessons = set(), []
+        for x in p["lessons"] + (self.lesson_source() if self.lesson_source else []):      # a lesson said twice is said once
+            k = re.sub(r"[\s.!;:,]+$", "", re.sub(r"\s+", " ", str(x).strip().lower()))
+            if k and k not in seen:
+                seen.add(k)
+                lessons.append(x)
         if lessons:
             s += "\n\nThings cfg taught you:\n" + "\n".join(f"- {x}" for x in lessons[-30:])
         return s
