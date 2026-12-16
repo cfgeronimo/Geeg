@@ -26,6 +26,8 @@ import time
 import urllib.parse
 
 import cloud
+import lessons
+import prompts
 import recall as recall_mod
 import l1ctl
 import media as media_mod
@@ -216,8 +218,15 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
             meta["feedback"] = "good" if good else "bad"
             mind.x("UPDATE message SET meta=? WHERE id=?", (json.dumps(meta), mid))
             out = {"ok": True}
+            if meta.get("memories") and meta.get("model"):      # cfg's thumb counts for the learned lessons that answer had
+                lessons.record(mind, meta["memories"], prompts.family(meta["model"]), good)
             if isinstance(b.get("lesson"), str) and b["lesson"].strip():
-                out["memory"] = mind.add("LESSON", b["lesson"], source="feedback")
+                # a correction is evidence first; it becomes a lesson when the same thing is seen twice ("no, thanks" saves nothing)
+                sy = ctx.get("sync")
+                add = (lambda t: sy.suggest("LESSON", t, "seen twice in cfg's corrections")) if sy is not None and sy.linked() else None
+                out["lesson"] = lessons.evidence(mind, b["lesson"], "feedback", add)
+                if out["lesson"].get("memory") and add is None:
+                    out["memory"] = out["lesson"]["memory"]
             return send(200, out)
 
         # ---------- memory ----------

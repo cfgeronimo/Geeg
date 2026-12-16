@@ -277,8 +277,12 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(full["title"], "hello")
         mid = full["messages"][1]["id"]
         code, r = self.call(f"/chat/messages/{mid}/feedback", {"good": False, "lesson": "Say hi back first"})
-        self.assertEqual(r["memory"]["category"], "LESSON")
-        self.assertEqual(self.l.quality("QUICK_ANSWER", full["messages"][1]["meta"]["model"])[1], 2.0)
+        self.assertEqual((r["lesson"]["saved"], "memory" in r), ("evidence", False))      # once is evidence, not yet a rule
+        code, r = self.call(f"/chat/messages/{mid}/feedback", {"good": False, "lesson": "say hi back first, please"})
+        self.assertEqual(r["memory"]["category"], "LESSON")                                # seen twice: a lesson, on trial
+        code, r = self.call(f"/chat/messages/{mid}/feedback", {"good": False, "lesson": "no, thanks"})
+        self.assertIsNone(r["lesson"]["saved"])
+        self.assertEqual(self.l.quality("QUICK_ANSWER", full["messages"][1]["meta"]["model"])[1], 6.0)
 
     def test_learning_knobs_are_saved_within_limits(self):
         code, r = self.call("/knobs", {"baseline_rate": 5, "pool_cap": 2, "decay_per_day": 0.9, "swarm_off": ["LONG_RESEARCH"]})

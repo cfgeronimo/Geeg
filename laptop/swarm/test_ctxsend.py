@@ -52,6 +52,12 @@ class CtxSend(unittest.TestCase):
         s.send("research", "part 3", bs, worker="P2")                 # another phone has read nothing yet
         self.assertTrue(all("text" in b for b in fake.bodies[2]["context"]))
 
+    def test_the_outcome_of_a_part_is_reported(self):
+        calls = []
+        s = ctxsend.Sender("http://x", "t", post=lambda url, tok, body, timeout: (calls.append((url, body)), (200, {}))[1])
+        self.assertTrue(s.outcome(17, False))
+        self.assertEqual(calls, [("http://x/jobs/17/outcome", {"passed": False})])
+
     def test_a_block_the_phone_dropped_is_sent_again(self):
         bs = [ctxsend.block("task", "the task")]
         fake = Fake()

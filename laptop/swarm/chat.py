@@ -27,6 +27,7 @@ from pathlib import Path
 import cloud
 import crashlog
 import heavy
+import lessons
 import recall as recall_mod
 import screen
 import coordinator as c
@@ -307,7 +308,8 @@ class ChatEngine:
     def context(self, conv: dict, text: str, web: list[dict], steps) -> tuple[str, dict]:
         used = {"memories": [], "files": [], "web": [u["url"] for u in web]}
         parts = []
-        core = self.mind.core()
+        # the lines about cfg, then lessons inside their cap: cfg's own, proven ones, at most two on trial; retired ones never
+        core = lessons.core(self.mind, self.family())
         steps("Searching memory")
         recall = self.mind.search(text + " " + " ".join(m["content"] for m in conv["messages"][-2:] if m["role"] == "user"))
         # a strong hit: the answer leans on cfg's memory. The top keyword hit always scores high, so a hit only counts
@@ -373,6 +375,14 @@ class ChatEngine:
             parts.append("Web results (cite the link you use):\n" + "\n".join(
                 f"- {w['title']} — {w['snippet']} ({w['url']})" for w in web))
         return ("Keep in mind:\n\n" + "\n\n".join(parts)) if parts else "", used
+
+    def family(self) -> str:
+        """The model family the laptop answers with by default: lesson counts are kept per family."""
+        try:
+            w = self.target("auto")
+        except Exception:
+            w = None
+        return prompts.family((w or {}).get("model"))
 
     def messages(self, conv: dict, keep: str, clean: bool = False) -> list[dict]:
         """clean: for a worker phone or a hosted model. Earlier turns go along only when their answer was written
@@ -543,6 +553,9 @@ class ChatEngine:
                         if lr.get("text"):
                             self.learner.record_answer_len(route["kind"] if route["route"] == "worker" else kind, len(lr["text"]) / 4)
                         meta["ladder"] = {"difficulty": diff, "climbs": lr["climbs"]}
+                        for cl in lr["climbs"]:      # a checked answer of the laptop model: a help or a hurt for the lessons it had
+                            if cl.get("level") == "L1" and cl.get("result") in ("pass", "fail") and (cl.get("checked_by") or cl["result"] == "fail"):
+                                lessons.record(self.mind, used["memories"], self.family(), cl["result"] == "pass")
                         if lr["text"]:
                             answer.append(lr["text"])
                             emit("token", {"text": lr["text"]})

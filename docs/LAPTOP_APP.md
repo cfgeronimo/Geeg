@@ -535,3 +535,16 @@ a trace that survives a cut, all in `C:\Geeg`, each line flushed to the disk:
 - `tunedata.py` leaves out exchanges that carry a forgotten memory and blanks listed names. A model tuned on the set
   is personal: N30 and laptop only, never a worker phone, never uploaded.
 - `test_private.py` holds the two check groups that gate v1: "nothing personal to workers" and "forget".
+
+## Lessons with states and counts (lessons.py, plan 7.9 smallest form)
+
+- cfg's own lessons (said or typed) are always followed and never go to a worker phone.
+- A learned lesson (nightly reflection, or a correction seen twice) starts on trial. Per model family it is proven
+  after it helped at least twice and more often than it hurt, and retired after 5 uses with no help. A checked answer
+  of the laptop model and cfg's thumbs up or down are the counts.
+- The always-on block holds the lines about cfg first, then lessons inside a cap of about 150 tokens: cfg's own,
+  proven ones, at most two on trial. Retired lessons never enter a prompt.
+- A correction typed with a thumbs down is evidence first and becomes a lesson when the same thing is seen twice.
+  "No, thanks" saves nothing.
+- A job part that went out by fingerprint reports its check to the swarm coordinator (`POST /jobs/<id>/outcome`), so
+  the work-memory notes that part carried get a win or a miss.

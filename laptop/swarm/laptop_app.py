@@ -417,7 +417,8 @@ class LearningDispatcher(c.Dispatcher):
             self.learner.record_quality(spec.get("kind") or DEFAULT_KIND, w.get("model"), False, 0.5, req_tokens(req))
             return
         result = json.dumps({"text": r["answer"], "worker": r.get("worker") or w["id"],
-                             "ctx": {"bytes_sent": r.get("bytes_sent"), "bytes_referenced": r.get("bytes_referenced")}})
+                             "ctx": {"bytes_sent": r.get("bytes_sent"), "bytes_referenced": r.get("bytes_referenced"),
+                                     "cached_share": r.get("cached_share"), "job": r.get("id") or r.get("job_id")}})
         to = "awaiting_verification" if t["verify"] else "completed"
         self.store.transition(tid, to, w["id"], expect={"running"}, result=result, error=None)
         if to == "completed":
@@ -707,10 +708,21 @@ class Jobs:
                 parts = [task_text(self.store.get(p["task_id"])) for p in j["parts"] if p["verdict"] in ("pass", "unchecked")]
                 self._set(jid, state="done", result="\n\n".join(parts), error="merge failed; parts joined as they are")
 
+    outcome = None       # set by main: outcome(coordinator job id, passed) for parts that went out by fingerprint
+
     def _part(self, jid: int, idx: int, **f):
         with self.store.lock:
             sets = ", ".join(f"{k}=?" for k in f)
             self.store.db.execute(f"UPDATE job_parts SET {sets} WHERE job_id=? AND idx=?", (*f.values(), jid, idx))
+            row = self.store.db.execute("SELECT task_id FROM job_parts WHERE job_id=? AND idx=?", (jid, idx)).fetchone() \
+                if self.outcome and f.get("verdict") in ("pass", "fail") else None
+        if row and row[0]:      # the check of a part is a win or a miss for the work-memory notes the phone had
+            try:
+                cj = (json.loads((self.store.get(row[0]) or {}).get("result") or "{}").get("ctx") or {}).get("job")
+                if cj:
+                    threading.Thread(target=self.outcome, args=(cj, f["verdict"] == "pass"), daemon=True).start()
+            except (ValueError, AttributeError, TypeError):
+                pass
 
     def _biggest(self) -> dict | None:
         now = time.time()
@@ -1578,6 +1590,7 @@ def main() -> int:
     disp.helm = helm
     # job parts with context by fingerprint: the swarm thread's coordinator serves POST /jobs (knob ctx_jobs turns it on)
     disp.ctx_jobs = ctxsend.Sender(os.environ.get("GEEG_CTX_JOBS_URL") or "http://127.0.0.1:8771", token)
+    jobs.outcome = disp.ctx_jobs.outcome
     handler = make_app_handler(store, learner, jobs, token, phone_token, vault, exps, tests,
                                                                  mind, engine, triage, hub)
     srv = ThreadingHTTPServer((c.HOST, c.PORT), handler)

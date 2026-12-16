@@ -86,6 +86,15 @@ class Sender:
             self.bytes_referenced += int(out.get("bytes_referenced") or 0)
         return dict(out, status=status)
 
+    def outcome(self, job_id, passed: bool) -> bool:
+        """Tells the coordinator whether a part's result was accepted, once per job: it credits the work-memory
+        notes that part carried with a win or a miss."""
+        try:
+            status, _ = self.post(f"{self.url}/jobs/{job_id}/outcome", self.token, {"passed": bool(passed)}, 15)
+        except (OSError, ValueError):
+            return False
+        return status == 200
+
     def resent_share(self) -> float | None:
         """Of all context bytes the parts used, the share that had to travel (the bar: under 20% on a job's later parts)."""
         total = self.bytes_sent + self.bytes_referenced
