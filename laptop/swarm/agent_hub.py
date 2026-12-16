@@ -176,8 +176,16 @@ class AgentHub:
                 "GROUP BY worker, type, model, template ORDER BY worker, type, verified_rate DESC")]
 
     # ---- learning ----
+    def hints(self, ttype: str) -> dict:
+        """Teacher-written prompt tips, tried as templates '<base>+hint<id>' and scored like any other."""
+        with self.lock:
+            if not self.db.execute("SELECT 1 FROM sqlite_master WHERE name='template_hints'").fetchone():
+                return {}
+            return {f"{TEMPLATES[ttype][0]}+hint{r[0]}": r[1] for r in self.db.execute(
+                "SELECT id, text FROM template_hints WHERE ttype=? AND active=1", (ttype,))}
+
     def choose_template(self, worker: str, ttype: str, model: str | None) -> str:
-        options = TEMPLATES[ttype]
+        options = TEMPLATES[ttype] + list(self.hints(ttype))
         if len(options) == 1:
             return options[0]
         with self.lock:
@@ -228,9 +236,13 @@ class AgentHub:
             if self.wm and r["type"] in MEMORY_KINDS and not extra.get("memory_off"):  # what any phone learned
                 extra["memory"] = self.wm.search(r["prompt"], MEMORY_KINDS[r["type"]], limit=3, ttype=r["type"])
             tpl = extra.get("template") or self.choose_template(w["id"], r["type"], w.get("model"))
+            if extra.get("memory_off"):  # measuring without lessons: no teacher tips either
+                tpl = tpl.split("+")[0]
+            if "+hint" in tpl:  # the phone runs the base template with the teacher's tip added
+                extra["hint"] = self.hints(r["type"]).get(tpl, "")
             self.db.execute("UPDATE agent_tasks SET state='running', worker=?, model=?, template=?, updated=? "
                             "WHERE id=?", (w["id"], w.get("model"), tpl, now, r["id"]))
-        return build_packet({"id": r["id"], "type": r["type"], "prompt": r["prompt"], "template": tpl,
+        return build_packet({"id": r["id"], "type": r["type"], "prompt": r["prompt"], "template": tpl.split("+")[0],
                              "root": r["root"], "model": w.get("model")}, extra)
 
     def result(self, w: dict, body: dict) -> dict:

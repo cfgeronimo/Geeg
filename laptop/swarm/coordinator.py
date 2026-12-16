@@ -743,6 +743,9 @@ def main() -> int:
                    workmem_path=os.environ.get("GEEG_SWARM_DB") or GEEG_ROOT / "swarm.db")
     hub_ref["hub"] = hub
     threading.Thread(target=loop, args=(hub.backup_memory, 86400, stop), daemon=True).start()  # pool -> D:\Geeg\archive
+    import teacher  # failed/slow jobs -> lessons in the pool (TEACHER=claude|local|off)
+    teach = teacher.Teacher(store.db, store.lock)
+    threading.Thread(target=loop, args=(lambda: teach.run_once(hub.wm), 120, stop), daemon=True).start()
     srv = ThreadingHTTPServer((HOST, PORT), make_handler(store, token, hub))
     if HOST != "127.0.0.1":  # phones reach the coordinator over USB: adb reverse -> laptop 127.0.0.1
         lo = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(store, token, hub))

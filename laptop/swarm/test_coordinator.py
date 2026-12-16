@@ -682,5 +682,102 @@ class LessonPoolTest(unittest.TestCase):
         self.assertIn("keep functions short", out.read_text(encoding="utf-8"))
 
 
+class TeacherTest(unittest.TestCase):
+    """Teacher on the laptop: lessons into the pool, tips scored as templates, Claude falls back to local."""
+
+    def setUp(self):
+        import sqlite3, sys
+        sys.path.insert(0, str(Path(__file__).parent / "worker-agent"))
+        import agent_hub as ah
+        import teacher
+        self.ah, self.teacher = ah, teacher
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.lock = threading.RLock()
+        self.w = {"id": "P1", "token": "t", "model": "m"}
+        self.hub = ah.AgentHub(self.db, self.lock, lambda: [self.w], archive=None, rng=lambda: 0.99,
+                               workmem_path=Path(self.tmp.name) / "pool.db")
+        self.calls = []
+
+    def tearDown(self):
+        self.hub.wm.close()
+        self.tmp.cleanup()
+
+    def fake_post(self, helm_code):
+        reply = json.dumps({"lessons": ["Subtract a numeral's value when a larger one follows it.",
+                                        "Test IV, IX and XL before submitting."], "hint": "Check subtractive pairs."})
+
+        def post(url, body, token, timeout=180):
+            self.calls.append((url, body))
+            if "helm" in url:
+                return (helm_code, {"text": reply, "model": "opus"}) if helm_code == 200 else (helm_code, {})
+            return 200, {"model": r"C:\\Models\\library\\Qwen-9B.gguf", "choices": [{"message": {"content": reply}}]}
+        return post
+
+    def failed_job(self):
+        self.hub.submit({"type": "coding", "prompt": "Convert Roman numerals to int", "worker": "P1",
+                         "extra": {"hidden_tests": "assert roman_to_int('IV') == 4"}})
+        p = self.hub.next_for(self.w)
+        self.hub.result(self.w, {"task": p["task"], "ok": True, "verified": False, "result": "AssertionError",
+                                 "files": [{"name": "main.py", "text": "def roman_to_int(s): return 0"}]})
+        return p["task"]
+
+    def test_claude_lessons_go_to_pool_and_tip_becomes_template(self):
+        tid = self.failed_job()
+        t = self.teacher.Teacher(self.db, self.lock, mode="claude", post=self.fake_post(200))
+        t_tok = self.teacher._helm_token
+        self.teacher._helm_token = lambda: "x" * 30
+        try:
+            out = t.run_once(self.hub.wm)
+        finally:
+            self.teacher._helm_token = t_tok
+        self.assertEqual(out, [{"task": tid, "model": "claude:opus", "lessons": 2, "hint": True}])
+        self.assertEqual(self.hub.wm.count(origin="teacher:claude:opus", kind="lesson"), 2)
+        # the packet the teacher saw is work only
+        sent = json.dumps(self.calls[0][1])
+        self.assertIn("roman_to_int", sent)
+        self.assertEqual(self.calls[0][1]["caller"], "teacher")
+        self.assertIn("write-test-fix+hint1", self.hub.hints("coding"))
+        self.assertEqual(t.run_once(self.hub.wm), [])  # taught once
+
+    def test_falls_back_to_local_when_claude_is_unavailable(self):
+        self.failed_job()
+        self.teacher._helm_token, old = (lambda: "x" * 30), self.teacher._helm_token
+        try:
+            for code in (429, 503, 502, 404, 599):
+                self.db.execute("DELETE FROM teacher_done") if code != 429 else None
+                t = self.teacher.Teacher(self.db, self.lock, mode="claude", post=self.fake_post(code))
+                out = t.run_once(self.hub.wm)
+                self.assertEqual(out[0]["model"], "local:Qwen-9B", code)
+        finally:
+            self.teacher._helm_token = old
+
+    def test_daily_cap_and_off(self):
+        self.failed_job()
+        t = self.teacher.Teacher(self.db, self.lock, mode="claude", post=self.fake_post(200), cap=0)
+        self.assertEqual(t.run_once(self.hub.wm)[0]["model"], "local:Qwen-9B")
+        self.assertFalse(any("helm" in u for u, _ in self.calls))
+        self.db.execute("DELETE FROM teacher_done")
+        self.assertEqual(self.teacher.Teacher(self.db, self.lock, mode="off").run_once(self.hub.wm), [])
+
+    def test_hint_template_reaches_phone_as_base_template_plus_tip(self):
+        self.teacher.Teacher(self.db, self.lock, mode="off")
+        self.db.execute("INSERT INTO template_hints (ttype, text, model, task, at) VALUES ('coding','Check edge cases','m',1,0)")
+        self.hub.submit({"type": "coding", "prompt": "x", "extra": {}})
+        self.hub.rng = lambda: 0.0  # explore
+        for t in self.ah.TEMPLATES["coding"]:
+            self.db.execute("INSERT INTO agent_logs (worker, type, model, template, verified, seconds) "
+                            "VALUES ('P1','coding','m',?,1,10)", (t,))
+        p = self.hub.next_for(self.w)
+        self.assertEqual(p["template"], "write-test-fix")
+        self.assertEqual(p["extra"]["hint"], "Check edge cases")
+
+    def test_phones_never_call_claude(self):
+        src = (Path(__file__).parent / "worker-agent" / "agent.py").read_text(encoding="utf-8")
+        self.assertNotIn("helm", src)
+        self.assertNotIn("anthropic", src.lower())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,229 @@
+"""The teacher: a stronger model on the laptop reads the phones' failed or slow jobs and writes short lessons into the
+shared lesson pool (work memory), plus prompt tips the scorecard tries like any other template.
+
+The phones never call the teacher or Claude: they only read lessons from the pool, so what they learn stays when the
+teacher is off. Only work packets reach the teacher (task, the phone's attempt, errors, test output: no personal data).
+
+  TEACHER=claude  (default) Claude through the laptop app's /helm/complete route on cfg's plan, at most
+                  TEACHER_DAILY_CAP calls a day; falls back to the local model when Claude is off, resting or capped
+  TEACHER=local   the laptop's own model (llama-server on :8091)
+  TEACHER=off     no teacher; lessons already in the pool keep working
+
+  py teacher.py run [N]     teach up to N waiting jobs now (the coordinator also does this every 2 minutes)
+  py teacher.py status
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+MODE = os.environ.get("TEACHER", "claude").lower()
+DAILY_CAP = int(os.environ.get("TEACHER_DAILY_CAP", "200"))
+HELM_URL = os.environ.get("TEACHER_HELM_URL", "http://127.0.0.1:8770/helm/complete")
+LOCAL_URL = os.environ.get("TEACHER_LOCAL_URL", "http://127.0.0.1:8091/v1/chat/completions")
+LAPTOP_CONF = Path(os.environ.get("GEEG_ROOT", r"C:\Geeg")) / "laptop.json"
+SLOW_S = 300            # a job slower than this is worth a look even if it passed
+PER_PASS = 2            # jobs taught per pass, one call at a time
+MAX_HINTS = 2           # prompt tips per task type the scorecard tries at once
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS teacher_done (task INTEGER PRIMARY KEY, at REAL, model TEXT, lessons INTEGER, note TEXT);
+CREATE TABLE IF NOT EXISTS teacher_calls (day TEXT PRIMARY KEY, n INTEGER);
+CREATE TABLE IF NOT EXISTS template_hints (id INTEGER PRIMARY KEY AUTOINCREMENT, ttype TEXT, text TEXT,
+  model TEXT, task INTEGER, at REAL, active INTEGER DEFAULT 1);
+"""
+
+SYSTEM = ("You coach a small AI model (2-4B parameters, on a phone) that does coding, research and reasoning jobs. "
+          "You see one job it failed or did slowly: the task, its attempt, the errors and the test output. "
+          "Write what would help it pass this KIND of job next time, not just this one. Reply with JSON only: "
+          '{"lessons": ["...", "..."], "hint": "..."}. 1 to 3 lessons, each one or two plain sentences, '
+          "under 300 characters, concrete (a rule, a pitfall, a working pattern). "
+          '"hint" is one sentence to add to the model\'s instructions for this kind of job, or "" if none.')
+
+
+def _helm_token() -> str:
+    try:
+        c = json.loads(LAPTOP_CONF.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str(c.get("token") or c.get("swarm_token") or "")
+
+
+class Unavailable(Exception):
+    pass
+
+
+class Teacher:
+    """Pluggable: `backends` is tried in order; claude falls back to local."""
+
+    def __init__(self, db, lock, mode: str = MODE, post=None, cap: int = DAILY_CAP):
+        self.db, self.lock, self.mode, self.cap = db, lock, mode, cap
+        self.post = post or _post
+        with self.lock:
+            self.db.executescript(SCHEMA)
+
+    # ---- backends ----
+    def calls_today(self) -> int:
+        with self.lock:
+            r = self.db.execute("SELECT n FROM teacher_calls WHERE day=?", (_dt.date.today().isoformat(),)).fetchone()
+        return r[0] if r else 0
+
+    def _count_call(self) -> None:
+        with self.lock:
+            self.db.execute("INSERT INTO teacher_calls VALUES (?,1) ON CONFLICT(day) DO UPDATE SET n=n+1",
+                            (_dt.date.today().isoformat(),))
+
+    def claude(self, messages: list[dict]) -> tuple[str, str]:
+        if self.calls_today() >= self.cap:
+            raise Unavailable("daily cap reached")
+        tok = _helm_token()
+        if not tok:
+            raise Unavailable("no laptop app token")
+        code, body = self.post(HELM_URL, {"caller": "teacher", "messages": messages, "max_tokens": 600,
+                                          "effort": "low", "daily_cap": self.cap}, tok)
+        if code != 200:
+            raise Unavailable(f"helm {code}")  # 429 capped/plan busy, 503 off/resting, 502 error, 404 not deployed
+        self._count_call()
+        return body.get("text", ""), "claude:" + str(body.get("model") or "opus")
+
+    def local(self, messages: list[dict]) -> tuple[str, str]:
+        code, body = self.post(LOCAL_URL, {"messages": messages, "max_tokens": 600, "temperature": 0.2,
+                                           "chat_template_kwargs": {"enable_thinking": False}}, None, timeout=600)
+        if code != 200:
+            raise Unavailable(f"local {code}")
+        name = Path(str(body.get("model") or "local")).stem
+        return body["choices"][0]["message"]["content"] or "", "local:" + name
+
+    def ask(self, messages: list[dict]) -> tuple[str, str]:
+        order = {"claude": (self.claude, self.local), "local": (self.local,)}.get(self.mode, ())
+        err = "teacher off"
+        for b in order:
+            try:
+                return b(messages)
+            except Unavailable as e:
+                err = str(e)
+        raise Unavailable(err)
+
+    # ---- jobs ----
+    def waiting(self, limit: int = PER_PASS) -> list[dict]:
+        """Finished jobs not yet taught that failed, weren't verified, or were slow."""
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT t.id, t.type, t.prompt, t.template, t.worker, t.model, t.result, t.extra, t.verified, "
+                "(SELECT MAX(seconds) FROM agent_logs l WHERE l.task=t.id) AS seconds FROM agent_tasks t "
+                "WHERE t.state IN ('done','failed') AND t.id NOT IN (SELECT task FROM teacher_done) "
+                "AND t.type IN ('coding','research','multistep','reasoning') ORDER BY t.id DESC LIMIT 200").fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            res = d.get("result") or ""
+            if "agent error" in res and ("Connection refused" in res or "HTTPError 400" in res):
+                continue  # the phone's server was down or overloaded: nothing about the task to learn
+            if not d["verified"] or (d["seconds"] or 0) > SLOW_S:
+                out.append(d)
+            if len(out) >= limit:
+                break
+        return out
+
+    def packet(self, t: dict) -> str:
+        """Work only: the task, the phone's attempt and what the tests said."""
+        res = json.loads(t["result"] or "{}") if (t["result"] or "").startswith("{") else {"text": t["result"] or ""}
+        code = next((f.get("text", "") for f in res.get("files") or [] if f.get("name") == "main.py"), "")
+        hidden = (json.loads(t["extra"] or "{}") or {}).get("hidden_tests", "")
+        parts = [f"Job type: {t['type']} (template {t['template']}), "
+                 f"{'passed but slow' if t['verified'] else 'FAILED'} ({t['seconds'] or '?'} s)",
+                 f"Task:\n{t['prompt'][:1500]}"]
+        if code:
+            parts.append(f"Its code:\n{code[:2500]}")
+        parts.append(f"Output / errors:\n{str(res.get('text', ''))[-2000:]}")
+        if hidden:
+            parts.append(f"Hidden tests it had to pass:\n{hidden[:800]}")
+        return "\n\n".join(parts)
+
+    def teach(self, t: dict, wm) -> dict:
+        import agent_hub
+        msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": self.packet(t)}]
+        text, model = self.ask(msgs)
+        m = re.search(r"\{.*\}", text, re.S)
+        try:
+            got = json.loads(m.group(0)) if m else {}
+        except ValueError:
+            got = {}
+        lessons = [str(x)[:600] for x in (got.get("lessons") or []) if str(x).strip()][:3]
+        topic = t["prompt"][:150]
+        items = [{"kind": "lesson", "ttype": t["type"], "topic": topic, "text": x, "evidence": f"task {t['id']}"}
+                 for x in lessons]
+        with self.lock:
+            n = wm.add(items, origin="teacher:" + model) if wm else 0
+            hint = str(got.get("hint") or "").strip()[:300]
+            if hint and t["type"] in agent_hub.TEMPLATES:
+                self.db.execute("INSERT INTO template_hints (ttype, text, model, task, at) VALUES (?,?,?,?,?)",
+                                (t["type"], hint, model, t["id"], time.time()))
+                self.db.execute("UPDATE template_hints SET active=0 WHERE ttype=? AND id NOT IN (SELECT id FROM "
+                                "template_hints WHERE ttype=? ORDER BY id DESC LIMIT ?)", (t["type"], t["type"], MAX_HINTS))
+            self.db.execute("INSERT OR REPLACE INTO teacher_done VALUES (?,?,?,?,?)",
+                            (t["id"], time.time(), model, n, (hint or "")[:300]))
+        return {"task": t["id"], "model": model, "lessons": n, "hint": bool(hint)}
+
+    def run_once(self, wm, limit: int = PER_PASS) -> list[dict]:
+        if self.mode == "off":
+            return []
+        out = []
+        for t in self.waiting(limit):  # one call at a time, never parallel
+            try:
+                out.append(self.teach(t, wm))
+            except Unavailable as e:
+                out.append({"task": t["id"], "error": str(e)})
+                break
+        return out
+
+    def status(self) -> dict:
+        with self.lock:
+            done = self.db.execute("SELECT COUNT(*), IFNULL(SUM(lessons),0) FROM teacher_done").fetchone()
+            hints = [dict(r) for r in self.db.execute(
+                "SELECT id, ttype, text, model FROM template_hints WHERE active=1")]
+        return {"mode": self.mode, "calls_today": self.calls_today(), "cap": self.cap,
+                "jobs_taught": done[0], "lessons": done[1], "hints": hints}
+
+
+def _post(url: str, body: dict, token: str | None, timeout: float = 180) -> tuple[int, dict]:
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        return e.code, {}
+    except (urllib.error.URLError, OSError, ValueError):
+        return 599, {}  # not reachable
+
+
+def main() -> int:
+    import sqlite3
+    import threading
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "worker-agent"))
+    import workmem
+    path = os.environ.get("GEEG_SWARM_DB") or str(Path(os.environ.get("GEEG_ROOT", r"C:\Geeg")) / "swarm.db")
+    db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+    db.row_factory = sqlite3.Row
+    t = Teacher(db, threading.RLock())
+    if sys.argv[1:2] == ["run"]:
+        wm = workmem.WorkMemory(path)
+        print(json.dumps(t.run_once(wm, int(sys.argv[2]) if len(sys.argv) > 2 else PER_PASS), indent=2))
+        wm.close()
+    else:
+        print(json.dumps(t.status(), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

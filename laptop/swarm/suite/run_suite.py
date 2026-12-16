@@ -3,6 +3,7 @@
     py run_suite.py P2 P3 P4                 # all tasks on these phones
     py run_suite.py P5 --only reasoning      # one group
     py run_suite.py P1 --reasoning think     # force a reasoning template (direct | think)
+    py run_suite.py P1..P8 --no-memory --label baseline   # without lessons (work memory off for these jobs)
 
 Tasks go through the coordinator's agent queue (`/agent/submit`), each aimed at one phone, so they run in Termux
 on that phone. Coding is graded by hidden tests the model never sees (run on the phone), reasoning by the number on
@@ -70,6 +71,8 @@ def main(argv: list[str]) -> int:
     phones = [a for a in argv if re.fullmatch(r"P\d+", a)]
     only = argv[argv.index("--only") + 1] if "--only" in argv else None
     rtpl = argv[argv.index("--reasoning") + 1] if "--reasoning" in argv else None
+    nomem = "--no-memory" in argv
+    label = argv[argv.index("--label") + 1] if "--label" in argv else ""
     if not phones:
         print(__doc__)
         return 2
@@ -80,6 +83,8 @@ def main(argv: list[str]) -> int:
                 continue
             for spec in SUITE[kind]:
                 extra = {"suite": spec["name"]}
+                if nomem:
+                    extra["memory_off"] = True
                 if kind == "coding":
                     extra["hidden_tests"] = spec["hidden"]
                     extra["template"] = "write-test-fix"
@@ -118,7 +123,8 @@ def main(argv: list[str]) -> int:
         print(wid, json.dumps(summary[wid]), flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
     f = OUT / time.strftime("%Y%m%d-%H%M%S.json")
-    f.write_text(json.dumps({"phones": phones, "only": only, "reasoning_template": rtpl, "summary": summary,
+    f.write_text(json.dumps({"phones": phones, "only": only, "reasoning_template": rtpl, "memory": not nomem,
+                             "label": label, "teacher": os.environ.get("TEACHER", "claude"), "summary": summary,
                              "jobs": [{k: v for k, v in j.items() if k != "spec"} | {"name": j["spec"]["name"]}
                                       for j in jobs]}, indent=2))
     print("saved", f)

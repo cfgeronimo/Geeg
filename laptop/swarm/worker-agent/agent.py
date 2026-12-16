@@ -393,8 +393,14 @@ def coding(run: Run, task: dict, cwd: Path) -> dict:
 
 def reasoning(run: Run, task: dict) -> dict:
     think = task["template"] == "think"
-    msgs = [{"role": "system", "content": "Solve the problem. Be careful and check your work. "
-             "End with one line: 'ANSWER: <answer>'."}, {"role": "user", "content": task["prompt"]}]
+    sys_msg = "Solve the problem. Be careful and check your work. End with one line: 'ANSWER: <answer>'."
+    notes = memory_for(task, ("lesson",), task["prompt"], limit=2)
+    if notes:
+        run.tool("work_memory", f"{len(notes)} items")
+        sys_msg += "\n\nLessons from earlier problems:\n" + "\n".join("- " + n["text"] for n in notes)
+    if (task.get("extra") or {}).get("hint"):
+        sys_msg += "\n\nTip: " + task["extra"]["hint"]
+    msgs = [{"role": "system", "content": sys_msg}, {"role": "user", "content": task["prompt"]}]
     r = llm_post({"messages": msgs, "max_tokens": 2500 if think else 700, "temperature": 0.2,
                   "chat_template_kwargs": {"enable_thinking": think}}, timeout=1500)
     t = r.get("timings", {})
