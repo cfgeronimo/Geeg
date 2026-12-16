@@ -196,7 +196,18 @@ class FarmTest(unittest.TestCase):
         mkapk(self.apk, {"assets/other/playbook.md": body})                   # same bytes, other path
         self.assertEqual(len(tf.scan_apk(self.apk, [], allow)), 1)
         self.assertEqual(tf.load_allow()["assets/mind/playbook.md"],
-                         "7f375b059f1556925d950ade17d330dcce63bc00e00c90239cb4a15014e63ee7")
+                         {"7f375b059f1556925d950ade17d330dcce63bc00e00c90239cb4a15014e63ee7",
+                          "33a69f380782e09c961404d97ebc55207a285dde7ab21f080a2958072fa70af2"})
+        # the second (CRLF) hash: allowed at that path only; no line-ending normalising in the scanner
+        crlf = body.replace(b"\n", b"\r\n")
+        both = {"assets/mind/playbook.md": {hashlib.sha256(body).hexdigest(), hashlib.sha256(crlf).hexdigest()}}
+        mkapk(self.apk, {"assets/mind/playbook.md": crlf})
+        self.assertEqual(tf.scan_apk(self.apk, [], both), [])
+        self.assertEqual(len(tf.scan_apk(self.apk, [], allow)), 1)          # not normalised: the LF hash alone refuses
+        mkapk(self.apk, {"assets/mind/other.md": crlf})
+        self.assertEqual(len(tf.scan_apk(self.apk, [], both)), 1)          # same hash, other path
+        mkapk(self.apk, {"assets/mind/playbook.md": crlf + b"x"})
+        self.assertEqual(len(tf.scan_apk(self.apk, [], both)), 1)
 
     def test_every_listed_test_is_accounted_for(self):
         fake = FakePhones([phone(i) for i in range(1, 4)])

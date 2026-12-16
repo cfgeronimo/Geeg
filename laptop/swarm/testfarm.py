@@ -191,10 +191,14 @@ ALLOW_FILE = HERE / "farm_allow.json"   # exact path + sha256 of the bytes in th
 
 
 def load_allow(path: Path = ALLOW_FILE) -> dict:
+    """path -> set of exact sha256 values allowed at that path."""
+    out: dict = {}
     try:
-        return {a["path"]: a["sha256"].lower() for a in json.loads(path.read_text(encoding="utf-8"))}
+        for a in json.loads(path.read_text(encoding="utf-8")):
+            out.setdefault(a["path"], set()).add(a["sha256"].lower())
     except (OSError, ValueError, KeyError, TypeError):
         return {}
+    return out
 
 
 def scan_apk(path, allowed: list | None = None, allow: dict | None = None) -> list[str]:
@@ -210,7 +214,8 @@ def scan_apk(path, allowed: list | None = None, allow: dict | None = None) -> li
     with zipfile.ZipFile(path) as z:
         for name in z.namelist():
             if name in allow:
-                if _h.sha256(z.read(name)).hexdigest() == allow[name]:
+                ok = allow[name] if isinstance(allow[name], (set, frozenset)) else {allow[name]}
+                if _h.sha256(z.read(name)).hexdigest() in ok:
                     if allowed is not None:
                         allowed.append(name)
                     continue
@@ -414,6 +419,7 @@ class Phones:
             self.p.adb(s, "uninstall", pkg, check=False)
         self.p.su(s, f"rm -rf /sdcard/Android/data/{APP_PKG}", check=False)
         self.p.adb(s, "reverse", "--remove", f"tcp:{SANDBOX_PORT}", check=False)
+        self.p.su(s, "logcat -c", check=False)  # the test app's log lines go too
 
     def wake(self, ph: dict) -> None:
         """Screen tests need an awake, unlocked screen (the workers have no lock code)."""
