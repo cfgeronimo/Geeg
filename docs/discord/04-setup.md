@@ -7,13 +7,9 @@ The laptop posts and reads Discord through **its own bot**. It only talks out to
 3. Same tab → **Privileged Gateway Intents** → switch on **Message Content** (so it can read #steer).
 4. **OAuth2 → URL Generator** → scope `bot`, permissions **Manage Channels, View Channels, Send Messages, Embed Links, Read Message History, Manage Messages** → open the link and add the bot to the server.
 
-## 2. Give the laptop the details
-Make `C:\Geeg\discord.json` on the laptop:
-```json
-{"bot_token": "<the token>", "guild_id": "<server id>", "owner_ids": ["<cfg's user id>"],
- "private": true, "show_n30_text": false}
-```
--# Ids: Discord → Settings → Advanced → Developer Mode on, then right-click the server or your name → Copy ID.
+## 2. Give the laptop the token
+Save the token in `C:\Geeg\discord.json` on the laptop (`discord.json.txt` or plain text is fine too). That's all it needs: the bridge works out **your** Discord id (the owner of the bot's application) and the **server** (the only one the bot is in), and tidies the file into JSON.
+-# Optional extras: `"guild_id"` if the bot is in more than one server, `"show_n30_text": true` to show the N30's request text, `"private": false` to open the category to the server.
 
 ## 3. Start it
 ```

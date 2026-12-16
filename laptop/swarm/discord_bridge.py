@@ -7,6 +7,8 @@ listens for Discord, so the home network stays closed.
 
     C:\\Geeg\\discord.json         {"bot_token": "...", "guild_id": "...", "owner_ids": ["<cfg's Discord user id>"],
                                     "private": true, "show_n30_text": false}       (the token is never printed or posted)
+                                   Only the token is needed: the owner is the bot application's owner, the server the
+                                   only one the bot is in. discord.json.txt or plain text with the token also works.
     C:\\Geeg\\discord_state.json   channel ids, panel message ids, how far each log was posted
     C:\\Geeg\\discord\\outbox\\     drop a .md file here to post it: report-*.md -> #batch-reports (as a report card),
                                     dev-*.md -> #geeg-dev, anything else -> #geeg-docs; posted files move to sent\\
@@ -602,7 +604,15 @@ class Bridge:
     def setup(self, device_ids: list[str]) -> dict:
         guild = str(self.cfg["guild_id"])
         have = {c["name"]: c for c in self.dc.call("GET", f"/guilds/{guild}/channels") or []}
-        me = (self.dc.call("GET", "/users/@me") or {}).get("id")
+        meu = self.dc.call("GET", "/users/@me") or {}
+        me = meu.get("id")
+        icon = HERE / "geeg-bot.png"
+        if me and not meu.get("avatar") and icon.exists():      # Geeg's icon as the bot's picture, once
+            import base64
+            try:
+                self.dc.call("PATCH", "/users/@me", {"avatar": "data:image/png;base64," + base64.b64encode(icon.read_bytes()).decode()})
+            except HttpError as e:
+                print("could not set the bot's picture:", e, flush=True)
         over = []
         if self.cfg.get("private", True):      # only cfg and the bot see the category: VIEW_CHANNEL (1024) + SEND (2048) + HISTORY (65536)
             allow = str(1024 | 2048 | 65536 | 16384 | 8192)      # + embed links, manage messages (pins)
@@ -944,15 +954,76 @@ class Bridge:
             stop.wait(1)
 
 
-def make(cfg_path: Path | None = None) -> Bridge:
-    cfg = load_json(cfg_path or ROOT / "discord.json", {})
-    if not cfg.get("bot_token") or not cfg.get("guild_id") or not cfg.get("owner_ids"):
-        raise SystemExit(f"Put bot_token, guild_id and owner_ids in {cfg_path or ROOT / 'discord.json'} first (see docs/discord/04-setup.md).")
-    keys = load_json(ROOT / "laptop.json", {})
+TOKEN_RX = re.compile(r"[\w-]{23,30}\.[\w-]{6,7}\.[\w-]{27,45}")
+CFG_NAMES = ("discord.json", "discord.json.txt", "discord.txt")
+
+
+def read_cfg(root: Path | None = None) -> tuple[dict, Path | None]:
+    """C:\\Geeg\\discord.json, also when Windows saved it as discord.json.txt or it isn't JSON: the token is found by its shape."""
+    root = root or ROOT
+    for name in CFG_NAMES:
+        p = root / name
+        if not p.exists():
+            continue
+        raw = p.read_text(encoding="utf-8-sig", errors="replace")
+        try:
+            cfg = json.loads(raw)
+            if isinstance(cfg, dict):
+                return cfg, p
+        except ValueError:
+            pass
+        cfg = {}
+        tok = TOKEN_RX.search(raw)
+        if tok:
+            cfg["bot_token"] = tok.group(0)
+        for key in ("guild_id", "server_id", "server"):
+            m = re.search(key + r"\W{0,4}(\d{15,21})", raw, re.I)
+            if m:
+                cfg["guild_id"] = m.group(1)
+        m = re.search(r"(owner|user)(_?ids?)?\W{0,4}(\d{15,21})", raw, re.I)
+        if m:
+            cfg["owner_ids"] = [m.group(3)]
+        return cfg, p
+    return {}, None
+
+
+def complete_cfg(cfg: dict, dc: "Discord") -> dict:
+    """Fills what the token alone can tell: cfg's id (the owner of the bot's application) and the server (the only one
+    the bot is in). Asks for the rest in words, never by printing the token."""
+    cfg = dict(cfg)
+    if not cfg.get("owner_ids"):
+        app = dc.call("GET", "/oauth2/applications/@me") or {}
+        team = (app.get("team") or {}).get("members") or []
+        ids = [str(m["user"]["id"]) for m in team if m.get("user")] or ([str(app["owner"]["id"])] if app.get("owner") else [])
+        if not ids:
+            raise SystemExit("Couldn't tell whose bot this is: add \"owner_ids\": [\"<your Discord user id>\"] to discord.json.")
+        cfg["owner_ids"] = ids
+    if not cfg.get("guild_id"):
+        gs = dc.call("GET", "/users/@me/guilds") or []
+        if len(gs) != 1:
+            names = ", ".join(g.get("name", "?") for g in gs) or "none yet"
+            raise SystemExit(f"The bot is in {len(gs)} servers ({names}): invite it to exactly one, or add \"guild_id\".")
+        cfg["guild_id"] = str(gs[0]["id"])
+    cfg["owner_ids"] = [str(x) for x in cfg["owner_ids"]]
+    cfg.setdefault("private", True)
+    cfg.setdefault("show_n30_text", False)
+    return cfg
+
+
+def make(root: Path | None = None) -> Bridge:
+    root = root or ROOT
+    cfg, path = read_cfg(root)
+    if not cfg.get("bot_token"):
+        raise SystemExit(f"No bot token found in {root}\\discord.json (see docs/discord/04-setup.md).")
+    dc = Discord(cfg["bot_token"])
+    full = complete_cfg(cfg, dc)
+    if full != cfg or path is None or path.name != "discord.json":
+        save_json(root / "discord.json", full)      # stays on the laptop; the token is never printed
+    keys = load_json(root / "laptop.json", {})
     token = os.environ.get("GEEG_SWARM_TOKEN") or keys.get("swarm_token") or keys.get("token")
     if not token:
         raise SystemExit("No app token: set GEEG_SWARM_TOKEN or check C:\\Geeg\\laptop.json (swarm_token).")
-    return Bridge(cfg, Discord(cfg["bot_token"]), App(APP_URL, token), ROOT / "discord_state.json")
+    return Bridge(full, dc, App(APP_URL, token), root / "discord_state.json")
 
 
 def main(argv=None) -> int:

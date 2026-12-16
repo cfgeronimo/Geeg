@@ -375,5 +375,40 @@ class StartsWithTheService(unittest.TestCase):
         self.assertEqual(calls[0][0][-2:], [str(Path(g.HERE) / "discord_bridge.py"), "run"])
 
 
+class Config(unittest.TestCase):
+    TOK = "M" + "T" * 25 + ".Gabcde." + "x" * 38
+
+    def test_txt_file_and_plain_text(self):
+        root = Path(tempfile.mkdtemp())
+        (root / "discord.json.txt").write_text(f'{{"bot_token": "{self.TOK}", "username": "cfg"}}', encoding="utf-8")
+        cfg, p = d.read_cfg(root)
+        self.assertEqual((cfg["bot_token"], p.name), (self.TOK, "discord.json.txt"))
+        (root / "discord.json.txt").write_text(f"token: {self.TOK}\nserver 123456789012345678\nusername cfg", encoding="utf-8")
+        cfg, _ = d.read_cfg(root)
+        self.assertEqual(cfg, {"bot_token": self.TOK, "guild_id": "123456789012345678"})
+
+    def test_owner_and_server_from_the_token(self):
+        fake = FakeDiscord()
+        inner = fake.__call__
+
+        def send(method, url, headers, data):
+            if url.endswith("/oauth2/applications/@me"):
+                return 200, {}, json.dumps({"owner": {"id": "42"}}).encode()
+            if url.endswith("/users/@me/guilds"):
+                return 200, {}, json.dumps([{"id": "7", "name": "home"}]).encode()
+            return inner(method, url, headers, data)
+        cfg = d.complete_cfg({"bot_token": "bot-token"}, d.Discord("bot-token", send, sleep=lambda s: None))
+        self.assertEqual((cfg["owner_ids"], cfg["guild_id"], cfg["private"]), (["42"], "7", True))
+
+    def test_setup_sets_the_icon_once(self):
+        fake = FakeDiscord()
+        b = d.Bridge({"guild_id": "1", "owner_ids": ["42"]}, d.Discord("bot-token", fake, sleep=lambda s: None),
+                     d.App("http://127.0.0.1:9", "x"), Path(tempfile.mkdtemp()) / "s.json")
+        b.setup(["P1"])
+        patch = [c for c in fake.calls if c[0] == "PATCH" and c[1] == "/users/@me"]
+        self.assertEqual(len(patch), 1)
+        self.assertTrue(patch[0][2]["avatar"].startswith("data:image/png;base64,"))
+
+
 if __name__ == "__main__":
     unittest.main()
