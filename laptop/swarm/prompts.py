@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 PROFILES = {
     # Claude: XML sections, long context, no example needed, says what it could not do rather than guessing
@@ -91,6 +92,55 @@ def fit_context(items: list[dict], budget: int) -> tuple[list[dict], int]:
     return kept, 0
 
 
+# ---------- the shared playbook (one file for the N30, the laptop and the workers) ----------
+PLAYBOOK_PATHS = (Path(__file__).resolve().parents[2] / "app" / "src" / "main" / "assets" / "mind" / "playbook.md",
+                  Path(__file__).resolve().parent / "mind-seed" / "playbook.md")
+_playbook: dict = {}
+
+
+def playbook(path: Path | None = None) -> list[dict]:
+    """[{name, when (compiled or None), work (set of job kinds), text}] in file order; [] when the file is missing."""
+    src = path or next((p for p in PLAYBOOK_PATHS if p.is_file()), None)
+    if src is None:
+        return []
+    key = (str(src), src.stat().st_mtime)
+    if _playbook.get("key") != key:
+        secs = []
+        for block in re.split(r"^## +", src.read_text(encoding="utf-8"), flags=re.M)[1:]:
+            lines = [ln for ln in block.strip().splitlines() if ln.strip()]
+            sec = {"name": lines[0].strip(), "when": None, "work": set(), "text": ""}
+            body = []
+            for ln in lines[1:]:
+                if ln.startswith("when:"):
+                    try:
+                        sec["when"] = re.compile(ln[5:].strip())
+                    except re.error:
+                        pass
+                elif ln.startswith("work:"):
+                    sec["work"] = {w.strip() for w in ln[5:].split(",") if w.strip()}
+                else:
+                    body.append(ln.strip())
+            sec["text"] = " ".join(body)
+            if sec["text"]:
+                secs.append(sec)
+        _playbook.update(key=key, secs=secs)
+    return _playbook["secs"]
+
+
+def playbook_full(path: Path | None = None) -> str:
+    """The whole playbook, for a model with room (Claude, the laptop model)."""
+    return "\n".join("- " + s["text"] for s in playbook(path))
+
+
+def playbook_for(text: str = "", kind: str = "", path: Path | None = None) -> str:
+    """The small cut: the base line plus the one section that fits the request, or the one a job kind needs."""
+    secs = playbook(path)
+    base = next((s["text"] for s in secs if s["name"] == "base"), "")
+    hit = next((s for s in secs if kind and kind in s["work"]), None) or \
+        next((s for s in secs if text and s["when"] and s["when"].search(text.lower())), None)
+    return "\n".join(x for x in (base, hit["text"] if hit else "") if x)
+
+
 def build(spec: dict, model: str | None = None, n_ctx: int | None = None, max_tokens: int = 256) -> dict:
     """-> {"messages", "thinking", "family", "dropped"}; "dropped" counts context items that did not fit."""
     fam = family(model)
@@ -110,6 +160,9 @@ def build(spec: dict, model: str | None = None, n_ctx: int | None = None, max_to
     elif fmt == "markdown":
         rules.append("Write in Markdown with headings.")
     system = role + ("\n\n" + _section(style, "Rules", "\n".join("- " + r for r in rules)) if rules else "")
+    how = playbook_full() if fam == "claude" else playbook_for(kind=kind)      # a worker gets only the section its job needs
+    if how and kind:
+        system += "\n\n" + _section(style, "How to work", how)
     if spec.get("check"):
         system += "\n\n" + _section(style, "How this will be checked", spec["check"])
     goal = str(spec.get("goal") or "").strip()

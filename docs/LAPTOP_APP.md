@@ -382,3 +382,17 @@ task passes only when its project's tests passed, a picture only when a checked 
 the routing alone without running a model. Results go to `results/benchmark30-<brain>-<time>.json` and one line per
 run to `results/benchmark30-scores.jsonl`. Targets: routes 27/30, Claude 26/30, the laptop model 20/30 (pictures
 left out for it). Claude runs it once per big build only, because it uses plan usage.
+
+## The shared playbook
+
+`app/src/main/assets/mind/playbook.md` is the one know-how file for every device (a copy sits in
+`laptop/swarm/mind-seed/` as a fallback). `prompts.playbook_full()` gives Claude the whole file in a job prompt;
+`prompts.playbook_for(kind=…)` gives every other model the base line plus the one `work:` section its job kind needs.
+
+## Fixes from the first live run (Dec 16)
+
+- A plan, a merge or an escalation waits for the strongest model even while a chat has it reserved; before, the plan
+  fell to a phone and took 468 s.
+- In a chat, a "one worker" job goes to a phone only when the brain is busy. A free brain answers it itself (4 s
+  against 50 s on a phone). The hub log still records the route as worker, with the reason.
+- A swarm job that fails or runs out of time keeps its card (what each part did) with the saved message.

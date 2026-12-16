@@ -274,8 +274,10 @@ class LearningDispatcher(c.Dispatcher):
                 continue
             avoid = set(t["request"].get("avoid") or [])
             held = self.learner.held      # on hold: only work cfg sends to that device by name
-            if t["request"].get("job") or t["request"].get("test_run"):
-                held = held | self.learner.reserved(now)      # chat and hand-offs come before background work
+            if (t["request"].get("job") or t["request"].get("test_run")) and not t["request"].get("biggest"):
+                # chat and hand-offs come before background work. A plan, a merge or an escalation still waits for
+                # the strongest model: giving those to a phone because the laptop model is spoken for cost 468 s live.
+                held = held | self.learner.reserved(now)
             if t["request"].get("job"):
                 # free cloud models have small daily allowances: never spent on job parts, plans or merges
                 held = held | {wid for wid in workers if is_cloud(wid)}

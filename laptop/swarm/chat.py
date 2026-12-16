@@ -165,6 +165,12 @@ def fit_messages(msgs: list[dict], budget: int) -> tuple[list[dict], int]:
     return msgs, cut
 
 
+class JobFailed(RuntimeError):
+    def __init__(self, message: str, view: dict):
+        super().__init__(message)
+        self.view = view
+
+
 IMAGE_PROMPT = ("Turn the request into one prompt for an image model. 40 to 80 words, one paragraph: the subject first, then the "
                 "setting, style, lighting, colours and framing. If words must appear in the picture, put them in quotes. Describe only "
                 "what is seen. Reply with the prompt alone.")
@@ -184,6 +190,12 @@ class ChatEngine:
         self.mind, self.vault, self.learner, self.store = mind, vault, learner, store
         self.classify, self.search, self.streamer = classify, search, streamer
         self.post = post or c.http_json
+
+    def brain_busy(self) -> bool:
+        """Is the brain that would answer a chat (Claude when on, else the laptop model) in the middle of something?"""
+        if self.helm is not None and self.helm.ready():
+            return self.helm.lock.locked()
+        return "L1" in self.store.busy_workers()
 
     # ----- choosing who answers -----
     def target(self, want: str | None) -> dict | None:
@@ -325,7 +337,10 @@ class ChatEngine:
                 emit("step", {"text": "Using the " + route["tool"]})
             elif route["tool"] == "web":
                 opts = {**opts, "web": True}
-            if route["route"] == "worker" and want == "auto":
+            if route["route"] == "worker" and want == "auto" and not self.brain_busy():
+                # a phone took 50 s live for what the brain does in 4: someone waiting in a chat gets the brain when it is free
+                route = dict(route, why=route["why"] + "; the brain was free, so it answered itself")
+            elif route["route"] == "worker" and want == "auto":
                 phones = {d["id"] for d in self.hub.usable(route["kind"])}
                 ws = [w for w in self.store.workers(with_token=True) if w["id"] in phones]
                 w = next((w for w in ws if w["id"] == route["target"]), None) or (
@@ -456,6 +471,8 @@ class ChatEngine:
         except (OSError, ValueError, RuntimeError, cloud.CloudError) as e:
             emit("error", {"message": str(e)[:300]})
             meta["error"] = str(e)[:300]
+            if isinstance(e, JobFailed):      # the card with what each part did stays with the saved message
+                meta.update(model="swarm", worker="Swarm", job=e.view)
         meta["seconds"] = round(time.time() - t0, 1)
         meta["stopped"] = stop.is_set()
         if hid:
@@ -602,11 +619,11 @@ class ChatEngine:
                 self.jobs.cancel(jid)
                 if stop.is_set():
                     return {"text": "", "view": self.job_view(jid)}
-                raise RuntimeError("The swarm job took too long and was stopped.")
+                raise JobFailed("The swarm job took too long and was stopped.", self.job_view(jid))
             self.sleep(0.5)
         j = self.jobs.get(jid)
         if view["state"] != "done" or not j.get("result"):
-            raise RuntimeError(j.get("error") or "The swarm job did not finish.")
+            raise JobFailed(j.get("error") or "The swarm job did not finish.", view)
         return {"text": j["result"], "view": view, "brain": j.get("brain")}
 
     # ----- background: rolling summary + archive copy on the 5 TB drive -----

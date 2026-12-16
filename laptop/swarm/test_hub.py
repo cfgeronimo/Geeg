@@ -115,6 +115,11 @@ class HubWiringTest(unittest.TestCase):
         self.assertIn("4,812 times 379 = 1,823,748", json.dumps(self.fs.bodies[-1]["messages"]))     # the model is handed the exact result
         self.assertEqual(meta["worker"], "L1")
         meta = self.e.turn(self.cid, "Extract the dates from this: starts March 3, ends June 15.", {}, lambda ev, d: None)
+        self.assertEqual((meta["route"]["route"], meta["worker"]), ("worker", "L1"))                # the brain is free: no waiting on a phone
+        self.m.truncate_conversation(self.cid, self.m.conversation(self.cid)["messages"][-2]["id"])
+        self.hub.db.execute("DELETE FROM hub_log WHERE id=(SELECT MAX(id) FROM hub_log)")
+        self.e.brain_busy = lambda: True
+        meta = self.e.turn(self.cid, "Extract the dates from this: starts March 3, ends June 15.", {}, lambda ev, d: None)
         self.assertEqual(meta["route"]["route"], "worker")
         self.assertRegex(meta["worker"], r"^P\d")                                                  # one phone did it, the brain stayed free
         meta = self.e.turn(self.cid, "Extract the dates from this: starts March 3.", {"model": "L1"}, lambda ev, d: None)
