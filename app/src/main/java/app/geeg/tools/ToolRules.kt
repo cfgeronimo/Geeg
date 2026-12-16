@@ -33,7 +33,7 @@ class ToolRules {
         rule("""^how many (letters|characters|words) (?:are |are there )?in (?:the (?:word|phrase|sentence) )?(.+?)\??$""") {
             ToolCall("text.count", mapOf("text" to it.groupValues[2], "what" to it.groupValues[1]))
         },
-        rule("""^how many (?:times does )?(?:the letter )?["']?([a-z])["']?(?:'?s)? (?:are |are there |is |appears? |show up )?in (?:the word )?(.+?)\??$""") {
+        rule("""^how many (?:times does )?(?:(?:the )?letters? )?["']?([a-z])["']?(?:'?s)?(?: letters?)? (?:are |are there |is |is there |appears? |show up |shows up )?in (?:the word )?(.+?)\??$""") {
             ToolCall("text.count", mapOf("text" to it.groupValues[2], "what" to it.groupValues[1]))
         },
         // Timers and alarms

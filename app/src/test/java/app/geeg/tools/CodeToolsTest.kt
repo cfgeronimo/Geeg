@@ -38,6 +38,10 @@ class CodeToolsTest {
         assertEquals(mapOf("date" to "christmas", "amount" to "-2", "unit" to "weeks"), call("what's the date 2 weeks before christmas?")?.args)
         assertEquals(mapOf("date" to "march 3"), call("what day of the week is march 3")?.args)
         assertEquals(mapOf("text" to "strawberry", "what" to "r"), call("how many r's are in strawberry?")?.args)
+        // Live miss on the N30: this wording fell through to the model, which said "10 letters".
+        assertEquals(mapOf("text" to "strawberry", "what" to "r"), call("how many letter r are in the word strawberry")?.args)
+        assertEquals(mapOf("text" to "strawberry", "what" to "r"), call("how many letters r are there in strawberry?")?.args)
+        assertEquals(mapOf("text" to "banana", "what" to "a"), call("how many a letters are in banana")?.args)
         assertEquals(mapOf("text" to "mississippi", "what" to "letters"), call("how many letters are in the word mississippi")?.args)
         // Not dates or counts: left for the other rules or the model.
         assertNull(call("what day is it"))

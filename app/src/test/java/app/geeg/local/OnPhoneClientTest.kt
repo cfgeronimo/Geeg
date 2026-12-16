@@ -107,8 +107,23 @@ class OnPhoneClientTest {
         assertEquals("system" to "fixed rules", turn2.first())
         assertEquals(1, turn2.count { it.first == "system" })
         // The reminder is still read, this turn only, just after cfg's words.
-        assertEquals("user" to "another\n\nKeep in mind: turn 2", turn2.last())
+        assertEquals("user" to "another\n\nKeep in mind: turn 2\n\n" + PhonePrompt.closing("another"), turn2.last())
         assertEquals("user" to "write a poem", turn2[turn2.size - 3])
+    }
+
+    @Test
+    fun theNotesEndByPointingBackAtWhatCfgSaid() {
+        // Live on the N30: "hi" in front of the notes got "I understand the context about cfg's schedule and time zone."
+        val built = PhonePrompt.build(listOf("rules", "Keep in mind: it's late night."), listOf("user" to "hi"))
+        val last = built.last().second
+        assertTrue(last.startsWith("hi\n\nKeep in mind"))
+        assertTrue(last.endsWith("Reply only to cfg's message: \"hi\")"))
+        assertTrue("not cfg speaking" in last)
+        // A long or many-line message is pointed at, not repeated.
+        assertTrue(PhonePrompt.closing("x".repeat(400)).endsWith("cfg's message above)"))
+        assertTrue(PhonePrompt.closing("one\ntwo").endsWith("cfg's message above)"))
+        // No notes, no closing line.
+        assertEquals(listOf("system" to "rules", "user" to "hi"), PhonePrompt.build(listOf("rules"), listOf("user" to "hi")))
     }
 
     @Test

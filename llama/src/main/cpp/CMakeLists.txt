@@ -13,8 +13,14 @@ set(LLAMA_BUILD_HTML OFF CACHE BOOL "" FORCE)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
-# Snapdragon 695 (Cortex-A78/A55): dot-product and fp16 instructions.
-set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16" CACHE STRING "" FORCE)
+if(GEEG_ARM_BASELINE)
+    # Farm build only: the oldest worker phones (Snapdragon 835, ARMv8.0) have no dot-product or
+    # fp16 instructions, and the N30 build below dies on them with an illegal instruction.
+    set(GGML_CPU_ARM_ARCH "armv8-a" CACHE STRING "" FORCE)
+else()
+    # Snapdragon 695 (Cortex-A78/A55): dot-product and fp16 instructions.
+    set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16" CACHE STRING "" FORCE)
+endif()
 FetchContent_Declare(
     llama_cpp
     GIT_REPOSITORY https://github.com/ggml-org/llama.cpp.git

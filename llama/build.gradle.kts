@@ -18,6 +18,18 @@ android {
         }
     }
 
+    buildTypes {
+        // The app's farm build (worker phones) picks this up by name: plain ARMv8.0 code, so the
+        // phone model also loads on the Snapdragon 835 phones. Slower than the N30 build, which is
+        // unchanged; farm timings from it say nothing about the N30.
+        create("farm") {
+            initWith(getByName("debug"))
+            externalNativeBuild {
+                cmake { arguments += "-DGEEG_ARM_BASELINE=ON" }
+            }
+        }
+    }
+
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
