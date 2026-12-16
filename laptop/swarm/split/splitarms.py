@@ -99,12 +99,22 @@ def tests_ok(tests: str, answer: str) -> bool:
 
 def grade(case: dict, answer: str) -> tuple[bool | None, str]:
     """(pass, how): tests first ("code"), then expect strings ("expect"), else (None, "open")."""
+    return grade_why(case, answer)[:2]
+
+
+def grade_why(case: dict, answer: str) -> tuple[bool | None, str, str]:
+    """(pass, how, why). A command-goal case (expect names the call: phonereply.command_expect) is graded by code
+    from what the phone takes off the answer ("code", or "open" when code cannot decide: the judge then grades
+    it as any open answer). Otherwise tests first ("code"), then expect strings ("expect"), else "open"."""
+    if phonereply.command_expect(case) is not None:
+        ok, why = phonereply.check_command(case, answer)
+        return ok, ("code" if ok is not None else "open"), why
     exp = case.get("expect") if isinstance(case.get("expect"), dict) else None
     if case.get("tests"):
-        return tests_ok(case["tests"], answer) and (expect_ok(exp, answer) if exp else True), "code"
+        return tests_ok(case["tests"], answer) and (expect_ok(exp, answer) if exp else True), "code", ""
     if exp:
-        return expect_ok(exp, answer), "expect"
-    return None, "open"
+        return expect_ok(exp, answer), "expect", ""
+    return None, "open", ""
 
 
 # ---------- Groq pacing ----------
@@ -244,7 +254,7 @@ def run_arms(cases: list[dict], ads: dict, *, run: str, arms=ARMS, runs_dir=RUNS
                        "seconds": round(time.monotonic() - t0, 2), "simulated": False}
                 if credit_out(e):                       # the Claude credit or ledger cap is spent: pause, report
                     paused = rep["error"]
-            ok, how = grade(case, rep.get("answer") or "")
+            ok, how, why = grade_why(case, rep.get("answer") or "")
             row = {"run": run, "case": case.get("id"), "area": case.get("area"), "level": case.get("level"),
                    "arm": arm, "pass": ok, "grade": how, "answer": rep.get("answer") or "",
                    "seconds": rep.get("seconds"), "tokens": rep.get("tokens") or {},
@@ -254,6 +264,8 @@ def run_arms(cases: list[dict], ads: dict, *, run: str, arms=ARMS, runs_dir=RUNS
                    "fallback": bool(rep.get("fallback"))}
             if rep.get("error"):
                 row["error"] = rep["error"]
+            if why:
+                row["code_why"] = why                   # a command goal's code check: what it saw
             # the calls the phone would take off this answer (phonereply), so rows compare across arms and batches
             row["tool_calls"] = phonereply.row_calls(phonereply.for_case(case, row["answer"])[1])
             if ctx:

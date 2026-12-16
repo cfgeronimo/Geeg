@@ -61,6 +61,14 @@ The phone runs phone.call, phone.text, notifications.reply and note.forget (and 
 installs or deletes) only after it reads the action back and the user says yes. The phone asks that itself, so your
 reply is still just the call; never say such an action is done before that yes."""
 
+# A command-goal case (area "commands", evalloop/bank/commands.jsonl) is graded on the exact call, so its arms also
+# get the rest of the phone's tools and fixed commands (phonereply.TOOLS / COMMANDS). Only those cases: the block
+# every other "tools" case gets is unchanged, so their results stay comparable.
+COMMANDS_EXTRA = """More tools on this phone: screen.buttons | screen.tap label | screen.type text field | screen.scroll direction
+screen.back | screen.home | time.date_math date amount unit | text.count text what | pogo.events
+More film CMD lines (the TV, through the laptop): CMD movie.resume, CMD movie.stop, CMD movie.skip, CMD movie.back,
+CMD movie.restart, CMD movie.mute, CMD movie.random, CMD movie.next, CMD movie.volume <0-100>."""
+
 
 def _evalbrain():
     try:
@@ -115,5 +123,5 @@ def for_case(case: dict, guard=None) -> dict:
         parts.append("SAVED MEMORY (what the user saved on this phone; made-up test data)\n" +
                      "\n".join(f"- {f}" for f in keep))
     if case.get("tools"):
-        parts.append(TOOLS)
+        parts.append(TOOLS + ("\n" + COMMANDS_EXTRA if case.get("area") == "commands" else ""))
     return {"text": "\n\n".join(parts), "facts": len(keep), "dropped": dropped, "tools": bool(case.get("tools"))}

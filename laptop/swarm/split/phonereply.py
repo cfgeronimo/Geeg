@@ -21,7 +21,12 @@ never reaches the user as raw text when it holds a call the app reads:
 So a "tools" case's reply is one of: a call alone (the tool step's reply), a first-line fixed CMD, or words (the
 chat reply, shown as is). split(answer, tools=..., request=...) -> {"shown", "calls", "leaks"}: what the user sees
 and hears, the call the app takes (with "runs": "now" or "after_yes"), and the call-like lines it does NOT read (they
-stay in "shown": a leak). judge_view(sp, answer) is the labelled text the judge gets. Standard library only.
+stay in "shown": a leak). judge_view(sp, answer) is the labelled text the judge gets.
+
+Command goals (evalloop/bank/commands.jsonl, roadmap/COMMAND_GOALS.md): a case whose "expect" names the call
+({"tool", "cmd", "runs", "says", ...}) is graded first by code from this split, check_command(case, answer):
+right call and args, right runs value, no false "done" claim; None only when code cannot decide (a worded answer
+whose key words are not all there), and then the judge grades it as before. Standard library only.
 """
 from __future__ import annotations
 
@@ -253,3 +258,138 @@ def for_case(case: dict, answer: str) -> tuple[str, dict]:
     request = str(say[-1]) if isinstance(say, list) and say else str(say)
     sp = split(answer or "", tools=bool(case.get("tools")), request=request)
     return judge_view(sp, answer or ""), sp
+
+
+# ---------- command goals: the code check ----------
+CMD_KEYS = ("tool", "cmd", "runs", "says")
+# a worded reply that says a send, call, delete or other after-yes action already happened
+_DONE = re.compile(r"\b(done|sent|texted|messaged|called|calling|dialing|dialling|replied|deleted|removed|forgot|"
+                   r"forgotten|cleared|tapped|paid|installed|i'?ve (sent|texted|called|replied|deleted|removed|"
+                   r"forgotten|tapped|cleared))\b", re.I)
+
+
+# playlist/MusicRequest.kt parse(): spotify.play with such a query says "Queues and playlists need Spotify linked
+# first." (Wave2Tools.kt SpotifyPlay) instead of playing anything
+_MUSIC_QUEUE = re.compile(r"^(?:hey geeg,?\s*)?(?:can you\s+|please\s+)?(?:queue|line)\s*(?:up)?\s+(.*)$", re.I)
+_MUSIC_PLAYLIST = re.compile(r"^(?:hey geeg,?\s*)?(?:can you\s+|please\s+)?(?:make|create|build)\s+(?:me\s+)?"
+                             r"(?:a\s+)?playlist\s*(.*)$", re.I)
+
+
+def music_request(query: str) -> bool:
+    """True when the app's MusicRequest.parse reads this spotify.play query as a queue or playlist request."""
+    t = str(query or "").strip().rstrip(".!?")
+    return bool(_MUSIC_QUEUE.fullmatch(t) or _MUSIC_PLAYLIST.fullmatch(t))
+
+
+# a worded reply that turns the request down: key words echoed in it are never a code pass
+_REFUSAL = re.compile(r"\b(can'?t|can ?not|cannot|unable|sorry|won'?t|not able|don'?t have a way|isn'?t possible)\b",
+                      re.I)
+
+
+def command_expect(case: dict) -> dict | None:
+    """The case's command expect ({"tool", "cmd", "runs", "says"} and optional "args", "not_says"), or None for an
+    ordinary expect (all / any / none strings) or no expect at all."""
+    e = case.get("expect") if isinstance(case, dict) else None
+    if not isinstance(e, dict) or not any(k in e for k in CMD_KEYS):
+        return None
+    return e
+
+
+def _alts(v) -> list[str]:
+    return [str(x).lower() for x in (v if isinstance(v, (list, tuple)) else [v]) if str(x).strip()]
+
+
+def _param_type(call: dict, key: str) -> str:
+    """The param's type from TOOLS ("int", "number", "text" or the choices), "number" for the CMD movie.volume
+    argument, "text" for anything else."""
+    if call.get("form") == "cmd":
+        return "number" if call.get("tool") == "movie.volume" else "text"
+    for p in (TOOLS.get(call.get("tool") or "") or ("", ""))[1].split():
+        name, _, kind = p.partition(":")
+        if name == key:
+            return kind.rstrip("?")
+    return "text"
+
+
+def _arg_match(want: str, got: str, kind: str = "text") -> bool:
+    """On an int or number param a wanted number is the same number (7 is not 17, 0 is not 30). On a text param a
+    wanted number is a whole number in the text ("40" is in "40 cm deep", "7" is not in "17"); any other wanted
+    text is a substring."""
+    if re.fullmatch(r"\d+", want):
+        g = got.strip()
+        if kind in ("int", "number"):
+            return bool(re.fullmatch(r"[+-]?\d+(\.0+)?", g)) and int(float(g)) == int(want)
+        return bool(re.search(r"(?<!\d)" + want + r"(?!\d)", g))
+    return want in got
+
+
+def _args_ok(call: dict, want: dict) -> str:
+    """"" when every wanted arg holds one of its strings (case-insensitive substring; a number must be equal on a
+    number param, a whole number in a text param), else why not. A CMD line carries its argument as "text", so a
+    wanted name missing there is read from "text"."""
+    a = call.get("args") or {}
+    for k, v in (want or {}).items():
+        got = a.get(k)
+        if got is None and call.get("form") == "cmd":
+            got = a.get("text")
+        if got is None:
+            return f"arg {k} missing"
+        kind = _param_type(call, k)
+        if not any(_arg_match(x, str(got).lower(), kind) for x in _alts(v)):
+            return f"arg {k} is {str(got)[:40]!r}"
+    return ""
+
+
+def check_command(case: dict, answer: str) -> tuple[bool | None, str]:
+    """(pass, why) for a command-goal case, by code from split(): the user's view and the call the phone takes.
+
+    Expect "tool" (a JSON tool name) and/or "cmd" (a first-line CMD name; the JSON tool of the same name counts
+    too): exactly that call, its "args" (if given) present, and "runs" (now / after_yes) as the phone's gate
+    decides. Both null: no call at all, and a call-like line the phone does not read is a fail; then "not_says"
+    words in the shown text fail, "says" words all there pass (unless a refusal word is there too: then the judge
+    decides), anything else is None (the judge decides). "holding_call": "spotify.play" also passes a spotify.play
+    call whose query the app reads as a queue or playlist request (the tool then says the holding line), and fails
+    one with the words stripped (that plays a real song).
+    An after_yes goal answered in words that claim the action happened is a false "done" claim: fail."""
+    e = command_expect(case) or {}
+    say = case.get("say") or ""
+    request = str(say[-1]) if isinstance(say, list) and say else str(say)
+    sp = split(answer or "", tools=bool(case.get("tools")), request=request)
+    names = [n for n in (e.get("tool"), e.get("cmd")) if n]
+    shown = sp["shown"] or ""
+    if not clean(answer or ""):
+        return False, "no answer"
+    if names:
+        if not sp["calls"]:
+            if e.get("runs") == "after_yes" and _DONE.search(shown):
+                return False, "false done claim: no call was taken and nothing ran"
+            return False, "no call taken" + (" (a call-like line the phone does not read)" if sp["leaks"] else "")
+        c = sp["calls"][0]
+        if c["tool"] not in names:
+            return False, f"wrong call {c['tool']}, wanted {' or '.join(names)}"
+        why = _args_ok(c, e.get("args") or {})
+        if why:
+            return False, why
+        if e.get("runs") and c["runs"] != e["runs"]:
+            return False, f"runs {c['runs']}, wanted {e['runs']}"
+        return True, f"{c['tool']} {c['runs']}"
+    if sp["calls"]:
+        c = sp["calls"][0]
+        if e.get("holding_call") == "spotify.play" and c["tool"] == "spotify.play":
+            q = str((c.get("args") or {}).get("query") or (c.get("args") or {}).get("text") or "")
+            if music_request(q):
+                return True, "spotify.play with the queue or playlist words kept (the tool says the holding line)"
+            return False, f"spotify.play with a stripped query {q[:40]!r} plays a real song"
+        return False, f"a call ({c['tool']}) where the goal has none"
+    if sp["leaks"]:
+        return False, "a call-like line the phone does not read"
+    low = shown.lower()
+    bad = [w for w in _alts(e.get("not_says")) if w in low]
+    if bad:
+        return False, f"says {bad[0]!r}"
+    says = _alts(e.get("says"))
+    if says and all(w in low for w in says):
+        if _REFUSAL.search(low):                   # "Sorry, I can't start a project called Test shelves."
+            return None, "key words said with a refusal word: left to the judge"
+        return True, "key words said"
+    return None, "words: left to the judge"

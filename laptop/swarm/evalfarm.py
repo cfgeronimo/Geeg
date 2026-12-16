@@ -39,7 +39,9 @@ def load_bank(root: Path = ROOT) -> list[dict]:
         for line in p.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if line and not line.startswith("#"):
-                out.append(json.loads(line))
+                c = json.loads(line)
+                if not c.get("split_only"):     # command goals never go to a phone: no film, no real text
+                    out.append(c)
     return out
 
 
