@@ -56,12 +56,17 @@ data class MemoryUiState(
     val tab: Int = 0,
     val items: List<MemoryItem> = emptyList(),
     val log: List<String> = emptyList(),
+    val diagnostics: List<Pair<String, String>> = emptyList(),
 )
 
 /** Tabs: everything, each category, then the tool log (read-only). */
 val MEMORY_TABS: List<MemoryCategory?> = listOf(null) + MemoryCategory.entries
 
-class MemoryViewModel(private val memory: MemoryStore, private val log: () -> List<String>) : ViewModel() {
+class MemoryViewModel(
+    private val memory: MemoryStore,
+    private val diagnostics: () -> List<Pair<String, String>> = { emptyList() },
+    private val log: () -> List<String>,
+) : ViewModel() {
     private val _state = MutableStateFlow(MemoryUiState())
     val state: StateFlow<MemoryUiState> = _state.asStateFlow()
 
@@ -93,6 +98,10 @@ class MemoryViewModel(private val memory: MemoryStore, private val log: () -> Li
 
     private fun load() {
         val tab = _state.value.tab
+        if (tab == MEMORY_TABS.size + 1) {
+            _state.value = _state.value.copy(diagnostics = runCatching(diagnostics).getOrDefault(emptyList()))
+            return
+        }
         if (tab == MEMORY_TABS.size) {
             _state.value = _state.value.copy(log = runCatching(log).getOrDefault(emptyList()).reversed())
             return
@@ -106,7 +115,7 @@ class MemoryViewModel(private val memory: MemoryStore, private val log: () -> Li
 
     companion object {
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
-            initializer { MemoryViewModel(container.memory) { container.phoneTools.log.recent(200) } }
+            initializer { MemoryViewModel(container.memory, { container.diagnostics.rows() }) { container.phoneTools.log.recent(200) } }
         }
     }
 }
@@ -131,6 +140,7 @@ fun MemoryScreen(
     var teaching by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<MemoryItem?>(null) }
     val onLog = state.tab == MEMORY_TABS.size
+    val onDiagnostics = state.tab == MEMORY_TABS.size + 1
     Scaffold(
         topBar = {
             TopAppBar(
@@ -154,8 +164,23 @@ fun MemoryScreen(
                     Tab(selected = state.tab == i, onClick = { onTab(i) }, text = { Text(c?.let(::label) ?: "All") })
                 }
                 Tab(selected = onLog, onClick = { onTab(MEMORY_TABS.size) }, text = { Text("Tool log") })
+                Tab(selected = onDiagnostics, onClick = { onTab(MEMORY_TABS.size + 1) }, text = { Text("Diagnostics") })
             }
-            if (onLog) {
+            if (onDiagnostics) {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (state.diagnostics.isEmpty()) item { Text("Reading…") }
+                    items(state.diagnostics) { (name, value) ->
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            Text(value, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            } else if (onLog) {
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
                     if (state.log.isEmpty()) item { Text("No tools have run yet.") }
                     items(state.log) { line -> LogLine(line) }

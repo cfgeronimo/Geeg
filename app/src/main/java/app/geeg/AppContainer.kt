@@ -105,6 +105,30 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         PreferenceDataStoreFactory.create { appContext.preferencesDataStoreFile("geeg_assist") },
     )
 
+    /** The read-only Diagnostics tab (finish plan step 1b). */
+    val diagnostics by lazy {
+        app.geeg.diag.Diagnostics(
+            model = { kotlinx.coroutines.runBlocking { settingsStore.get(Provider.ON_PHONE).modelId } },
+            handoffOn = { handoffOn },
+            link = { handoff.state.value },
+            linkedTo = { laptopLinks.get()?.url },
+            memory = { memory.all() },
+            // The laptop's backup script leaves the time here after each verified backup.
+            lastBackup = { File(appContext.filesDir, "last_backup.txt").takeIf { it.isFile }?.let { f -> f.readText().trim().toLongOrNull() ?: f.lastModified() } },
+            storageBytes = {
+                listOfNotNull(appContext.dataDir, appContext.getExternalFilesDir(null))
+                    .sumOf { dir -> dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
+            },
+            appRamBytes = { android.os.Debug.getPss() * 1024L },
+            freeRamBytes = {
+                val info = android.app.ActivityManager.MemoryInfo()
+                (appContext.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(info)
+                info.availMem
+            },
+            toolLog = { phoneTools.log.recent(app.geeg.diag.Diagnostics.TOOL_RUNS) },
+        )
+    }
+
     /**
      * Imports a laptop link file if one was dropped in, then follows the "Laptop hand-off" switch
      * for as long as the app runs. Started by GeegApplication only, so a test's own container
