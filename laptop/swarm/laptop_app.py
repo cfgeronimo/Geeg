@@ -98,6 +98,20 @@ PRODUCT_TYPES = {".md": "text/markdown; charset=utf-8", ".html": "text/html; cha
                  ".py": "text/plain; charset=utf-8", ".txt": "text/plain; charset=utf-8", ".png": "image/png",
                  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+L1_OFF_FILE = Path(os.environ.get("GEEG_ROOT", r"C:\Geeg")) / "l1.off"
+SIM_MODEL = os.environ.get("GEEG_L1_SIM_MODEL", "haiku")      # the Claude model that stands in for the laptop model in tests
+SIM_SYSTEM = ("You are standing in for a small local 9-billion-parameter model in a test of a home assistant. Answer the way such a "
+              "model would: plainly and briefly, with no tools, no web and no thinking aloud, at most 400 tokens.")
+
+
+def l1_off() -> bool:
+    """cfg, Dec 16 14:57Z: "avoid testing with laptop model ... keep laptop requests to claude but use a model that acts
+    similar to the local model to simulate testing". While C:\Geeg\l1.off exists (or GEEG_L1_OFF=1) nothing is sent
+    to the laptop model: cfg's requests go to Claude, and work routed to the laptop model is answered by SIM_MODEL,
+    marked simulated. Delete the file to turn the laptop model back on."""
+    return os.environ.get("GEEG_L1_OFF") == "1" or L1_OFF_FILE.exists()
+
+
 HANDOFF = "laptop app hand-off"      # the heavy lock's holder name while a hand-off from the phone runs
 L1_REST_S = 10              # the pause between two answers of the laptop model (knob l1_rest_s)
 V1_QUEUE_S = 45             # how long a hand-off waits for its turn and for the heavy lock
@@ -252,7 +266,7 @@ def ask_l1(store: c.Store, fetch=c.http_json, gate=None):
         w = next((w for w in store.workers(with_token=True) if w["id"] == "L1"), None)
         if not w or not c.is_available(w, time.time()):
             return None
-        if gate is not None and (gate.busy or gate.lock.locked() or (gate.hold and gate.hold())):
+        if l1_off() or gate is not None and (gate.busy or gate.lock.locked() or (gate.hold and gate.hold())):
             # the laptop model is writing, someone waits for it, or another program's heavy job has the laptop:
             # the routing rules decide at once (batch 1: a route question sat 60 s behind a test run's lock)
             return None
@@ -392,6 +406,27 @@ class LearningDispatcher(c.Dispatcher):
         self.store.transition(tid, "awaiting_verification" if t["verify"] else "completed", "Claude", expect={"running"},
                               result=result, error=None)
 
+    def run_sim(self, t: dict):
+        """Work routed to the laptop model while it is off: a Claude stand-in answers under the same limits (400 tokens,
+        no thinking), and the result says it was simulated, so test numbers are never read as the real model's."""
+        tid, req = t["id"], t["request"]
+        if not self.store.transition(tid, "running", expect={"assigned"}, attempts=t["attempts"] + 1):
+            return
+        try:
+            msgs = (prompts.build(req["spec"], "9b", None, min(int(req.get("max_tokens", 256)), 400))["messages"]
+                    if isinstance(req.get("spec"), dict) else req.get("messages") or [{"role": "user", "content": req.get("prompt", "")}])
+            msgs = [{"role": "system", "content": SIM_SYSTEM}] + [m for m in msgs if m.get("role") != "system"] + \
+                [{"role": "system", "content": m["content"]} for m in msgs if m.get("role") == "system"][:1]
+            with tokenlog.tag(source=req.get("source") or ("job" if req.get("job") else "task"), kind=req.get("kind"), task=tid):
+                r = self.helm.complete(msgs, min(int(req.get("max_tokens", 256)), 400), where="job", effort="low", model=SIM_MODEL)
+        except Exception as e:
+            self.fail(tid, t["attempts"] + 1, t["max_attempts"], f"simulated laptop model: {str(e)[:300]}")
+            return
+        result = json.dumps({"text": r["text"], "usage": r.get("usage"), "worker": LAPTOP_ID, "model": "simulated by " + r["model"],
+                             "simulated": True})
+        self.store.transition(tid, "awaiting_verification" if t["verify"] else "completed", f"{LAPTOP_ID} (simulated)",
+                              expect={"running"}, result=result, error=None)
+
     l1_gate = None       # a lock shared with the chat, so a queued task and a chat answer never overlap on the laptop model
     ctx_jobs = None      # ctxsend.Sender: job parts for phones go through the swarm coordinator's POST /jobs when the knob is on
 
@@ -445,6 +480,12 @@ class LearningDispatcher(c.Dispatcher):
 
     def run(self, t: dict, w: dict):
         req = t["request"]
+        if w["id"] == LAPTOP_ID and l1_off():      # the laptop model is off: its stand-in answers, or the task waits
+            if self.helm is not None and self.helm.ready():
+                return self.run_sim(t)
+            self.store.transition(t["id"], "queued", "the laptop model is off and Claude is not on", expect={"assigned"},
+                                  worker=None, not_before=time.time() + 60)
+            return
         if (self.ctx_jobs is not None and self.learner.knob("ctx_jobs", False) and req.get("job") and isinstance(req.get("spec"), dict)
                 and not req.get("response_format") and not req.get("biggest") and re.fullmatch(r"P\d+", w["id"])):
             return self.run_ctx(t, w)
@@ -1418,6 +1459,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                         msgs[i] = {**msgs[i], "content": msgs[i]["content"] + "\n\n(Tool result, exact, use it as it is: " + extra + ")"}
             g = b.get("geeg") if isinstance(b.get("geeg"), dict) else {}
             if (v is None and local and model == "geeg-auto" and hub and engine is not None and getattr(engine, "ladder", None) is not None
+                    and not l1_off()
                     and d["route"] == "direct" and d["product"] == "answer" and d["tool"] in (None, *HELPERS)):
                 # smallest first for the N30's hand-offs too: the laptop model answers, another device checks, Claude only
                 # when that fails. No worker phone here: the phone's own messages can carry cfg's memory.
@@ -1710,6 +1752,7 @@ def main() -> int:
         h = heavy.holder()
         return h if h and h.get("who") not in (heavy.ME, HANDOFF, "bench") else None
     l1_gate.hold = foreign_heavy
+    l1_gate.off = l1_off      # cfg 14:57Z: while C:\Geeg\l1.off exists nothing reaches the laptop model
     triage = Triage(store.db, store.lock, classify, [k for k in MIN_MODEL_B if k.isupper()], ask_l1(store, gate=l1_gate), _KIND_RULES,
                     lambda kind: kind in (learner.knobs.get("swarm_off") or [])
                     or learner.swarm_loses("research" if kind == "LONG_RESEARCH" else kind))

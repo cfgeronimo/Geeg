@@ -213,14 +213,15 @@ class Helm:
         return last
 
     def stream(self, messages: list[dict], on_text=None, stop: threading.Event | None = None,
-               max_tokens: int = 0, timeout: float = 300, where: str = "laptop", effort: str = "medium") -> dict:
+               max_tokens: int = 0, timeout: float = 300, where: str = "laptop", effort: str = "medium",
+               model: str | None = None) -> dict:
         """Returns {"text", "model", "label", "seconds"}; raises HelmError (and rests) when Claude can't answer."""
         if not self.ready():
             raise HelmError(self.last_error or "Claude is not switched on or not installed")
         system, prompt = render(messages, where)
         if not prompt:
             raise HelmError("nothing to ask")
-        model = self.conf()["model"]
+        model = model or self.conf()["model"]
         t0 = time.time()
         with self.lock:
             self.check_sign_in()
@@ -302,8 +303,8 @@ class Helm:
         return {"text": text, "model": model, "label": self.label(), "seconds": round(time.time() - t0, 1), "usage": usage}
 
     def complete(self, messages: list[dict], max_tokens: int = 0, timeout: float = 300, where: str = "handoff",
-                 effort: str = "low") -> dict:
-        return self.stream(messages, None, None, max_tokens, timeout, where, effort)
+                 effort: str = "low", model: str | None = None) -> dict:
+        return self.stream(messages, None, None, max_tokens, timeout, where, effort, model)
 
     @staticmethod
     def _drop(path: str) -> None:

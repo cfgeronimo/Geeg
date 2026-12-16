@@ -86,6 +86,14 @@ class BatchTest(unittest.TestCase):
         self.assertEqual(d["tokens"], {"calls": 3, "prompt": 105, "completion": 21})
         self.assertIn("**Device line:** passed 67%, right first time 33%", b.report(2, {**r, "device": d}))
 
+    def test_simulated_runs_say_so(self):
+        r = {"simulated": True, "route": {"cases": [{"id": "laptop-route-01", "pass": True, "answer": "direct L0"}]},
+             "device": {"cases": 1, "pass_rate": 1.0}}
+        self.assertTrue(b.results_rows(r)[0]["simulated"])
+        text = b.report(2, r)
+        self.assertIn("SIMULATED", text)
+        self.assertIn("Device line (simulated laptop model)", text)
+
     def test_no_made_up_case_looks_personal(self):
         import screen
         texts = [t for t, _, _ in b.ROUTE_CASES] + [c["say"] for k in ("laptop_route", "laptop_research", "laptop_firstword", "laptop_steer")

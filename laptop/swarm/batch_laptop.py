@@ -429,7 +429,9 @@ def report(batch: int, r: dict, before: dict | None = None) -> str:
                                                        if d.get("pass_rate") is not None else " No laptop case was scored")
     verdict += (", and " + ", ".join(names[k] for k in missed) + " did not run." if missed else ".")
     lines = [f"**Verdict:** {verdict}", "", "## What we tested",
-             f"- **Build:** {build_when() or 'the laptop app'}, with the 9B model through the app's one-at-a-time gate.",
+             f"- **Build:** {build_when() or 'the laptop app'}, " + ("with the laptop model OFF: its answers are SIMULATED by a Claude stand-in "
+                                                                  "under the same limits, so they are not the 9B's own numbers."
+                                                                  if r.get("simulated") else "with the 9B model through the app's one-at-a-time gate."),
              "- **Areas:** " + (", ".join(names[k] for k in ran) or "none") + (f". Not run: " + "; ".join(
                  f"{names[k]} ({r[k]['error']})" for k in missed) if missed else "") + ".",
              "- **Cases:** made-up only, from the laptop case file (routing, steering, research facts, first word).", "",
@@ -449,7 +451,7 @@ def report(batch: int, r: dict, before: dict | None = None) -> str:
         probs.insert(0, f"{d['power_cuts']} power cut(s) during the batch")
     lines.append("**Problems:** " + ("; ".join(probs) if probs else "none found") + ".")
     lines.append("**Decisions (already made):** (written by Claude)")
-    lines.append(f"**Device line:** passed {pct(d.get('pass_rate'))}, right first time {pct(d.get('first_try_right'))}, routes right "
+    lines.append(("**Device line (simulated laptop model):** " if r.get("simulated") else "**Device line:** ") + f"passed {pct(d.get('pass_rate'))}, right first time {pct(d.get('first_try_right'))}, routes right "
                  f"{pct(d.get('route_right'))}, power cuts {d.get('power_cuts') if d.get('power_cuts') is not None else 'not measured'}, "
                  f"service restarts {d.get('service_starts') if d.get('service_starts') is not None else 'not measured'}.")
     lines += ["", "## Tokens"]
@@ -515,6 +517,8 @@ def results_rows(r: dict) -> list[dict]:
             done = {x["case"] for x in rows}
             rows += [{"case": c["id"], "trial": 1, "phone": "L-app", "answer": "", "ms": None, "fixed": False, "cause": "no answer",
                       "error": r[k]["error"]} for c in load_cases(kind) if c["id"] not in done]
+    if r.get("simulated"):      # the laptop model was off: a Claude stand-in answered, never read as the 9B's own result
+        rows = [{**x, "simulated": True} for x in rows]
     return rows
 
 
@@ -558,7 +562,8 @@ def main(argv=None) -> int:
     r["uptime"] = up.result()
     code, tk = app.call(f"/tokens?since={up.t0}&by=brain,source")
     r["tokens"] = tk if code == 200 else {"why": f"GET /tokens answered {code} (older app?)"}
-    r["device"] = device_summary(r, build())
+    r["simulated"] = os.environ.get("GEEG_L1_OFF") == "1" or Path(r"C:\Geeg\l1.off").exists()      # cfg 14:57Z
+    r["device"] = {**device_summary(r, build()), "simulated": r["simulated"]}
     out = HERE / "results" / f"batch{a.batch}_laptop.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(r, indent=1), encoding="utf-8")

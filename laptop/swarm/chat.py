@@ -252,10 +252,14 @@ class Gate:
         self.lock, self.rest, self.now, self.sleep, self.ended, self.label = threading.Lock(), rest, now, sleep, 0.0, label
         self.busy = False
         self.hold, self.hold_s = None, 60.0      # hold() -> another program's heavy job (a build, a test run), or None
+        self.off = None                          # off() -> True while the laptop model is switched off (laptop_app.l1_off)
 
     def acquire(self, background: bool = False):
         """background: not cfg's live answer (a job part, a test, a teacher or benchmark question, the reflection,
         a chat summary): it waits the longer rest after the last answer."""
+        if self.off is not None and self.off():
+            # cfg, Dec 16 14:57Z: the laptop model is off while the cuts are traced; Claude answers instead
+            raise Busy("The laptop model is switched off for now: Claude answers instead.")
         self.lock.acquire()
         wait = self.ended + max(float(self.rest() or 0), CAREFUL_REST_S if background and self.ended else 0) - self.now()
         if wait > 0:

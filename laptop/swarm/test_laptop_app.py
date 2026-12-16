@@ -4,6 +4,7 @@ import sqlite3
 import tempfile
 import threading
 import time
+import json
 import unittest
 import urllib.error
 import urllib.request
@@ -146,6 +147,39 @@ class DispatchAndJobsTest(unittest.TestCase):
         self.assertEqual((t["state"], t["worker"]), ("completed", "L1"))
         self.assertEqual(l.quality("CODE_OR_BUILD", WORKERS[0]["model"]), (0.5, 0.0))
         self.assertEqual(l.speed("L1", WORKERS[0]["model"])["tg_tps"], 12.0)
+
+    def test_with_the_laptop_model_off_its_work_is_simulated_by_claude(self):
+        import os, chat
+        s, l = fresh()
+        f = FakeFetch()
+        d = a.LearningDispatcher(s, l, fetch=f)
+        asked = []
+
+        class Helm:
+            def ready(self):
+                return True
+
+            def complete(self, msgs, max_tokens, where="job", effort="low", model=None):
+                asked.append((msgs[0]["content"], max_tokens, model))
+                return {"text": "sim answer", "model": "claude-haiku", "usage": {}}
+        d.helm = Helm()
+        os.environ["GEEG_L1_OFF"] = "1"
+        self.addCleanup(os.environ.pop, "GEEG_L1_OFF", None)
+        tid = s.add_task({"prompt": "write code", "kind": "CODE_OR_BUILD", "max_tokens": 900})
+        drain(d)
+        t = s.get(tid)
+        self.assertEqual((t["state"], t["worker"]), ("completed", "L1"))
+        r = json.loads(t["result"])
+        self.assertTrue(r["simulated"])
+        self.assertIn("simulated", r["model"])
+        self.assertEqual(asked[0][1:], (400, a.SIM_MODEL))                    # the 9B's limits, the stand-in model
+        self.assertIn("standing in", asked[0][0])
+        self.assertFalse(any(c[0] == "L1" for c in getattr(f, "calls", []) if isinstance(c, tuple)))
+        g = chat.Gate()
+        g.off = a.l1_off
+        with self.assertRaises(chat.Busy):                                   # nothing reaches the model itself
+            g.acquire()
+        self.assertIsNone(a.ask_l1(s, f)("p", {}))
 
     def test_failure_is_learned_and_retried_elsewhere_by_score(self):
         s, l = fresh([WORKERS[1]])
