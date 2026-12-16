@@ -83,6 +83,8 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
 9. **Reports open with the result in plain sentences**, since they may be read out on a call.
 
 10. **Testing runs in batches** (cfg, Dec 16, 3:02 to 3:10 AM PT).
+   - Every batch follows **docs/BATCH_FLOW.md**, the "Batch Flow Process Test" (cfg, 6:45 AM PT): 27
+     numbered steps before, during and after, each with an owner, ending with "Improve the process".
    - Each batch is one test run of the farm, the eval loop, a together round, a bake-off, laptop
      tests or N30 live checks. Its owner thread (N30, laptop or swarm) writes one report per batch.
      The report goes to the manager and to "Bring Geeg together", and it reaches cfg in the project

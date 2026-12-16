@@ -1,0 +1,149 @@
+# Batch Flow Process Test
+
+This is the process Geeg follows for every test batch, named by cfg on Dec 16 at 6:45 AM PT. It
+runs the same way each time and gets a little better after every batch (step 27).
+
+**Owners:**
+- **Manager:** the "Geeg - Project Development Manager and Executive" thread, also called "Bring
+  Geeg together".
+- **Runner:** the "Run and monitor test batches" thread. It works on the laptop.
+- **Grader:** the "Grade test batches cheaply" thread.
+- **Swarm:** the swarm thread. It owns the test bank and the eval loop.
+- **N30:** the N30 thread. It is the only thread that touches the N30.
+- **Laptop:** the laptop app thread.
+
+**[cfg]** marks a step that needs cfg's own yes: cfg's words or a card tap. A yes from another
+Claude never counts.
+
+## Before
+
+1. **Close the last batch.** Owner: Manager.
+   - Checks that every question from the last report has cfg's answer, or is small enough for the
+     owner to decide.
+   - Big decisions hold the batch until cfg answers. These are a model swap, a download, dropping a
+     phone for good, hardware, or a change in what gets tested.
+2. **Update the tests.** Owners: Swarm for the phone bank, Laptop for the laptop cases, N30 for the
+   live checks.
+   - The last batch's failures become new cases (step 25).
+   - The held-out set stays frozen.
+   - Missing benchmark files are added.
+   - Targets stay locked (plan step 8c). Changing one is a **[cfg]** step.
+3. **Update the shared memory.** Owner: Manager.
+   - Covers the playbook, traits, synced memory, the worker lesson pool and the rules.
+   - The playbook's two copies must match.
+   - A privacy scan runs on anything that goes to the phones.
+   - Every change is logged in docs/MIND_CHANGES.md with how to undo it.
+4. **Bake-off and picks.** Owners: Swarm for the phones, Laptop for the laptop. This step runs only
+   when a model question is open.
+   - Models are tried on each device, then a picks card goes to cfg.
+   - A swap or download is a **[cfg]** step.
+   - The bake-off is never interrupted for a batch.
+5. **Build.** Owner: N30.
+   - JVM tests, lint and the build must be green.
+   - The farm build ships no starter memory or persona about cfg. The build fails if it does.
+   - The N30 thread sends the runner the APK paths and their sha256.
+6. **Privacy scan.** Owner: Runner, on the laptop.
+   - Every APK asset and Python tarball goes through the privacy gate before it reaches a phone.
+   - The playbook must match its allowed hash.
+   - A new hash goes to Swarm before it is allowed.
+   - Any hit stops the batch.
+7. **Backup, only if the batch installs on the N30.** Owner: N30.
+   - The newest verified backup is reused if cfg's data hasn't changed.
+   - If something changed, only the changes are backed up.
+   - A full backup runs only if there is none, or if the data format changes.
+   - The log notes which case applied.
+8. **Quick check.** Owner: Runner. It runs the exact build on all 8 phones.
+   - Green means every phone installs and finishes.
+   - A crash counts as passed only if the same case passes on a second phone in that run, or passed
+     in the last green run.
+   - Two crashes in a row block the build.
+9. **Change summary.** Owner: Manager.
+   - One short, plain list goes to cfg in the project chat.
+   - It covers what changed in memory, tests and the build, the quick check result, and any open
+     questions.
+10. **cfg approves the changes.** **[cfg]**
+11. **cfg gives the go.** **[cfg]** This is a separate yes, given after step 10.
+
+## During
+
+12. **Take the laptop lock.** Owner: Runner.
+    - The runner writes C:\Geeg\heavy.lock with who, what, at, pid and started.
+    - It holds the lock about 10 minutes at a time, then releases and retakes it so hand-offs aren't
+      kept waiting.
+    - Nothing else heavy runs while it holds the lock, and N30 builds go first in the queue.
+13. **Run.** Owners: Runner for the phones, Laptop for its own cases, N30 for live checks if the
+    batch installed a build.
+    - All 8 phones run, at tier 2, with the memory pack.
+    - The laptop runs its batch_laptop.py cases.
+14. **Watch the phones.** Owner: Runner.
+    - Each phone keeps a running log at C:\Geeg\workers\\<ID>\phone.log.
+    - A phone pauses at 85 °C CPU or 45 °C battery, and is skipped while its charge is low.
+    - A phone is dropped only for a crash, low charge, being off adb or a bug. The reason is
+      written down.
+    - There are no heat experiments.
+15. **Protect the laptop.** Owner: Runner.
+    - The 9B model is used only through the app's gate: 400 tokens, thinking off, a 25 s cut and a
+      60 s rest.
+    - No big file copies go over USB.
+    - Pictures stay off, and no film starts on cfg's TV.
+    - After a power cut: stop, note the time, restart adb, and go on from the last finished case.
+16. **Count tokens.** Owners: all.
+    - Every model call goes to the token log, C:\Geeg\logs\tokens-<date>.jsonl, by source.
+    - The sources are Opus, Claude grading, the N30, the laptop and P1 to P8.
+17. **Stop rules.** Owner: Runner.
+    - The batch stops, and cfg is told right away which device is affected, on any of these:
+      - a privacy hit;
+      - two crashes in a row on the same build;
+      - a second power cut in the batch;
+      - a phone that won't boot.
+
+## After
+
+18. **Collect.** Owner: Runner.
+    - Per-phone log summary (phonelog.py) and token totals (swarmtokens.py).
+    - The run is pushed, then the grading packet (`evalbrain packet`).
+    - Recorded call results are copied in if they exist.
+    - The run name goes to Grader and Swarm.
+19. **Grade.** Owner: Grader.
+    - Sonnet judges every answer, and Opus re-judges the close calls.
+    - One answer in ten is double-checked, and agreement must stay at 0.9 or higher.
+    - The results go in runs/\<run>/grading.json. That file says who judged what, the tokens per
+      judge and the flips.
+20. **Diagnose.** Owners: Swarm, Laptop and N30, each for its own part.
+    - Each owner sorts the failures by type and level, then proposes fixes.
+21. **Update the device files.** Owner: Manager.
+    - docs/devices/ gets one update per device: P1 to P8, the N30 and the laptop.
+    - Each update covers state, tasking, knowledge (pass rate) and intuition (first-try pass rate)
+      per task.
+22. **Owner reports.** Owners: Swarm (`evalbrain report`), Laptop (batch_laptop.py) and N30.
+    - Each uses the layout in AGENTS.md rule 10 and sends it to the manager.
+23. **One batch report to cfg.** Owner: Manager.
+    - The sections, in order:
+      - verdict;
+      - what we tested;
+      - Swarm phones, N30 and Laptop;
+      - tokens;
+      - every question, grouped as Models, Tests, Builds, Safety, and Workflow and architecture.
+    - It goes to the project chat, and to Discord once cfg says yes.
+24. **Decisions.** **[cfg]** for big ones.
+    - cfg answers the grouped questions.
+    - Small choices stay with the owners and are listed as already made.
+25. **Failures become tests.** Owner: Swarm.
+    - Each new failure type gets new cases for the next batch.
+    - The held-out set is not touched.
+    - Training data can be built, but changing a model's weights is a **[cfg]** step.
+26. **Install, if green.** Owner: N30.
+    - The N30 thread installs under its standing go-ahead. It needs green tests, a green report on
+      all 8 phones for that exact build, a verified backup and no call running.
+27. **Improve the process.** Owner: Manager.
+    - Checks what was slow, wasteful or confusing in this batch's flow: waits, tokens, reruns,
+      unclear report lines.
+    - Small fixes are made and logged in the changelog below.
+    - A change that removes a **[cfg]** step or a safety step is a question for cfg.
+    - The next batch starts again at step 1.
+
+## Changelog
+
+| When | Batch | Change | Why | Undo |
+|---|---|---|---|---|
+| 2026-12-16 14:55Z | before batch 2 | First version, built from how batch 1 ran and cfg's rules so far | cfg 14:45Z: "write down exactly what will happen before, during and after testing" | Delete this file and the line in AGENTS.md rule 10 |
