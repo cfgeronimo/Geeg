@@ -164,6 +164,32 @@ class MemorySyncTest {
     }
 
     @Test
+    fun somethingTypedOnTheLaptopReachesThePhoneWithinAMinute() = runTest {
+        // On the N30 (Dec 16) "remember that the laptop test word is mango" waited for the 15-minute
+        // heartbeat, because nothing changed on the phone to start a sync.
+        var clock = 1_797_400_000_000
+        val timed = MemorySync(memory, store, post = { laptop.post(it) }, now = { clock })
+        memory.add(MemoryCategory.FACT, "cfg has a dog", 0)
+        var ticks = 0
+        val stop = kotlinx.coroutines.CancellationException("done")
+        try {
+            timed.run(enabled = { true }, connected = { true }, pause = { ms ->
+                clock += ms
+                ticks++
+                if (ticks == 2) {
+                    laptop.suggestions += JSONObject().put("sid", 11).put("kind", "memory").put("category", "NOTE")
+                        .put("text", "the laptop test word is mango").put("explicit", true)
+                }
+                if (memory.all().any { it.text == "the laptop test word is mango" } || clock > 1_797_400_000_000 + 5 * 60_000) throw stop
+            })
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            if (e !== stop) throw e
+        }
+        assertTrue(memory.all().any { it.text == "the laptop test word is mango" })
+        assertTrue("took ${(clock - 1_797_400_000_000) / 1000} s", clock - 1_797_400_000_000 <= 75_000)
+    }
+
+    @Test
     fun aRefusalIsReportedAndNothingIsLost() = runTest {
         memory.add(MemoryCategory.FACT, "x", 0)
         val refused = MemorySync(memory, store, post = { MemorySync.Reply(401, "") })

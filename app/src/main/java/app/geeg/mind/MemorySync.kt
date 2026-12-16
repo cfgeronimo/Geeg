@@ -189,7 +189,8 @@ class MemorySync(
         const val MAX_TEXT = 2_000
         const val MAX_ROUNDS = 6
         const val TICK_MS = 5_000L
-        const val HEARTBEAT_MS = 15 * 60_000L
+        /** Also how soon something cfg typed on the laptop ("remember that ...") reaches the phone. */
+        const val HEARTBEAT_MS = 60_000L
         const val PUT = "put"
         const val FORGET = "forget"
         val AUTO_ACCEPT = setOf(MemoryCategory.LESSON, MemoryCategory.DOC, MemoryCategory.SCRIPT, MemoryCategory.NOTE)
