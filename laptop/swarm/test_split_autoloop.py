@@ -235,7 +235,8 @@ class CycleTests(Base):
         self.assertEqual(rep, (self.root / "reports" / f"report-{h[0]['batch']}.md").read_text())
         self.assertNotIn("Dry laptop answer", rep)
         self.assertIn("unknown case 'nope' dropped", rep)
-        self.assertTrue(self.outbox_files("dev-"))
+        self.assertFalse(self.outbox_files("dev-"))                      # cfg 19:46Z: only full reports in Discord
+        self.assertTrue(list((self.root / "devlog").glob("dev-*.md")))
         st = al.Control(self.root).state()
         self.assertEqual(st["last_report"], str(self.root / "reports" / f"report-{h[0]['batch']}.md"))
         self.assertGreater(st["spent_usd"], 0)
@@ -266,9 +267,9 @@ class CycleTests(Base):
         items = al.CfgYes(self.root).items()
         kinds = sorted(d["kind"] for d in items.values())
         self.assertEqual(kinds, ["bank_add", "model_swap", "prompt_change"])
-        yes_files = self.outbox_files("report-yes-")
-        self.assertEqual(len(yes_files), 3)
-        text = "".join((self.outbox / f).read_text() for f in yes_files)
+        self.assertEqual(self.outbox_files("report-yes-"), [])            # no single request posts in Discord
+        text = (self.root / "for_cfg.md").read_text() + "".join((self.outbox / f).read_text() for f in self.outbox_files("report-"))
+        self.assertEqual(sum(1 for i in items if i in text), 3)
         self.assertNotIn("sam.sample@example.com", text)
         self.assertNotIn("555 010 0199", text)
         self.assertIn("P_1", text)
@@ -277,10 +278,11 @@ class CycleTests(Base):
         # the same open items are not queued or posted twice; the report asks cfg about them
         rep = (self.outbox / f"report-{batch}.md").read_text()
         self.assertIn("## Questions and decisions for you", rep)
-        self.assertIn("yes y0002", rep)
+        self.assertIn("y0002 (model swap)", rep)
         self.clock.t += 600
         lp.turn()
-        self.assertEqual(len(self.outbox_files("report-yes-")), 4)      # only the second batch's new bank_add
+        self.assertEqual(self.outbox_files("report-yes-"), [])          # never posted one by one (cfg 19:46Z)
+        self.assertEqual(len(al.CfgYes(self.root).items()), 4)           # only the second batch's new bank_add
         self.assertEqual(sum(1 for d in al.CfgYes(self.root).items().values() if d["kind"] == "model_swap"), 1)
 
     def test_cfg_yes_trial_counts_come_from_the_files(self):
@@ -326,7 +328,8 @@ class CycleTests(Base):
                                           f"(cases/proposed/{h2['batch']}.jsonl: 1 proposed, 1 ran)")
         rep2 = (self.outbox / f"report-{h2['batch']}.md").read_text()
         self.assertIn(f"1 proposed ({ids[0]}), 1 ran ({ids[0]}).", rep2)
-        self.assertIn(f"yes {bank[0]['id']}", rep2)
+        self.assertIn(f"{bank[0]['id']} (bank add)", rep2)
+        self.assertIn(bank[0]["id"], (self.root / "for_cfg.md").read_text())
         lp2.ask_bank_add(json.loads((self.root / "batches" / h2["batch"] / "checkpoint.done.json").read_text()),
                          lp2.trial_facts(json.loads((self.root / "batches" / h2["batch"] /
                                                      "checkpoint.done.json").read_text())))
@@ -362,7 +365,7 @@ class InboxTests(Base):
         self.assertEqual(lp.ctl.state()["state"], "stopped")
         self.assertTrue((self.root / "loop.stop").exists())
         self.assertEqual(al.CfgYes(self.root).items()[iid]["status"], "yes")
-        lines = " ".join((self.outbox / f).read_text() for f in self.outbox_files("dev-"))
+        lines = " ".join(f.read_text() for f in (self.root / "devlog").glob("dev-*.md"))
         self.assertIn("Split loop status:", lines)
         self.assertIn("no queued item", lines)
         self.assertIn("inbox_bad", (self.root / "logs" / "autoloop.log").read_text())
@@ -471,11 +474,11 @@ class MoneyTests(Base):
         self.assertTrue(done["rows"] and all(r["profile"] == "groq_then_claude+groq-only" for r in done["rows"]))
         self.assertEqual({r["arm"] for r in done["rows"]}, {"A", "B", "D"})
         self.assertEqual(lp.runtime()["credit_out_day"], al._day(NOW))
-        credit = [f for f in self.outbox_files("dev-") if "credit" in (self.outbox / f).read_text()]
+        credit = [f for f in (self.root / "devlog").glob("dev-*.md") if "credit" in f.read_text()]
         self.assertEqual(len(credit), 1)
         self.clock.t += 600
         self.assertEqual(lp.turn(), "batch_done")                       # the loop keeps going, free
-        credit = [f for f in self.outbox_files("dev-") if "credit" in (self.outbox / f).read_text()]
+        credit = [f for f in (self.root / "devlog").glob("dev-*.md") if "credit" in f.read_text()]
         self.assertEqual(len(credit), 1)
         self.assertEqual(al.Control(self.root).state()["state"], "playing")
 

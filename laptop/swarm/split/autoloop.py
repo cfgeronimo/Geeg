@@ -23,10 +23,10 @@ while the state is "playing", runs one batch cycle:
        null plus a 1-in-10 audit are judged again by top_judge.
     4. report in cfg's layout to root/reports/report-<batch>.md and the Discord outbox (C:\\Geeg\\discord\\outbox,
        env GEEG_DISCORD_OUTBOX), scrubbed (no answers or case text; emails, phone numbers, addresses and deny-list
-       names become slots). Short progress lines go to the outbox as dev-<stamp>.md.
+       names become slots). Short progress lines stay in root/devlog/ (only full batch reports go to Discord).
     5. cfg-yes queue: anything needing cfg's yes (model swap on a device, locked target change, merge to main,
-       downloads, bank additions, prompt changes) goes to root/cfg_yes.jsonl with an id and is posted once as
-       report-yes-<id>.md. The loop never waits for an answer.
+       downloads, bank additions, prompt changes) goes to root/cfg_yes.jsonl with an id and is
+       listed in the batch report and root/for_cfg.md (asked in the project chat). The loop never waits for an answer.
 
 Crash resume: root/checkpoint.json is written after every case (batch id, case index, rows so far, tries); on
 start an unfinished batch goes on from there, finished cases are skipped, and an arm whose split job left a
@@ -332,17 +332,28 @@ class CfgYes:
         iid = f"y{len(items) + 1:04d}"
         append_jsonl(self.path, {"id": iid, "kind": kind, "what": what, "why": why, "batch": batch,
                                  "at": _iso(self.clock.time()), "status": "open"})
-        if self.post:
-            self.post(f"report-yes-{iid}.md",
-                      f"Needs your yes ({iid}, {kind.replace('_', ' ')}): {what}\n\nWhy: {why or 'see the batch report'}\n"
-                      f"\nThe loop keeps going without it. Reply `yes {iid}` or `no {iid}`.\n")
+        # cfg's rule (Dec 16 19:46Z): no single request posts in Discord. Open items are listed inside the batch report
+        # and in root/for_cfg.md, which is relayed to cfg in the project chat.
+        self.write_for_cfg()
         return iid
+
+    def write_for_cfg(self) -> None:
+        open_ = self.open_items()
+        lines = ["# Questions for cfg from the split test loop", "",
+                 "Asked in the project chat, never in Discord. The loop keeps going without the answers.", ""]
+        lines += [f"- {d['id']} ({d['kind'].replace('_', ' ')}): {d['what']}" + (f" Why: {d['why']}" if d.get('why') else "")
+                  for d in open_] or ["- None open."]
+        try:
+            atomic_write(self.path.parent / "for_cfg.md", "\n".join(lines) + "\n")
+        except (OSError, RuntimeError):
+            pass
 
     def answer(self, iid: str, yes: bool, by: str = "discord") -> bool:
         if iid not in self.items():
             return False
         append_jsonl(self.path, {"id": iid, "status": "yes" if yes else "no", "by": str(by)[:40],
                                  "answered_at": _iso(self.clock.time())})
+        self.write_for_cfg()
         return True
 
 
@@ -710,10 +721,16 @@ class AutoLoop:
         return p
 
     def dev_line(self, text: str) -> Path | None:
+        """A short progress line. cfg's rule (Dec 16 19:46Z): only full batch reports go to Discord, so these stay in
+        root/devlog/ on the laptop (the app and the test agent read them); nothing is posted."""
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(self.now()))
         self._posted += 1
         name = f"dev-{stamp}-{os.getpid() % 1000:03d}{self._posted:03d}.md"
-        return self.post(name, text.strip() + "\n")
+        try:
+            return atomic_write(self.root / "devlog" / name, scrub(text.strip() + "\n"))
+        except (OSError, RuntimeError) as e:
+            self.log("warn", "devlog_failed", file=name, err=type(e).__name__)
+            return None
 
     def history(self) -> list[dict]:
         return read_jsonl(self.root / "history.jsonl")
@@ -1522,8 +1539,10 @@ class AutoLoop:
                if rem else "") + "."]
         L += ["", "## Questions and decisions for you"]
         open_ = self.yes.open_items()
-        L += [f"- {d['id']} ({d['kind'].replace('_', ' ')}): {d['what']}. Reply `yes {d['id']}` or `no {d['id']}`."
+        L += [f"- {d['id']} ({d['kind'].replace('_', ' ')}): {d['what']}."
               for d in open_] or ["- None. The loop goes on by itself."]
+        if open_:
+            L.append("- cfg answers these in the project chat, not here. The loop keeps going without them.")
         return "\n".join(L) + "\n"
 
 
