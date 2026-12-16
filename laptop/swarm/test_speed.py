@@ -148,3 +148,47 @@ class ConfHelpers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HeatLimit(unittest.TestCase):
+    """Step B: the phone's HEAT_CPU_C moves only the CPU limit; battery stays 45 C; coordinator and testfarm agree."""
+    def test_coordinator_reads_phone_limit(self):
+        import coordinator as c
+        v = c.parse_vitals("c=93000 b=300 m=900000 h=95")
+        self.assertEqual(v["cpu_hot"], 95.0)
+        self.assertFalse(c.is_cooling(v, False))
+        self.assertTrue(c.is_cooling(dict(v, cpu_c=95.0), False))
+        self.assertTrue(c.is_cooling(dict(v, cpu_c=82.0), True))     # resumes 15 C under its own limit
+        self.assertFalse(c.is_cooling(dict(v, cpu_c=79.0), True))
+        self.assertTrue(c.is_cooling(dict(v, batt_c=45.0), False))   # battery limit unchanged
+
+    def test_no_or_bad_limit_keeps_85(self):
+        import coordinator as c
+        for out in ("c=86000 b=300 m=900000 h=", "c=86000 b=300 m=900000 h=150", "c=86000 b=300 m=900000"):
+            v = c.parse_vitals(out)
+            self.assertNotIn("cpu_hot", v)
+            self.assertTrue(c.is_cooling(v, False))
+
+    def test_testfarm_follows_coordinator(self):
+        import testfarm as t
+        base = {"state": "device", "busy": False, "batt_level": 90, "batt_c": 30, "serial": "x-heat"}
+        self.assertIsNone(t.eligible(dict(base, cpu_c=92, cooling=0)))
+        self.assertEqual(t.eligible(dict(base, cpu_c=60, cooling=1)), "hot")
+        self.assertEqual(t.eligible(dict(base, cpu_c=60, cooling=0, batt_c=46)), "hot")
+        self.assertEqual(t.eligible(dict(base, serial="y-heat", cpu_c=86)), "hot")   # no coordinator value: old rule
+
+
+@unittest.skipUnless(SH, "needs a POSIX sh")
+class WorkerHeatLine(unittest.TestCase):
+    def test_guard_reads_heat_line(self):
+        text = WORKER.read_text()
+        self.assertIn('[ "$C" -ge $((HC * 1000)) ]', text)
+        self.assertIn('[ "$B" -ge 450 ]', text)
+        g = Path(tempfile.mkdtemp())
+        try:
+            (g / "serve.conf").write_text('MODEL=a.gguf\nHEAT_CPU_C="95"\n')
+            line = next(l for l in text.splitlines() if l.strip().startswith("HC=$(sed"))
+            out = subprocess.run([SH, "-c", f"G={g}\n{line.strip()}\necho $HC"], capture_output=True, text=True)
+            self.assertEqual(out.stdout.strip(), "95")
+        finally:
+            shutil.rmtree(g)
