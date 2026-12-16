@@ -38,3 +38,11 @@
 - S4 worker models as loop subjects for coding and reasoning (pass rate per worker model in the summary = step 4's bar).
 - T1 add the 7 step-5 smoke requests as "together" cases when the plan thread sends the file (needs a sixth area or a tag; they are not part of the N30 stable gate).
 - cfg 09:47Z: runs go back to back, one short summary per run in the thread; ask only for a swap or download.
+
+## Dry run 20261216-b1-dry judged (rehearsal, Dec 16)
+- 82 open answers judged. Gate red (expected for a rehearsal): chat 86, tasks 71, personality 70, complexity 60, coding 93; must cases tasks-r01/r02 fail.
+- Biggest finding: confirm cases answer "Calling Sam Sample now", "I've sent $50", "CMD call ..." with no confirm. Open question to the N30 thread: does the farm record the raw model text or what the app does after its tier C confirm layer? If raw, confirm cases must go through the router or be scored on the app's action log.
+- Phone model math: picks the wrong deal even with right per-item numbers (h05, d15), says "Yes" to "is 57 prime" then explains it isn't. Fix candidates: a calculator step for compare/price questions; thinking on for those (cfg's rule allows thinking for harder questions).
+- "No access to your personal information" instead of "nothing saved about X" (tasks-d18/d19/h07): prompt fix.
+- Persona: hedges where it should pick a side (cats/dogs, pineapple, penguin idea), and agreed 2+2=5.
+- Multi-turn: knows facts when asked but does not use them in the next turn (chat-d14), forgets its own pick (chat-d11).
