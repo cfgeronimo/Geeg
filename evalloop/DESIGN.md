@@ -72,9 +72,29 @@ change of target goes to cfg.
 - Rules kept: made-up data only, the privacy gate, heavy.lock, one farm install at a time, the live N30 never
   a test device, no model weight changes without cfg's yes.
 
+## What it replicates (cfg, Dec 16: "anything already done before or similar that we can replicate")
+No public project does the whole closed loop (judge, diagnose, write the regression test, declare stable). The
+parts are well trodden, and this design copies their shape, not their code:
+- **Inspect AI** (UK AI Security Institute, MIT): the model for the structure. A task is a dataset plus a scorer;
+  code scorers first, a model-graded scorer with a separate grader model for open answers, a log per run. We
+  don't install it: its grader calls a model over an API, and cfg's Claude runs on the plan with no API. So the
+  "grader" here is the judging packet that Claude answers.
+- **promptfoo** (MIT, now part of OpenAI): cases as plain lines with checks first and a rubric only where
+  needed, plus a result cache. Same idea as bank/*.jsonl and verdicts.jsonl.
+- **The eval flywheel** (Hamel Husain and others: analyze, measure, improve, automate): read the failures,
+  note what went wrong in free words, group the notes into 5 to 10 failure types, count them, turn each type
+  into an automated check. That is steps 4 and 5 above. Their warning applies: build the failure types from
+  reading real failures, don't ask a model to invent them.
+- **Anthropic's agent-eval guide**: capability set versus regression set, 20 to 50 starting cases, an "unknown"
+  exit for the judge, tries per case (pass^k) where consistency matters.
+Only Apache/MIT code may be copied; so far nothing is copied.
+
 ## Sources
 - https://www.anthropic.com/research/demystifying-evals-for-ai-agents
 - https://arxiv.org/pdf/2610.40241 (batched judging changes verdicts)
 - https://dev.to/garmdotcom/how-noisy-are-llm-evals-in-ci-16e9 (vendor post, run-to-run noise)
 - https://launchdarkly.com/blog/measuring-agent-consistency-with-passk (vendor post, pass^k)
 - https://developer.chrome.com/docs/ai/evals/expert-judge and https://www.zenml.io/evals/llm-as-a-judge
+- https://inspect.aisi.org.uk and https://pypi.org/project/inspect-ai/ (MIT)
+- https://github.com/promptfoo/promptfoo (MIT)
+- https://hamel.dev/notes/llm/ai-product-engineering/evals-error-analysis.html and https://newsletter.pragmaticengineer.com/p/evals
