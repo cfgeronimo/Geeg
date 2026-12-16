@@ -404,7 +404,11 @@ class Mind:
             m["meta"] = json.loads(m["meta"]) if m["meta"] else None
         return d
 
-    def conversations(self, limit: int = 100) -> list[dict]:
+    def conversations(self, limit: int = 100, query: str = "") -> list[dict]:
+        if query.strip():
+            like = "%" + query.strip().replace("%", "") + "%"
+            return self.q("SELECT id, title, project, updated FROM conversation WHERE title LIKE ? OR id IN "
+                          "(SELECT conversation FROM message WHERE content LIKE ?) ORDER BY updated DESC LIMIT ?", (like, like, limit))
         return self.q("SELECT id, title, project, updated FROM conversation ORDER BY updated DESC LIMIT ?", (limit,))
 
     def add_message(self, cid: int, role: str, content: str, meta: dict | None = None) -> int:
@@ -416,6 +420,12 @@ class Mind:
         if role == "user" and c and c[0]["title"] == "New chat":
             self.x("UPDATE conversation SET title=? WHERE id=?", (re.sub(r"\s+", " ", content).strip()[:60], cid))
         return mid
+
+    def truncate_conversation(self, cid: int, from_id: int) -> int:
+        """Drop this message and everything after it (edit and resend, regenerate)."""
+        n = self.x("DELETE FROM message WHERE conversation=? AND id>=?", (cid, from_id)).rowcount
+        self.x("UPDATE conversation SET summarized_upto=MIN(COALESCE(summarized_upto, 0), ?) WHERE id=?", (from_id - 1, cid))
+        return n
 
     def rename_conversation(self, cid: int, title: str = None, project: int | None = -1):
         if title:

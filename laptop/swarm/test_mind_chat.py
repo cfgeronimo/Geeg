@@ -317,6 +317,82 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.l.quality("chat", "Huihui-Qwen3.5-2B-abliterated.Q4_K_M")[0], 2.0)
 
 
+class ChatPolishTest(unittest.TestCase):
+    def setUp(self):
+        self.s, self.l = fresh()
+        self.root = tempfile.mkdtemp()
+        self.m = Mind(self.root)
+        self.fs = FakeStream("hmm", "first answer")
+        self.e = ChatEngine(self.m, Vault(self.root), self.l, self.s, a.classify, post=FakeFetch(), streamer=self.fs)
+        self.cid = self.m.new_conversation()["id"]
+
+    def roles(self):
+        return [(m["role"], m["content"]) for m in self.m.conversation(self.cid)["messages"]]
+
+    def test_regenerate_and_edit_replace_instead_of_piling_up(self):
+        meta = self.e.turn(self.cid, "how deep are the shelves?", {"thinking": True}, lambda ev, d: None)
+        self.assertEqual(self.roles(), [("user", "how deep are the shelves?"), ("assistant", "first answer")])
+        self.assertTrue(meta["steps"] and "think_s" in meta)            # steps and thinking time stay with the answer
+        self.fs.text = "second answer"
+        self.e.turn(self.cid, "", {"regenerate": True}, lambda ev, d: None)
+        self.assertEqual(self.roles(), [("user", "how deep are the shelves?"), ("assistant", "second answer")])
+        self.e.turn(self.cid, "and how tall?", {}, lambda ev, d: None)
+        first = self.m.conversation(self.cid)["messages"][0]["id"]
+        self.fs.text = "edited answer"
+        self.e.turn(self.cid, "how wide are the shelves?", {"edit_of": first}, lambda ev, d: None)
+        self.assertEqual(self.roles(), [("user", "how wide are the shelves?"), ("assistant", "edited answer")])
+        evs = []
+        empty = self.m.new_conversation()["id"]
+        self.e.turn(empty, "", {"regenerate": True}, lambda ev, d: evs.append(ev))
+        self.assertEqual(evs, ["error"])
+
+    def test_chat_search_finds_titles_and_message_text(self):
+        self.e.turn(self.cid, "how deep are the shelves?", {}, lambda ev, d: None)
+        other = self.m.new_conversation()["id"]
+        self.e.turn(other, "plan a beach day", {}, lambda ev, d: None)
+        self.assertEqual([x["id"] for x in self.m.conversations(query="beach")], [other])
+        self.assertEqual({x["id"] for x in self.m.conversations(query="answer")}, {self.cid, other})    # in the replies
+        self.assertEqual(len(self.m.conversations()), 2)
+
+    def test_a_swarm_job_runs_inside_the_chat_turn(self):
+        def l1(body):
+            p = body["messages"][-1]["content"]
+            if p.startswith("Split this job"):
+                return json.dumps([{"instruction": "cost of A", "kind": "research", "depends_on": []},
+                                   {"instruction": "cost of B", "kind": "research", "depends_on": []}])
+            if p.startswith("Combine"):
+                return "A costs less than B."
+            return json.dumps({"verdict": "pass", "reason": "ok"}) if p.startswith("You check") else "A part answer, long enough to pass."
+
+        def phone(body):
+            p = body["messages"][-1]["content"]
+            return json.dumps({"verdict": "pass", "reason": "ok"}) if p.startswith("You check") else "A part answer, long enough to pass."
+        self.l.knobs = {"baseline_rate": 0}
+        d = a.LearningDispatcher(self.s, self.l, fetch=FakeFetch({"L1": l1, "P1": phone, "P5": phone, "P9": phone}))
+        self.e.jobs = a.Jobs(self.s, self.l)
+        self.e.sleep = lambda s: drain(d, self.e.jobs, 1)                # the service's own loop, by hand
+        evs = []
+        meta = self.e.turn(self.cid, "compare the cost of A and B", {"model": "swarm"}, lambda ev, d: evs.append((ev, d)))
+        self.assertEqual((meta["worker"], self.roles()[-1]), ("Swarm", ("assistant", "A costs less than B.")))
+        views = [d for ev, d in evs if ev == "job"]
+        self.assertEqual(views[-1]["state"], "done")
+        self.assertEqual([p["state"] for p in views[-1]["parts"]], ["checked", "checked"])
+        self.assertEqual(len(meta["job"]["parts"]), 2)                   # the card is kept with the answer
+        self.assertTrue(any("Putting the parts together" in d.get("text", "") for ev, d in evs if ev == "step"))
+        # Stop cancels the job
+        stop = threading.Event()
+        self.e.sleep = lambda s: stop.set()
+        meta = self.e.turn(self.cid, "compare the cost of C and D", {"model": "swarm"}, lambda ev, d: None, stop)
+        self.assertTrue(meta["stopped"])
+        self.assertEqual(self.e.jobs.list(1)[0]["state"], "cancelled")
+        # Auto asks the triage only when Claude is not at the helm; here it says swarm
+        self.e.triage = mock.Mock(decide=lambda t: {"mode": "swarm"})
+        self.e.sleep = lambda s: drain(d, self.e.jobs, 2)
+        self.assertEqual(self.e.turn(self.cid, "compare the cost of E and F", {}, lambda ev, d: None)["worker"], "Swarm")
+        self.e.triage = mock.Mock(decide=lambda t: {"mode": "direct"})
+        self.assertNotEqual(self.e.turn(self.cid, "hello", {}, lambda ev, d: None)["worker"], "Swarm")
+
+
 class L1ControlTest(unittest.TestCase):
     NETSTAT = ("  TCP    0.0.0.0:8096     0.0.0.0:0   LISTENING   4100\n"
                "  TCP    127.0.0.1:8091   0.0.0.0:0   LISTENING   7312\n"

@@ -167,6 +167,8 @@ class ChatEngine:
     def __init__(self, mind, vault, learner, store, classify, post=None, search=web_search, streamer=stream_llama,
                  helm=None):
         self.helm = helm
+        self.jobs = self.triage = None      # laptop_app sets these: swarm jobs from chat, and who decides
+        self.sleep = time.sleep
         self.mind, self.vault, self.learner, self.store = mind, vault, learner, store
         self.classify, self.search, self.streamer = classify, search, streamer
         self.post = post or c.http_json
@@ -256,7 +258,26 @@ class ChatEngine:
         if not conv:
             emit("error", {"message": "That chat no longer exists."})
             return {}
-        self.mind.add_message(cid, "user", text)
+        if opts.get("regenerate"):      # answer the last message again: drop what came after it
+            last = next((m for m in reversed(conv["messages"]) if m["role"] == "user"), None)
+            if not last:
+                emit("error", {"message": "There is nothing to answer again."})
+                return {}
+            self.mind.truncate_conversation(cid, last["id"] + 1)
+            text = last["content"]
+        else:
+            if opts.get("edit_of"):     # edit and resend: the old message and what followed it go
+                self.mind.truncate_conversation(cid, int(opts["edit_of"]))
+            self.mind.add_message(cid, "user", text)
+        steps, marks, emit_out = [], {}, emit
+
+        def emit(ev, d):                # keep the steps and the thinking time with the answer
+            now = round(time.time() - t0, 1)
+            if ev == "step":
+                steps.append({"t": now, "text": d.get("text", ""), **({"worker": d["worker"]} if d.get("worker") else {})})
+            elif ev in ("reasoning", "token"):
+                marks.setdefault(ev, now)
+            emit_out(ev, d)
         raw = bool(opts.get("raw"))     # a device's own chat: straight to that model, no persona or memory
         m = None if raw else (REMEMBER.match(text) or TEACH.match(text))
         if m:
@@ -307,8 +328,17 @@ class ChatEngine:
                     del answer[:]
                     emit("step", {"text": "Claude isn't available, using the laptop's own model"})
                     meta["helm_error"] = str(e)[:200]
+            swarm = not helmed and not raw and self.jobs is not None and (
+                want == "swarm" or (want == "auto" and self.triage is not None and self.triage.decide(text)["mode"] == "swarm"))
             if helmed:
                 pass
+            elif swarm:
+                r = self.run_job(text, kind, emit, stop, int(opts.get("max_tokens") or 700))
+                answer.append(r["text"])
+                emit("token", {"text": r["text"]})
+                meta.update(model="swarm", worker="Swarm", job=r["view"])
+            elif want == "swarm":
+                raise RuntimeError("Swarm jobs aren't set up on this laptop.")
             elif want.startswith("cloud-"):
                 emit("step", {"text": f"Asking {want[6:]} (paid)"})
                 r = cloud.complete(want[6:], msgs, int(opts.get("max_tokens", 1500)))
@@ -366,6 +396,10 @@ class ChatEngine:
             meta["error"] = str(e)[:300]
         meta["seconds"] = round(time.time() - t0, 1)
         meta["stopped"] = stop.is_set()
+        if steps:
+            meta["steps"] = steps[-30:]
+        if "reasoning" in marks:
+            meta["think_s"] = round(marks.get("token", meta["seconds"]) - marks["reasoning"], 1)
         text_out = "".join(answer).strip()
         if reasoning:
             meta["reasoning"] = "".join(reasoning)[-8000:]
@@ -377,6 +411,47 @@ class ChatEngine:
         if not raw:
             threading.Thread(target=self.maybe_summarize, args=(cid,), daemon=True).start()
         return meta
+
+    # ----- a swarm job inside a chat turn -----
+    def job_view(self, jid: int) -> dict:
+        j = self.jobs.get(jid)
+        parts = []
+        for p in j["parts"]:
+            t = self.store.get(p["task_id"]) if p["task_id"] else None
+            ct = self.store.get(p["check_task"]) if p.get("check_task") else None
+            state = ({"pass": "checked", "unchecked": "done", "fail": "failed"}.get(p["verdict"]) if p["verdict"] else
+                     "being checked" if ct and ct["state"] not in c.FINAL else
+                     "queued" if not t or t["state"] in ("pending", "queued") else "running")
+            parts.append({"n": p["idx"] + 1, "text": p["prompt"][:110], "state": state, "worker": (t or {}).get("worker"),
+                          "note": p.get("note") or ""})
+        return {"id": jid, "state": j["state"], "parts": parts, "error": j.get("error")}
+
+    def run_job(self, text: str, kind: str, emit, stop: threading.Event, max_tokens: int, timeout: float = 900) -> dict:
+        jid = self.jobs.add(text, None, "research" if kind == "LONG_RESEARCH" else kind, True, max_tokens, "chat")
+        emit("step", {"text": "Planning the parts", "worker": "Swarm"})
+        t0, last, view = time.time(), None, None
+        while True:
+            view = self.job_view(jid)
+            if view != last:
+                last = view
+                emit("job", view)
+                if view["state"] == "merging":
+                    emit("step", {"text": "Putting the parts together"})
+                elif view["state"] == "running" and view["parts"]:
+                    done = sum(1 for p in view["parts"] if p["state"] in ("checked", "done", "failed"))
+                    emit("step", {"text": f"Working on {len(view['parts'])} parts ({done} done)"})
+            if view["state"] in ("done", "failed", "cancelled"):
+                break
+            if stop.is_set() or time.time() - t0 > timeout:
+                self.jobs.cancel(jid)
+                if stop.is_set():
+                    return {"text": "", "view": self.job_view(jid)}
+                raise RuntimeError("The swarm job took too long and was stopped.")
+            self.sleep(0.5)
+        j = self.jobs.get(jid)
+        if view["state"] != "done" or not j.get("result"):
+            raise RuntimeError(j.get("error") or "The swarm job did not finish.")
+        return {"text": j["result"], "view": view}
 
     # ----- background: rolling summary + archive copy on the 5 TB drive -----
     def complete_once(self, msgs: list[dict], max_tokens: int = 400) -> str | None:

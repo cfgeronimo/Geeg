@@ -1091,6 +1091,7 @@ def main() -> int:
     triage = Triage(store.db, store.lock, classify, [k for k in MIN_MODEL_B if k.isupper()], ask_l1(store), _KIND_RULES,
                     lambda kind: kind in (learner.knobs.get("swarm_off") or [])
                     or learner.swarm_loses("research" if kind == "LONG_RESEARCH" else kind))
+    engine.jobs, engine.triage = jobs, triage
     handler = make_app_handler(store, learner, jobs, token, phone_token, vault, exps, tests,
                                                                  mind, engine, triage)
     srv = ThreadingHTTPServer((c.HOST, c.PORT), handler)

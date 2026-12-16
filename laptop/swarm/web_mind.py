@@ -116,7 +116,7 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
         # ---------- chat ----------
         if parts == ["chat", "conversations"]:
             if method == "GET":
-                return send(200, mind.conversations())
+                return send(200, mind.conversations(query=q.get("q", "")))
             return send(201, mind.new_conversation(str(b.get("title", "")), _int(b.get("project"))))
         if len(parts) >= 3 and parts[:2] == ["chat", "conversations"] and _int(parts[2]):
             cid = int(parts[2])
@@ -131,7 +131,7 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
                 return send(200, {"ok": True})
             if parts[3] == "send":
                 text = str(b.get("text", "")).strip()
-                if not text:
+                if not text and not b.get("regenerate"):
                     return send(400, {"error": "empty message"})
                 return stream_turn(h, engine, cid, text, b)
         if len(parts) == 4 and parts[:2] == ["chat", "messages"] and parts[3] == "feedback":
@@ -360,5 +360,6 @@ def stream_turn(h, engine, cid: int, text: str, b: dict):
             stop.set()     # the page pressed Stop or closed: end the model stream too
 
     opts = {"raw": bool(b.get("raw")), "model": b.get("model") or "auto", "thinking": b.get("thinking", "auto"), "web": bool(b.get("web")),
-            "max_tokens": b.get("max_tokens") or (3000 if b.get("thinking") is True else 1200)}
+            "max_tokens": b.get("max_tokens") or (3000 if b.get("thinking") is True else 1200),
+            "regenerate": bool(b.get("regenerate")), "edit_of": _int(b.get("edit_of"))}
     engine.turn(cid, text, opts, emit, stop)
