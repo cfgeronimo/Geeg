@@ -74,7 +74,21 @@ CREATE TABLE IF NOT EXISTS agent_steer (
 PHONE_KINDS = ("fix", "pattern", "failed", "source", "finding", "question", "note")
 # (extra "expect" stays on the laptop: the phone never sees the answer)
 PACKET_EXTRA = ("hidden_tests", "template", "suite", "playbook", "files", "memory", "memory_off", "hint", "check", "context", "max_tokens",
-                "notes")
+                "notes", "want_model")
+# Model per task kind for phones in router mode (swap.py). Off unless this file says {"on": true, "kinds": {"coding":
+# {"P7": "Qwen2.5-Coder-3B-Instruct-abliterated-Q4_K_M", "*": "..."}}}; the phone loads the named model by itself.
+MODEL_BY_KIND = Path(r"C:\Geeg\model_by_kind.json")
+
+
+def want_model(kind: str, worker: str, path: Path | None = None) -> str | None:
+    try:
+        cfg = json.loads((path or MODEL_BY_KIND).read_text())
+    except (OSError, ValueError):
+        return None
+    if not cfg.get("on"):
+        return None
+    k = (cfg.get("kinds") or {}).get(kind) or {}
+    return k.get(worker) or k.get("*")
 MEMORY_KINDS = {"coding": ("fix", "pattern", "failed", "lesson", "note"),
                 "research": ("source", "finding", "question", "lesson"),
                 "multistep": ("source", "finding", "fix", "pattern", "lesson"),
@@ -498,6 +512,9 @@ class AgentHub:
                 extra["memory"] = self.wm.search(r["prompt"], MEMORY_KINDS[r["type"]], limit=3, ttype=r["type"],
                                                  family=model_family(w.get("model")),
                                                  states=self.allowed_states(r["lane"]), device=w["id"])
+            wm_name = want_model(r["type"], w["id"])
+            if wm_name:
+                extra["want_model"] = wm_name
             tpl = extra.get("template") or self.choose_template(w["id"], r["type"], w.get("model"))
             if extra.get("memory_off"):  # measuring without lessons: no teacher tips either
                 tpl = tpl.split("+")[0]

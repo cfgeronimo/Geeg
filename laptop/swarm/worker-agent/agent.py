@@ -42,7 +42,8 @@ def note_budget() -> int:
     ~1,640 on a 4k one. Falls back to NOTE_BUDGET when the model server can't say."""
     if not _N_CTX:
         try:
-            req = urllib.request.Request(CONF["llm"] + "/props", headers={"Authorization": f"Bearer {CONF['token']}"})
+            m = served_model() if ROUTER else None
+            req = urllib.request.Request(CONF["llm"] + "/props" + (f"?model={urllib.parse.quote(m)}" if m else ""), headers={"Authorization": f"Bearer {CONF['token']}"})
             with urllib.request.urlopen(req, timeout=5) as r:
                 p = json.loads(r.read())
             _N_CTX.append(int(p.get("default_generation_settings", {}).get("n_ctx") or p.get("n_ctx") or 0))
@@ -145,6 +146,48 @@ DB = HOME / "geeg" / "log.db"
 UA = "Mozilla/5.0 (Linux; Android 10) geeg-worker"
 
 
+# ---------- model choice (router mode) ----------
+_SERVED: list = []      # [(time, name or None)]: what the phone's router has loaded, refreshed each minute
+WANT_MODEL: list = []   # the current job's model (task extra "want_model"; set only when the laptop turns it on)
+ROUTER: list = []       # [True] once the server answered "model name is missing": it is a router
+
+
+def served_model() -> str | None:
+    """In router mode (serve.conf ROUTER=1) every request names a model: the loaded one. In the one-model mode the
+    server lists models without a status and needs no name: None."""
+    if _SERVED and time.time() - _SERVED[0][0] < 60:
+        return _SERVED[0][1]
+    name = None
+    try:
+        req = urllib.request.Request(CONF["llm"] + "/models", headers={"Authorization": f"Bearer {CONF['token']}"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            data = json.loads(r.read()).get("data") or []
+        loaded = [m["id"] for m in data if isinstance(m.get("status"), dict) and m["status"].get("value") == "loaded"]
+        name = loaded[0] if loaded else None
+    except Exception:  # noqa: BLE001
+        name = None
+    _SERVED[:] = [(time.time(), name)]
+    return name
+
+
+def with_model(body: dict) -> dict:
+    if "model" in body:
+        return body
+    m = (WANT_MODEL[0] if WANT_MODEL else None) or (served_model() if ROUTER else None)
+    return dict(body, model=m) if m else body
+
+
+def router_said(e) -> bool:
+    """A 400 "model name is missing": the phone runs in router mode; note it so the next try names the model."""
+    try:
+        if isinstance(e, urllib.error.HTTPError) and e.code == 400 and b"model name is missing" in (e.read() or b""):
+            ROUTER[:] = [True]
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
 # ---------- plumbing ----------
 def post(url: str, body: dict, token: str | None = None, timeout: float = 30) -> dict:
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
@@ -159,11 +202,15 @@ def llm_post(body: dict, timeout: float = 900, wait_s: float = 600) -> dict:
     """Ask the phone's model server; if it is down for a while (memory guard, cooling), wait for it to come back
     instead of failing the job."""
     end = time.time() + wait_s
+    body = with_model(body)
     while True:
         try:
             return post(CONF["llm"] + "/v1/chat/completions", body, CONF["token"], timeout=timeout)
         except urllib.error.URLError as e:
             # down (memory guard, cooling) or 503 while the model loads: wait; any other HTTP error is real
+            if not ROUTER and router_said(e):
+                body = with_model(body)
+                continue
             if isinstance(e, urllib.error.HTTPError) and e.code == 400 and shrink(body):
                 continue  # too long for this phone's context (2k on the small ones): cut the middle and retry
             if (isinstance(e, urllib.error.HTTPError) and e.code != 503) or time.time() > end:
@@ -223,7 +270,7 @@ def llm_stream(body: dict, poll, every: float = 3.0, timeout: float = 900, wait_
     """The model call, streamed so cfg can steer it: every `every` s poll() -> None, "stop" or [notes]; on a stop or
     a note the stream is closed (llama-server frees the slot when the client goes away) and Steer is raised.
     Returns the same shape as a plain call: choices[0].message.content and timings."""
-    body = dict(body, stream=True, sse_ping_interval=1)
+    body = with_model(dict(body, stream=True, sse_ping_interval=1))
     end = time.time() + wait_s
     while True:
         req = urllib.request.Request(CONF["llm"] + "/v1/chat/completions", data=json.dumps(body).encode(),
@@ -232,6 +279,9 @@ def llm_stream(body: dict, poll, every: float = 3.0, timeout: float = 900, wait_
         try:
             r = urllib.request.urlopen(req, timeout=timeout)
         except urllib.error.URLError as e:
+            if not ROUTER and router_said(e):
+                body = with_model(body)
+                continue
             if isinstance(e, urllib.error.HTTPError) and e.code == 400 and shrink(body):
                 continue
             if (isinstance(e, urllib.error.HTTPError) and e.code != 503) or time.time() > end:
@@ -826,6 +876,7 @@ def log_db() -> sqlite3.Connection:
 def work(task: dict) -> dict:
     run = Run()
     run.task = task
+    WANT_MODEL[:] = [w for w in [(task.get("extra") or {}).get("want_model")] if w]
     task["_used"] = []  # work-memory items this job used (shared with sub-steps)
     cwd = WORK / str(task["task"])
     cwd.mkdir(parents=True, exist_ok=True)

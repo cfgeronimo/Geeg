@@ -13,6 +13,11 @@
 # Pause:        /data/geeg/pause-until holds an end time (epoch seconds, this phone's clock): until then the model
 #               server stays stopped (an eval run has the phone's RAM); after it the file goes and serving comes
 #               back by itself, so a run that dies leaves no phone switched off. The run renews it every few minutes.
+# Router mode:  ROUTER=1 in serve.conf (off by default). One llama-server router serves every GGUF in $G/models;
+#               MODEL is loaded at start (router.ini, load-on-startup) and the others load on request by name
+#               (swap.py, or a request's "model" field), at most MODELS_MAX at once (default 1; least recently used
+#               goes first). The guards act on every llama-server process (router and its model instance).
+#               Undo: remove the ROUTER line and pkill -f $G/bin/llama-server.
 # Remove:       su -c rm /data/adb/service.d/geeg-worker.sh ; su -c pkill -f /data/geeg/bin/llama-server
 
 G=/data/geeg
@@ -47,10 +52,10 @@ G=/data/geeg
     [ "$C" -le 150 ] && C=$((C*1000)); [ "$C" -le 1500 ] && C=$((C*100))
     B=$(cat /sys/class/power_supply/battery/temp 2>/dev/null); B=${B:-0}
     if [ ! -f $G/cooling ] && { [ "$C" -ge 85000 ] || [ "$B" -ge 450 ]; }; then
-      touch $G/cooling; chmod 644 $G/cooling; [ -n "$PID" ] && kill -STOP $PID
+      touch $G/cooling; chmod 644 $G/cooling; [ -n "$PID" ] && pkill -STOP -f $G/bin/llama-server
       echo "$(date) heat guard: cpu ${C} m°C battery ${B} d°C, model server paused" >> $LOG
     elif [ -f $G/cooling ] && [ "$C" -lt 70000 ] && [ "$B" -lt 400 ]; then
-      rm -f $G/cooling; [ -n "$PID" ] && kill -CONT $PID
+      rm -f $G/cooling; [ -n "$PID" ] && pkill -CONT -f $G/bin/llama-server
       echo "$(date) heat guard: cpu ${C} m°C battery ${B} d°C, resumed" >> $LOG
     fi
     if [ -f $G/cooling ]; then sleep 15; continue; fi
@@ -60,16 +65,17 @@ G=/data/geeg
       LOW=$((LOW+1))
       if [ "$LOW" -ge 2 ]; then
         echo "$(date) memory guard: MemAvailable ${AVAIL} kB < ${MINFREE_KB} kB for 30 s, stopping model server for 5 min" >> $LOG
-        kill $PID; sleep 3; PID=""; LOW=0; HOLD=20
+        pkill -f $G/bin/llama-server; sleep 3; PID=""; LOW=0; HOLD=20
       fi
     else LOW=0; fi
     if [ "$HOLD" -gt 0 ]; then HOLD=$((HOLD-1)); sleep 15; continue; fi
     if [ -n "$PID" ] && [ -n "$IP" ] && [ "$IP" != "$RUN_IP" ]; then
       echo "$(date) Wi-Fi address changed to $IP, restarting" >> $LOG
-      kill $PID; sleep 3; PID=""
+      pkill -f $G/bin/llama-server; sleep 3; PID=""
     fi
     if [ -z "$PID" ] && [ -n "$IP" ]; then
       MODEL=""; THREADS=4; CPUMASK=""; CTX=4096; LOADMODE=""; HOST=""; ALLOW_MLOCK=""; MINFREE_KB=300000
+      ROUTER=""; MODELS_MAX=1
       # llama-server keeps up to 8 GB of old prompts in RAM by default (--cache-ram 8192); the agent barely reuses
       # prompts, so keep at most 128 MB, none on phones with 4 GB or less (serve.conf may set CACHERAM)
       MT=$(sed -n 's/^MemTotal: *\([0-9]*\).*/\1/p' /proc/meminfo); CACHERAM=128; [ "${MT:-0}" -le 4500000 ] && CACHERAM=0
@@ -80,10 +86,19 @@ G=/data/geeg
         RUN_IP=$IP
         echo "$TOKEN" > $G/api-key; chmod 600 $G/api-key   # a file, so the token is not in `ps`
         TS=""; [ -n "$CPUMASK" ] && TS="taskset $CPUMASK"; LM=""; [ -n "$LOADMODE" ] && LM="-lm $LOADMODE"
+        if [ "$ROUTER" = 1 ]; then
+          # the start model loads at once; every other GGUF in $G/models is listed and loads by name
+          printf 'version = 1\n[%s]\nload-on-startup = true\n' "${MODEL%.gguf}" > $G/router.ini
+          echo "$(date) starting router ($MODEL loaded, max $MODELS_MAX) on $IP:8092 threads=$THREADS mask=$CPUMASK" >> $LOG
+          $TS $G/bin/llama-server --models-dir $G/models --models-preset $G/router.ini --models-max "$MODELS_MAX" \
+            --host "$IP" --port 8092 --api-key-file $G/api-key -t "$THREADS" -c "$CTX" --parallel 1 --no-webui \
+            --cache-ram "$CACHERAM" $LM >> $G/server.log 2>&1 &
+        else
         echo "$(date) starting $MODEL on $IP:8092 threads=$THREADS mask=$CPUMASK cache-ram=${CACHERAM}MB" >> $LOG
         $TS $G/bin/llama-server -m "$G/models/$MODEL" --host "$IP" --port 8092 \
           --api-key-file $G/api-key -t "$THREADS" -c "$CTX" --parallel 1 --no-webui --cache-ram "$CACHERAM" $LM \
           >> $G/server.log 2>&1 &
+        fi
       else
         echo "$(date) not starting: model, worker.json or token missing" >> $LOG
       fi
