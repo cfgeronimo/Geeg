@@ -30,7 +30,10 @@ result are logged in draws.jsonl, so replay() gives the same draw back.
 
 Reassess (after every pool batch): code counts passes per area and level from the rows (no model). Only a
 compact summary (counts, failed ids, ids on a pass streak, the weights, the template ids) goes to one call of the
-role pool_reassess (Haiku 5.5, low effort; roles.json can change it), with the fixed system text cached. It
+role pool_reassess (Haiku 5.5, low effort; roles.json can change it). The fixed system text is marked for
+caching, but at about 200 tokens it is under the model's minimum cacheable length, so in practice it is sent
+uncached (the report shows a cached count only when the API reports one). A batch with no graded rows makes no
+call and changes nothing. It
 returns JSON (weights, ids to retire or retest, up to max_new new requests by template id); code checks every
 field and applies it to the state, so it shapes the next day's subset. No API (or a bad reply): the code-only
 fallback sets the weights from the pass rates. Every reassess is logged in reassess.jsonl with its tokens.
@@ -40,6 +43,7 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import json
+import math
 import random
 import re
 import secrets
@@ -50,7 +54,7 @@ from . import devtasks, heldout
 
 AREAS = ("commands", "tasks", "chat", "memory", "complexity", "coding", "reasoning")
 DEFAULTS = {"day_size": 24, "no_repeat_days": 7, "max_new": 3, "retest_max": 6, "per_template": 6, "streak": 3,
-            "reassess_max_tokens": 600}
+            "reassess_max_tokens": 600, "broken_after": 3}
 W_MIN, W_MAX = 0.25, 4.0
 KEEP_RECENT = 30
 TAG = "split-loop"
@@ -411,7 +415,8 @@ class Pool:
     def state(self) -> dict:
         d = _read_json(self.state_path, {})
         for k, v in (("weights", {}), ("retired", {}), ("retest", []), ("seen", {}), ("results", {}),
-                     ("covered", {}), ("ran", {}), ("recent", [])):
+                     ("covered", {}), ("ran", {}), ("recent", []),
+                     ("retest_fails", {}), ("broken", {})):
             if not isinstance(d.get(k), type(v)):
                 d[k] = v
         return d
@@ -498,15 +503,15 @@ class Pool:
     def day_seed(self, day: str) -> str:
         return _h(self.salt(), day)[:16]
 
-    def _weight(self, w: dict, area: str, level) -> float:
-        return float(w.get(area, 1.0)) * float(w.get(f"{area}:{level}", 1.0))
-
     def _select(self, day: str, r: random.Random, n: int, exclude: set) -> list[str]:
         st = self.state()
         items = self.by_id()
         cutoff = (_dt.date.fromisoformat(day) - _dt.timedelta(days=int(self.cfg["no_repeat_days"]))).isoformat()
         live = [i for i in sorted(items) if i not in st["retired"] and i not in exclude]
-        retest = [i for i in st["retest"] if i in items and i not in exclude][:int(self.cfg["retest_max"])]
+        # the retests seen longest ago first, so a few requests that keep failing can't hold every slot
+        pos = {i: n for n, i in enumerate(st["retest"])}
+        retest = sorted((i for i in st["retest"] if i in items and i not in exclude),
+                        key=lambda i: (st["seen"].get(i) or "", pos[i]))[:int(self.cfg["retest_max"])]
         fresh = [i for i in live if i not in retest and (st["seen"].get(i) is None or st["seen"][i] <= cutoff)]
         if len(fresh) + len(retest) < n:              # a small pool: the least recently run ones come back early
             old = sorted((i for i in live if i not in fresh and i not in retest),
@@ -516,17 +521,30 @@ class Pool:
         strata: dict = {}
         for i in fresh:
             strata.setdefault((items[i]["area"], items[i]["level"]), []).append(i)
+        levels: dict = {}
+        for a, lv in sorted(strata, key=lambda k: (k[0], str(k[1]))):
+            levels.setdefault(a, []).append(lv)
 
-        def take(keys):
-            keys = [k for k in keys if strata.get(k)]
-            if not keys:
-                return None
-            ws = [max(1e-6, self._weight(st["weights"], a, lv)) for a, lv in keys]
+        def pick(keys, ws):
             x = r.random() * sum(ws)
             for k, w in zip(keys, ws):
                 x -= w
                 if x <= 0:
-                    break
+                    return k
+            return keys[-1]
+
+        def take(area=None):
+            """Two steps, so an area's share follows its weight, not how many level groups it has: the area by
+            weights[area], then the level by weights[area:level] times sqrt(group size) (big groups aren't
+            starved, one-request groups aren't hammered), then a request uniformly."""
+            areas = [a for a in AREAS if (area is None or a == area) and any(strata.get((a, lv)) for lv in
+                                                                                levels.get(a, ()))]
+            if not areas:
+                return None
+            a = pick(areas, [max(1e-6, float(st["weights"].get(x, 1.0))) for x in areas])
+            keys = [(a, lv) for lv in levels[a] if strata.get((a, lv))]
+            k = pick(keys, [max(1e-6, float(st["weights"].get(f"{a}:{lv}", 1.0))) * math.sqrt(len(strata[(a, lv)]))
+                            for _, lv in keys])
             lst = strata[k]
             return lst.pop(r.randrange(len(lst)))
 
@@ -534,11 +552,11 @@ class Pool:
         for a in sorted(AREAS, key=lambda a: (st["covered"].get(a) or "", a)):
             if len(picks) >= n:
                 break
-            got = take([k for k in strata if k[0] == a])
+            got = take(a)
             if got:
                 picks.append(got)
         while len(picks) < n:
-            got = take(list(strata))
+            got = take()
             if got is None:
                 break
             picks.append(got)
@@ -606,10 +624,21 @@ class Pool:
                 continue
             ok = all(graded)
             st["results"][i] = (list(st["results"].get(i) or []) + [bool(ok)])[-6:]
-            if not ok and i not in st["retest"]:
-                st["retest"].append(i)
-            elif ok and i in st["retest"]:
-                st["retest"].remove(i)
+            if not ok:
+                was = i in st["retest"]
+                if was:                                 # a failed retest goes to the back of the queue
+                    st["retest"].remove(i)
+                    st["retest_fails"][i] = int(st["retest_fails"].get(i) or 0) + 1
+                if was and st["retest_fails"][i] >= int(self.cfg["broken_after"]):
+                    st["broken"][i] = day               # chronic: off the retest queue, listed in today_text
+                    st["retest_fails"].pop(i, None)
+                elif i not in st["broken"]:
+                    st["retest"].append(i)
+            else:
+                if i in st["retest"]:
+                    st["retest"].remove(i)
+                st["retest_fails"].pop(i, None)
+                st["broken"].pop(i, None)
         rt = rates([r for r in rows if r.get("case") in area_of], area_of)
         st["recent"] = (st["recent"] + [{"batch": batch, "day": day, "rates": rt}])[-KEEP_RECENT:]
         self.save_state(st)
@@ -699,7 +728,7 @@ class Pool:
             if i in st["retest"]:
                 st["retest"].remove(i)
         for i in adj.get("retest") or []:
-            if i not in st["retest"]:
+            if i not in st["retest"] and i not in st["broken"]:
                 st["retest"].append(i)
         self.save_state(st)
         added = []
@@ -718,13 +747,22 @@ class Pool:
 
     def reassess(self, api=None, *, role: dict | None = None, tag: str = TAG, last: dict | None = None,
                  batch: str = "") -> dict:
-        """One reassess: the compact summary to the pool_reassess role (one call, system text cached), checked by
+        """One reassess: the compact summary to the pool_reassess role (one call), checked by
         code and applied; the code-only fallback when there is no API or no usable reply. Never raises for an API
         error: out["error"] names it (the loop handles a spent credit or a rate limit)."""
         summ = self.summary(last)
         out = {"how": "code", "model": None, "calls": 0, "tokens_in": 0, "tokens_out": 0, "cache_read": 0,
                "cost_usd": 0.0, "problems": [], "error": None}
         raw = None
+        if not (summ["batch"] if last is not None else summ["recent"]):
+            # nothing graded (every row errored or stayed open): no new information, so no call and no change
+            out.update(how="skipped", error="nothing graded", changes={"weights": {}, "retired": [], "retest": [],
+                                                                       "added": [], "why": "nothing graded"})
+            _append(self.dir / "reassess.jsonl", {"at": _dt.datetime.fromtimestamp(self.clock.time()).isoformat(
+                timespec="seconds"), "batch": batch, **{k: out[k] for k in ("how", "model", "tokens_in", "tokens_out",
+                                                                           "cost_usd", "problems", "error")},
+                "changes": out["changes"]})
+            return out
         if api is not None and role:
             try:
                 rep = api.complete(json.dumps(summ, separators=(",", ":"), sort_keys=True), model=role["model"],
@@ -773,6 +811,10 @@ class Pool:
         lines = [f"Today's pool ({plan['day']}): {len(plan['ids'])} requests from {len(items)}, {len(ran)} run so far.",
                  "By area (active/run): " + ", ".join(f"{a} {n}/{r}" for a, (n, r) in sorted(by.items())) + ".",
                  f"Weights: {w}. Retest queue: {len(st['retest'])}. Retired: {len(st['retired'])}."]
+        if st["broken"]:
+            b = sorted(st["broken"])
+            lines.append(f"Broken (failed {self.cfg['broken_after']} retests in a row, off the retest queue): "
+                         + ", ".join(b[:10]) + (f" and {len(b) - 10} more" if len(b) > 10 else "") + ".")
         if last[0]:
             lines.append(f"Last reassess: {last[0].get('how')} ({last[0].get('model') or 'no model'}), "
                          f"{last[0].get('tokens_in', 0)} tokens in, {last[0].get('tokens_out', 0)} out, "
@@ -784,9 +826,12 @@ def report_line(r: dict | None) -> str:
     """The batch report's Tokens line for one reassess."""
     if not r:
         return ""
+    if r.get("how") == "skipped":
+        return f"- Pool reassess: skipped ({r.get('error') or 'nothing graded'}), no call, 0 tokens."
     if r.get("how") == "model":
-        return (f"- Pool reassess: {r.get('model')}, 1 call, {r.get('tokens_in', 0)} tokens in "
-                f"({r.get('cache_read', 0)} cached), {r.get('tokens_out', 0)} out, ${float(r.get('cost_usd') or 0):.4f}.")
+        cached = f" ({r['cache_read']} cached)" if r.get("cache_read") else ""
+        return (f"- Pool reassess: {r.get('model')}, 1 call, {r.get('tokens_in', 0)} tokens in{cached}, "
+                f"{r.get('tokens_out', 0)} out, ${float(r.get('cost_usd') or 0):.4f}.")
     why = r.get("error") or ("off" if r.get("off") else "no model reply")
     return f"- Pool reassess: code-only fallback ({why}), 0 tokens" + (
         f", the failed call cost {r.get('tokens_in', 0)} in / {r.get('tokens_out', 0)} out" if r.get("calls") else "") + "."

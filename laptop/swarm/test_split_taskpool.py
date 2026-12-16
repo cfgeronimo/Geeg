@@ -192,6 +192,101 @@ class PoolTests(PoolBase):
         self.assertEqual((r2["how"], r2["error"]), ("code", "RateLimited"))
 
 
+def wide_bank(n=60):
+    """A made-up pool with many requests per area and a different number of level groups per area."""
+    levels = {"commands": [1], "tasks": [1, 2], "chat": [1, 2, 3], "memory": [2, 3], "complexity": [1, 2, 3],
+              "coding": [1, 4], "reasoning": [1, 2, 3, 4, 5]}
+    out = []
+    for a, lvs in levels.items():
+        for k in range(n):
+            out.append({"id": f"{a}-w{k:02d}", "area": "complexity" if a == "reasoning" else a, "set": "dev",
+                        "level": lvs[k % len(lvs)],
+                        "say": f"made up {a} request number {k}", "rubric": "reasoning" if a == "reasoning" else "x",
+                        "expect": {"all": [str(k)]}})
+    return out
+
+
+class RotationTests(PoolBase):
+    def wide(self, **settings):
+        return tp.Pool(self.dir, cases=wide_bank(), guard=None, settings={"per_template": 0, **settings},
+                       clock=self.clock)
+
+    def days(self, p, n, fail=()):
+        """n days: plan the day, record every planned request (the ones in fail always fail)."""
+        plans = []
+        for _ in range(n):
+            ids = p.plan_day()["ids"]
+            p.record([{"case": i, "pass": i not in fail, "level": 1} for i in ids], ids, "b")
+            plans.append(ids)
+            self.clock.t += DAY
+        return plans
+
+    def test_area_share_follows_weight_not_level_groups(self):
+        p = self.wide(day_size=14)
+        plans = self.days(p, 28)
+        items = p.by_id()
+        n = sum(len(x) for x in plans)
+        share = {a: sum(1 for ids in plans for i in ids if items[i]["area"] == a) / n for a in tp.AREAS}
+        for a, v in share.items():                     # reasoning (5 level groups) == commands (1)
+            self.assertLess(abs(v - 1 / 7), 0.2 / 7, (a, share))
+
+    def test_a_heavier_area_weight_draws_more(self):
+        p = self.wide(day_size=14)
+        st = p.state()
+        st["weights"] = {"chat": 3.0}
+        p.save_state(st)
+        plans = self.days(p, 14)
+        items = p.by_id()
+        cnt = {a: sum(1 for ids in plans for i in ids if items[i]["area"] == a) for a in tp.AREAS}
+        self.assertEqual(max(cnt, key=cnt.get), "chat", cnt)
+
+    def test_failed_retests_take_turns(self):
+        p = self.wide(day_size=10, retest_max=2, broken_after=99)
+        chronic = ["tasks-w01", "chat-w02", "coding-w03"]
+        p.record([{"case": i, "pass": False} for i in chronic], chronic, "b0")
+        self.clock.t += DAY
+        p.record([{"case": "memory-w04", "pass": False}], ["memory-w04"], "b1")
+        bad = set(chronic) | {"memory-w04"}
+        plans = self.days(p, 4, fail=bad)
+        drawn = {i for ids in plans for i in ids}
+        self.assertTrue(bad <= drawn, bad - drawn)       # every failing request is retested within a few days
+        for ids in plans:
+            self.assertLessEqual(len(bad & set(ids)), 2)
+
+    def test_chronic_failure_is_listed_broken_not_retested_every_day(self):
+        p = self.wide(day_size=10, retest_max=2, broken_after=3)
+        p.record([{"case": "tasks-w01", "pass": False}], ["tasks-w01"], "b0")
+        for _ in range(3):
+            self.clock.t += DAY
+            self.assertIn("tasks-w01", p.plan_day()["ids"])
+            p.record([{"case": "tasks-w01", "pass": False}], ["tasks-w01"], "b")
+        st = p.state()
+        self.assertNotIn("tasks-w01", st["retest"])
+        self.assertIn("tasks-w01", st["broken"])
+        self.assertIn("Broken", p.today_text())
+        self.assertIn("tasks-w01", p.today_text())
+        p.record([{"case": "tasks-w01", "pass": True}], ["tasks-w01"], "b")     # a pass clears it
+        self.assertNotIn("tasks-w01", p.state()["broken"])
+
+    def test_nothing_graded_makes_no_call(self):
+        p = self.wide(day_size=10)
+        e = p.draw("b1", 4, "AB")
+        last = p.record([{"case": i, "arm": "A", "pass": None} for i in e["ids"]], e["ids"], "b1")
+        self.assertEqual(last, {})
+        seen = []
+        api = FakeClaudeApi(lambda req: seen.append(req) or "{}", budget_usd=None)
+        r = p.reassess(api, role={"model": "claude-haiku-5-5", "effort": "low"}, last=last, batch="b1")
+        self.assertEqual(seen, [])
+        self.assertEqual((r["how"], r["error"], r["tokens_in"]), ("skipped", "nothing graded", 0))
+        self.assertIn("skipped (nothing graded)", tp.report_line(r))
+        self.assertEqual(p.state()["weights"], {})
+
+    def test_report_line_shows_cached_only_when_there_is_some(self):
+        r = {"how": "model", "model": "m", "tokens_in": 300, "tokens_out": 50, "cache_read": 0, "cost_usd": 0.001}
+        self.assertNotIn("cached", tp.report_line(r))
+        self.assertIn("(200 cached)", tp.report_line(dict(r, cache_read=200)))
+
+
 class LoopPool(Base):
     def setUp(self):
         super().setUp()

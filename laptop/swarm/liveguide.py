@@ -178,6 +178,9 @@ _VERBS = {"pass": "pass", "p": "pass", "passed": "pass", "ok": "pass", "done": "
           "fail": "fail", "f": "fail", "failed": "fail", "x": "fail", "❌": "fail",
           "skip": "skip", "s": "skip", "later": "skip", "n/a": "skip", "na": "skip",
           "odd": "odd", "weird": "odd"}
+# Words that also start ordinary sentences ("ok so how is the loop doing?", "later can you check the pool"):
+# an answer only when they are the whole message, or when an explicit check id follows ("ok CG12").
+_LOOSE = {"p", "ok", "done", "f", "x", "s", "later", "n/a", "na", "weird"}
 
 
 def parse_answer(text: str, ids=()) -> dict | None:
@@ -195,10 +198,12 @@ def parse_answer(text: str, ids=()) -> dict | None:
     m = re.match(r"^(\S+)\s*[:,-]?\s*(.*)$", t)
     if not m:
         return None
-    verb = _VERBS.get(m.group(1).lower().rstrip(":,.-"))
+    word = m.group(1).lower().rstrip(":,.-")
+    verb = _VERBS.get(word)
     if verb is None:
         return None
     rest = m.group(2).strip()
+    loose = word in _LOOSE and bool(rest)
     check = None
     idmap = {i.lower(): i for i in ids}
     for n in (2, 1):                                  # "10.3 g" (two words) or "CG12" / "Q3" (one)
@@ -209,6 +214,8 @@ def parse_answer(text: str, ids=()) -> dict | None:
                 check = idmap[cand]
                 rest = " ".join(words[n:]).lstrip(":,- ").strip()
                 break
+    if loose and check is None:                       # "ok so how is ..." is chat, not an answer
+        return None
     return {"verb": verb, "note": rest[:300], "check": check}
 
 

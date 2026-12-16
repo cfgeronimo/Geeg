@@ -88,6 +88,12 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(lg.parse_answer("skip part")["verb"], "skip_part")
         self.assertEqual(lg.parse_answer("back")["verb"], "back")
         self.assertIsNone(lg.parse_answer("what does CG12 test?"))
+        for t in ("ok so how is the loop doing?", "done with that, what failed last night?",
+                  "x marks the spot, explain the report", "later can you check the pool", "s what?"):
+            self.assertIsNone(lg.parse_answer(t, ids), t)
+        self.assertEqual(lg.parse_answer("ok")["verb"], "pass")
+        self.assertEqual(lg.parse_answer("x CG12 read-back said Testy", ids)["check"], "CG12")
+        self.assertEqual(lg.parse_answer("skip not installed yet")["note"], "not installed yet")
 
 
 class WalkTests(unittest.TestCase):
@@ -209,6 +215,44 @@ class AgentGuideTests(AgentBase):
         self.say(ag, cid, "pass")
         self.assertEqual(len(self.claude.seen), 2)
 
+    def test_loose_words_start_chat_not_answers(self):
+        ag = self.agent2("The loop is fine.", "Nothing failed.", "It means x.", "Sure.", settings={"live_guide": True})
+        cid = ag.new_conversation()["id"]
+        self.say(ag, cid, "start guide")
+        for i, t in enumerate(["ok so how is the loop doing?", "done with that, what failed last night?",
+                               "x marks the spot, explain the report", "later can you check the pool"]):
+            self.say(ag, cid, t)
+            self.assertEqual(len(self.claude.seen), i + 1, t)
+        self.assertEqual(ag.guide().state()["answers"], {})      # nothing recorded
+        out, text = self.say(ag, cid, "ok")                      # the whole message is still an answer
+        self.assertIn("S1: pass", text)
+        self.assertEqual(len(self.claude.seen), 4)
+
+    def test_finished_round_hands_the_chat_back_to_claude(self):
+        ag = self.agent2("Here you go.", settings={"live_guide": True})
+        cid = ag.new_conversation()["id"]
+        self.say(ag, cid, "start guide")
+        g = ag.guide()
+        for _ in range(len(g.live())):
+            out, text = self.say(ag, cid, "skip")
+        self.assertIn("last live check", text)
+        self.assertFalse(ag.guide_active(cid))
+        self.assertEqual(self.claude.seen, [])
+        self.say(ag, cid, "pass")                                # an ordinary message again
+        self.assertEqual(len(self.claude.seen), 1)
+
+    def test_switched_off_tools_are_not_sent(self):
+        ag = self.agent2("Fine.")
+        cid = ag.new_conversation()["id"]
+        self.say(ag, cid, "how is the loop doing?")
+        names = {t["name"] for t in self.claude.seen[0]["tools"]}
+        self.assertNotIn("live_checks", names)
+        self.assertNotIn("task_pool", names)
+        self.assertIn("loop_status", names)
+        ag._settings = {"live_guide": True}
+        (self.split / "settings.json").write_text(json.dumps({"rotating_pool": True}))
+        self.assertTrue({"live_checks", "task_pool"} <= {t["name"] for t in ag.tools()})
+
     def test_pool_words_only_when_the_pool_is_on(self):
         ag = self.agent2("I don't know.")
         cid = ag.new_conversation()["id"]
@@ -225,6 +269,13 @@ class AgentGuideTests(AgentBase):
         def spy(prompt, **kw):
             reqs.append((prompt, kw))
             return real(prompt, **kw)
+        with mock.patch.object(self.api, "complete", spy):
+            out, text = self.say(ag, cid, "reassess now")
+        self.assertIn("skipped (nothing graded)", text)         # nothing graded yet: no call at all
+        self.assertEqual(reqs, [])
+        p = ag.pool()
+        e = p.draw("b1", 2, "ab")
+        p.record([{"case": i, "pass": False} for i in e["ids"]], e["ids"], "b1")
         with mock.patch.object(self.api, "complete", spy):
             out, text = self.say(ag, cid, "reassess now")
         self.assertIn("Pool reassessed", text)

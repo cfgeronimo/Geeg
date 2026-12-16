@@ -549,12 +549,13 @@ class Agent:
         api = self.api
         cost, steps = 0.0, 0
         system = self.pack()
+        tools = self.tools()
         for steps in range(1, MAX_STEPS + 1):
             if cancel.is_set():
                 return {"ok": True, "stopped": True, "cost_usd": round(cost, 6)}
             msgs = self.api_messages(cid)
             try:
-                res = api.converse(msgs, model=model, system=system, tools=TOOLS, max_tokens=MAX_TOKENS,
+                res = api.converse(msgs, model=model, system=system, tools=tools, max_tokens=MAX_TOKENS,
                                    effort=effort, thinking="summarized", tag=TAG,
                                    on_event=lambda k, d: self._relay(k, d, emit), cancel=cancel)
             except Exception as e:      # noqa: BLE001 - say it plainly in the chat
@@ -605,6 +606,12 @@ class Agent:
         self.store.add(cid, "assistant", [], {"note": msg, "model": model})
         emit("note", {"text": msg})
         return {"ok": True, "cost_usd": round(cost, 6), "steps": steps}
+
+    def tools(self) -> list[dict]:
+        """The tools sent this turn: live_checks and task_pool only while their switch is on (fewer schema tokens)."""
+        on = {"live_checks": bool(self.settings().get("live_guide")),
+              "task_pool": bool(self.split_settings().get("rotating_pool"))}
+        return [t for t in TOOLS if on.get(t["name"], True)]
 
     @staticmethod
     def _relay(kind: str, data: dict, emit) -> None:
@@ -660,11 +667,13 @@ class Agent:
                 if a is not None:
                     if a["verb"] == "back":
                         return g.back()
-                    if a["verb"] == "skip_part":
-                        return g.skip_part()
                     if a["verb"] == "show":
                         return g.prompt()
-                    return g.answer(a["verb"], a["note"], a["check"])
+                    out = g.skip_part() if a["verb"] == "skip_part" else g.answer(a["verb"], a["note"], a["check"])
+                    if g.current() is None:           # the round is done: later chat goes to Claude again
+                        self.set_guide_active(cid, False)
+                        out += "\n\nThe guide is done for this round, so this chat goes back to Claude."
+                    return out
         if self.split_settings().get("rotating_pool"):
             if POOL_TODAY.match(t):
                 return self.pool().today_text()
@@ -696,6 +705,8 @@ class Agent:
             role = models.role("pool_reassess", rf if rf.exists() else None)
         r = self.pool().reassess(self.api if role else None, role=role, tag=TAG, batch="chat")
         ch = r.get("changes") or {}
+        if r.get("how") == "skipped":
+            return "Nothing to reassess: no graded pool results yet. " + taskpool.report_line(r).lstrip("- ")
         lines = ["Pool reassessed for tomorrow's draw.", taskpool.report_line(r).lstrip("- "),
                  f"Weights changed: {', '.join(f'{k} {v}' for k, v in sorted(ch.get('weights', {}).items())) or 'none'}; "
                  f"retired {len(ch.get('retired') or [])}, retest {len(ch.get('retest') or [])}, "

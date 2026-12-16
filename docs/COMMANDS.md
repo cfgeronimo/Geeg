@@ -563,7 +563,10 @@ cfg walks the live guide in the laptop app's Test agent chat; code walks it, so 
   if"); answer `pass`, `fail <note>`, `odd <note>`, `skip`; `skip part` skips the rest of a part (for a part not
   installed yet), `back` undoes the last answer, `next` shows the current check again, `FAIL CG12: <note>` answers
   a named check, `build 42a5413` notes the build, `guide summary`, `restart guide` (a new round), `resend loop`,
-  `stop guide`. Answers go to `C:\Geeg\testagent\live_checks.jsonl` (round, check, result, note, build); a round
+  `stop guide`. The short words `ok`, `done`, `p`, `x`, `f`, `s`, `later`, `na` count as an answer only as the
+  whole message (or before a check id, `ok CG12`), so "ok so how is the loop doing?" goes to Claude; a note
+  needs `pass`, `fail`, `skip` or `odd`. Once the round's last check is answered the chat goes back to Claude.
+  Answers go to `C:\Geeg\testagent\live_checks.jsonl` (round, check, result, note, build); a round
   picks up where it stopped in any chat and after a restart. A note that fails the privacy screen is not kept.
 - **What cfg is asked:** only the live checks: section 1's setup, the quick pass, the Step 10 parts and the
   command goals with no bank cases (CG97, CG99 and the 44 planned ones). The 64 built goals with cases in
@@ -571,7 +574,7 @@ cfg walks the live guide in the laptop app's Test agent chat; code walks it, so 
   in the split loop's inbox (section 17; needs `"commands_run": true` there), and `guide summary` shows that
   commands batch's results per goal once it has ended.
 - **Never sent to Claude:** these turns are kept for the page but left out of every later Claude request. The
-  model can read the summary with the `live_checks` tool.
+  model can read the summary with the `live_checks` tool (sent to the model only while `live_guide` is on).
 - **Tests:** `test_liveguide.py`.
 
 ## 19. The rotating task pool in the split loop (`rotating_pool`, off by default)
@@ -586,15 +589,20 @@ few tokens as possible (`split/taskpool.py`).
   `C:\Geeg\split\pool\`: `pool.jsonl` (generated part), `state.json`, `salt`, `days\<day>.json`, `draws.jsonl`,
   `reassess.jsonl`. `py -m split.taskpool generate|today|replay [--batch B]`.
 - **Daily rotation:** `pool_day_size` (24) requests a day, seeded by the day and the secret `salt` (made on first
-  use, never in the repo). Failed requests come back first (retest), then one per area (every area every day),
-  then by weight per area and area:level. Nothing run in the last `pool_no_repeat_days` (7) days comes back unless
-  it failed.
+  use, never in the repo). Failed requests come back first (retest, at most 6 a day, the ones seen longest ago
+  first; a failed retest goes to the back of the queue, and after 3 failed retests in a row a request is listed
+  as broken in `today's pool` instead of taking a slot every day), then one per area (every area every day), then
+  by weight in two steps: the area by its weight, then the level by its `area:level` weight times the square root
+  of how many requests it has, then a request at random. Nothing run in the last `pool_no_repeat_days` (7) days
+  comes back unless it failed.
 - **Batches:** case order and each case's arm order come from a seed of the salt, the day and the batch; the seed,
   the candidates and the draw are in `draws.jsonl` and the report, and `replay` gives the same draw back. Open
   steering reruns still go first; steering focus areas are drawn first. Always the API stand-ins, never the phones.
 - **Reassess:** after each pool batch code counts passes per area and level (no model). A compact summary (ids and
   counts only) goes to one call of the role `pool_reassess` (Haiku 5.5, low effort; `roles.json` can change it),
-  system text cached. Its JSON (weights, retire, retest, up to `pool_max_new` (3) new requests by template) is
+  the fixed system text marked for caching (at about 200 tokens it is under the minimum cacheable length, so in
+  practice it is sent uncached; the report shows a cached count only when there is one). A batch with no graded
+  rows makes no call and changes nothing ("skipped (nothing graded)"). Its JSON (weights, retire, retest, up to `pool_max_new` (3) new requests by template) is
   checked by code and shapes the next day's subset. No API, no credit, or a bad reply: a code-only fallback sets
   the weights from the pass rates. `"pool_reassess_model": false` keeps it code-only. The report's "Tokens and $"
   section has a "Pool reassess:" line with its tokens and cost.
@@ -602,5 +610,6 @@ few tokens as possible (`split/taskpool.py`).
   batches still win when asked.
 - **Words:** inbox `{"cmd": "pool", "do": "today"}` or `{"cmd": "pool", "do": "reassess"}`, or the steer text
   `today's pool` / `reassess pool` from Discord (answers in the devlog). In the Test agent chat: `today's pool`
-  and `reassess now` (answered by code; the reassess is the one cheap call). The model has the `task_pool` tool.
+  and `reassess now` (answered by code; the reassess is the one cheap call). The model has the `task_pool` tool
+  only while `rotating_pool` is on.
 - **Tests:** `test_split_taskpool.py`, `test_liveguide.py`.
