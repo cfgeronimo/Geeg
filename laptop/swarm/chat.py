@@ -93,6 +93,67 @@ def stream_llama(url: str, token: str | None, body: dict, on_reason, on_text, st
     return timings
 
 
+def ctx_for(w: dict, fetch, cache: dict) -> int:
+    """The worker's context window, read once from llama-server /props (phones often run 2,048)."""
+    key = (w["id"], w.get("model"))
+    if key not in cache:
+        n = 0
+        try:
+            p = fetch(c.worker_url(w) + "/props", w.get("token"), None, 3)
+            n = int((p.get("default_generation_settings") or {}).get("n_ctx") or p.get("n_ctx") or 0)
+        except Exception:  # a probe only: any failure means "unknown"
+            n = 0
+        if n <= 0:
+            return 8192 if w["id"] == "L1" else 2048  # unknown: guess on the safe side, don't cache
+        cache[key] = n
+    return cache[key]
+
+
+def fit_request(req: dict, n_ctx: int) -> dict:
+    """A swarm task's request trimmed to the worker's window (used for /v1 and jobs)."""
+    msgs = req.get("messages") or [{"role": "user", "content": req.get("prompt", "")}]
+    out = max(96, min(int(req.get("max_tokens", 256)), n_ctx // 3))
+    fitted, cut = fit_messages(msgs, n_ctx - out - 96)
+    if not cut and out == int(req.get("max_tokens", 256)):
+        return req
+    r = {k: v for k, v in req.items() if k != "prompt"}
+    r.update(messages=fitted, max_tokens=out)
+    return r
+
+
+def est_tokens(msgs: list[dict]) -> int:
+    """Rough and on the safe side: about 3 characters a token, plus a little per message."""
+    return sum(len(m["content"]) // 3 + 8 for m in msgs)
+
+
+def fit_messages(msgs: list[dict], budget: int) -> tuple[list[dict], int]:
+    """Shrink a prompt until it fits `budget` tokens: oldest history first, then the
+    'Keep in mind' block line by line from its end, then the persona. Keeps the newest user turn."""
+    msgs = [dict(m) for m in msgs]
+    cut = 0
+    budget = max(budget, 64)
+    while est_tokens(msgs) > budget:
+        convo = [i for i, m in enumerate(msgs) if m["role"] != "system"]
+        keep_i = next((i for i, m in enumerate(msgs) if i > 0 and m["role"] == "system"), None)
+        if len(convo) > 1:
+            msgs.pop(convo[0]); cut += 1
+        elif keep_i is not None:
+            lines = msgs[keep_i]["content"].split("\n")
+            if len(lines) > 2:
+                msgs[keep_i]["content"] = "\n".join(lines[:-1])
+            else:
+                msgs.pop(keep_i)
+            cut += 1
+        else:
+            over = (est_tokens(msgs) - budget) * 3 + 3
+            m = msgs[-1] if msgs[0]["role"] != "system" or len(msgs[0]["content"]) < over + 40 else msgs[0]
+            m["content"] = m["content"][:max(40, len(m["content"]) - over)]
+            cut += 1
+            if est_tokens(msgs) > budget and len(m["content"]) <= 40:
+                break
+    return msgs, cut
+
+
 class ChatEngine:
     def __init__(self, mind, vault, learner, store, classify, post=None, search=web_search, streamer=stream_llama):
         self.mind, self.vault, self.learner, self.store = mind, vault, learner, store
@@ -110,6 +171,9 @@ class ChatEngine:
             return ws["L1"]
         live = [w for w in ws.values() if c.is_available(w, now)]
         return self.learner.pick({"request": {"kind": "chat", "prompt": "x"}}, live) if live else None
+
+    def ctx_for(self, w: dict) -> int:
+        return ctx_for(w, self.post, self.__dict__.setdefault("_ctx", {}))
 
     # ----- building the prompt -----
     def system_text(self) -> str:
@@ -168,7 +232,8 @@ class ChatEngine:
         if keep:
             msgs.append({"role": "system", "content": keep})
         hist = [m for m in conv["messages"] if m["id"] > (conv.get("summarized_upto") or 0)][-KEEP_RECENT:]
-        msgs += [{"role": m["role"], "content": m["content"]} for m in hist if m["role"] in ("user", "assistant")]
+        msgs += [{"role": m["role"], "content": m["content"]} for m in hist
+                 if m["role"] in ("user", "assistant") and not m["content"].startswith("(No answer:")]
         return msgs
 
     # ----- one turn -----
@@ -233,7 +298,14 @@ class ChatEngine:
                     reasoning.append(s)
                     emit("reasoning", {"text": s})
 
-                body = {"messages": msgs, "max_tokens": int(opts.get("max_tokens", 3000 if think else 1200)),
+                n_ctx = self.ctx_for(w)
+                want_out = int(opts.get("max_tokens", 3000 if think else 1200))
+                out_tokens = max(128, min(want_out, n_ctx // 3))
+                msgs, trimmed = fit_messages(msgs, n_ctx - out_tokens - 96)
+                if trimmed:
+                    meta["trimmed"] = trimmed
+                    emit("step", {"text": f"Shortened the context to fit {w['id']} ({n_ctx} tokens)"})
+                body = {"messages": msgs, "max_tokens": out_tokens,
                         "chat_template_kwargs": {"enable_thinking": think}, "cache_prompt": True}
                 timings = self.streamer(c.worker_url(w), w.get("token"), body, on_reason, on_text, stop)
                 meta["tg_tps"] = (timings or {}).get("predicted_per_second")
@@ -246,6 +318,8 @@ class ChatEngine:
         text_out = "".join(answer).strip()
         if reasoning:
             meta["reasoning"] = "".join(reasoning)[-8000:]
+        if not text_out and not reasoning and meta.get("error"):
+            text_out = f"(No answer: {meta['error']})"
         if text_out or reasoning:
             meta["message_id"] = self.mind.add_message(cid, "assistant", text_out or "(stopped while thinking)", meta)
         emit("done", meta)
@@ -257,6 +331,9 @@ class ChatEngine:
         w = self.target("auto")
         if not w:
             return None
+        n_ctx = self.ctx_for(w)
+        max_tokens = max(96, min(max_tokens, n_ctx // 3))
+        msgs, _ = fit_messages(msgs, n_ctx - max_tokens - 96)
         try:
             r = self.post(c.worker_url(w) + "/v1/chat/completions", w.get("token"),
                           {"messages": msgs, "max_tokens": max_tokens, "chat_template_kwargs": {"enable_thinking": False}},

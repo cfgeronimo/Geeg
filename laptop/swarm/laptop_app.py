@@ -59,6 +59,7 @@ from experiments import Experiments
 from learner import DEFAULT_KIND, MIN_MODEL_B, Learner, model_key
 from vault import Vault
 import web_mind
+import chat
 from chat import ChatEngine
 from mind import Mind
 
@@ -154,6 +155,9 @@ class LearningDispatcher(c.Dispatcher):
         return started
 
     def run(self, t: dict, w: dict):
+        # phones often run a 2,048-token window: trim persona + history so the prompt fits
+        n_ctx = chat.ctx_for(w, self.fetch, self.__dict__.setdefault("_ctx", {}))
+        t = {**t, "request": chat.fit_request(t["request"], n_ctx)}
         super().run(t, w)
         after = self.store.get(t["id"]) or {}
         kind = t["request"].get("kind") or DEFAULT_KIND
@@ -659,7 +663,13 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                 v = handoff_view(store, jobs, v["id"])
             if v["text"] is None:
                 return self.send(502, {"error": {"message": f"geeg: {v['state']}: {v['error'] or 'no answer'}"}})
-            label = f"{model} via {v['worker'] or 'swarm'}"
+            # the N30 shows this as "who answered": worker and model, e.g. "P2 qwen3.5-2b-q8"
+            if model.startswith("cloud-"):
+                label = f"{model} via {v['worker']}"
+            elif v["worker"]:
+                label = f"{v['worker']} {model_key(jobs.worker_model(v['worker']))}"
+            else:
+                label = f"swarm ({model})"
             if b.get("stream"):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")

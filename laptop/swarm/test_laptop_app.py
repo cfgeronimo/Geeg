@@ -287,6 +287,7 @@ class HttpTest(unittest.TestCase):
                                                      "messages": [{"role": "user", "content": "hello"}]}, tok=PHONE)
         self.assertEqual(code, 200)
         self.assertEqual(r["choices"][0]["message"]["content"], "answer from L1")
+        self.assertTrue(r["model"].startswith("L1 "))   # the N30 shows "worker model" as who answered
         code, txt = self.call("/v1/chat/completions", {"model": "geeg-auto", "stream": True,
                                                        "messages": [{"role": "user", "content": "hi"}]}, tok=PHONE, raw=True)
         self.assertEqual(code, 200)

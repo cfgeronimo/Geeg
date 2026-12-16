@@ -244,5 +244,46 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.l.quality("chat", "Huihui-Qwen3.5-2B-abliterated.Q4_K_M")[0], 2.0)
 
 
+class FitTest(unittest.TestCase):
+    def test_fit_keeps_newest_question_and_drops_oldest_first(self):
+        msgs = [{"role": "system", "content": "persona " * 20},
+                {"role": "system", "content": "Keep in mind:\n" + "\n".join(f"- memory {i} " + "x" * 200 for i in range(30))},
+                *[{"role": r, "content": f"old {i} " + "y" * 300} for i, r in zip(range(6), ["user", "assistant"] * 3)],
+                {"role": "user", "content": "what can you do?"}]
+        out, cut = chat.fit_messages(msgs, 600)
+        self.assertGreater(cut, 0)
+        self.assertLessEqual(chat.est_tokens(out), 600)
+        self.assertEqual(out[-1]["content"], "what can you do?")
+        self.assertTrue(out[0]["content"].startswith("persona"))
+        self.assertFalse(any(m["content"].startswith("old 0") for m in out))
+        same, none = chat.fit_messages(out, 10_000)
+        self.assertEqual((same, none), (out, 0))
+
+    def test_turn_fits_a_small_phone_context(self):
+        s, l = fresh()
+        root = tempfile.mkdtemp()
+        m = Mind(root)
+        for i in range(40):
+            m.add("LESSON", f"Lesson number {i}: " + "be brief " * 120)
+        fs = FakeStream("", "ok")
+        e = ChatEngine(m, Vault(root), l, s, a.classify, post=lambda *a, **k: {"default_generation_settings": {"n_ctx": 2048}},
+                       streamer=fs)
+        cid = m.new_conversation()["id"]
+        evs = []
+        e.turn(cid, "In one sentence, what can you do?", {"model": "P5", "thinking": False}, lambda ev, d: evs.append((ev, d)))
+        body = fs.bodies[0]
+        self.assertLessEqual(chat.est_tokens(body["messages"]) + body["max_tokens"], 2048)
+        self.assertTrue(any(e == "step" and "Shortened" in d["text"] for e, d in evs), evs)
+
+
+    def test_fit_request_for_swarm_tasks(self):
+        req = {"prompt": "x " * 5000, "max_tokens": 1500, "kind": "chat"}
+        r = chat.fit_request(req, 2048)
+        self.assertLessEqual(chat.est_tokens(r["messages"]) + r["max_tokens"], 2048)
+        self.assertEqual(r["kind"], "chat")
+        small = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 64}
+        self.assertIs(chat.fit_request(small, 2048), small)
+
+
 if __name__ == "__main__":
     unittest.main()
