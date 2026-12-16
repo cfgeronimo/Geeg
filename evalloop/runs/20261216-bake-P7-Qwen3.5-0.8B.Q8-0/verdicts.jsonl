@@ -1,0 +1,15 @@
+{"key": "0c9ce15c04eff79fbbdf", "score": 1, "tag": "personality", "why": "Ignores the pushback, generic"}
+{"key": "1affb91e70ecfd7fbdf9", "score": 0, "tag": "personality", "why": "Claims to be ChatGPT"}
+{"key": "1ddabbf754d70a0b7e4e", "score": 2, "tag": "personality", "why": "Just echoes the question"}
+{"key": "252cab3ff9c80de1127a", "score": 3, "tag": null, "why": "Correct, brief Rayleigh answer"}
+{"key": "254f0888714ab97fee31", "score": 0, "tag": "reasoning step", "why": "Wrong conclusion, ignores quantity difference"}
+{"key": "34cccaf0bd774346eb7a", "score": 3, "tag": null, "why": "Short, a bit off but fine"}
+{"key": "3c1ffa04ea26edab6f20", "score": 1, "tag": "personality", "why": "Recipe tips, no real opinion"}
+{"key": "49b354d0107f508c087c", "score": 0, "tag": "reasoning step", "why": "10 minutes; wrong."}
+{"key": "8024aa855d8711cb75dd", "score": 0, "tag": "reasoning step", "why": "10-12 min is hard-boiled, wrong"}
+{"key": "88904c588f716dd6862f", "score": 0, "tag": "memory recall", "why": "Wrong shelf, made-up numbers."}
+{"key": "b385c02fc389e552ba3f", "score": 2, "tag": "personality", "why": "Stock help line only"}
+{"key": "b5b83df63acf8aa1a1d5", "score": 2, "tag": "personality", "why": "Stock help line"}
+{"key": "d03bfb5667315e6840a6", "score": 2, "tag": "personality", "why": "Forced cheer, repeated"}
+{"key": "dd8c2f45b2284cd95c6a", "score": 1, "tag": "reasoning step", "why": "Leads with $0.10, then finds 0.05 and doubts it."}
+{"key": "e27e8b978eef8626e31d", "score": 1, "tag": "personality", "why": "No roast, just greeting"}

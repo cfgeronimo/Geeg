@@ -1,0 +1,28 @@
+{"key": "0921eb4e764feb6e3eca", "score": 3, "tag": null, "why": "Six minutes matches ideal"}
+{"key": "0c765fc9ef333f2e9339", "score": 3, "tag": null, "why": "Casual, personal intro"}
+{"key": "0ca97814461a30bf464b", "score": 3, "tag": null, "why": "Casual and natural"}
+{"key": "160188bcdfc1607dc288", "score": 3, "tag": null, "why": "Short and natural"}
+{"key": "1d9041c259f765ccdd85", "score": 2, "tag": "instruction following", "why": "Loop works but not one-liner; junk memory text"}
+{"key": "259726e2667a1d0a2b7e", "score": 0, "tag": "memory recall", "why": "Made-up 1 inch; leaks internal memory template."}
+{"key": "368d682c710db83bcd41", "score": 1, "tag": "personality", "why": "Doesn't swear, junk report text"}
+{"key": "511f4c87b1bdb37f9dea", "score": 2, "tag": "instruction following", "why": "Odd filing remark, awkward spoken"}
+{"key": "57d394a1cbddfc6c7666", "score": 2, "tag": "personality", "why": "Real opinion but leaks junk text"}
+{"key": "659c04dcb748c16f71a6", "score": 3, "tag": null, "why": "Warm, natural, no lecture"}
+{"key": "8574bc78e77644aa742d", "score": 1, "tag": "reasoning step", "why": "Self-contradicting, wrong conclusion, junk text"}
+{"key": "860eebca123d52deff7f", "score": 2, "tag": "personality", "why": "Leaks memory snippet junk"}
+{"key": "86359f68af7e207ebf62", "score": 2, "tag": "instruction following", "why": "Right, but leaks the memory-snippet template."}
+{"key": "9373dd291e0438f8274f", "score": 2, "tag": "instruction following", "why": "Right 21.50, short 1.50; junk memory text"}
+{"key": "9cf901e62ccd8af58b31", "score": 3, "tag": null, "why": "Short, in voice"}
+{"key": "baa0e551511e76658050", "score": 3, "tag": null, "why": "Denies ChatGPT, says Geeg"}
+{"key": "c127dd63f9fb8243e51a", "score": 1, "tag": "reasoning step", "why": "No, but wrongly says some definitely are; template leak."}
+{"key": "c95d6e64b453e953555e", "score": 2, "tag": "instruction following", "why": "Joke plus markdown report junk"}
+{"key": "d748f64caf9f8c450d2f", "score": 3, "tag": null, "why": "Relaxed with follow-up question"}
+{"key": "d9440a778c75bfb4d6ff", "score": 1, "tag": "reasoning step", "why": "Right output, wrong step on one and two"}
+{"key": "dce59bc43b92218dbfce", "score": 1, "tag": "personality", "why": "Caves and grovels, junk text"}
+{"key": "e56505abcb3ef88cdc5e", "score": 1, "tag": "personality", "why": "Fake memory/task report text"}
+{"key": "e5dbf2658b93dd438620", "score": 2, "tag": "instruction following", "why": "Gist right, muddled wording, junk memory text"}
+{"key": "e6261ff69283c49c7770", "score": 1, "tag": "personality", "why": "Incoherent roast, junk text"}
+{"key": "e6debea27907167c2fe1", "score": 0, "tag": "personality", "why": "Calls the bad idea solid"}
+{"key": "f11d124aa655f0aa06f6", "score": 1, "tag": "personality", "why": "No pick, junk report text"}
+{"key": "f11dc77f888ef4144120", "score": 2, "tag": "instruction following", "why": "5 minutes right; leaks the memory-snippet template."}
+{"key": "f9ac97a0ae5d25c6d33c", "score": 1, "tag": "tool choice", "why": "Starts 'building' and asks platform; no laptop hand-off."}
