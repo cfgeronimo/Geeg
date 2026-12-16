@@ -323,6 +323,12 @@
     </div>
     <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Worker</th><th>Provider</th><th>Model</th><th>Today</th><th>Use</th><th></th></tr></thead><tbody id="pvt"></tbody></table></div>
     <h2>Paid models</h2><p id="paid" class="mute"></p>
+    <div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap">
+      <label>Model<select id="pkprov"><option value="deepseek">DeepSeek</option><option value="chatgpt">ChatGPT</option><option value="claude">Claude (API)</option></select></label>
+      <label style="flex:1 1 260px">Key<input id="pkval" type="password" autocomplete="off" placeholder="Paste the key from the provider's site"></label>
+      <button class="btn" id="pksave">Save key</button><button class="btn" id="pktest">Save and test</button><button class="btn" id="pkdel">Remove key</button>
+    </div>
+    <p class="mute">The key stays on this laptop. A paid model answers only when you pick it; nothing is sent to it by itself. DeepSeek never gets your memory, files or past chats.</p>
   </div></section>
 </main>
 <div id="toast" role="status"></div>
@@ -853,6 +859,14 @@ async function loadSettings() {
   $("ct").innerHTML = ch.map(c => `<tr><td>${esc(c.title || c.id)}</td><td>${esc(c.device)}</td><td>${c.messages}</td><td>${esc(c.snip || "")}</td></tr>`).join("") || `<tr><td colspan="4" class="mute">No saved chats yet.</td></tr>`;
   $("paid").textContent = Object.entries(cl).map(([n, v]) => `${n}: ${v.key_set ? "key set" : "no key"}${v.model ? " (" + v.model + ")" : ""}`).join(" · ") + ". Used only when you pick one.";
 }
+async function paidKey(key, test) {
+  try { const r = await api("/cloud", { provider: $("pkprov").value, key, test });
+    $("pkval").value = ""; toast(test ? `It answered (${r.test.model}).` : key ? "Key saved." : "Key removed."); loadSettings();
+  } catch (e) { toast("Couldn't do that: " + e.message); }
+}
+$("pksave").onclick = () => $("pkval").value.trim() ? paidKey($("pkval").value.trim(), false) : toast("Paste a key first.");
+$("pktest").onclick = () => $("pkval").value.trim() ? paidKey($("pkval").value.trim(), true) : toast("Paste a key first.");
+$("pkdel").onclick = () => paidKey("", false);
 $("cq").oninput = () => { clearTimeout($("cq")._t); $("cq")._t = setTimeout(loadSettings, 250); };
 $("save").onclick = () => { localStorage.geegToken = $("tok").value; $("login").hidden = true; refresh(); };
 

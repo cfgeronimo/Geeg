@@ -29,7 +29,7 @@ PORT, STUB_PORT = 8779, 18091      # 8779 is what the phone's test build (app.ge
 LIVE_PORTS = (8770, 8771, 8091, 8092, 8093, 8096, 8080)
 LIVE_ROOTS = (r"c:\geeg", r"d:\geeg")
 DEAD = "http://127.0.0.1:9"          # a port nothing listens on: calls to it fail at once
-PROVIDER_KEYS = ("ANTHROPIC_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY")
+PROVIDER_KEYS = ("ANTHROPIC_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY")
 
 
 def default_root() -> Path:

@@ -1098,6 +1098,21 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                     return self.send(201, tests.start(int(b.get("exp_id", 0)), str(b.get("worker", ""))))
                 except ValueError as err:
                     return self.send(400, {"error": str(err)})
+            if parts == ["cloud"]:      # a pasted key for a paid model: kept on the laptop, never shown again
+                if not self.gate(False):
+                    return
+                b = self.body()
+                if b is None:
+                    return
+                try:
+                    cloud.set_key(str(b.get("provider") or ""), b.get("key") if isinstance(b.get("key"), str) else None)
+                    if b.get("test"):
+                        with cloud_lock:
+                            r = cloud.complete(str(b["provider"]), [{"role": "user", "content": "Reply with the single word: ready"}], 16)
+                        return self.send(200, {**cloud.available(), "test": {"ok": True, "model": r["model"]}})
+                except cloud.CloudError as e:
+                    return self.send(400, {"error": str(e)})
+                return self.send(200, cloud.available())
             if parts == ["handoff"]:
                 if not self.gate(True):
                     return
@@ -1199,6 +1214,11 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
 
         def paid(self, provider: str, msgs: list[dict], max_tokens: int) -> dict:
             """Only reached when cfg named a paid model for this request. Labelled, one at a time."""
+            n = cloud.name_of(provider)
+            why = screen.check_messages(msgs) if n in cloud.NO_PERSONAL else None
+            if why:      # the same rule as for worker phones and free hosted models, until cfg says otherwise
+                return {"id": "c0", "state": "failed", "progress": "failed", "worker": None, "text": None, "final": True,
+                        "error": f"That stays on the laptop ({why}); {cloud.PROVIDERS[n]['label']} was not asked."}
             with cloud_lock:
                 try:
                     r = cloud.complete(provider, msgs, max_tokens)

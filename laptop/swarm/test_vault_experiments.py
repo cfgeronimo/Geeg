@@ -204,6 +204,41 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.call("/storage", tok=PHONE)[0], 401)
         self.assertEqual(len(self.call("/storage")[1]["backups"]), 1)
 
+    def test_deepseek_is_an_option_with_a_pasted_key_and_never_gets_personal_text(self):
+        import tempfile as tf
+        from pathlib import Path
+        f = Path(tf.mkdtemp()) / "paid_keys.json"
+        with mock.patch.dict(os.environ, {"GEEG_PAID_KEYS": str(f)}):
+            os.environ.pop("DEEPSEEK_API_KEY", None)
+            self.assertFalse(cloud.available()["deepseek"]["key_set"])
+            with self.assertRaisesRegex(cloud.CloudError, "Settings"):
+                cloud.complete("deepseek", [{"role": "user", "content": "hi"}])
+            with self.assertRaises(cloud.CloudError):
+                cloud.set_key("deepseek", "short")
+            self.assertTrue(cloud.set_key("deepseek", "sk-test-0123456789"))
+            self.assertEqual(cloud.available()["deepseek"], {"key_set": True, "model": "deepseek-flash"})
+            seen = {}
+
+            def post(url, headers, body, timeout=120):
+                seen.update(url=url, headers=headers, body=body)
+                return {"choices": [{"message": {"content": "ready", "reasoning_content": "hidden"}}]}
+            r = cloud.complete("deepseek", [{"role": "user", "content": "hi"}], 50, post=post)
+            self.assertEqual((r["text"], r["label"], r["model"]), ("ready", "DeepSeek (paid)", "deepseek-flash"))
+            self.assertEqual(seen["url"], "https://api.deepseek.com/chat/completions")
+            self.assertEqual(seen["headers"]["Authorization"], "Bearer sk-test-0123456789")
+            self.assertEqual(seen["body"]["thinking"], {"type": "disabled"})
+
+            def refused(url, headers, body, timeout=120):
+                import urllib.error
+                raise urllib.error.HTTPError(url, 401, "sk-test-0123456789 is wrong", {}, None)
+            with self.assertRaises(cloud.CloudError) as e:
+                cloud.complete("deepseek", [{"role": "user", "content": "hi"}], post=refused)
+            self.assertIn("the key was refused", str(e.exception))
+            self.assertNotIn("sk-test", str(e.exception))
+            self.assertFalse(cloud.set_key("deepseek", ""))                    # removed again
+            self.assertNotIn("sk-test", f.read_text())
+        self.assertIn("deepseek", cloud.NO_PERSONAL)
+
     def test_cloud_only_when_named(self):
         with mock.patch.object(cloud, "complete", return_value={"text": "paid answer", "label": "Claude (paid)",
                                                                   "provider": "claude", "model": "m"}) as cm:
@@ -216,6 +251,26 @@ class HttpTest(unittest.TestCase):
             # an ordinary request never goes to the cloud
             self.call("/v1/chat/completions", {"model": "geeg-auto", "messages": [{"role": "user", "content": "hi"}]})
             self.assertEqual(cm.call_count, 2)
+            # DeepSeek is asked only when named, and not with cfg's personal text
+            code, v = self.call("/handoff", {"text": "email me at los.test@example.com about the trip", "cloud": "deepseek"}, tok=PHONE)
+            self.assertEqual(v["state"], "failed")
+            self.assertIn("stays on the laptop", v["error"])
+            self.assertEqual(cm.call_count, 2)
+            code, v = self.call("/handoff", {"text": "what is the capital of France", "cloud": "deepseek"}, tok=PHONE)
+            self.assertEqual(cm.call_count, 3)
+
+    def test_a_paid_key_is_pasted_over_the_api_and_never_read_back(self):
+        f = os.path.join(tempfile.mkdtemp(), "paid_keys.json")
+        with mock.patch.dict(os.environ, {"GEEG_PAID_KEYS": f}):
+            code, r = self.call("/cloud", {"provider": "deepseek", "key": "sk-test-0123456789"}, tok=PHONE)
+            self.assertEqual(code, 401)                                        # the phone key cannot set it
+            code, r = self.call("/cloud", {"provider": "deepseek", "key": "sk-test-0123456789"})
+            self.assertEqual((code, r["deepseek"]["key_set"]), (200, True))
+            self.assertNotIn("sk-test", json.dumps(r))
+            code, r = self.call("/cloud", {"provider": "bard", "key": "sk-test-0123456789"})
+            self.assertEqual(code, 400)
+            code, r = self.call("/cloud", {"provider": "deepseek", "key": ""})
+            self.assertFalse(r["deepseek"]["key_set"])
 
     def test_experiments_api(self):
         code, e = self.call("/experiments", {"kind": "draft", "model": "X-2B"})
