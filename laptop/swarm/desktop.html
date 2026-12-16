@@ -683,7 +683,10 @@ $("go").onclick = async () => {
 async function loadSettings() {
   loadHelm().catch(() => {});
   const [st, ch, pr, cl] = await Promise.all([api("/storage"), api("/archive/chats?q=" + encodeURIComponent($("cq").value)), api("/pair"), api("/cloud")]);
-  $("pair").textContent = pr.phone_token ? `Address ${pr.url} · phone key ${pr.phone_token}. ${pr.note}` : "No phone key set.";
+  if (pr.phone_token) { $("pair").innerHTML = `Address ${esc(pr.url)} · phone key <span id="pkey">hidden</span> <button class="btn small" id="pkshow">Show</button> <button class="btn small" id="pkcopy">Copy</button><br>${esc(pr.note)}`;
+    $("pkshow").onclick = () => { const on = $("pkey").textContent === "hidden"; $("pkey").textContent = on ? pr.phone_token : "hidden"; $("pkshow").textContent = on ? "Hide" : "Show"; };
+    $("pkcopy").onclick = () => { navigator.clipboard.writeText(pr.phone_token); toast("Phone key copied."); };
+  } else $("pair").textContent = "No phone key set.";
   $("disk").textContent = `${st.root}: ${st.free_gb} GB free of ${st.total_gb} GB, ${st.backups.length} backups kept.`;
   $("ct").innerHTML = ch.map(c => `<tr><td>${esc(c.title || c.id)}</td><td>${esc(c.device)}</td><td>${c.messages}</td><td>${esc(c.snip || "")}</td></tr>`).join("") || `<tr><td colspan="4" class="mute">No saved chats yet.</td></tr>`;
   $("paid").textContent = Object.entries(cl).map(([n, v]) => `${n}: ${v.key_set ? "key set" : "no key"}${v.model ? " (" + v.model + ")" : ""}`).join(" · ") + ". Used only when you pick one.";
