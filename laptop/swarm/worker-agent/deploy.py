@@ -134,6 +134,14 @@ def main(argv: list[str]) -> int:
     if len(argv) < 2 or argv[0] not in ("install", "setup", "agent", "status"):
         print(__doc__)
         return 2
+    if argv[0] in ("install", "setup", "agent"):  # 7.10: nothing goes to the phones unless the privacy gate passes
+        sys.path.insert(0, str(HERE.parent))
+        import privacy
+        ok, out = privacy.gate_passes()
+        if not ok:
+            print(json.dumps({"error": "privacy gate failed (py -m unittest test_privacy_gate): not deploying",
+                              "detail": out[-600:]}))
+            return 1
     fn = {"install": cmd_install, "setup": cmd_setup, "agent": cmd_agent, "status": cmd_status}[argv[0]]
     for wid, w in p.targets(argv[1]):
         try:

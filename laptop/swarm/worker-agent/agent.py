@@ -34,6 +34,23 @@ WM_PATH = HOME / "geeg" / "work_memory.db"  # this phone's work memory (workmem.
 NOTE_BUDGET = 1400  # characters of work memory a prompt may carry (small phones run a 2k-token context)
 
 
+_N_CTX = []
+
+
+def note_budget() -> int:
+    """About 10% of this phone's context window for notes (4 characters a token): ~820 characters on a 2k phone,
+    ~1,640 on a 4k one. Falls back to NOTE_BUDGET when the model server can't say."""
+    if not _N_CTX:
+        try:
+            req = urllib.request.Request(CONF["llm"] + "/props", headers={"Authorization": f"Bearer {CONF['token']}"})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                p = json.loads(r.read())
+            _N_CTX.append(int(p.get("default_generation_settings", {}).get("n_ctx") or p.get("n_ctx") or 0))
+        except Exception:
+            return NOTE_BUDGET
+    return int(_N_CTX[0] * 0.10 * 4) if _N_CTX[0] else NOTE_BUDGET
+
+
 def memory_for(task: dict, kinds, query: str, limit: int = 3) -> list[dict]:
     """What the swarm learned that fits this job: this phone's copy of the shared pool plus the packet's picks.
     Nothing when the job says memory_off (used to measure the phones without lessons)."""
@@ -42,14 +59,16 @@ def memory_for(task: dict, kinds, query: str, limit: int = 3) -> list[dict]:
     if x.get("memory_off"):
         return []
     items = list(x.get("memory") or [])
+    states = ("trial", "proven") if task.get("lane") == "practice" else ("proven",)  # 7.9: trial only in practice
     wm = workmem.WorkMemory(WM_PATH)
     try:
-        items += wm.search(query, kinds, limit, ttype=task.get("type"))
+        items += wm.search(query, kinds, limit, ttype=task.get("type"), states=states)
     finally:
         wm.close()
     seen, out, size = set(), [], 0
+    budget = note_budget()
     for it in workmem.scrub(items):
-        if it["hid"] in seen or it["kind"] not in kinds or size + len(it["text"]) > NOTE_BUDGET:
+        if it["hid"] in seen or it["kind"] not in kinds or size + len(it["text"]) > budget:
             continue
         seen.add(it["hid"])
         out.append(it)

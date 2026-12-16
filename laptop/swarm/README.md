@@ -227,3 +227,37 @@ with backoff, log `C:\Geeg\coordinator-8771.log`). The scheduled task "Geeg Swar
     schtasks /Delete /TN "Geeg Swarm Coordinator" /F
 
 then stop the pythonw processes running `run_coordinator.pyw` and `coordinator.py`.
+
+## Nothing personal to workers (plan 7.10): the privacy gate
+
+Every route that sends text to a phone goes through one screen, `privacy.gate()`, right before it sends:
+agent packets (`/agent/next`: real, overnight, shadow and practice jobs, `/jobs` parts and their context blocks,
+`/check`), the shared-pool sync (`/agent/memory`), and the older `/tasks` route to a phone's model server. Submits
+are screened too, on every lane, and personal work is refused with a reason (422 for `/jobs` and `/tasks`).
+Personal means: tagged personal/private/contact/..., marked `"personal": true`, sourced from cfg's own words
+(`source` cfg/chat/voice/n30...), or text with an email, phone number, street address or a name on
+`C:\Geeg\deny_names.txt` (written by the laptop app; it stays on the laptop). Model files listed in
+`C:\Geeg\personal_models.txt`, with a `.personal` marker, or named personal/cfg are never pushed (H13). After a job
+the phone keeps no job text (H4) and its context cache holds work items only.
+
+The gate: `py -m unittest test_privacy_gate` (four checks, made-up facts only). `deploy.py install|setup|agent`
+and `provision.py push-bin|usb` refuse to push to phones unless it passes.
+
+Known limit: a pattern screen can't recognise a private sentence that has no name, number or mark in it. Keeping
+personal context out by construction is the laptop senders' job (H1, H2); this screen is the last check.
+
+## One learning loop (plan 7.9): pool states
+
+Every pool item has a state per model family (qwen, gemma, ...): `trial` when it arrives, `proven` once it helped at
+least twice and more often than it hurt, `retired` after 5 uses with no help (it stays on the laptop for the rule
+book, and leaves the phones). Counts per family: uses, helped, hurt. Scope: `all`, `family:<f>` or `device:<P3>`.
+Real work (and `/jobs` parts) gets proven items for the phone's family only; practice jobs try trial items. A graded
+job (known answer, hidden tests, a check) that fails counts as hurt; `POST /jobs/<id>/outcome {"passed": false}`
+counts hurt for a part. Phones add evidence only (verified fixes, patterns, findings; sources and failures);
+rules (`lesson`) come from the teacher or the laptop's rule book. Notes take about 10% of the phone's context.
+
+- `GET /pool?state=trial|proven|retired&limit=` (read-only): items with `state` (overall), `scope`, `source`,
+  `families` (counts) and `family_states`.
+- `POST /pool/rules {"rules": [{"kind", "ttype", "topic", "text", "evidence", "state": "trial|proven",
+  "scope", "source", "personal"}]}`: rules from the laptop's rule book; personal ones, or ones from cfg's words, are
+  refused for the workers' pool. Reply `{"added", "refused"}`.

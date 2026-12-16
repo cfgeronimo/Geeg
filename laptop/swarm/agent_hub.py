@@ -67,6 +67,8 @@ CREATE INDEX IF NOT EXISTS agent_tasks_state ON agent_tasks(state);
 
 # A job reaches a worker phone as a task-scoped packet: the task, one playbook section and task files. Nothing
 # personal (memory items, contacts, mail, N30 keys) ever goes to a worker; only these fields pass.
+# kinds a phone may add to the pool: evidence, never rules ("lesson" is the teacher's or the rule book's)
+PHONE_KINDS = ("fix", "pattern", "failed", "source", "finding", "question", "note")
 # (extra "expect" stays on the laptop: the phone never sees the answer)
 PACKET_EXTRA = ("hidden_tests", "template", "suite", "playbook", "files", "memory", "memory_off", "hint", "check", "context", "max_tokens")
 MEMORY_KINDS = {"coding": ("fix", "pattern", "failed", "lesson", "note"),
@@ -79,6 +81,15 @@ PERSONAL_TAGS = {"personal", "private", "contact", "contacts", "mail", "email", 
 def is_personal(item) -> bool:
     tags = item.get("tags") if isinstance(item, dict) else None
     return bool(tags) and bool({str(t).lower() for t in tags} & PERSONAL_TAGS)
+
+
+def model_family(model: str | None) -> str:
+    """qwen, gemma, llama, ... from a model file name (lessons are proven per family)."""
+    m = (model or "").lower()
+    for fam in ("gemma", "qwen", "llama", "phi", "mistral"):
+        if fam in m:
+            return fam
+    return m.split("-")[0] or "unknown"
 
 
 def number_after(label: str, text: str):
@@ -114,12 +125,10 @@ def in_window(hours: str, now: float) -> bool:
 
 
 def looks_personal(x) -> bool:
-    """Tagged personal, or text with an email, phone number, street address or a name on the deny list."""
-    if isinstance(x, dict):
-        return is_personal(x) or any(looks_personal(v) for v in x.values())
-    if isinstance(x, list):
-        return any(looks_personal(v) for v in x)
-    return isinstance(x, str) and workmem.personal(x, (), deny_names())
+    """Tagged or marked personal, from cfg's words, or text with an email, phone number, street address or a name on
+    the deny list: the one screen in privacy.py."""
+    import privacy
+    return privacy.screen(x) is not None
 
 
 def build_packet(task: dict, extra: dict) -> dict:
@@ -159,10 +168,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "worker-agent"))
 import workmem  # noqa: E402  (shared with the phones)
 
 
-def deny_names(root: Path = Path(os.environ.get("GEEG_ROOT", r"C:\Geeg"))) -> tuple:
-    """Names that must never go into work memory, one per line in C:\\Geeg\\deny_names.txt (laptop only)."""
-    f = root / "deny_names.txt"
-    return tuple(l.strip() for l in f.read_text(encoding="utf-8").splitlines() if l.strip()) if f.exists() else ()
+def deny_names() -> tuple:
+    """Names that must never go to a phone, one per line in C:\\Geeg\\deny_names.txt (laptop only)."""
+    import privacy
+    return privacy.deny_names()
 
 
 class AgentHub:
@@ -203,8 +212,8 @@ class AgentHub:
             lane = "shadow"
         if lane not in LANES:
             raise ValueError("lane one of " + ",".join(LANES))
-        if lane == "shadow" and (looks_personal(body.get("prompt")) or looks_personal(body.get("extra"))):
-            raise ValueError("shadow job refused: it contains personal items")
+        if looks_personal(body.get("prompt")) or looks_personal(body.get("extra")):  # every lane, not only shadow
+            raise ValueError(f"{lane} job refused: it contains personal items")
         t = body.get("type")
         if t not in TEMPLATES or not isinstance(body.get("prompt"), str) or not body["prompt"].strip():
             raise ValueError("need type " + "|".join(TEMPLATES) + " and a prompt")
@@ -371,6 +380,21 @@ class AgentHub:
 
     # ---- phone side ----
     def next_for(self, w: dict) -> dict:
+        """The next packet for this phone, through the privacy gate; a job the gate refuses fails and is never sent."""
+        import privacy
+        for _ in range(5):
+            p = self._next_for(w)
+            if not p:
+                return p
+            try:
+                return privacy.gate(p, "agent/next", w["id"])
+            except privacy.Refused as e:
+                with self.lock:
+                    self.db.execute("UPDATE agent_tasks SET state='failed', worker=NULL, result=? WHERE id=?",
+                                    (json.dumps({"text": str(e)}), p["task"]))
+        return {}
+
+    def _next_for(self, w: dict) -> dict:
         now = time.time()
         if w.get("cooling") or w.get("battery_flag") or w.get("low_batt") or not self.may_start(w["id"], now):
             return {}
@@ -400,11 +424,23 @@ class AgentHub:
             extra = json.loads(r["extra"] or "{}")
             if self.ctx and extra.get("ctx"):  # context by fingerprint: only what this phone doesn't hold
                 blocks = {b["h"]: b for b in self.ctx.text_of(extra["ctx"])}
-                ordered = [blocks[h] for h in extra.pop("ctx") if h in blocks]
+                mem = extra.get("ctx_mem") or {}
+                ok = self.allowed_states(r["lane"])
+                fam = model_family(w.get("model"))
+                drop = {h for h, hid in mem.items() if self.wm and (self.wm.state_for(hid, fam) not in ok or
+                        not self.wm.in_scope(self.wm.base(hid)[1], fam, w["id"]))}
+                if drop:  # pool items not proven for this phone's model family stay out of a real part
+                    keep = {h: hid for h, hid in mem.items() if h not in drop}
+                    self.db.execute("UPDATE agent_tasks SET extra=? WHERE id=?",
+                                    (json.dumps(dict(extra, ctx_mem=keep, ctx=[h for h in extra["ctx"] if h not in drop])),
+                                     r["id"]))
+                ordered = [blocks[h] for h in extra.pop("ctx") if h in blocks and h not in drop]
                 extra["context"], sent, ref = self.ctx.for_phone(w["id"], ordered)
                 self.ctx.record(r["id"], w["id"], sent, ref, len(ordered))
             if self.wm and r["type"] in MEMORY_KINDS and not extra.get("memory_off"):  # what any phone learned
-                extra["memory"] = self.wm.search(r["prompt"], MEMORY_KINDS[r["type"]], limit=3, ttype=r["type"])
+                extra["memory"] = self.wm.search(r["prompt"], MEMORY_KINDS[r["type"]], limit=3, ttype=r["type"],
+                                                 family=model_family(w.get("model")),
+                                                 states=self.allowed_states(r["lane"]), device=w["id"])
             tpl = extra.get("template") or self.choose_template(w["id"], r["type"], w.get("model"))
             if extra.get("memory_off"):  # measuring without lessons: no teacher tips either
                 tpl = tpl.split("+")[0]
@@ -452,16 +488,23 @@ class AgentHub:
                     self.db.execute("UPDATE agent_tasks SET state='pending', worker=NULL, extra=? WHERE id=?",
                                     (json.dumps(ex), tid))
         exr = json.loads(r["extra"] or "{}")
+        fam = model_family(r["model"] or w.get("model"))
+        graded = bool(exr.get("expect") or exr.get("hidden_tests") or r["type"] == "check")
+        won = bool(f("verified")) if graded else (True if f("verified") else None)  # failed a check = hurt
         if exr.get("ctx_mem"):  # a job part: the pool items it carried were in its prompt, so they were used (H17)
             body = dict(body, used=list(dict.fromkeys(list(body.get("used") or []) + list(exr["ctx_mem"].values()))))
         if self.ctx and ("cached_tokens" in body or "new_prompt_tokens" in body):
             self.ctx.record_tokens(tid, int(body.get("cached_tokens") or 0), int(body.get("new_prompt_tokens") or 0))
         if self.wm:  # into the shared pool (scrubbed again here: the deny list is laptop-only), then credit
-            mem = [dict(m, ttype=r["type"]) for m in (body.get("memory") or []) if isinstance(m, dict)]
+            # small models never write rules: a phone adds evidence only (verified fixes, patterns, findings;
+            # sources and failures it saw); lessons come from the teacher or the laptop's rule book
+            mem = [dict(m, ttype=r["type"], state="trial", source=w["id"]) for m in (body.get("memory") or [])
+                   if isinstance(m, dict) and m.get("kind") in PHONE_KINDS
+                   and (f("verified") or m.get("kind") in ("failed", "source", "question"))]
             with self.lock:
                 if mem:
                     self.wm.add(mem, origin=w["id"])
-                self.wm.credit(body.get("used") or [], bool(f("verified")))
+                self.wm.credit(body.get("used") or [], won, fam)
         self._archive({"task": tid, "worker": w["id"], "type": r["type"], "model": r["model"],
                        "template": r["template"], **{k: v for k, v in body.items() if k != "task"}})
         return {"stored": tid}
@@ -513,9 +556,40 @@ class AgentHub:
             ex["outcome"] = bool(passed)
             self.db.execute("UPDATE agent_tasks SET extra=? WHERE id=?", (json.dumps(ex), tid))
             hids = list((ex.get("ctx_mem") or {}).values())
-            if passed and hids and self.wm:
-                self.wm.win(hids)
-        return {"job": tid, "outcome": bool(passed), "credited": len(hids) if passed else 0}
+            model = self.db.execute("SELECT model FROM agent_tasks WHERE id=?", (tid,)).fetchone()[0]
+            if hids and self.wm:  # helped, or hurt (7.9)
+                self.wm.outcome(hids, bool(passed), model_family(model))
+        return {"job": tid, "outcome": bool(passed), "credited": len(hids)}
+
+    @staticmethod
+    def allowed_states(lane: str | None) -> tuple:
+        """Real work gets proven items only; trial items are tried on practice jobs (7.9)."""
+        return ("trial", "proven") if (lane or "real") == "practice" else ("proven",)
+
+    def pool_view(self, state: str | None = None, limit: int = 500) -> list[dict]:
+        """GET /pool: the shared pool with states and counts, read-only, for the laptop's rule book."""
+        if not self.wm:
+            return []
+        with self.lock:
+            return self.wm.pool(state, limit)
+
+    def pool_push(self, rules: list) -> dict:
+        """POST /pool/rules: rules from the laptop's rule book, with state/scope/personal mark. Personal ones, or
+        ones from cfg's own words, are refused for the workers' pool."""
+        import privacy
+        added, refused = 0, []
+        for r in rules if isinstance(rules, list) else []:
+            if not isinstance(r, dict) or privacy.screen(r) is not None:
+                refused.append((r or {}).get("text", "")[:60] if isinstance(r, dict) else "")
+                continue
+            r = dict(r, kind=r.get("kind") if r.get("kind") in workmem.KINDS else "lesson",
+                     evidence=r.get("evidence") or "rule book")
+            with self.lock:
+                n = self.wm.add([r], origin="laptop:rulebook")
+            added += n
+            if not n:
+                refused.append(str(r.get("text", ""))[:60])
+        return {"added": added, "refused": refused}
 
     def check(self, body: dict, checker: str, timeout: float = 300, poll: float = 1.0) -> dict:
         """Send a check job to `checker` and wait for its verdict: {pass: true|false|null, checks, checker, model}.
@@ -551,8 +625,19 @@ class AgentHub:
             since = 0
         with self.lock:
             ch = self.wm.changes(since)
-        ch["items"] = [i for i in ch["items"] if workmem.scrub([i], self.wm.deny)]  # personal filter on every sync
-        return ch
+        import privacy
+        keep = []
+        fam = model_family(w.get("model"))
+        for i in ch["items"]:  # personal filter on every sync, then the gate; this phone's family state and scope
+            with self.lock:
+                st, scope = self.wm.state_for(i["hid"], fam), self.wm.base(i["hid"])[1]
+            if workmem.scrub([i], self.wm.deny) and privacy.screen(i) is None and st != "retired" \
+                    and self.wm.in_scope(scope, fam, w["id"]):
+                keep.append(dict(i, state=st, scope=scope))
+            else:
+                ch["gone"].append(i["hid"])
+        ch["items"] = keep
+        return privacy.gate(ch, "agent/memory", w["id"])
 
     def backup_memory(self, root: Path | None = None) -> Path | None:
         """Daily copy of the pool to the archive drive (D:\\Geeg\\archive), one JSON line per item."""

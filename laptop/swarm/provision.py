@@ -429,8 +429,19 @@ def main(argv: list[str]) -> int:
         return 0
     if cmd == "push-model":  # push-model P2 file.gguf
         wid = argv[1]
+        import privacy
+        if not privacy.model_ok(argv[2]):  # H13: a model tuned on cfg's chats never goes to a worker
+            print(json.dumps({"id": wid, "error": "refused: personal model"}))
+            return 1
         print(json.dumps(cmd_push_model(wid, load_workers()[wid], argv[2])))
         return 0
+    if cmd in ("push-bin", "usb"):  # 7.10: swarm code goes to phones only when the privacy gate passes
+        import privacy
+        ok, out = privacy.gate_passes()
+        if not ok:
+            print(json.dumps({"error": "privacy gate failed (py -m unittest test_privacy_gate): not pushing",
+                              "detail": out[-600:]}))
+            return 1
     fn = {"inspect": cmd_inspect, "identity": cmd_identity, "backup": cmd_backup,
           "push-bin": cmd_push_bin, "usb": cmd_usb}[cmd]
     rc = 0

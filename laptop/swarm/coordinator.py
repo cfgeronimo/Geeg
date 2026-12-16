@@ -509,12 +509,7 @@ def is_available(w: dict, now: float) -> bool:
             and not w.get("cooling") and not w.get("battery_flag") and not w.get("low_batt"))
 
 
-def model_family(model: str | None) -> str:
-    m = (model or "").lower()
-    for fam in ("gemma", "qwen", "llama", "phi", "mistral"):
-        if fam in m:
-            return fam
-    return m.split("-")[0]
+from agent_hub import model_family  # noqa: E402  (one definition, shared with the pool's families)
 
 
 def pick_checker(workers: list[dict], producer: str | None, producer_model: str | None, now: float,
@@ -576,9 +571,14 @@ class Dispatcher:
         tid = t["id"]
         if not self.store.transition(tid, "running", expect={"assigned"}, attempts=t["attempts"] + 1):
             return  # paused or cancelled meanwhile
+        import privacy
         try:
-            res = self.fetch(worker_url(w) + "/v1/chat/completions", w["token"],
-                             build_chat_request(t["request"]), timeout=TASK_TIMEOUT_S)
+            req = privacy.gate(build_chat_request(t["request"]), "tasks", w["id"])
+        except privacy.Refused as e:
+            self.store.transition(tid, "failed", str(e), expect={"running"}, error=str(e))
+            return
+        try:
+            res = self.fetch(worker_url(w) + "/v1/chat/completions", w["token"], req, timeout=TASK_TIMEOUT_S)
             msg = res["choices"][0]["message"]
             text = msg["content"]
         except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
@@ -659,6 +659,8 @@ def make_handler(store: Store, token: str, hub: AgentHub | None = None):
                     return self.send(200, hub.settings())
                 if parts == ["agent", "battery"]:
                     return self.send(200, battery_report(store))
+            if hub and parts == ["pool"]:  # the shared pool with states and counts (read-only, for the rule book)
+                return self.send(200, hub.pool_view(q.get("state"), int(q.get("limit", 500))))
             if hub and len(parts) == 3 and parts[0] == "workers" and parts[2] == "ctx":  # hashes the phone holds
                 return self.send(200, {"worker": parts[1], "held": hub.ctx.held(parts[1])})
             if parts == ["workers"]:
@@ -728,6 +730,8 @@ def make_handler(store: Store, token: str, hub: AgentHub | None = None):
                     return self.send(200, hub.check(body, w["id"], timeout=float(body.get("timeout", 300))))
                 except ValueError as e:
                     return self.send(400, {"error": str(e)})
+            if hub and parts == ["pool", "rules"]:  # rules pushed from the laptop's rule book
+                return self.send(200, hub.pool_push((body or {}).get("rules") if isinstance(body, dict) else []))
             if hub and parts == ["agent", "settings"]:
                 try:
                     return self.send(200, hub.settings(body if isinstance(body, dict) else {}))
@@ -742,6 +746,10 @@ def make_handler(store: Store, token: str, hub: AgentHub | None = None):
                 if not isinstance(body, dict) or not (isinstance(body.get("prompt"), str)
                                                       or isinstance(body.get("messages"), list)):
                     return self.send(400, {"error": "need prompt or messages"})
+                import privacy
+                why = privacy.screen({k: body.get(k) for k in ("prompt", "messages", "tags", "personal", "source")})
+                if why:
+                    return self.send(422, {"error": f"refused for worker phones ({why})"})
                 want = body.get("worker")
                 if want and want not in {w["id"] for w in store.workers()}:
                     return self.send(400, {"error": "unknown worker"})

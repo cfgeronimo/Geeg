@@ -92,7 +92,7 @@ class ContextStore:
                 if fingerprint(text) != h:
                     raise Reject(400, {"error": f"block {h[:12]} text does not match its hash"})
                 kind = b.get("kind") if b.get("kind") in BLOCK_KINDS else "task"
-                if personal(text) or personal(b):
+                if personal(text) or personal({k: v for k, v in b.items() if k != "text"}):
                     raise Reject(422, {"error": "personal block refused", "h": h})
                 with self.lock:
                     self.db.execute("INSERT OR IGNORE INTO ctx_blocks VALUES (?,?,?,?,?)",

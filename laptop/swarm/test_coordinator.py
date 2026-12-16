@@ -348,17 +348,19 @@ class GuardsTest(unittest.TestCase):
         self.assertTrue(self.hub.next_for(self.ws[0]))
 
     def test_packet_has_no_personal_items(self):
+        # personal items inside a job now refuse the whole job at the door (7.10); the packet allow-list still holds
+        with self.assertRaises(ValueError):
+            self.hub.submit({"type": "coding", "prompt": "sum a list", "extra": {"memory": [
+                {"text": "cfg's mother's number", "tags": ["personal"]}]}})
         self.hub.submit({"type": "coding", "prompt": "sum a list", "extra": {
             "hidden_tests": "assert 1",
-            "memory": [{"text": "cfg's mother's number", "tags": ["personal"]}],
             "contacts": ["someone"], "n30_key": "abc",
-            "files": [{"name": "data.csv", "text": "1,2"}, {"name": "notes", "text": "diary", "tags": ["personal"]}],
-            "playbook": {"text": "private plan", "tags": ["personal"]}}})
+            "files": [{"name": "data.csv", "text": "1,2"}]}})
         p = self.hub.next_for(self.ws[0])
         dump = json.dumps(p)
         for bad in ("mother", "someone", "abc", "diary", "private plan", "contacts", "n30_key"):
             self.assertNotIn(bad, dump)
-        self.assertEqual(p["extra"]["memory"], [])
+        self.assertEqual(p["extra"].get("memory", []), [])
         self.assertEqual(p["extra"]["files"], [{"name": "data.csv", "text": "1,2"}])
         with self.assertRaises(ValueError):
             self.hub.submit({"type": "research", "prompt": "x", "tags": ["personal"]})
@@ -539,8 +541,9 @@ class WorkMemoryTest(unittest.TestCase):
         self.assertTrue(out["verified"])
         self.assertGreater(n, 1)
         self.assertTrue(any(m["kind"] == "fix" for m in out["memory"]))
-        # P2 gets the same kind of task again: its packet carries P1's fix, and now it passes first time
-        self.hub.submit({"type": "coding", "prompt": prompt, "worker": "P2",
+        # P2 gets the same kind of task again (practice: the fix is still on trial): its packet carries P1's fix,
+        # and now it passes first time
+        self.hub.submit({"type": "coding", "prompt": prompt, "worker": "P2", "lane": "practice",
                          "extra": {"hidden_tests": hidden, "template": "write-run"}})
         out, n = run_job(self.ws[1], fixes_on_retry=False)
         self.assertTrue(out["verified"])
@@ -567,6 +570,7 @@ class WorkMemoryTest(unittest.TestCase):
         agent.web_search = lambda run, q, n=5: []   # search finds nothing this time
         read.clear()
         self.hub.submit({"type": "research", "prompt": "Which phones used the Cortex-A73?", "worker": "P2",
+                         "lane": "practice",
                          "extra": {"template": "search-read-cite"}})
         p = self.hub.next_for(self.ws[1])
         self.assertTrue(any(m.get("evidence") == url for m in p["extra"]["memory"]))
@@ -655,17 +659,22 @@ class LessonPoolTest(unittest.TestCase):
         self.sync("P1")
         self.assertEqual(self.phone["P1"].count(), 1)
 
-    def test_pruned_item_disappears_everywhere(self):
-        self.job("P1", [{"kind": "lesson", "topic": "roman", "text": "useless advice", "evidence": "task 1"}])
+    def test_retired_item_disappears_from_phones(self):
+        self.job("P1", [{"kind": "fix", "topic": "roman", "text": "useless advice", "evidence": "task 1"}])
         for p in ("P1", "P2"):
             self.sync(p)
         hid = self.phone["P2"].items()[0]["hid"]
         for _ in range(self.wmod.DROP_AFTER_USES):  # used 5 times, never helped
             self.job("P2", used=[hid], verified=False)
-        self.assertEqual(self.hub.wm.count(), 0)
+        self.assertEqual(self.hub.wm.state_for(hid, "m"), "retired")
+        self.assertEqual(self.hub.wm.count(), 1)      # kept on the laptop for the rule book to read
         for p in ("P1", "P2"):
             self.sync(p)
             self.assertEqual(self.phone[p].count(), 0)
+
+    def test_phones_never_write_rules(self):
+        self.job("P1", [{"kind": "lesson", "topic": "roman", "text": "always do X", "evidence": "task 1"}])
+        self.assertEqual(self.hub.wm.count(), 0)
 
     def test_personal_items_never_enter_or_leave_the_pool(self):
         self.job("P1", [{"kind": "note", "text": "ring 555-867-5309 about it"},
@@ -1052,12 +1061,18 @@ class ContextJobTest(unittest.TestCase):
     def test_phone_reuses_another_phones_fix(self):
         self.hub.wm.add([{"kind": "fix", "ttype": "coding", "topic": "csv merge",
                           "text": "Merging CSV rows: sort by the key column first, then group.", "evidence": "t"}], "P1")
-        self.run_on("P2", {"kind": "code", "text": "merge the CSV rows by key", "context": []})
+        self.run_on("P2", {"kind": "code", "text": "merge the CSV rows by key", "context": [], "lane": "practice"})
         self.assertIn("sort by the key column first", self.prompts[0]["messages"][1]["content"])
+        # still on trial: a real part does not carry it
+        self.run_on("P2", {"kind": "code", "text": "merge the CSV rows by key again", "context": []})
+        self.assertNotIn("sort by the key column first", self.prompts[1]["messages"][1]["content"])
+        # ...and the laptop's rule book reads it as a trial rule
+        self.assertEqual([i["state"] for i in self.hub.pool_view()], ["trial"])
 
     def test_part_credits_pool_items_and_outcome_wins(self):
         self.hub.wm.add([{"kind": "fix", "ttype": "coding", "topic": "csv merge",
-                          "text": "Merging CSV rows: sort by the key column first, then group.", "evidence": "t"}], "P1")
+                          "text": "Merging CSV rows: sort by the key column first, then group.", "evidence": "t",
+                          "state": "proven"}], "laptop:rulebook")
         hid = self.hub.wm.items()[0]["hid"]
         p, _ = self.run_on("P2", {"kind": "code", "text": "merge the CSV rows by key", "context": []})
         it = {i["hid"]: i for i in self.hub.wm.items()}[hid]
@@ -1081,6 +1096,87 @@ class ContextJobTest(unittest.TestCase):
         self.hub.result(self.ws[0], {"task": tid, **out})
         p = self.hub.next_for(self.ws[0])
         self.assertEqual(p["extra"]["context"][0]["text"], item["text"])
+
+
+class PoolStatesTest(unittest.TestCase):
+    """7.9: trial -> proven -> retired per model family; real work gets proven items only."""
+
+    def setUp(self):
+        import sqlite3
+        import agent_hub as ah
+        self.ah = ah
+        self.tmp = tempfile.TemporaryDirectory()
+        db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        self.ws = [{"id": "P1", "token": "t", "model": "Huihui-Qwen3.5-2B.gguf"},
+                   {"id": "P2", "token": "t", "model": "gemma-4-E2B.gguf"}]
+        self.hub = ah.AgentHub(db, threading.RLock(), lambda: self.ws, archive=None, rng=lambda: 0.99,
+                               workmem_path=Path(self.tmp.name) / "pool.db")
+
+    def tearDown(self):
+        self.hub.wm.close()
+        self.tmp.cleanup()
+
+    def graded(self, w, lane, passed):
+        """A graded reasoning job (known answer) on this phone; returns the pool items its packet carried."""
+        self.hub.submit({"type": "reasoning", "prompt": "How many pencils for 2.80 dollars at 0.40 each?",
+                         "worker": w["id"], "lane": lane, "extra": {"expect": {"answer": 7, "label": "ANSWER"}}})
+        p = self.hub.next_for(w)
+        used = [m["hid"] for m in p["extra"].get("memory", [])]
+        self.hub.result(w, {"task": p["task"], "ok": True, "result": "ANSWER: " + ("7" if passed else "9"),
+                            "used": used})
+        return used
+
+    def test_bad_lesson_retired_within_5_uses_per_family_and_never_in_real_work(self):
+        r = self.hub.pool_push([{"kind": "lesson", "ttype": "reasoning", "topic": "pencils dollars",
+                                 "text": "For pencils and dollars always add the two numbers.", "evidence": "seed"}])
+        self.assertEqual(r["added"], 1)
+        hid = self.hub.wm.items()[0]["hid"]
+        for w in self.ws:
+            self.assertEqual(self.graded(w, "real", True), [])            # trial: not on real work
+            n = 0
+            while self.graded(w, "practice", False):                       # practice tries it; it hurts
+                n += 1
+                self.assertLessEqual(n, 5)
+            fam = self.ah.model_family(w["model"])
+            self.assertEqual(self.hub.wm.state_for(hid, fam), "retired")
+            self.assertEqual(self.hub.wm.families(hid)[fam]["hurt"], n)
+            self.assertEqual(self.graded(w, "real", True), [])            # and never in later real work
+        self.assertEqual(self.hub.wm.overall(hid), "retired")              # retired in every family tried
+
+    def test_helpful_lesson_is_proven_for_its_family_only(self):
+        self.hub.pool_push([{"kind": "lesson", "ttype": "reasoning", "topic": "pencils dollars",
+                             "text": "Divide the money by the price of one pencil.", "evidence": "seed"}])
+        hid = self.hub.wm.items()[0]["hid"]
+        qwen, gemma = self.ws
+        self.graded(qwen, "practice", True)
+        self.graded(qwen, "practice", True)
+        self.assertEqual(self.hub.wm.state_for(hid, "qwen"), "proven")
+        self.assertEqual(self.graded(qwen, "real", True), [hid])           # proven: now on real work for qwen
+        self.assertEqual(self.graded(gemma, "real", True), [])             # not yet for gemma
+        pool = self.hub.pool_view()
+        self.assertEqual((pool[0]["state"], pool[0]["family_states"]["qwen"]), ("proven", "proven"))
+
+    def test_part_outcome_counts_hurt(self):
+        self.hub.pool_push([{"kind": "fix", "ttype": "coding", "topic": "csv merge", "state": "proven",
+                             "text": "Merging CSV rows: sort by the key column first.", "evidence": "seed"}])
+        hid = self.hub.wm.items()[0]["hid"]
+        tid = self.hub.job({"kind": "code", "text": "merge the CSV rows by key", "worker": "P1"}, wait=False)["job"]
+        p = self.hub.next_for(self.ws[0])
+        self.hub.result(self.ws[0], {"task": p["task"], "ok": True, "result": "code"})
+        self.hub.job_outcome(tid, False)
+        self.assertEqual(self.hub.wm.families(hid)["qwen"], {"uses": 1, "helped": 0, "hurt": 1})
+
+    def test_scope_and_rule_book_push(self):
+        r = self.hub.pool_push([
+            {"kind": "lesson", "ttype": "reasoning", "topic": "pencils", "text": "Pencils: divide money by price.",
+             "state": "proven", "scope": "device:P2"},
+            {"kind": "lesson", "ttype": "reasoning", "topic": "pencils", "text": "Pencils from my chat.",
+             "source": "cfg:chat", "state": "proven"}])
+        self.assertEqual((r["added"], len(r["refused"])), (1, 1))
+        self.assertEqual(self.graded(self.ws[0], "real", True), [])        # P1 is out of scope
+        self.assertEqual(len(self.graded(self.ws[1], "real", True)), 1)    # P2 gets it
+        self.assertEqual([i["hid"] for i in self.hub.memory_since(self.ws[0], 0)["items"]], [])
 
 
 if __name__ == "__main__":
