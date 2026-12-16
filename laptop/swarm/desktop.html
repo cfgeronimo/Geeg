@@ -5,268 +5,580 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Geeg Desktop</title>
 <style>
-  :root { color-scheme: light dark;
-    --bg:#f7f7f5; --panel:#ffffff; --field:#ffffff; --fg:#1d1d1b; --mute:#5c5c57; --line:#d6d6cf; --stripe:#f0f0eb;
-    --acc:#2f6f5e; --on-acc:#ffffff; --bad:#a33a2a; --warn:#8a5e00; }
-  @media (prefers-color-scheme: dark) { :root {
-    --bg:#161615; --panel:#1e1e1c; --field:#262624; --fg:#ececea; --mute:#a8a8a2; --line:#3a3a36; --stripe:#1b1b1a;
-    --acc:#6fbfa8; --on-acc:#0f1f1a; --bad:#f08a78; --warn:#e0b25a; } }
-  * { box-sizing: border-box; }
-  body { margin:0; font:15px/1.5 system-ui, "Segoe UI", sans-serif; background:var(--bg); color:var(--fg); }
-  header { position:sticky; top:0; z-index:2; display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center;
-    padding:12px 24px; border-bottom:1px solid var(--line); background:var(--bg); }
-  header h1 { font-size:17px; margin:0; }
-  nav { display:flex; flex-wrap:wrap; gap:4px; }
-  nav button { background:none; border:0; border-bottom:2px solid transparent; color:var(--mute); font:inherit;
-    padding:8px 10px; cursor:pointer; }
-  nav button:hover { color:var(--fg); }
-  nav button[aria-current="true"] { color:var(--fg); border-bottom-color:var(--acc); font-weight:600; }
-  main { max-width:1200px; margin:0 auto; padding:24px; }
-  section[hidden] { display:none; }
-  h2 { font-size:16px; margin:24px 0 8px; }
-  .scroll { overflow-x:auto; }
-  table { width:100%; border-collapse:collapse; margin:8px 0 24px; background:var(--panel); border:1px solid var(--line);
-    border-radius:8px; font-variant-numeric: tabular-nums; }
-  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
-  tbody tr:nth-child(even) { background:var(--stripe); }
-  th { color:var(--mute); font-weight:600; font-size:13px; background:var(--panel); }
-  td { overflow-wrap:break-word; }
-  td:first-child, td.nw { white-space:nowrap; }
-  td button { white-space:nowrap; }
-  .ok { color:var(--acc); font-weight:600; } .bad { color:var(--bad); font-weight:600; } .warn { color:var(--warn); }
-  label { display:block; margin:14px 0 6px; color:var(--mute); font-size:14px; }
-  input, select, textarea { width:100%; font:inherit; padding:9px 10px; border:1px solid var(--line); border-radius:6px;
-    background:var(--field); color:var(--fg); }
-  select option { background:var(--field); color:var(--fg); }
+  /* Same palette as the N30 app (GeegTheme.kt): warm dark, clay accent. */
+  :root { color-scheme: dark;
+    --bg:#1F1E1D; --surface:#262624; --raised:#30302E; --fg:#F5F4EF; --mute:#A6A39A; --line:#3D3C39;
+    --clay:#D97757; --on-clay:#1F1E1D; --ok:#8FBF8A; --bad:#F0958A; --warn:#E0B25A; --r:10px; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; }
+  body { margin:0; font:15px/1.55 system-ui, "Segoe UI", sans-serif; background:var(--bg); color:var(--fg); display:flex; }
+  a { color:var(--clay); }
+  button { font:inherit; cursor:pointer; color:var(--fg); }
+  :focus-visible { outline:2px solid var(--clay); outline-offset:2px; }
+  .side { width:220px; flex:none; background:var(--surface); border-right:1px solid var(--line); display:flex; flex-direction:column; padding:14px 10px; gap:2px; }
+  .brand { font-weight:700; font-size:17px; padding:4px 10px 14px; }
+  .brand small { display:block; color:var(--mute); font-weight:400; font-size:12px; }
+  .side button.nav { text-align:left; background:none; border:0; border-radius:8px; padding:9px 12px; color:var(--mute); }
+  .side button.nav:hover { background:var(--raised); color:var(--fg); }
+  .side button.nav[aria-current="true"] { background:var(--raised); color:var(--fg); font-weight:600; }
+  .side .foot { margin-top:auto; font-size:12px; color:var(--mute); padding:8px 10px; }
+  main { flex:1; min-width:0; height:100%; overflow:auto; }
+  section[hidden] { display:none !important; }
+  .page { max-width:1100px; margin:0 auto; padding:24px 28px 60px; }
+  h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:16px; margin:26px 0 10px; }
+  .sub { color:var(--mute); margin:0 0 18px; }
+  .mute { color:var(--mute); } .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+  label { display:block; margin:12px 0 6px; color:var(--mute); font-size:14px; }
+  input, select, textarea { width:100%; font:inherit; padding:9px 11px; border:1px solid var(--line); border-radius:8px; background:var(--raised); color:var(--fg); }
+  select option { background:var(--raised); color:var(--fg); }
   input::placeholder, textarea::placeholder { color:var(--mute); opacity:1; }
-  td select { width:auto; min-width:120px; padding:5px 8px; }
-  textarea { min-height:100px; }
-  .row { display:flex; flex-wrap:wrap; gap:12px; } .row > * { flex:1 1 200px; }
-  button { font:inherit; cursor:pointer; }
-  button.primary { margin:12px 8px 0 0; background:var(--acc); color:var(--on-acc); border:0; border-radius:6px;
-    padding:9px 16px; font-weight:600; }
-  td button, .small { background:var(--field); color:var(--fg); border:1px solid var(--line); border-radius:6px;
-    padding:5px 10px; margin:2px 4px 2px 0; }
-  td button:hover, button.primary:hover { filter:brightness(1.08); }
-  pre { white-space:pre-wrap; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px; }
-  .mute { color:var(--mute); }
-  ul { padding-left:20px; }
-  :focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+  .row { display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; } .row > * { flex:1 1 180px; }
+  .btn { background:var(--raised); border:1px solid var(--line); border-radius:8px; padding:7px 13px; white-space:nowrap; }
+  .btn:hover { border-color:var(--mute); }
+  .btn.primary { background:var(--clay); color:var(--on-clay); border-color:var(--clay); font-weight:600; }
+  .btn.small { padding:3px 9px; font-size:13px; }
+  .btn.ghost { background:none; border-color:transparent; color:var(--mute); }
+  .card { background:var(--surface); border:1px solid var(--line); border-radius:var(--r); padding:14px 16px; margin:10px 0; }
+  .scroll { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; background:var(--surface); border:1px solid var(--line); border-radius:var(--r); font-variant-numeric:tabular-nums; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; overflow-wrap:break-word; }
+  th { color:var(--mute); font-weight:600; font-size:13px; }
+  td.nw, td:first-child { white-space:nowrap; }
+  .tabs { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 14px; }
+  .tabs button { background:var(--surface); border:1px solid var(--line); border-radius:999px; padding:4px 12px; color:var(--mute); font-size:13px; }
+  .tabs button[aria-pressed="true"] { background:var(--clay); border-color:var(--clay); color:var(--on-clay); font-weight:600; }
+  .chip { display:inline-flex; align-items:center; gap:4px; background:var(--raised); border:1px solid var(--line); border-radius:999px; padding:1px 9px; font-size:13px; color:var(--fg); text-decoration:none; margin:0 2px; }
+  .chip:hover { border-color:var(--clay); }
+  .pill { display:inline-flex; align-items:center; gap:8px; background:var(--raised); border-radius:999px; padding:4px 12px; font-size:13px; color:var(--mute); }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--clay); animation:pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity:.3; } }
+  @media (prefers-reduced-motion: reduce) { .dot { animation:none; } }
+  /* chat */
+  #chat { display:flex; height:100%; }
+  .convs { width:250px; flex:none; border-right:1px solid var(--line); overflow:auto; padding:14px 10px; }
+  .convs .item { display:block; width:100%; text-align:left; background:none; border:0; border-radius:8px; padding:8px 10px; color:var(--mute); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .convs .item:hover, .convs .item[aria-current="true"] { background:var(--raised); color:var(--fg); }
+  .thread { flex:1; display:flex; flex-direction:column; min-width:0; }
+  .thread-head { display:flex; gap:10px; align-items:center; padding:10px 20px; border-bottom:1px solid var(--line); }
+  .thread-head select { width:auto; padding:5px 9px; }
+  .msgs { flex:1; overflow:auto; padding:20px 0; }
+  .msgs .inner { max-width:780px; margin:0 auto; padding:0 20px; }
+  .msg { margin:0 0 20px; }
+  .msg.user .bubble { background:var(--raised); border-radius:14px; padding:10px 14px; margin-left:auto; max-width:85%; width:fit-content; white-space:pre-wrap; }
+  .msg.assistant .bubble { padding:2px 0; }
+  .bubble p { margin:0 0 10px; } .bubble pre { background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:10px 12px; overflow:auto; }
+  .bubble code { background:var(--surface); border-radius:4px; padding:1px 5px; font-size:14px; }
+  .bubble pre code { background:none; padding:0; }
+  details.think { margin:0 0 10px; color:var(--mute); font-size:14px; }
+  details.think summary { cursor:pointer; }
+  details.think div { white-space:pre-wrap; border-left:2px solid var(--line); padding-left:10px; margin-top:6px; max-height:300px; overflow:auto; }
+  .msg .tools { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:6px; color:var(--mute); font-size:12px; }
+  .composer { border-top:1px solid var(--line); padding:12px 20px 16px; }
+  .composer .inner { max-width:780px; margin:0 auto; background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:8px 10px; }
+  .composer textarea { border:0; background:transparent; resize:none; min-height:52px; max-height:220px; padding:6px; }
+  .composer .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .composer .bar select { width:auto; padding:4px 8px; font-size:13px; }
+  .toggle[aria-pressed="true"] { border-color:var(--clay); color:var(--clay); }
+  .empty { color:var(--mute); text-align:center; margin-top:18vh; }
+  .empty h2 { color:var(--fg); font-size:22px; }
+  #toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:var(--raised); border:1px solid var(--line); border-radius:10px; padding:8px 14px; display:none; z-index:5; }
 </style>
 </head>
 <body>
-<header>
-  <h1>Geeg Desktop</h1>
-  <nav aria-label="Pages">
-    <button data-p="workers" aria-current="true">Workers</button>
-    <button data-p="send">Send</button>
-    <button data-p="tasks">Tasks</button>
-    <button data-p="jobs">Jobs</button>
-    <button data-p="learning">Learning</button>
-    <button data-p="experiments">Experiments</button>
-    <button data-p="geeg">Geeg</button>
-  </nav>
-  <span id="status" class="mute" style="margin-left:auto"></span>
-</header>
+<nav class="side" aria-label="Pages">
+  <div class="brand">Geeg <small>laptop</small></div>
+  <button class="nav" data-p="chat" aria-current="true">Chat</button>
+  <button class="nav" data-p="projects">Projects</button>
+  <button class="nav" data-p="memory">Memory &amp; teaching</button>
+  <button class="nav" data-p="testing">Testing</button>
+  <button class="nav" data-p="workers">Workers</button>
+  <button class="nav" data-p="tasks">Tasks &amp; jobs</button>
+  <button class="nav" data-p="settings">Settings</button>
+  <div class="foot" id="status">Starting…</div>
+</nav>
 <main>
-  <section id="login" hidden>
-    <label for="tok">Coordinator token (stays in this browser)</label>
-    <input id="tok" type="password" autocomplete="off">
-    <button class="primary" id="save">Save token</button>
+  <section id="login" hidden><div class="page">
+    <h1>Sign in</h1><p class="sub">Paste the coordinator token. It stays in this window.</p>
+    <label for="tok">Token</label><input id="tok" type="password" autocomplete="off">
+    <p><button class="btn primary" id="save">Save token</button></p>
+  </div></section>
+
+  <!-- CHAT -->
+  <section id="chat">
+    <div class="convs">
+      <button class="btn primary" id="newchat" style="width:100%;margin-bottom:10px">New chat</button>
+      <div id="convlist"></div>
+    </div>
+    <div class="thread">
+      <div class="thread-head">
+        <strong id="ctitle" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">New chat</strong>
+        <label for="cproj" class="mute" style="margin:0">Project</label>
+        <select id="cproj"><option value="">None</option></select>
+        <button class="btn small ghost" id="cdel" title="Delete this chat">Delete</button>
+      </div>
+      <div class="msgs" id="msgs"><div class="inner" id="msginner"></div></div>
+      <div class="composer"><div class="inner">
+        <textarea id="input" aria-label="Message Geeg" placeholder="Message Geeg…  (Enter to send, Shift+Enter for a new line)"></textarea>
+        <div class="bar">
+          <select id="cmodel" aria-label="Who answers"><option value="auto">Best available</option></select>
+          <select id="cthink" aria-label="Thinking"><option value="auto">Thinking: auto</option><option value="on">Thinking: on</option><option value="off">Thinking: off</option></select>
+          <button class="btn small toggle" id="cweb" aria-pressed="false" title="Search the web for this message">Web</button>
+          <span id="pill" class="pill" hidden><span class="dot"></span><span id="pilltext">Thinking</span></span>
+          <span style="flex:1"></span>
+          <button class="btn small" id="stop" hidden>Stop</button>
+          <button class="btn primary" id="send">Send</button>
+        </div>
+      </div></div>
+    </div>
   </section>
 
-  <section id="workers">
-    <div class="row"><div>
-      <label for="kind">Who would get a task of this kind</label>
-      <select id="kind"></select>
-    </div><div></div></div>
-    <div class="scroll"><table><thead><tr><th>Worker</th><th>Model</th><th>Up</th><th>Fits</th><th>Heat</th><th>Quality</th><th>Tries</th><th>Est. s</th><th>Score</th></tr></thead><tbody id="wt"></tbody></table></div>
-  </section>
+  <!-- PROJECTS -->
+  <section id="projects" hidden><div class="page">
+    <h1>Projects</h1><p class="sub">Goals, tasks, decisions and files. Chats tied to a project read these.</p>
+    <div class="row"><div><label for="pname">New project</label><input id="pname" placeholder="Garage shelves"></div>
+      <div><label for="pgoal">Goal</label><input id="pgoal" placeholder="Three shelves along the back wall"></div>
+      <div style="flex:0 0 auto"><button class="btn primary" id="padd">Add project</button></div></div>
+    <div id="plist"></div>
+    <div id="pdetail"></div>
+  </div></section>
 
-  <section id="send" hidden>
-    <label for="text">Task</label>
-    <textarea id="text"></textarea>
+  <!-- MEMORY & TEACHING -->
+  <section id="memory" hidden><div class="page">
+    <h1>Memory &amp; teaching</h1><p class="sub">What Geeg knows and how it should behave. Pinned items and lessons are always in mind.</p>
+    <div class="row">
+      <div><label for="mtext">Teach Geeg something</label><input id="mtext" placeholder="I prefer answers with numbers first"></div>
+      <div style="flex:0 0 170px"><label for="mcat">Kind</label><select id="mcat"><option value="">Guess</option></select></div>
+      <div style="flex:0 0 auto"><button class="btn primary" id="madd">Save</button></div>
+    </div>
+    <div class="row"><div><label for="mq">Search memory</label><input id="mq" placeholder="truck"></div></div>
+    <div class="tabs" id="mtabs" role="group" aria-label="Kinds"></div>
+    <div class="scroll"><table><thead><tr><th>Kind</th><th>What Geeg knows</th><th>From</th><th>Used</th><th></th></tr></thead><tbody id="mlist"></tbody></table></div>
+    <h2>Suggestions to review</h2>
+    <p class="sub">Geeg proposes these from your chats; nothing is saved until you accept. <button class="btn small" id="reflect">Look through recent chats</button></p>
+    <div id="sugs"></div>
+    <h2>How Geeg talks (same on the N30)</h2>
+    <textarea id="style" style="min-height:130px"></textarea>
+    <p><button class="btn primary" id="psave">Save style</button></p>
+    <h2>How the laptop picks a worker</h2>
+    <p class="sub">Smallest model size each kind of task may use, how much speed counts, and heat limits.</p>
+    <div class="row">
+      <div><label for="ktw">Speed weight (0 = quality only, 2 = speed matters most)</label><input id="ktw" type="number" step="0.1" min="0" max="2"></div>
+      <div><label for="kwarm">Slow down above (°C)</label><input id="kwarm" type="number" min="50" max="100"></div>
+      <div><label for="khot">Skip phones above (°C)</label><input id="khot" type="number" min="60" max="110"></div>
+    </div>
+    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Kind of task</th><th>Smallest model (billions of parameters)</th></tr></thead><tbody id="kmins"></tbody></table></div>
+    <p><button class="btn primary" id="ksave">Save routing</button> <button class="btn" id="kreset">Back to defaults</button></p>
+  </div></section>
+
+  <!-- TESTING -->
+  <section id="testing" hidden><div class="page">
+    <h1>Testing</h1><p class="sub">Try models per task and phone. Results teach the router and pick winners.</p>
+    <h2>Side by side</h2>
+    <div class="row">
+      <div style="flex:3 1 320px"><label for="aprompt">Prompt</label><input id="aprompt" placeholder="Explain what a heat pump does in two sentences"></div>
+      <div><label for="akind">Kind</label><select id="akind"></select></div>
+      <div style="flex:0 0 auto"><button class="btn primary" id="arun">Compare</button></div>
+    </div>
+    <div class="tabs" id="aworkers" role="group" aria-label="Workers to compare"></div>
+    <div id="aout" class="row" style="align-items:stretch"></div>
+    <h2>Trials</h2>
+    <div class="row">
+      <div><label for="ekind">Kind</label><select id="ekind"></select></div>
+      <div><label for="emodel">Model file to try</label><input id="emodel" placeholder="Huihui-Qwen3.5-4B-abliterated.IQ4_XS"></div>
+      <div><label for="eworker">Phone (empty = any)</label><input id="eworker" placeholder="P7"></div>
+      <div style="flex:0 0 auto"><button class="btn primary" id="eadd">Add trial</button></div>
+    </div>
+    <p><button class="btn" id="eeval">Pick winner for this kind</button> <button class="btn" id="erunall">Test every trial that's loaded</button> <span id="emsg" class="mute"></span></p>
+    <div class="scroll"><table><thead><tr><th>#</th><th>Kind</th><th>Phone</th><th>Model</th><th>State</th><th>Results</th><th>Mean</th><th>Phone to use</th><th></th></tr></thead><tbody id="et"></tbody></table></div>
+    <h2>Test runs</h2>
+    <div class="scroll"><table><thead><tr><th>#</th><th>Kind</th><th>Phone</th><th>Model</th><th>State</th><th>Passed</th><th>Gen t/s</th><th>Answers</th></tr></thead><tbody id="tr"></tbody></table></div>
+    <h2>Your own tests</h2>
+    <p class="sub">Added to that kind's built-in set on every run.</p>
+    <div class="row">
+      <div style="flex:3 1 300px"><label for="ctprompt">Prompt</label><input id="ctprompt" placeholder="What is 12% of 250? Number only."></div>
+      <div><label for="ctkind">Kind</label><select id="ctkind"></select></div>
+    </div>
+    <div class="row">
+      <div><label for="ctall">Must contain all (comma separated)</label><input id="ctall" placeholder="30"></div>
+      <div><label for="ctany">Must contain one of</label><input id="ctany"></div>
+      <div><label for="ctre">Or match pattern (regex)</label><input id="ctre" placeholder="\b30\b"></div>
+      <div style="flex:0 0 auto"><button class="btn primary" id="ctadd">Add test</button></div>
+    </div>
+    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Kind</th><th>Prompt</th><th>Checks</th><th></th></tr></thead><tbody id="ctlist"></tbody></table></div>
+  </div></section>
+
+  <!-- WORKERS -->
+  <section id="workers" hidden><div class="page">
+    <h1>Workers</h1><p class="sub">The laptop's model (L1) and the phones, and who would get each kind of task.</p>
+    <div class="row"><div style="flex:0 1 300px"><label for="kind">Kind of task</label><select id="kind"></select></div></div>
+    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Worker</th><th>Model</th><th>Up</th><th>Fits</th><th>Heat</th><th>Quality</th><th>Tries</th><th>Est. s</th><th>Score</th></tr></thead><tbody id="wt"></tbody></table></div>
+    <h2>What it has learned</h2>
+    <div class="scroll"><table><thead><tr><th>Kind</th><th>Model</th><th>Good</th><th>Bad</th><th>Mean</th></tr></thead><tbody id="lq"></tbody></table></div>
+    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Worker</th><th>Model</th><th>Prompt t/s</th><th>Gen t/s</th><th>Runs</th><th>°C</th></tr></thead><tbody id="ls"></tbody></table></div>
+  </div></section>
+
+  <!-- TASKS -->
+  <section id="tasks" hidden><div class="page">
+    <h1>Tasks &amp; jobs</h1><p class="sub">Hand-offs from the N30, swarm jobs and test prompts.</p>
+    <label for="text">Send a task</label><textarea id="text"></textarea>
     <div class="row">
       <div><label for="skind">Kind</label><select id="skind"><option value="">Guess from the text</option></select></div>
       <div><label for="how">Run on</label><select id="how"><option value="one">Best single worker</option><option value="swarm">Swarm: split, check, merge</option></select></div>
       <div><label for="mt">Max tokens</label><input id="mt" type="number" value="512" min="16" max="4096"></div>
+      <div style="flex:0 0 auto"><button class="btn primary" id="go">Send task</button></div>
     </div>
-    <button class="primary" id="go">Send task</button>
-    <pre id="out" class="mute">The answer shows here.</pre>
-  </section>
-
-  <section id="tasks" hidden>
-    <div class="scroll"><table><thead><tr><th>#</th><th>State</th><th>Kind</th><th>Worker</th><th>Prompt</th><th>Answer</th></tr></thead><tbody id="tt"></tbody></table></div>
-  </section>
-
-  <section id="jobs" hidden>
+    <pre id="out" class="card mute" style="white-space:pre-wrap">The answer shows here.</pre>
+    <h2>Jobs</h2>
     <div class="scroll"><table><thead><tr><th>#</th><th>State</th><th>Kind</th><th>Goal</th><th>Result</th></tr></thead><tbody id="jt"></tbody></table></div>
-  </section>
+    <h2>Tasks</h2>
+    <div class="scroll"><table><thead><tr><th>#</th><th>State</th><th>Kind</th><th>Worker</th><th>Prompt</th><th>Answer</th></tr></thead><tbody id="tt"></tbody></table></div>
+  </div></section>
 
-  <section id="experiments" hidden>
-    <div class="row">
-      <div><label for="ekind">Task kind</label><select id="ekind"></select></div>
-      <div><label for="emodel">Model file to try</label><input id="emodel" placeholder="Huihui-Qwen3.5-4B-abliterated.IQ4_XS"></div>
-      <div><label for="eworker">Phone (empty = any)</label><input id="eworker" placeholder="P7"></div>
-    </div>
-    <button class="primary" id="eadd">Add trial</button>
-    <button class="primary" id="eeval">Pick winner for this kind</button>
-    <button class="primary" id="erunall">Test every trial that's loaded</button>
-    <p id="emsg" class="mute"></p>
-    <div class="scroll"><table><thead><tr><th>#</th><th>Kind</th><th>Phone</th><th>Model</th><th>State</th><th>Results</th><th>Mean</th><th>Note</th><th>Phone to use</th><th></th></tr></thead><tbody id="et"></tbody></table></div>
-    <h2 style="font-size:15px">Test runs</h2>
-    <div class="scroll"><table><thead><tr><th>#</th><th>Kind</th><th>Phone</th><th>Model</th><th>State</th><th>Passed</th><th>Gen t/s</th><th>Answers</th></tr></thead><tbody id="tr"></tbody></table></div>
-    <h2 style="font-size:15px">Load next, to finish trials</h2>
-    <div class="scroll"><table><thead><tr><th>Phone</th><th>Load</th><th>For</th><th>Results so far</th></tr></thead><tbody id="es"></tbody></table></div>
-  </section>
-
-  <section id="geeg" hidden>
-    <label for="style">How Geeg talks (same on the N30 and the laptop)</label>
-    <textarea id="style" style="min-height:140px"></textarea>
-    <button class="primary" id="psave">Save</button>
-    <label for="teach">Teach Geeg something</label>
-    <input id="teach" placeholder="When I say 'the drive' I mean the 5 TB drive">
-    <button class="primary" id="pteach">Teach</button>
-    <ul id="lessons"></ul>
-    <h2 style="font-size:15px">Connect the N30</h2>
-    <p id="pair" class="mute"></p>
-    <h2 style="font-size:15px">Storage</h2>
-    <p id="disk" class="mute"></p>
-    <label for="cq">Search saved chats</label>
-    <input id="cq" placeholder="batteries">
-    <div class="scroll"><table><thead><tr><th>Title</th><th>Device</th><th>Messages</th><th>Match</th></tr></thead><tbody id="ct"></tbody></table></div>
-  </section>
-
-  <section id="learning" hidden>
-    <h2 style="font-size:15px">Quality by kind and model</h2>
-    <div class="scroll"><table><thead><tr><th>Kind</th><th>Model</th><th>Good</th><th>Bad</th><th>Mean</th></tr></thead><tbody id="lq"></tbody></table></div>
-    <h2 style="font-size:15px">Speed by worker</h2>
-    <div class="scroll"><table><thead><tr><th>Worker</th><th>Model</th><th>Prompt t/s</th><th>Gen t/s</th><th>Runs</th><th>°C</th></tr></thead><tbody id="ls"></tbody></table></div>
-  </section>
+  <!-- SETTINGS -->
+  <section id="settings" hidden><div class="page">
+    <h1>Settings</h1>
+    <h2>Connect the N30</h2><p id="pair" class="mute"></p>
+    <h2>Storage</h2><p id="disk" class="mute"></p>
+    <label for="cq">Search saved chats (N30 and laptop)</label><input id="cq" placeholder="batteries">
+    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Title</th><th>Device</th><th>Messages</th><th>Match</th></tr></thead><tbody id="ct"></tbody></table></div>
+    <h2>Paid models</h2><p id="paid" class="mute"></p>
+  </div></section>
 </main>
+<div id="toast" role="status"></div>
 <script>
 const KINDS = ["QUICK_ANSWER","SMALL_SCRIPT","CODE_OR_BUILD","BIG_THINKING","LONG_RESEARCH","MEDIA_SERVER",
                "plan","extract","classify","check","summarize","draft","research","merge","chat"];
+const CATS = ["SELF","FACT","PREFERENCE","PERSON","SCRIPT","DOC","EVENT","NOTE","LESSON","PLAN"];
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[ch]));
 const kl = k => String(k ?? "").replace(/_/g, " ").toLowerCase();
 const cut = (s, n) => { s = String(s ?? ""); return s.length > n ? s.slice(0, n) + "…" : s; };
-let page = "workers";
-let WORKERS = [];
-const m = location.hash.match(/[#&]t=([^&]+)/);
-if (m) { localStorage.geegToken = decodeURIComponent(m[1]); history.replaceState(null, "", location.pathname); }
-for (const k of KINDS) { for (const id of ["kind", "skind", "ekind"]) $(id).add(new Option(kl(k), k)); }
-$("kind").value = "LONG_RESEARCH";
+const ago = t => { if (!t) return ""; const s = Date.now() / 1000 - t; return s < 90 ? "just now" : s < 5400 ? Math.round(s / 60) + " min ago" : s < 129600 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " d ago"; };
+const tokm = location.hash.match(/[#&]t=([^&]+)/);
+if (tokm) { localStorage.geegToken = decodeURIComponent(tokm[1]); history.replaceState(null, "", location.pathname); }
+const H = () => ({ "Authorization": "Bearer " + (localStorage.geegToken || ""), "Content-Type": "application/json" });
+let page = "chat", CONV = null, BUSY = null, MCAT = "", WORKERS = [], AWORK = new Set();
 
+function toast(t) { const el = $("toast"); el.textContent = t; el.style.display = "block"; clearTimeout(el._t); el._t = setTimeout(() => el.style.display = "none", 3500); }
 async function api(path, body) {
-  const r = await fetch(path, { method: body ? "POST" : "GET",
-    headers: { "Authorization": "Bearer " + (localStorage.geegToken || ""), "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch(path, { method: body !== undefined ? "POST" : "GET", headers: H(), body: body !== undefined ? JSON.stringify(body) : undefined });
   if (r.status === 401) { $("login").hidden = false; throw new Error("Token needed"); }
-  return r.json();
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error?.message || j.error || ("Error " + r.status));
+  return j;
 }
+for (const k of KINDS) for (const id of ["kind", "skind", "ekind", "akind", "ctkind"]) $(id).add(new Option(kl(k), k));
+for (const c of CATS) $("mcat").add(new Option(kl(c), c));
+$("kind").value = "LONG_RESEARCH"; $("akind").value = "chat"; $("ctkind").value = "QUICK_ANSWER";
+
+/* ---------- markdown-lite + geeg:// chips ---------- */
+function md(src) {
+  const blocks = String(src ?? "").split(/```/);
+  return blocks.map((b, i) => {
+    if (i % 2) return `<pre><code>${esc(b.replace(/^\w*\n/, ""))}</code></pre>`;
+    let h = esc(b);
+    h = h.replace(/\[([^\]]+)\]\((geeg:\/\/(memory|file|project)\/(\d+))\)/g, (m, t, u, kind, id) =>
+      `<a class="chip" href="#" data-geeg="${kind}:${id}">${kind === "file" ? "📄" : kind === "project" ? "📁" : "🧠"} ${t}</a>`);
+    h = h.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    h = h.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    return h.split(/\n{2,}/).map(p => p.trim() ? `<p>${p.replace(/\n/g, "<br>")}</p>` : "").join("");
+  }).join("");
+}
+document.addEventListener("click", async e => {
+  const a = e.target.closest("[data-geeg]"); if (!a) return;
+  e.preventDefault();
+  const [kind, id] = a.dataset.geeg.split(":");
+  if (kind === "file") { const r = await fetch(`/mind/files/${id}`, { headers: H() }); const blob = await r.blob(); window.open(URL.createObjectURL(blob), "_blank"); }
+  else if (kind === "project") { show("projects"); openProject(+id); }
+  else { show("memory"); $("mq").value = ""; const m = await api(`/mind/memory/${id}`); toast(`${kl(m.category)}: ${m.text}`); }
+});
+
+/* ---------- navigation ---------- */
 function show(p) {
   page = p;
-  for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-current", b.dataset.p === p);
-  for (const s of ["workers","send","tasks","jobs","learning","experiments","geeg"]) $(s).hidden = s !== p;
+  for (const b of document.querySelectorAll(".side .nav")) b.setAttribute("aria-current", b.dataset.p === p);
+  for (const s of ["chat","projects","memory","testing","workers","tasks","settings"]) $(s).hidden = s !== p;
   refresh();
 }
+for (const b of document.querySelectorAll(".side .nav")) b.onclick = () => show(b.dataset.p);
+
 async function refresh() {
   try {
-    if (page === "workers") {
-      const [ws, l] = await Promise.all([api("/workers"), api("/learning?kind=" + $("kind").value)]);
-      const up = Object.fromEntries(ws.map(w => [w.id, w.available]));
-      $("wt").innerHTML = l.explain.map(r => `<tr><td>${esc(r.worker)}</td><td>${esc(r.model)}</td>
-        <td class="${up[r.worker] ? "ok" : "bad"}">${up[r.worker] ? "yes" : "no"}</td>
-        <td class="${r.fits ? "ok" : "mute"}">${r.fits ? "yes" : "too small"}</td>
-        <td class="${r.hot ? "bad" : ""}">${r.hot ? "too hot" : "ok"}</td>
-        <td>${r.quality}</td><td>${r.tries}</td><td>${r.est_s}</td><td>${r.score}</td></tr>`).join("");
-    } else if (page === "tasks") {
-      const ts = await api("/tasks");
-      $("tt").innerHTML = ts.map(t => { let a = ""; try { a = JSON.parse(t.result || "{}").text; } catch {}
-        return `<tr><td>${t.id}</td><td>${esc(t.state)}</td><td class="nw">${esc(kl(t.request.kind))}</td><td>${esc(t.worker || "")}</td>
-        <td>${esc(cut(t.request.prompt || (t.request.messages || []).slice(-1)[0]?.content, 90))}</td><td>${esc(cut(a || t.error, 140))}</td></tr>`; }).join("");
-    } else if (page === "jobs") {
-      const js = await api("/jobs");
-      $("jt").innerHTML = js.map(j => `<tr><td>${j.id}</td><td>${esc(j.state)}</td><td class="nw">${esc(kl(j.kind))}</td>
-        <td>${esc(cut(j.goal, 90))}</td><td>${esc(cut(j.result || j.error, 160))}</td></tr>`).join("");
-    } else if (page === "learning") {
-      const l = await api("/learning");
-      $("lq").innerHTML = l.quality.map(r => `<tr><td>${esc(kl(r.kind))}</td><td>${esc(r.model)}</td><td>${r.ok}</td><td>${r.bad}</td><td>${r.mean}</td></tr>`).join("");
-      $("ls").innerHTML = l.speed.map(r => `<tr><td>${esc(r.worker)}</td><td>${esc(r.model)}</td><td>${r.pp_tps?.toFixed(1) ?? ""}</td>
-        <td>${r.tg_tps?.toFixed(1) ?? ""}</td><td>${r.n}</td><td>${r.temp_c ?? ""}</td></tr>`).join("");
-    }
-    else if (page === "experiments") {
-      const [es, sw, tr, ws] = await Promise.all([api("/experiments"), api("/experiments/swaps"), api("/tests"), api("/workers")]);
-      WORKERS = ws;
-      const phones = e => ws.filter(w => !e.worker || w.id === e.worker);
-      const loaded = (e, w) => (w.model || "").replace(/\.gguf$/, "").split(/[\\/]/).pop() === e.model;
-      $("et").innerHTML = es.map(e => `<tr><td>${e.id}</td><td class="nw">${esc(kl(e.kind))}</td><td>${esc(e.worker || "any")}</td><td>${esc(e.model)}</td>
-        <td class="${e.state === "promoted" ? "ok" : e.state === "retired" ? "mute" : ""}">${esc(e.state)}</td><td>${e.tries}</td><td>${e.mean}</td><td>${esc(e.note || "")}</td>
-        <td><select id="ew${e.id}" aria-label="Phone for trial ${e.id}">${phones(e).map(w => `<option value="${esc(w.id)}">${esc(w.id)}${loaded(e, w) ? " (loaded)" : ""}</option>`).join("")}</select></td>
-        <td>${e.state === "retired" ? "" : `<button data-run="${e.id}">Run test</button> <button data-load="${e.id}">Load</button>`}</td></tr>`).join("");
-      $("tr").innerHTML = tr.runs.map(r => `<tr><td>${r.id}</td><td class="nw">${esc(kl(r.kind))}</td><td>${esc(r.worker)}</td><td>${esc(r.model)}</td>
-        <td>${esc(r.state)}</td><td>${r.state === "done" ? `${r.passed}/${r.total}` : ""}</td><td>${r.tg_tps ? r.tg_tps.toFixed(1) : ""}</td>
-        <td>${(r.results || []).map(x => `<div class="${x.ok ? "ok" : "bad"}" title="${esc(x.answer)}">${x.ok ? "pass" : "fail"}: ${esc(cut(x.prompt, 50))}</div>`).join("")}</td></tr>`).join("");
-      const loads = Object.entries(tr.loads || {});
-      if (loads.length) $("emsg").textContent = loads.map(([w, s]) => `${w}: ${s.state} ${s.model}${s.error ? " (" + s.error + ")" : ""}`).join(" · ");
-      for (const b of document.querySelectorAll("[data-run]")) b.onclick = async () => {
-        const r = await fetch("/tests", { method: "POST", headers: { "Authorization": "Bearer " + localStorage.geegToken, "Content-Type": "application/json" },
-          body: JSON.stringify({ exp_id: +b.dataset.run, worker: $("ew" + b.dataset.run).value }) });
-        const j = await r.json(); $("emsg").textContent = r.ok ? `Test run ${j.id} started on ${j.worker}.` : j.error; refresh(); };
-      for (const b of document.querySelectorAll("[data-load]")) b.onclick = async () => {
-        const w = $("ew" + b.dataset.load).value;
-        if (!confirm(`Load this model on ${w}? Its model server restarts and any task on it is retried.`)) return;
-        const r = await fetch(`/experiments/${b.dataset.load}/load`, { method: "POST", headers: { "Authorization": "Bearer " + localStorage.geegToken, "Content-Type": "application/json" },
-          body: JSON.stringify({ worker: w }) });
-        const j = await r.json(); $("emsg").textContent = r.ok ? `Loading on ${w}…` : j.error; refresh(); };
-      $("es").innerHTML = sw.map(x => `<tr><td>${esc(x.worker)}</td><td>${esc(x.load)}</td><td>${esc(x.for)}</td><td>${x.tries}</td></tr>`).join("");
-    } else if (page === "geeg") {
-      const [p, st, ch, pr] = await Promise.all([api("/persona"), api("/storage"), api("/archive/chats?q=" + encodeURIComponent($("cq").value)), api("/pair")]);
-      $("pair").textContent = pr.phone_token ? `Address ${pr.url} · phone key ${pr.phone_token}. ${pr.note}` : "No phone key set.";
-      if (document.activeElement !== $("style")) $("style").value = p.style;
-      $("lessons").innerHTML = p.lessons.map(l => `<li>${esc(l)}</li>`).join("") || "<li class='mute'>Nothing taught yet.</li>";
-      $("disk").textContent = `${st.root}: ${st.free_gb} GB free of ${st.total_gb} GB, ${st.backups.length} backups kept`;
-      $("ct").innerHTML = ch.map(c => `<tr><td>${esc(c.title || c.id)}</td><td>${esc(c.device)}</td><td>${c.messages}</td><td>${esc(c.snip || "")}</td></tr>`).join("");
-    }
-    $("status").textContent = "Updated " + new Date().toLocaleTimeString();
+    if (page === "chat") await loadChatSide();
+    else if (page === "projects") await loadProjects();
+    else if (page === "memory") await loadMemory();
+    else if (page === "testing") await loadTesting();
+    else if (page === "workers") await loadWorkers();
+    else if (page === "tasks") await loadTasks();
+    else if (page === "settings") await loadSettings();
+    $("status").textContent = "Updated " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   } catch (e) { $("status").textContent = e.message; }
 }
+
+/* ---------- chat ---------- */
+async function loadChatSide() {
+  const [cs, ms, ps] = await Promise.all([api("/chat/conversations"), api("/models"), api("/mind/projects")]);
+  $("convlist").innerHTML = cs.map(c => `<button class="item" data-c="${c.id}" aria-current="${CONV === c.id}">${esc(c.title)}</button>`).join("") || '<p class="mute" style="padding:8px">No chats yet.</p>';
+  for (const b of $("convlist").querySelectorAll("[data-c]")) b.onclick = () => openConv(+b.dataset.c);
+  const keep = $("cmodel").value;
+  $("cmodel").innerHTML = '<option value="auto">Best available</option>' +
+    ms.workers.map(w => `<option value="${esc(w.id)}" ${w.up ? "" : "disabled"}>${esc(w.id)} · ${esc(w.model)}${w.up ? "" : " (down)"}</option>`).join("") +
+    ms.paid.map(p => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("");
+  $("cmodel").value = [...$("cmodel").options].some(o => o.value === keep && !o.disabled) ? keep : "auto";
+  const pk = $("cproj").value;
+  $("cproj").innerHTML = '<option value="">None</option>' + ps.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+  $("cproj").value = pk;
+  if (CONV === null) renderThread(null);
+}
+function renderMsg(m) {
+  const meta = m.meta || {};
+  if (m.role === "user") return `<div class="msg user"><div class="bubble">${esc(m.content)}</div></div>`;
+  const think = meta.reasoning ? `<details class="think"><summary>Thought for a while</summary><div>${esc(meta.reasoning)}</div></details>` : "";
+  const fb = meta.feedback ? `<span class="${meta.feedback === "good" ? "ok" : "bad"}">${meta.feedback === "good" ? "Marked good" : "Marked bad"}</span>` :
+    `<button class="btn small ghost" data-fb="1" data-m="${m.id}" title="Good answer">👍</button><button class="btn small ghost" data-fb="0" data-m="${m.id}" title="Bad answer">👎</button>`;
+  const who = meta.worker ? `${esc(meta.worker)} · ${esc(meta.model || "")}${meta.seconds ? " · " + meta.seconds + " s" : ""}${meta.tg_tps ? " · " + meta.tg_tps.toFixed(1) + " t/s" : ""}` : "";
+  const used = (meta.memories?.length ? ` · ${meta.memories.length} memories` : "") + (meta.files?.length ? ` · ${meta.files.length} files` : "") + (meta.web?.length ? ` · ${meta.web.length} web` : "");
+  return `<div class="msg assistant">${think}<div class="bubble">${md(m.content)}</div>
+    <div class="tools">${fb}<button class="btn small ghost" data-rem="${m.id}" title="Save this answer to memory">Remember</button>
+    <button class="btn small ghost" data-copy="${m.id}">Copy</button><span>${who}${used}</span></div></div>`;
+}
+let MSGS = [];
+function renderThread(conv) {
+  MSGS = conv ? conv.messages : [];
+  $("ctitle").textContent = conv ? conv.title : "New chat";
+  $("cproj").value = conv?.project || "";
+  $("msginner").innerHTML = MSGS.length ? MSGS.map(renderMsg).join("") :
+    `<div class="empty"><h2>What are we working on, los?</h2><p>Geeg on the laptop remembers, reads your projects and can search the web.</p></div>`;
+  wireMsgTools();
+  $("msgs").scrollTop = $("msgs").scrollHeight;
+}
+function wireMsgTools() {
+  for (const b of $("msginner").querySelectorAll("[data-fb]")) b.onclick = async () => {
+    const good = b.dataset.fb === "1";
+    const lesson = good ? "" : (prompt("What should Geeg do differently next time? (optional, saved as a lesson)") || "");
+    await api(`/chat/messages/${b.dataset.m}/feedback`, { good, lesson });
+    toast(good ? "Thanks, noted." : lesson ? "Lesson saved." : "Noted.");
+    openConv(CONV);
+  };
+  for (const b of $("msginner").querySelectorAll("[data-rem]")) b.onclick = async () => {
+    const m = MSGS.find(x => x.id === +b.dataset.rem); const t = prompt("Save to memory:", cut(m.content, 400)); if (!t) return;
+    await api("/mind/memory", { text: t }); toast("Saved to memory.");
+  };
+  for (const b of $("msginner").querySelectorAll("[data-copy]")) b.onclick = () => { navigator.clipboard.writeText(MSGS.find(x => x.id === +b.dataset.copy).content); toast("Copied."); };
+}
+async function openConv(id) { CONV = id; renderThread(await api(`/chat/conversations/${id}`)); for (const b of $("convlist").querySelectorAll("[data-c]")) b.setAttribute("aria-current", +b.dataset.c === id); }
+$("newchat").onclick = () => { CONV = null; renderThread(null); $("input").focus(); loadChatSide(); };
+$("cdel").onclick = async () => { if (!CONV || !confirm("Delete this chat? A copy stays in saved chats on the drive.")) return; await api(`/chat/conversations/${CONV}/delete`, {}); CONV = null; renderThread(null); loadChatSide(); };
+$("cproj").onchange = async () => { if (CONV) { await api(`/chat/conversations/${CONV}`, { project: $("cproj").value ? +$("cproj").value : null }); toast("Project linked."); } };
+$("cweb").onclick = () => $("cweb").setAttribute("aria-pressed", $("cweb").getAttribute("aria-pressed") !== "true");
+$("input").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMsg(); } });
+$("input").addEventListener("input", () => { $("input").style.height = "auto"; $("input").style.height = Math.min(220, $("input").scrollHeight) + "px"; });
+$("send").onclick = sendMsg;
+$("stop").onclick = () => BUSY?.abort();
+
+async function sendMsg() {
+  const text = $("input").value.trim(); if (!text || BUSY) return;
+  if (!CONV) { const c = await api("/chat/conversations", { project: $("cproj").value ? +$("cproj").value : null }); CONV = c.id; }
+  $("input").value = ""; $("input").style.height = "auto";
+  if (!MSGS.length) $("msginner").innerHTML = "";
+  MSGS.push({ id: -1, role: "user", content: text });
+  $("msginner").insertAdjacentHTML("beforeend", renderMsg(MSGS[MSGS.length - 1]));
+  $("msginner").insertAdjacentHTML("beforeend", `<div class="msg assistant" id="live"><details class="think" id="livethink" hidden><summary>Thinking…</summary><div></div></details><div class="bubble"></div><div class="tools" id="livesrc"></div></div>`);
+  const live = $("live"), bubble = live.querySelector(".bubble"), thinkBox = $("livethink"), thinkText = thinkBox.querySelector("div");
+  let answer = "", reasoning = "";
+  $("pill").hidden = false; $("pilltext").textContent = "Thinking"; $("stop").hidden = false; $("send").disabled = true;
+  BUSY = new AbortController();
+  const t = $("cthink").value;
+  try {
+    const r = await fetch(`/chat/conversations/${CONV}/send`, { method: "POST", headers: H(), signal: BUSY.signal,
+      body: JSON.stringify({ text, model: $("cmodel").value, thinking: t === "auto" ? "auto" : t === "on", web: $("cweb").getAttribute("aria-pressed") === "true" }) });
+    const reader = r.body.getReader(), dec = new TextDecoder(); let buf = "";
+    while (true) {
+      const { value, done } = await reader.read(); if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i; while ((i = buf.indexOf("\n\n")) >= 0) {
+        const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+        const ev = (chunk.match(/^event: (.*)$/m) || [])[1], data = JSON.parse((chunk.match(/^data: (.*)$/m) || [, "{}"])[1]);
+        if (ev === "step") $("pilltext").textContent = data.text + (data.worker ? ` · ${data.worker}` : "");
+        else if (ev === "reasoning") { reasoning += data.text; thinkBox.hidden = false; thinkText.textContent = reasoning; }
+        else if (ev === "token") { answer += data.text; bubble.innerHTML = md(answer); }
+        else if (ev === "sources") $("livesrc").innerHTML = data.web.map(w => `<a class="chip" href="${esc(w.url)}" target="_blank" rel="noopener">🔎 ${esc(cut(w.title, 40))}</a>`).join("");
+        else if (ev === "error") bubble.innerHTML += `<p class="bad">${esc(data.message)}</p>`;
+        $("msgs").scrollTop = $("msgs").scrollHeight;
+      }
+    }
+  } catch (e) { if (e.name !== "AbortError") bubble.innerHTML += `<p class="bad">Couldn't reach the laptop service: ${esc(e.message)}</p>`; }
+  BUSY = null; $("pill").hidden = true; $("stop").hidden = true; $("send").disabled = false;
+  await openConv(CONV); loadChatSide();
+}
+
+/* ---------- projects ---------- */
+async function loadProjects() {
+  const ps = await api("/mind/projects");
+  $("plist").innerHTML = ps.length ? `<div class="scroll" style="margin-top:16px"><table><thead><tr><th>Project</th><th>Goal</th><th>Open tasks</th><th>Files</th><th>Updated</th></tr></thead><tbody>` +
+    ps.map(p => `<tr><td><a href="#" data-p="${p.id}">${esc(p.name)}</a></td><td>${esc(cut(p.goal, 90))}</td><td>${p.open_tasks}</td><td>${p.files}</td><td>${ago(p.updated)}</td></tr>`).join("") + "</tbody></table></div>"
+    : '<p class="mute">No projects yet.</p>';
+  for (const a of $("plist").querySelectorAll("[data-p]")) a.onclick = e => { e.preventDefault(); openProject(+a.dataset.p); };
+}
+async function openProject(id) {
+  const p = await api(`/mind/projects/${id}`);
+  $("pdetail").innerHTML = `<div class="card"><h2 style="margin-top:0">${esc(p.name)}</h2>
+    <label for="pg">Goal</label><input id="pg" value="${esc(p.goal)}">
+    <h2>Tasks</h2>${p.tasks.map(t => `<div><label style="display:inline;color:var(--fg)"><input type="checkbox" style="width:auto" data-t="${t.id}" ${t.done ? "checked" : ""}> ${esc(t.text)}</label></div>`).join("") || '<p class="mute">None yet.</p>'}
+    <div class="row"><div><input id="pt" placeholder="New task"></div><div style="flex:0 0 auto"><button class="btn" id="pta">Add task</button></div></div>
+    <h2>Decisions</h2>${p.decisions.map(d => `<p>• ${esc(d.text)} <span class="mute">${ago(d.at)}</span></p>`).join("") || '<p class="mute">None yet.</p>'}
+    <div class="row"><div><input id="pd" placeholder="We decided…"></div><div style="flex:0 0 auto"><button class="btn" id="pda">Add decision</button></div></div>
+    <h2>Files</h2>${p.files.map(f => `<p><a class="chip" href="#" data-geeg="file:${f.id}">📄 ${esc(f.name)}</a> <span class="mute">${Math.ceil(f.bytes / 1024)} KB</span> <button class="btn small ghost" data-fd="${f.id}">Remove</button></p>`).join("") || '<p class="mute">No files yet.</p>'}
+    <label for="pf">Add files (text files are searchable in chat, 2 MB each)</label><input id="pf" type="file" multiple>
+    <p><button class="btn primary" id="pchat">Chat about this project</button></p></div>`;
+  $("pg").onchange = () => api(`/mind/projects/${id}`, { goal: $("pg").value }).then(() => toast("Goal saved."));
+  $("pta").onclick = async () => { if ($("pt").value.trim()) { await api(`/mind/projects/${id}/tasks`, { text: $("pt").value }); openProject(id); } };
+  $("pda").onclick = async () => { if ($("pd").value.trim()) { await api(`/mind/projects/${id}/decisions`, { text: $("pd").value }); openProject(id); } };
+  for (const c of $("pdetail").querySelectorAll("[data-t]")) c.onchange = () => api(`/mind/tasks/${c.dataset.t}`, { done: c.checked });
+  for (const b of $("pdetail").querySelectorAll("[data-fd]")) b.onclick = async () => { if (confirm("Remove this file from the project?")) { await api(`/mind/files/${b.dataset.fd}/delete`, {}); openProject(id); } };
+  $("pf").onchange = async () => {
+    for (const f of $("pf").files) {
+      const r = await fetch(`/mind/projects/${id}/files?name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "Authorization": H().Authorization }, body: f });
+      if (!r.ok) toast(`${f.name}: ${(await r.json()).error}`);
+    }
+    openProject(id); loadProjects();
+  };
+  $("pchat").onclick = async () => { const c = await api("/chat/conversations", { title: p.name, project: id }); CONV = c.id; show("chat"); openConv(c.id); };
+  $("pdetail").scrollIntoView({ behavior: "smooth" });
+}
+$("padd").onclick = async () => { if (!$("pname").value.trim()) return toast("Name the project first."); const p = await api("/mind/projects", { name: $("pname").value, goal: $("pgoal").value }); $("pname").value = $("pgoal").value = ""; await loadProjects(); openProject(p.id); };
+
+/* ---------- memory & teaching ---------- */
+async function loadMemory() {
+  $("mtabs").innerHTML = ["", ...CATS, "FORGOTTEN"].map(c => `<button data-mc="${c}" aria-pressed="${MCAT === c}">${c ? kl(c) : "all"}</button>`).join("");
+  for (const b of $("mtabs").querySelectorAll("[data-mc]")) b.onclick = () => { MCAT = b.dataset.mc; loadMemory(); };
+  const q = $("mq").value.trim();
+  const path = q ? `/mind/memory?q=${encodeURIComponent(q)}` : MCAT === "FORGOTTEN" ? "/mind/memory?forgotten=1" : `/mind/memory${MCAT ? "?category=" + MCAT : ""}`;
+  const [ms, sg, per, kn] = await Promise.all([api(path), api("/mind/suggestions"), api("/persona"), api("/knobs")]);
+  $("mlist").innerHTML = ms.map(m => `<tr><td class="nw">${m.pinned ? "📌 " : ""}${esc(kl(m.category))}</td>
+    <td><span contenteditable="true" data-me="${m.id}" title="Click to edit">${esc(m.text)}</span></td><td class="mute">${esc(m.source)}</td><td>${m.uses}</td>
+    <td class="nw">${m.forgotten ? `<button class="btn small" data-mr="${m.id}">Restore</button>` :
+      `<button class="btn small ghost" data-mp="${m.id}" data-v="${m.pinned ? 0 : 1}">${m.pinned ? "Unpin" : "Pin"}</button><button class="btn small ghost" data-mf="${m.id}">Forget</button>`}</td></tr>`).join("")
+    || `<tr><td colspan="5" class="mute">Nothing here yet.</td></tr>`;
+  for (const s of $("mlist").querySelectorAll("[data-me]")) s.onblur = () => api(`/mind/memory/${s.dataset.me}`, { text: s.textContent }).then(() => toast("Saved."));
+  for (const b of $("mlist").querySelectorAll("[data-mp]")) b.onclick = () => api(`/mind/memory/${b.dataset.mp}`, { pinned: b.dataset.v === "1" }).then(loadMemory);
+  for (const b of $("mlist").querySelectorAll("[data-mf]")) b.onclick = () => api(`/mind/memory/${b.dataset.mf}`, { forgotten: true }).then(() => { toast("Forgotten. Restore it from the forgotten tab."); loadMemory(); });
+  for (const b of $("mlist").querySelectorAll("[data-mr]")) b.onclick = () => api(`/mind/memory/${b.dataset.mr}`, { forgotten: false }).then(loadMemory);
+  $("sugs").innerHTML = sg.map(s => `<div class="card"><strong>${esc(kl(s.category))}</strong>: ${esc(s.text)}<div class="mute">${esc(s.why)}</div>
+    <p style="margin:8px 0 0"><button class="btn small primary" data-sa="${s.id}">Accept</button> <button class="btn small" data-sr="${s.id}">Reject</button></p></div>`).join("") || '<p class="mute">Nothing to review.</p>';
+  for (const b of $("sugs").querySelectorAll("[data-sa]")) b.onclick = () => api(`/mind/suggestions/${b.dataset.sa}`, { accept: true }).then(loadMemory);
+  for (const b of $("sugs").querySelectorAll("[data-sr]")) b.onclick = () => api(`/mind/suggestions/${b.dataset.sr}`, { accept: false }).then(loadMemory);
+  if (document.activeElement !== $("style")) $("style").value = per.style;
+  const k = { ...kn.defaults, ...kn.knobs }, mins = { ...kn.defaults.min_model_b, ...(kn.knobs.min_model_b || {}) };
+  $("ktw").value = k.time_weight; $("kwarm").value = k.warm_c; $("khot").value = k.hot_c;
+  $("kmins").innerHTML = Object.entries(mins).map(([kind, v]) => `<tr><td>${esc(kl(kind))}</td><td><input type="number" step="0.1" min="0" max="40" data-km="${kind}" value="${v}" style="width:120px" aria-label="Smallest model for ${esc(kl(kind))}"></td></tr>`).join("");
+}
+$("madd").onclick = async () => { if (!$("mtext").value.trim()) return; await api("/mind/memory", { text: $("mtext").value, category: $("mcat").value || null }); $("mtext").value = ""; toast("Saved to memory."); loadMemory(); };
+$("mq").oninput = () => { clearTimeout($("mq")._t); $("mq")._t = setTimeout(loadMemory, 250); };
+$("reflect").onclick = async () => { toast("Reading recent chats…"); const r = await api("/mind/reflect", {}); toast(r.length ? `${r.length} suggestion(s) to review.` : "Nothing new to suggest."); loadMemory(); };
+$("psave").onclick = () => api("/persona", { style: $("style").value }).then(() => toast("Style saved."));
+$("ksave").onclick = async () => {
+  const mins = {}; for (const i of $("kmins").querySelectorAll("[data-km]")) mins[i.dataset.km] = +i.value;
+  await api("/knobs", { time_weight: +$("ktw").value, warm_c: +$("kwarm").value, hot_c: +$("khot").value, min_model_b: mins }); toast("Routing saved.");
+};
+$("kreset").onclick = async () => { const d = (await api("/knobs")).defaults; await api("/knobs", { ...d }); toast("Back to defaults."); loadMemory(); };
+
+/* ---------- testing ---------- */
+async function loadTesting() {
+  const [es, tr, ws, cts] = await Promise.all([api("/experiments"), api("/tests"), api("/workers"), api("/tests/custom")]);
+  WORKERS = ws;
+  $("aworkers").innerHTML = ws.map(w => `<button data-aw="${esc(w.id)}" aria-pressed="${AWORK.has(w.id)}" ${w.available ? "" : "disabled"}>${esc(w.id)}${w.available ? "" : " (down)"}</button>`).join("");
+  for (const b of $("aworkers").querySelectorAll("[data-aw]")) b.onclick = () => { AWORK.has(b.dataset.aw) ? AWORK.delete(b.dataset.aw) : AWORK.add(b.dataset.aw); b.setAttribute("aria-pressed", AWORK.has(b.dataset.aw)); };
+  const phones = e => ws.filter(w => !e.worker || w.id === e.worker);
+  const loaded = (e, w) => (w.model || "").replace(/\.gguf$/, "").split(/[\\/]/).pop() === e.model;
+  $("et").innerHTML = es.map(e => `<tr><td>${e.id}</td><td class="nw">${esc(kl(e.kind))}</td><td>${esc(e.worker || "any")}</td><td>${esc(e.model)}</td>
+    <td class="${e.state === "promoted" ? "ok" : e.state === "retired" ? "mute" : ""}">${esc(e.state)}</td><td>${e.tries}</td><td>${e.mean}</td>
+    <td><select id="ew${e.id}" aria-label="Phone for trial ${e.id}" style="width:auto">${phones(e).map(w => `<option value="${esc(w.id)}">${esc(w.id)}${loaded(e, w) ? " (loaded)" : ""}</option>`).join("")}</select></td>
+    <td class="nw">${e.state === "retired" ? "" : `<button class="btn small" data-run="${e.id}">Run test</button> <button class="btn small ghost" data-load="${e.id}">Load</button>`}</td></tr>`).join("");
+  for (const b of document.querySelectorAll("[data-run]")) b.onclick = async () => {
+    try { const j = await api("/tests", { exp_id: +b.dataset.run, worker: $("ew" + b.dataset.run).value }); toast(`Test run ${j.id} started on ${j.worker}.`); loadTesting(); } catch (e) { toast(e.message); } };
+  for (const b of document.querySelectorAll("[data-load]")) b.onclick = async () => {
+    const w = $("ew" + b.dataset.load).value;
+    if (!confirm(`Load this model on ${w}? Its model server restarts.`)) return;
+    try { await api(`/experiments/${b.dataset.load}/load`, { worker: w }); toast(`Loading on ${w}…`); } catch (e) { toast(e.message); } };
+  const loads = Object.entries(tr.loads || {});
+  if (loads.length) $("emsg").textContent = loads.map(([w, s]) => `${w}: ${s.state} ${s.model}${s.error ? " (" + s.error + ")" : ""}`).join(" · ");
+  $("tr").innerHTML = tr.runs.map(r => `<tr><td>${r.id}</td><td class="nw">${esc(kl(r.kind))}</td><td>${esc(r.worker)}</td><td>${esc(r.model)}</td>
+    <td>${esc(r.state)}</td><td>${r.state === "done" ? `${r.passed}/${r.total}` : ""}</td><td>${r.tg_tps ? r.tg_tps.toFixed(1) : ""}</td>
+    <td>${(r.results || []).map(x => `<div class="${x.ok ? "ok" : "bad"}" title="${esc(x.answer)}">${x.ok ? "pass" : "fail"}: ${esc(cut(x.prompt, 50))}</div>`).join("")}</td></tr>`).join("") || `<tr><td colspan="8" class="mute">No runs yet.</td></tr>`;
+  $("ctlist").innerHTML = cts.map(t => `<tr><td class="nw">${esc(kl(t.kind))}</td><td>${esc(t.prompt)}</td><td class="mute">${esc(JSON.stringify(t.checks))}</td><td><button class="btn small ghost" data-ctd="${t.id}">Delete</button></td></tr>`).join("") || `<tr><td colspan="4" class="mute">None yet.</td></tr>`;
+  for (const b of $("ctlist").querySelectorAll("[data-ctd]")) b.onclick = () => api(`/tests/custom/${b.dataset.ctd}/delete`, {}).then(loadTesting);
+}
+$("arun").onclick = async () => {
+  if (AWORK.size < 2 || !$("aprompt").value.trim()) return toast("Write a prompt and pick at least two workers.");
+  const kind = $("akind").value;
+  const ar = await api("/arena", { prompt: $("aprompt").value, kind, workers: [...AWORK] });
+  const ids = Object.entries(ar.tasks);
+  $("aout").innerHTML = ids.map(([w, t]) => `<div class="card" id="ar${t}"><strong>${esc(w)}</strong><div class="mute">waiting…</div></div>`).join("");
+  const poll = async () => {
+    let pending = 0;
+    for (const [w, t] of ids) {
+      const task = await api(`/tasks/${t}`); let txt = ""; try { txt = JSON.parse(task.result || "{}").text; } catch {}
+      const done = ["completed","failed","cancelled"].includes(task.state); if (!done) pending++;
+      $("ar" + t).innerHTML = `<strong>${esc(w)}</strong> <span class="mute">${esc(task.state)}</span><div class="bubble">${md(txt || task.error || "")}</div>` +
+        (task.state === "completed" ? `<button class="btn small primary" data-win="${t}">This one is best</button>` : "");
+    }
+    for (const b of $("aout").querySelectorAll("[data-win]")) b.onclick = async () => {
+      await api("/arena/verdict", { kind, winner: +b.dataset.win, others: ids.map(x => x[1]).filter(x => x !== +b.dataset.win) });
+      toast("Thanks. The router learned from your pick."); };
+    if (pending) setTimeout(poll, 2000);
+  };
+  poll();
+};
+$("eadd").onclick = async () => { if (!$("emodel").value.trim()) return toast("Write a model file name first."); await api("/experiments", { kind: $("ekind").value, model: $("emodel").value.trim(), worker: $("eworker").value.trim() || null }); toast("Trial added."); loadTesting(); };
+$("eeval").onclick = async () => { const r = await api("/experiments/evaluate", { kind: $("ekind").value }); $("emsg").textContent = r.decided ? `Winner for ${kl(r.kind)}: ${r.best}.` : `Not yet: ${r.reason}.`; loadTesting(); };
+$("erunall").onclick = async () => { const r = await api("/tests", { all: true }); toast(`${r.length} test run(s) started.`); loadTesting(); };
+$("ctadd").onclick = async () => {
+  const split = s => s.split(",").map(x => x.trim()).filter(Boolean);
+  try { await api("/tests/custom", { kind: $("ctkind").value, prompt: $("ctprompt").value, checks: { all: split($("ctall").value), any: split($("ctany").value), re: $("ctre").value.trim() } });
+    for (const id of ["ctprompt","ctall","ctany","ctre"]) $(id).value = ""; toast("Test added."); loadTesting(); } catch (e) { toast(e.message); }
+};
+
+/* ---------- workers, tasks, settings ---------- */
+async function loadWorkers() {
+  const [ws, l, all] = await Promise.all([api("/workers"), api("/learning?kind=" + $("kind").value), api("/learning")]);
+  const up = Object.fromEntries(ws.map(w => [w.id, w.available]));
+  $("wt").innerHTML = l.explain.map(r => `<tr><td>${esc(r.worker)}</td><td>${esc(r.model)}</td><td class="${up[r.worker] ? "ok" : "bad"}">${up[r.worker] ? "yes" : "no"}</td>
+    <td class="${r.fits ? "ok" : "mute"}">${r.retired ? "retired" : r.fits ? "yes" : "too small"}</td><td class="${r.hot ? "bad" : ""}">${r.hot ? "too hot" : "ok"}</td>
+    <td>${r.quality}</td><td>${r.tries}</td><td>${r.est_s}</td><td>${r.score}</td></tr>`).join("");
+  $("lq").innerHTML = all.quality.map(r => `<tr><td class="nw">${esc(kl(r.kind))}</td><td>${esc(r.model)}</td><td>${r.ok}</td><td>${r.bad}</td><td>${r.mean}</td></tr>`).join("") || `<tr><td colspan="5" class="mute">Nothing yet.</td></tr>`;
+  $("ls").innerHTML = all.speed.map(r => `<tr><td>${esc(r.worker)}</td><td>${esc(r.model)}</td><td>${r.pp_tps?.toFixed(1) ?? ""}</td><td>${r.tg_tps?.toFixed(1) ?? ""}</td><td>${r.n}</td><td>${r.temp_c ?? ""}</td></tr>`).join("");
+}
+$("kind").onchange = loadWorkers;
+async function loadTasks() {
+  const [ts, js] = await Promise.all([api("/tasks"), api("/jobs")]);
+  $("tt").innerHTML = ts.map(t => { let a = ""; try { a = JSON.parse(t.result || "{}").text; } catch {}
+    return `<tr><td>${t.id}</td><td>${esc(t.state)}</td><td class="nw">${esc(kl(t.request.kind))}</td><td>${esc(t.worker || "")}</td>
+    <td>${esc(cut(t.request.prompt || (t.request.messages || []).slice(-1)[0]?.content, 90))}</td><td>${esc(cut(a || t.error, 140))}</td></tr>`; }).join("");
+  $("jt").innerHTML = js.map(j => `<tr><td>${j.id}</td><td>${esc(j.state)}</td><td class="nw">${esc(kl(j.kind))}</td><td>${esc(cut(j.goal, 90))}</td><td>${esc(cut(j.result || j.error, 160))}</td></tr>`).join("") || `<tr><td colspan="5" class="mute">No jobs yet.</td></tr>`;
+}
 $("go").onclick = async () => {
-  const text = $("text").value.trim();
-  if (!text) { $("out").textContent = "Write a task first."; return; }
+  const text = $("text").value.trim(); if (!text) { $("out").textContent = "Write a task first."; return; }
   $("out").textContent = "Sent. Waiting for the answer…";
   try {
     let v = await api("/handoff", { text, kind: $("skind").value || undefined, swarm: $("how").value === "swarm", max_tokens: +$("mt").value });
-    while (!v.final && v.state !== "awaiting_verification") {
-      $("out").textContent = `${v.id}: ${v.progress}…`;
-      v = await api(`/handoff/${v.id}?since=${encodeURIComponent(v.state)}&wait=25`);
-    }
-    $("out").textContent = v.text ?? `${v.state}: ${v.error || "no answer"}. Try again, or send it to the swarm.`;
-  } catch (e) { $("out").textContent = "Couldn't send it: " + e.message + ". Check the token and that the laptop app is running."; }
+    while (!v.final && v.state !== "awaiting_verification") { $("out").textContent = `${v.id}: ${v.progress}…`; v = await api(`/handoff/${v.id}?since=${encodeURIComponent(v.state)}&wait=25`); }
+    $("out").textContent = v.text ?? `${v.state}: ${v.error || "no answer"}.`;
+  } catch (e) { $("out").textContent = "Couldn't send it: " + e.message; }
 };
-$("eadd").onclick = async () => {
-  if (!$("emodel").value.trim()) { $("emsg").textContent = "Write a model file name first."; return; }
-  await api("/experiments", { kind: $("ekind").value, model: $("emodel").value.trim(), worker: $("eworker").value.trim() || null });
-  $("emsg").textContent = "Trial added."; refresh();
-};
-$("eeval").onclick = async () => {
-  const r = await api("/experiments/evaluate", { kind: $("ekind").value });
-  $("emsg").textContent = r.decided ? `Winner for ${r.kind}: ${r.best}. Retired: ${r.retired.join(", ") || "none"}.` : `Not yet: ${r.reason}.`;
-  refresh();
-};
-$("psave").onclick = async () => { await api("/persona", { style: $("style").value }); refresh(); };
-$("erunall").onclick = async () => {
-  const r = await api("/tests", { all: true });
-  $("emsg").textContent = Array.isArray(r) ? `${r.length} test run(s) started.` : r.error; refresh();
-};
-$("pteach").onclick = async () => { if ($("teach").value.trim()) { await api("/persona", { teach: $("teach").value }); $("teach").value = ""; refresh(); } };
-$("cq").oninput = () => refresh();
+async function loadSettings() {
+  const [st, ch, pr, cl] = await Promise.all([api("/storage"), api("/archive/chats?q=" + encodeURIComponent($("cq").value)), api("/pair"), api("/cloud")]);
+  $("pair").textContent = pr.phone_token ? `Address ${pr.url} · phone key ${pr.phone_token}. ${pr.note}` : "No phone key set.";
+  $("disk").textContent = `${st.root}: ${st.free_gb} GB free of ${st.total_gb} GB, ${st.backups.length} backups kept.`;
+  $("ct").innerHTML = ch.map(c => `<tr><td>${esc(c.title || c.id)}</td><td>${esc(c.device)}</td><td>${c.messages}</td><td>${esc(c.snip || "")}</td></tr>`).join("") || `<tr><td colspan="4" class="mute">No saved chats yet.</td></tr>`;
+  $("paid").textContent = Object.entries(cl).map(([n, v]) => `${n}: ${v.key_set ? "key set" : "no key"}${v.model ? " (" + v.model + ")" : ""}`).join(" · ") + ". Used only when you pick one.";
+}
+$("cq").oninput = () => { clearTimeout($("cq")._t); $("cq")._t = setTimeout(loadSettings, 250); };
 $("save").onclick = () => { localStorage.geegToken = $("tok").value; $("login").hidden = true; refresh(); };
-$("kind").onchange = refresh;
-for (const b of document.querySelectorAll("nav button")) b.onclick = () => show(b.dataset.p);
+
 if (!localStorage.geegToken) $("login").hidden = false;
-refresh(); setInterval(() => { if (!["send","geeg"].includes(page) && !document.activeElement?.matches("select,input")) refresh(); }, 5000);
+refresh();
+setInterval(() => { if (["workers", "tasks", "testing"].includes(page) && !document.activeElement?.matches("select,input,textarea,[contenteditable]")) refresh(); }, 6000);
 </script>
 </body>
 </html>
