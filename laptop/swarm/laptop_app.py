@@ -66,6 +66,7 @@ import prompts
 import products
 import l1ctl
 from imagegen import Images
+from memsync import Sync
 from chat import ChatEngine
 from helm import Helm
 from relay import Relays
@@ -702,13 +703,30 @@ def with_persona(msgs: list[dict], vault: Vault | None) -> list[dict]:
     return [{"role": "system", "content": vault.system_prompt()}] + msgs
 
 
+def with_cue(msgs: list[dict], g) -> list[dict]:
+    """The phone's cue and trait lines (docs/MEMORY_SYNC.md) ride inside the newest user message, so the persona and
+    the model's prompt cache stay as they are. Only Claude and the laptop model get them, never a worker phone."""
+    if not isinstance(g, dict):
+        return msgs
+    cue, traits = (str(g.get(k) or "").strip().replace("\n", " ")[:300] for k in ("cue", "traits"))
+    if not cue and not traits:
+        return msgs
+    i = max((k for k, m in enumerate(msgs) if isinstance(m, dict) and m.get("role") == "user"), default=None)
+    if i is None or not isinstance(msgs[i].get("content"), str):
+        return msgs
+    note = " ".join(x for x in ("Right now: " + cue if cue else "", "How Geeg sounds today: " + traits if traits else "") if x)
+    out = list(msgs)
+    out[i] = {**msgs[i], "content": msgs[i]["content"] + "\n\n(Note for Geeg, do not repeat it: " + note + ")"}
+    return out
+
+
 def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, phone_token: str = "",
                      vault: Vault | None = None, exps: Experiments | None = None, tests: TestRunner | None = None,
                      mind: Mind | None = None, engine: ChatEngine | None = None, triage: Triage | None = None,
                      hub: Hub | None = None):
     helm = getattr(engine, "helm", None)
     mctx = {"mind": mind, "engine": engine, "learner": learner, "store": store, "tests": tests, "helm": helm,
-            "relays": getattr(engine, "relays", None)}
+            "relays": getattr(engine, "relays", None), "sync": getattr(engine, "sync", None)}
     Base = c.make_handler(store, token)
     cloud_lock = threading.Lock()   # one paid request at a time
     page = (HERE / "desktop.html").read_bytes() if (HERE / "desktop.html").exists() else b"<h1>Geeg</h1>"
@@ -1055,7 +1073,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             if v is None and model == "geeg-auto" and helm is not None and helm.ready():
                 # Claude at the helm (cfg, 2026-12-16): the N30's hand-offs go to it first, local models are the fallback
                 try:
-                    r = helm.complete(with_persona(msgs, vault), max(mt, 1024))
+                    r = helm.complete(with_persona(with_cue(msgs, b.get("geeg")), vault), max(mt, 1024))
                     v = {"id": "h0", "state": "completed", "progress": "completed", "worker": "Claude",
                          "text": r["text"], "error": None, "final": True, "helm_model": r["model"]}
                 except Exception as e:
@@ -1067,11 +1085,13 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             elif model == "geeg-swarm":
                 v = handoff_view(store, jobs, public_id("j", jobs.add(text, None, "research", True, mt, "v1")))
             else:
-                req = {"messages": with_persona(msgs, vault), "kind": kind, "max_tokens": mt}
+                l1 = next((w for w in store.workers() if w["id"] == LAPTOP_ID and c.is_available(w, time.time())), None)
+                cued = with_cue(msgs, b.get("geeg")) if l1 else msgs      # the cue goes to the laptop model only
+                req = {"messages": with_persona(cued, vault), "kind": kind, "max_tokens": mt}
                 for k in ("temperature", "top_p", "stop"):
                     if k in b:
                         req[k] = b[k]
-                v = handoff_view(store, jobs, public_id("t", store.add_task(req)))
+                v = handoff_view(store, jobs, public_id("t", store.add_task(req, want_worker=LAPTOP_ID if cued is not msgs else None)))
             end = time.time() + c.TASK_TIMEOUT_S * 2
             while not v["final"] and v["state"] != "awaiting_verification" and time.time() < end:
                 time.sleep(0.5)
@@ -1207,6 +1227,7 @@ def main() -> int:
     forget_api_key(Path(os.environ.get("GEEG_KEYS") or c.GEEG_ROOT / "keys.json"))
     engine = ChatEngine(mind, vault, learner, store, classify, helm=helm)
     engine.products_root = vault.root
+    engine.sync = Sync(mind)
 
     was_held = []
 

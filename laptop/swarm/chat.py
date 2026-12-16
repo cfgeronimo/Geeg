@@ -178,6 +178,7 @@ class ChatEngine:
         self.helm = helm
         self.jobs = self.triage = self.hub = None      # laptop_app sets these: swarm jobs from chat, and who decides
         self.sleep = time.sleep
+        self.sync = None               # memsync.Sync once set: with a phone linked the laptop only suggests
         self.images = None             # imagegen.Images when a local image model is installed
         self.products_root = None      # where finished documents, sheets and code projects are kept (the vault)
         self.mind, self.vault, self.learner, self.store = mind, vault, learner, store
@@ -293,11 +294,18 @@ class ChatEngine:
         m = None if raw else (REMEMBER.match(text) or TEACH.match(text))
         if m:
             cat = "LESSON" if TEACH.match(text) else None
-            item = self.mind.add(cat, (text if cat else m.group(1)).strip().rstrip("."), source="chat")
-            reply = f"Got it, I'll remember that: [{item['text'][:80]}](geeg://memory/{item['id']})."
-            emit("step", {"text": "Saved to memory"})
+            what = (text if cat else m.group(1)).strip().rstrip(".")
+            if self.sync is not None and self.sync.linked():      # the phone is the one writer: hand it over to save
+                self.sync.suggest(cat, what, "cfg asked on the laptop", explicit=True)
+                reply = f"Got it. I've sent that to your phone to keep: {what[:80]}. It joins my memory here as soon as the phone has saved it."
+                emit("step", {"text": "Sent to the phone to save"})
+                item = None
+            else:
+                item = self.mind.add(cat, what, source="chat")
+                reply = f"Got it, I'll remember that: [{item['text'][:80]}](geeg://memory/{item['id']})."
+                emit("step", {"text": "Saved to memory"})
             emit("token", {"text": reply})
-            meta = {"model": "memory", "worker": None, "memories": [item["id"]], "seconds": 0}
+            meta = {"model": "memory", "worker": None, "memories": [item["id"]] if item else [], "seconds": 0}
             self.mind.add_message(cid, "assistant", reply, meta)
             emit("done", meta)
             return meta
@@ -404,8 +412,8 @@ class ChatEngine:
                 if not w:
                     raise RuntimeError("No model is up right now. Start the laptop model (port 8091) or a phone worker.")
                 meta.update(model=model_key(w.get("model")), worker=w["id"])
-                if w["id"][:1] == "C" and w["id"][1:].isdigit() and not raw:
-                    # a hosted model: your memory and project files stay on the laptop, only the chat goes out
+                if w["id"][:1] in ("C", "P") and w["id"][1:].isdigit() and not raw:
+                    # a hosted model or a worker phone: your memory and project files stay on the laptop, only the chat goes out
                     msgs = self.messages(conv, "")
                     meta.update(memories=[], files=[])
                     emit("step", {"text": "Memory and files kept on the laptop"})

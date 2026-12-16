@@ -160,6 +160,19 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
             return send(200, out)
 
         # ---------- memory ----------
+        sync = ctx.get("sync")
+        if parts == ["mind", "sync"] and sync is not None:      # the phone is the writer; this is its line in
+            if method == "GET":
+                return send(200, sync.status())
+            code, out = sync.apply(b)
+            return send(code, out)
+        if sync is not None and sync.linked() and method == "POST" and parts[:2] == ["mind", "memory"]:
+            # one writer: with a phone linked, the laptop only suggests
+            if len(parts) == 2:
+                sg = sync.suggest(b.get("category"), str(b.get("text", "")), "cfg typed it on the laptop", explicit=True)
+                return send(202, {"suggested": sg["id"], "note": "Sent to your phone to save. It shows here once the phone has it."})
+            if len(parts) == 3 and _int(parts[2]) and sync.is_synced(int(parts[2])):
+                return send(409, {"error": "This memory lives on your phone. Change or forget it there and it follows here."})
         if parts == ["mind", "memory"]:
             if method == "GET":
                 if q.get("q"):

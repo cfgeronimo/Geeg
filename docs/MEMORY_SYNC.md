@@ -37,9 +37,11 @@ least every 15 minutes with an empty `changes` list to collect suggestions.
 - `op: "forget"`: the laptop deletes the item's text, its search entry and its meaning vector at once, and keeps
   only the id as "gone" so a late older `put` cannot bring it back. Nothing forgotten stays readable on the laptop.
 - `full: true`: the changes are the phone's complete memory (all `put`s, in pages of 200, `"more": true` on all but
-  the last page). After the last page the laptop deletes every N30 item it did not just receive. Used the first
-  time, and whenever the laptop asks.
-- `category`: the phone's own names (SELF, FACT, PREF, DOC, LESSON, PLAN, ...). The laptop stores them as they come.
+  the last page). Each call also carries `"head"`: the phone's newest seq when the full sync began; the puts need no
+  `seq` (the phone may instead put its newest seq on every put and leave `head` out; the laptop takes the highest). After the last page the laptop deletes every N30 item it did not just receive and answers `ack` = `head`.
+  Changes made on the phone during a full sync are sent afterwards as normal changes. Used the first time, and
+  whenever the laptop asks.
+- `category`: the phone's own names (SELF, FACT, PREFERENCE, PERSON, SCRIPT, DOC, EVENT, NOTE, LESSON, PLAN). The laptop stores them as they come.
 - `handled`: what cfg or the phone did with earlier laptop suggestions (see below). An accepted one comes back as a
   normal `put` as well, with its new phone `id`.
 - Times are seconds since 1970 (UTC). Text is UTF-8, at most 2,000 characters per item.
@@ -64,7 +66,8 @@ Answer, 200:
   install). The phone answers with a full sync.
 - `suggestions`: the laptop's open suggestions, never applied on the laptop. `kind` is `memory` (a lesson or fact to
   save) or `trait` (a personality nudge; the phone applies its own limits, at most 0.1 a day). They repeat in every
-  answer until the phone lists them in `handled`. At most 20 per answer.
+  answer until the phone lists them in `handled`. At most 20 per answer. `"explicit": true` marks one that cfg asked
+  for in words on the laptop ("remember that I park on level 3"): the phone can save it without asking again.
 - Errors: 401 wrong token, 400 `{"error": "..."}` for a body the laptop cannot read (nothing is applied), 409
   `{"need_full": true}` when `format` is newer than the laptop knows.
 

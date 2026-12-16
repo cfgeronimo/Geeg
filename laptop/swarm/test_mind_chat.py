@@ -219,6 +219,31 @@ class HttpTest(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"{}")
 
+    def test_phone_syncs_memory_and_the_laptop_only_suggests(self):
+        from memsync import Sync
+        self.eng.sync = Sync(self.m)
+        self.srv.shutdown(); self.srv.server_close()
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), a.make_app_handler(
+            self.s, self.l, a.Jobs(self.s, self.l), TOKEN, PHONE, self.v, self.e, self.t, self.m, self.eng))
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.assertEqual(self.call("/mind/sync", {"format": 1, "device": "n30", "since": 0, "changes": []}, tok="wrong")[0], 401)
+        code, r = self.call("/mind/sync", {"format": 1, "device": "n30", "since": 0, "full": True, "changes": [
+            {"seq": 3, "op": "put", "id": "1", "v": 1, "category": "FACT", "text": "Parks on level 3"}]}, tok=PHONE)
+        self.assertEqual((code, r["ack"], r["items"]), (200, 3, 1))
+        mid = self.m.list()[0]["id"]
+        self.assertEqual(self.call(f"/mind/memory/{mid}", {"forgotten": True})[0], 409)       # the phone's item: change it there
+        code, r = self.call("/mind/memory", {"text": "My dentist is Dr. Okafor"})
+        self.assertEqual(code, 202)
+        self.assertEqual(len(self.m.list()), 1)
+        code, conv = self.call("/chat/conversations", {"title": ""})
+        code, sse = self.call(f"/chat/conversations/{conv['id']}/send", {"text": "remember that the gate code is 4411"}, text=True)
+        self.assertIn("sent that to your phone", sse)
+        code, r = self.call("/mind/sync", {"format": 1, "device": "n30", "since": 3, "changes": []}, tok=PHONE)
+        self.assertEqual([(x["text"], x["explicit"]) for x in r["suggestions"]],
+                         [("My dentist is Dr. Okafor", True), ("the gate code is 4411", True)])
+        self.assertEqual(self.call("/mind/sync")[1]["devices"][0]["ack"], 3)
+
     def test_chat_stream_round_trip_from_phone(self):
         code, conv = self.call("/chat/conversations", {"title": ""}, tok=PHONE)
         self.assertEqual(code, 201)
@@ -698,9 +723,12 @@ class FitTest(unittest.TestCase):
         e = ChatEngine(m, Vault(root), l, s, a.classify, post=lambda *a, **k: {"default_generation_settings": {"n_ctx": 2048}},
                        streamer=fs)
         cid = m.new_conversation()["id"]
+        for i in range(12):                 # a long chat: a phone gets no memory, so the history is what must be cut
+            m.add_message(cid, "user" if i % 2 == 0 else "assistant", f"turn {i}: " + "the shelves are deep " * 150)
         evs = []
         e.turn(cid, "In one sentence, what can you do?", {"model": "P5", "thinking": False}, lambda ev, d: evs.append((ev, d)))
         body = fs.bodies[0]
+        self.assertNotIn("Lesson number", str(body["messages"]))       # nothing personal goes to a worker phone
         self.assertLessEqual(chat.est_tokens(body["messages"]) + body["max_tokens"], 2048)
         self.assertTrue(any(e == "step" and "Shortened" in d["text"] for e, d in evs), evs)
 

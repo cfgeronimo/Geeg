@@ -363,3 +363,13 @@ Settings live in `image` (GET/POST `/image`, Desktop token): `exe`, `model`, `va
 `steps`, `timeout_s`, `pause_l1`, `on`, and `args`, the command as a list with `{exe} {model} {vae} {llm} {prompt}
 {out} {w} {h} {steps} {seed}`, so flags can follow the tool. Until the files exist the Pictures card in Settings
 says what is missing and a picture request answers that the image maker isn't installed.
+
+## Shared memory with the N30
+
+`memsync.py` implements docs/MEMORY_SYNC.md: the phone posts its change log to `POST /mind/sync` (phone token), the
+laptop applies it to `mind.db` (source `n30`), deletes what the phone forgot, and answers with its open
+suggestions. Once a phone has synced, the laptop no longer writes memory itself: "remember that…" in the laptop
+chat and the Memory page's Add become suggestions marked `explicit`, and a synced item cannot be edited or forgotten
+on the laptop (409). `GET /mind/sync` shows the state. Worker phones and free cloud models never get memory or
+project files, also when one is picked by name in the chat. The phone's cue and trait lines (`"geeg": {"cue",
+"traits"}` on `/v1/chat/completions`) are added to the newest user message for Claude and the laptop model only.
