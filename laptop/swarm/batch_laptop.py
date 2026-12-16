@@ -191,11 +191,15 @@ def research_one(app: App, log, c: dict, limit_s: float) -> dict:
     answer = str(last.get("answer") or last.get("result") or "")
     parts = last.get("parts") or []
     facts = facts_found(answer, c.get("expect") or {})
+    # first try right: every part passed its check without a redo or an escalation to a bigger model
+    first_try = bool(parts) and all(p.get("verdict") in ("pass", "unchecked") and not p.get("redo") for p in parts)
     within = secs <= (c.get("expect") or {}).get("done_within_s", 180)
     out = {"case": c["id"], "ok": last.get("state") == "done", "job": jid, "state": last.get("state"), "seconds": secs,
            "parts": len(parts), "workers": sorted({p.get("worker") for p in parts if p.get("worker")}), "words": len(answer.split()),
-           "within_3_min": within, "facts_missing": facts["missing"], "progress": last.get("progress"), "answer": answer[:4000]}
+           "within_3_min": within, "facts_missing": facts["missing"], "progress": last.get("progress"), "answer": answer[:4000],
+           "redos": sum(int(p.get("redo") or 0) for p in parts)}
     out["pass"] = out["ok"] and within and facts["ok"]
+    out["first_try"] = out["pass"] and first_try
     log(f"research {c['id']}: job {jid} {out['state']} in {secs} s, {out['parts']} parts, facts missing {len(facts['missing'])}")
     return out
 
@@ -336,7 +340,49 @@ class Uptime:
         except OSError:
             restarts = None
         return {"checks": self.n, "answered": self.ok, "rate": round(self.ok / self.n, 3) if self.n else None,
-                "service_starts_during_batch": restarts}
+                "service_starts_during_batch": restarts, "power_cuts": power_cuts(self.t0)}
+
+
+def power_cuts(t0: float, report=Path(r"C:\Geeg\crash_report.txt")) -> int | None:
+    """Unclean stops (power cuts) the crash log saw after the batch began: its report names each one with a time."""
+    try:
+        text = report.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    n = 0
+    for m in re.finditer(r"(\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d)[^\n]*(unclean|Kernel-Power|power cut)", text, re.I):
+        try:
+            if time.mktime(time.strptime(m.group(1).replace("T", " "), "%Y-%m-%d %H:%M:%S")) >= t0:
+                n += 1
+        except ValueError:
+            pass
+    return n
+
+
+def build() -> str | None:
+    try:
+        import subprocess
+        return subprocess.run(["git", "-C", str(HERE), "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+                              timeout=10).stdout.strip() or None
+    except (OSError, ValueError):
+        return None
+
+
+def device_summary(r: dict, build_id: str | None = None) -> dict:
+    """The laptop's line for docs/devices/laptop.md (cfg 14:36Z): build, pass rate, first try right (no redo, no
+    escalation), route picked right, cuts, tokens."""
+    cases = [c for k in ("route", "research", "firstword", "steer") for c in (r.get(k) or {}).get("cases") or [] if "pass" in c]
+    passed = sum(1 for c in cases if c["pass"])
+    research = (r.get("research") or {}).get("runs") or []
+    first = passed - sum(1 for x in research if x.get("pass") and not x.get("first_try"))
+    up = r.get("uptime") or {}
+    tk = r.get("tokens") or {}
+    return {"device": "laptop", "build": build_id, "cases": len(cases), "pass_rate": round(passed / len(cases), 3) if cases else None,
+            "first_try_right": round(first / len(cases), 3) if cases else None,
+            "route_right": (r.get("route") or {}).get("rate"), "research_redos": sum(x.get("redos") or 0 for x in research),
+            "power_cuts": up.get("power_cuts"), "service_starts": up.get("service_starts_during_batch"),
+            "tokens": {"calls": tk.get("calls"), "prompt": sum(g.get("prompt") or 0 for g in tk.get("groups") or []),
+                       "completion": sum(g.get("completion") or 0 for g in tk.get("groups") or [])} if tk.get("calls") else None}
 
 
 def report(batch: int, r: dict) -> str:
@@ -367,10 +413,16 @@ def report(batch: int, r: dict) -> str:
     lines.append("**Problems:** " + ("; ".join(probs) if probs else "none found by the script") + ".")
     tk = r.get("tokens") or {}
     if tk.get("groups"):
-        top = ", ".join(f"{g['brain']}/{g.get('source') or '-'} {g['prompt']}+{g['completion']}" for g in tk["groups"][:5])
+        top = ", ".join(f"{g.get('brain') or '-'}/{g.get('source') or '-'} {g['prompt']}+{g['completion']}" for g in tk["groups"][:5])
         lines.append(f"**Tokens:** {tk['calls']} calls; prompt+completion by brain/source: {top}.")
     else:
         lines.append("**Tokens:** not measured, because " + (tk.get("why") or "the app's token log had no rows for the batch") + ".")
+    d = r.get("device") or {}
+    if d:
+        tok = d.get("tokens") or {}
+        lines.append(f"**Devices:** laptop on {d.get('build') or '?'}: pass {d.get('pass_rate')}, first try right {d.get('first_try_right')}, "
+                     f"route right {d.get('route_right')}, cuts {d.get('power_cuts')}, service starts {d.get('service_starts')}, "
+                     f"tokens {tok.get('prompt', 'not measured')}+{tok.get('completion', '')}.")
     lines.append("**Changes I'd make:** (written by Claude from the numbers)")
     lines.append("**Decisions for next batch:** (written by Claude)")
     return "\n".join(lines)
@@ -471,9 +523,11 @@ def main(argv=None) -> int:
     r["uptime"] = up.result()
     code, tk = app.call(f"/tokens?since={up.t0}&by=brain,source")
     r["tokens"] = tk if code == 200 else {"why": f"GET /tokens answered {code} (older app?)"}
+    r["device"] = device_summary(r, build())
     out = HERE / "results" / f"batch{a.batch}_laptop.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(r, indent=1), encoding="utf-8")
+    (out.parent / f"batch{a.batch}_laptop_device.json").write_text(json.dumps(r["device"], indent=1), encoding="utf-8")
     run_dir = HERE.parent.parent / "evalloop" / "runs" / f"{a.run or a.batch}-laptop"
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "results.jsonl").write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in results_rows(r)), encoding="utf-8")

@@ -68,6 +68,19 @@ class BatchTest(unittest.TestCase):
         self.assertTrue(all(x["cause"] == "no answer" and x["error"] for x in fw))
         self.assertEqual(set(rows[0]), {"case", "trial", "phone", "answer", "ms", "fixed", "cause", "error"})
 
+    def test_the_device_line_for_laptop_md(self):
+        r = {"route": {"rate": 0.9, "cases": [{"id": "a", "pass": True}, {"id": "b", "pass": False}]},
+             "research": {"runs": [{"case": "c", "pass": True, "first_try": False, "redos": 1}],
+                          "cases": [{"id": "c", "pass": True}]},
+             "steer": {"cases": [{"id": "s", "skipped": "x"}]},
+             "uptime": {"power_cuts": 0, "service_starts_during_batch": 0},
+             "tokens": {"calls": 3, "groups": [{"prompt": 100, "completion": 20}, {"prompt": 5, "completion": 1}]}}
+        d = b.device_summary(r, "abc123")
+        self.assertEqual((d["cases"], d["pass_rate"], d["first_try_right"], d["route_right"], d["research_redos"]),
+                         (3, 0.667, 0.333, 0.9, 1))
+        self.assertEqual(d["tokens"], {"calls": 3, "prompt": 105, "completion": 21})
+        self.assertIn("**Devices:** laptop on abc123", b.report(2, {**r, "device": d}))
+
     def test_no_made_up_case_looks_personal(self):
         import screen
         texts = [t for t, _, _ in b.ROUTE_CASES] + [c["say"] for k in ("laptop_route", "laptop_research", "laptop_firstword", "laptop_steer")
