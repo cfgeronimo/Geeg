@@ -62,9 +62,10 @@ def charging(kind: str, r: dict) -> bool:
     """Is charging allowed right now by our switch (not whether current flows)."""
     if kind == "oneplus":
         return r.get("enabled") == 1
+    # paused = our limit is below the 40-80 % hold's 80 (a pause sets it to the level, which then drains below it)
     if kind == "pixel":
-        return (r.get("stop") or 0) > (r.get("level") or 0)
-    return (r.get("up") or 0) > (r.get("level") or 0)
+        return (r.get("stop") or 0) >= HIGH
+    return (r.get("up") or 0) >= HIGH
 
 
 def switch_cmds(kind: str, on: bool, level: int) -> tuple[str, str]:

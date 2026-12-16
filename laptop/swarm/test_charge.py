@@ -27,6 +27,7 @@ class SwitchTest(unittest.TestCase):
         self.assertEqual((r["level"], r["ma"], r["enabled"]), (79, 40, 0))
         self.assertFalse(c.charging("oneplus", r))
         self.assertTrue(c.charging("pixel", c.parse("l=60 i=-400000 stop=80 s=Charging")))
+        self.assertFalse(c.charging("moto", c.parse("l=77 i=0 up=79 s=Discharging")))  # paused, drained 2 %
         self.assertFalse(c.charging("moto", c.parse("l=79 i=0 up=79 s=Full")))
         cmd, undo = c.switch_cmds("pixel", False, 79)
         self.assertIn("echo 79 >", cmd)

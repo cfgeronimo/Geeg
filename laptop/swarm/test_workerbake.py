@@ -93,7 +93,7 @@ class WorkerBakeTest(unittest.TestCase):
     def test_slow_dead_or_guard_tripped_models_stop_and_are_named(self):
         m = "Huihui-Qwen3.5-0.8B-abliterated.Q8_0.gguf"
         out = self.go([("P5", {"serial": "x5", "ram_gb": 4})], slow=m)
-        self.assertEqual([r["stopped"] for r in out if r.get("model") == m], ["an answer took over 180 s"])
+        self.assertEqual([r["stopped"] for r in out if r.get("model") == m], [None])  # 2 slow answers: timeout rows, no stop (3 in a row stop)
         out = self.go([("P5", {"serial": "x5", "ram_gb": 4})], dead=m)
         self.assertEqual([r["stopped"] for r in out if r.get("model") == m], ["server did not come up with this model"])
         out = self.go([("P5", {"serial": "x5", "ram_gb": 4})], trip=m)

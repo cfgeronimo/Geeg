@@ -17,6 +17,7 @@ No call to the laptop model or to any judge model.
 """
 from __future__ import annotations
 
+import os
 import json
 import re
 import statistics
@@ -164,7 +165,7 @@ class Worker:
 
 
 def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] | None, push_lock, log,
-               root: Path, sh, push: bool, day: str, feed=None, exact: bool = False, prefix: str = "bake",
+               root: Path, sh, push: bool, day: str, feed=None, exact: bool = False, prefix: str = os.environ.get("GEEG_BAKE_PREFIX", "bake"),
                min_free_kb: int = 0) -> list[dict]:
     """All models for one phone; the phone always ends on the model it started with.
     exact: run `models` as given (not limited to fits()); min_free_kb: after the first answer, less free RAM than
@@ -191,6 +192,7 @@ def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] 
                 stopped = "server did not come up with this model"
             feed.line(wk.id, "start", run=run_id, of=len(cases), model=model.removesuffix(".gguf"))
             skips: set = set()
+            timeouts = 0
             for n, c in enumerate(cases if not stopped else [], 1):
                 s = steer(feed, wk.id, c["id"], run_id, skips)
                 if s == "stop":
@@ -219,6 +221,8 @@ def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] 
                     import swarmtokens
                     swarmtokens.call(wk.id, "bake", c["id"], timings=wk.last.get("timings"), usage=wk.last.get("usage"),
                                      seconds=wk.last.get("s"), model=model, run=run_id)
+                if secs >= LIMIT_S and not err:  # over the limit: a timeout row (no answer), not a stop
+                    got, err = "", f"timeout (over {LIMIT_S} s)"
                 tests_ok = wk.run_tests(evalapp.code_of(got) + "\n\n" + c["tests"]) if c.get("tests") and got else None
                 fixed, cause = evalbrain.fixed(c, got, tests_ok)
                 rows.append({"case": c["id"], "trial": 1, "phone": wk.id, "answer": got or None,
@@ -226,8 +230,9 @@ def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] 
                              "model": model.removesuffix(".gguf"), "device": f"{name} {ram_gb}GB"})
                 feed.line(wk.id, "answer", run=run_id, case=c["id"], text=got or err or "", ok=fixed == "pass",
                           ms=int(secs * 1000), n=n, of=len(cases))
-                if secs >= LIMIT_S:
-                    stopped = "an answer took over 180 s"
+                timeouts = timeouts + 1 if secs >= LIMIT_S else 0
+                if timeouts >= 3:
+                    stopped = f"three answers in a row took over {LIMIT_S} s"
                     break
                 if free_kb is None and hasattr(wk, "mem_avail_kb"):
                     free_kb = wk.mem_avail_kb()

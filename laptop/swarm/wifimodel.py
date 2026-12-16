@@ -25,7 +25,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 HOST, PORT = "192.168.1.7", 8790
-RATE = 10 * 1024 * 1024
+RATE = int(float(__import__("os").environ.get("WIFI_RATE_MB", "10")) * 1024 * 1024)
 DIR = "/data/geeg/evalmodels"
 TX = "/data/data/com.termux/files/usr"
 SHAS = Path(r"C:\Geeg\farm\model_sha.json")
