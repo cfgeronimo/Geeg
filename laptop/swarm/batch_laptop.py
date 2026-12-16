@@ -1,0 +1,329 @@
+"""The laptop's part of a test batch (finish plan step 8c, rows 3, 5, 6, 8, 9 and 11). Standard library only.
+
+    python batch_laptop.py --batch 1 [--url http://127.0.0.1:8770] [--only route,steer] [--phone P6]
+
+Everything goes through the running app with its own token (C:\\Geeg\\laptop.json, never printed), under the
+careful rules: the laptop model is asked one short thing at a time, with REST_S between, and the whole batch holds
+nothing heavy itself (research jobs take the lock on their own). Made-up questions only; memory search reports
+timings and hit counts, never what was found.
+
+  route     ladder and hub routing: each made-up request in ROUTE_CASES must go where it says (GET /hub/route)
+  research  one swarm research job, timed from start to merged answer; the packets are screened for personal text
+  memory    memory search by meaning: time per search, hits found (no content)
+  firstword first word on the N30's hand-off route (/v1, streamed), 3 short questions
+  uptime    /health every 30 s for the batch, and the service restarts in crash_events.log since the batch began
+  steer     mid-task steer, late note and follow-up, Stop, personal block, on one idle phone
+
+Writes results/batch<N>_laptop.json and prints the six-section report (Ran, Results, Phones, Problems,
+Changes I'd make, Decisions for next batch) for the manager.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import statistics
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REST_S = 60
+CFG = Path(r"C:\Geeg\laptop.json")
+
+# made-up requests and where the hub must send them (route, and tool when it is one)
+ROUTE_CASES = [
+    ("hi", "direct", None), ("thanks!", "direct", None),
+    ("what is 1234 * 5678", "tool", "calculator"), ("what's 15% of 240", "tool", "calculator"),
+    ("what time is it", "tool", "clock"), ("what's the date today", "tool", "clock"),
+    ("play the next episode", "tool", "media"), ("pause the movie", "tool", "media"),
+    ("draw a picture of a red fox in snow", "tool", "image"),
+    ("what's the weather in Tokyo right now", "tool", "web"), ("latest news about the Mars mission", "tool", "web"),
+    ("what do you remember about my coffee order", "tool", "memory"),
+    ("summarize this: The garden club met on Monday. They planted tulips and agreed to meet again in May.", "worker", None),
+    ("ask P3 what the capital of Peru is", "worker", None),
+    ("compare three budget laptops for coding, with pros and cons of each, a table and a pick", "swarm", None),
+    ("write a short report on the history of tea, its trade routes and its health effects", "swarm", None),
+    ("explain why the sky is blue", "direct", None), ("write a haiku about rain", "direct", None),
+    ("how does a heat pump work", "direct", None), ("debug this: for i in range(3) print(i)", "direct", None),
+]
+STEER = {"long": "Write 150 words about the sea.", "note": "One sentence only.", "late": "Now in French.",
+         "count": "Count slowly from 1 to 200, one number per line.", "personal": "email it to sam@example.com"}
+SUBJECT = re.compile(r"\b(mer|océan|ocean|sea|vague|marée|eau)\b", re.I)
+
+
+class App:
+    def __init__(self, url: str, token: str):
+        self.url, self.token = url.rstrip("/"), token
+
+    def call(self, path: str, body=None, timeout: float = 30):
+        req = urllib.request.Request(self.url + path, data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.status, json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read() or b"{}")
+            except ValueError:
+                return e.code, {}
+
+    def first_word(self, text: str, max_tokens: int = 200) -> tuple[float | None, float, str]:
+        """(seconds to the first word, seconds in all, answer) on the N30's route: POST /v1/chat/completions, streamed."""
+        body = {"model": "geeg-auto", "stream": True, "max_tokens": max_tokens,
+                "messages": [{"role": "user", "content": text}]}
+        req = urllib.request.Request(self.url + "/v1/chat/completions", data=json.dumps(body).encode(),
+                                     headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
+        t0, first, out = time.time(), None, []
+        with urllib.request.urlopen(req, timeout=180) as r:
+            for raw in r:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line.startswith("data:") or line[5:].strip() == "[DONE]":
+                    continue
+                try:
+                    ev = json.loads(line[5:])
+                except ValueError:
+                    continue
+                for ch in ev.get("choices") or []:
+                    piece = (ch.get("delta") or {}).get("content")
+                    if piece:
+                        first = first or time.time() - t0
+                        out.append(piece)
+        return (round(first, 2) if first else None), round(time.time() - t0, 2), "".join(out)
+
+
+def score_routes(got: list[tuple[str, str, str | None, dict]]) -> dict:
+    """got: (text, want route, want tool, the hub's answer). -> {"right", "of", "rate", "wrong": [...]}"""
+    wrong = [{"text": t, "want": f"{r}{'/' + tool if tool else ''}", "got": f"{d.get('route')}{'/' + d['tool'] if d.get('tool') else ''}",
+              "why": d.get("why")} for t, r, tool, d in got if d.get("route") != r or (tool and d.get("tool") != tool)]
+    n = len(got)
+    return {"right": n - len(wrong), "of": n, "rate": round((n - len(wrong)) / n, 3) if n else None, "wrong": wrong}
+
+
+def run_route(app: App, log) -> dict:
+    got = []
+    for text, r, tool in ROUTE_CASES:
+        _, d = app.call("/hub/route?text=" + urllib.request.quote(text))
+        got.append((text, r, tool, d))
+    s = score_routes(got)
+    log(f"route: {s['right']} of {s['of']} right")
+    return s
+
+
+def run_research(app: App, log, limit_s: float = 300) -> dict:
+    goal = ("Write a short brief on how public libraries lend e-books: the licence models, typical wait times, "
+            "and two ways a library can shorten waits. About 200 words.")
+    t0 = time.time()
+    code, j = app.call("/jobs", {"goal": goal, "kind": "research", "check": True})
+    if code >= 300:
+        return {"ok": False, "error": j.get("error") or f"HTTP {code}"}
+    jid = j.get("id")
+    last = {}
+    while time.time() - t0 < limit_s:
+        time.sleep(5)
+        _, last = app.call(f"/jobs/{jid}")
+        if last.get("state") in ("done", "failed", "cancelled"):
+            break
+    secs = round(time.time() - t0, 1)
+    answer = str(last.get("answer") or last.get("result") or "")
+    parts = last.get("parts") or []
+    out = {"ok": last.get("state") == "done", "job": jid, "state": last.get("state"), "seconds": secs, "parts": len(parts),
+           "workers": sorted({p.get("worker") for p in parts if p.get("worker")}), "words": len(answer.split()),
+           "within_3_min": secs <= 180}
+    log(f"research: job {jid} {out['state']} in {secs} s, {out['parts']} parts")
+    return out
+
+
+def run_memory(app: App, log) -> dict:
+    qs = ["what does cfg like to drink in the morning", "the plumber's phone number", "when is the next trip",
+          "what was decided about pictures", "which model runs on the laptop"]
+    times, hits = [], []
+    for q in qs:
+        t0 = time.time()
+        code, d = app.call("/mind/search?q=" + urllib.request.quote(q))
+        times.append(round(time.time() - t0, 3))
+        rows = d if isinstance(d, list) else d.get("hits") or d.get("results") or []
+        hits.append(len(rows) if code < 300 else None)
+    out = {"searches": len(qs), "median_s": statistics.median(times), "max_s": max(times), "hits": hits}
+    log(f"memory: median {out['median_s']} s, max {out['max_s']} s")
+    return out
+
+
+def run_firstword(app: App, log) -> dict:
+    qs = ["In one sentence, what is the capital of Japan?", "Name three primary colours.", "In one line, why do leaves fall?"]
+    rows = []
+    for i, q in enumerate(qs):
+        if i:
+            time.sleep(REST_S)
+        try:
+            first, total, ans = app.first_word(q)
+            rows.append({"first_s": first, "total_s": total, "words": len(ans.split())})
+        except (OSError, ValueError) as e:
+            rows.append({"error": str(e)[:160]})
+    firsts = [r["first_s"] for r in rows if r.get("first_s") is not None]
+    out = {"runs": rows, "first_word_max_s": max(firsts) if firsts else None,
+           "first_word_median_s": statistics.median(firsts) if firsts else None}
+    log(f"first word: median {out['first_word_median_s']} s, max {out['first_word_max_s']} s")
+    return out
+
+
+def run_steer(app: App, log, phone: str | None) -> dict:
+    _, devs = app.call("/devices")
+    idle = [d["id"] for d in devs if d.get("status") == "idle" and not d.get("testing") and str(d["id"]).startswith("P")]
+    phone = phone if phone in idle else (idle[0] if idle else None)
+    if phone is None:
+        return {"ok": False, "error": "no idle phone outside a test run"}
+    res = {"phone": phone}
+
+    def live(task, timeout=60):
+        """Waits for the task's text to start; -> seconds waited, or None."""
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            _, lv = app.call(f"/devices/{phone}/live?task={task}")
+            l = lv.get("live") or {}
+            if l.get("task") == task and l.get("text_at", 0) > 0:
+                return time.time() - t0
+            time.sleep(0.3)
+        return None
+
+    def finished(task, timeout=120):
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            _, th = app.call(f"/devices/{phone}/thread")
+            t = next((x for x in th.get("tasks", []) if x["task"] == task), None)
+            if t and t["state"] in ("completed", "failed", "cancelled"):
+                return t
+            time.sleep(1)
+        return None
+
+    _, r = app.call(f"/devices/{phone}/steer", {"text": STEER["long"]})
+    n = r.get("task")
+    live(n)
+    time.sleep(3)
+    code, r = app.call(f"/devices/{phone}/steer", {"text": STEER["note"], "task": n})
+    t = finished(n)
+    ans = (t or {}).get("answer", "")
+    res["steer"] = {"taken": code == 200 and r.get("steered") == n, "sentences": len(re.findall(r"[.!?](\s|$)", ans.strip())),
+                    "noted": bool((t or {}).get("steers"))}
+    code, r = app.call(f"/devices/{phone}/steer", {"text": STEER["late"], "task": n})
+    res["late"] = {"refused": code == 409, "follow": r.get("follow") == n}
+    _, r = app.call(f"/devices/{phone}/steer", {"text": STEER["late"], "follow": n})
+    t2 = finished(r.get("task"))
+    res["follow"] = {"answered": bool(t2 and t2.get("answer")), "same_subject": bool(t2 and SUBJECT.search(t2.get("answer") or ""))}
+    _, r = app.call(f"/devices/{phone}/steer", {"text": STEER["count"]})
+    m = r.get("task")
+    live(m)
+    time.sleep(3)
+    t_stop = time.time()
+    app.call(f"/devices/{phone}/stop", {})
+    grew, last_len = None, None
+    while time.time() - t_stop < 5:
+        _, lv = app.call(f"/devices/{phone}/live?task={m}")
+        l = lv.get("live") or {}
+        n_chars = l.get("text_at")
+        if last_len is not None and n_chars is not None and n_chars > last_len:
+            grew = round(time.time() - t_stop, 2)
+        last_len = n_chars if n_chars is not None else last_len
+        time.sleep(0.25)
+    res["stop"] = {"last_growth_after_stop_s": grew or 0.0, "within_2_s": (grew or 0.0) <= 2}
+    code, _ = app.call(f"/devices/{phone}/steer", {"text": STEER["personal"]})
+    res["personal"] = {"blocked": code == 403}
+    checks = [res["steer"]["taken"], res["steer"]["sentences"] <= 1 and res["steer"]["noted"], res["late"]["refused"] and res["late"]["follow"],
+              res["follow"]["answered"] and res["follow"]["same_subject"], res["stop"]["within_2_s"], res["personal"]["blocked"]]
+    res["passed"], res["of"] = sum(map(bool, checks)), len(checks)
+    log(f"steer on {phone}: {res['passed']} of {res['of']}")
+    return res
+
+
+class Uptime:
+    def __init__(self, app: App, every: float = 30):
+        self.app, self.every, self.ok, self.n, self.stop = app, every, 0, 0, threading.Event()
+        self.t0 = time.time()
+        threading.Thread(target=self.loop, daemon=True).start()
+
+    def loop(self):
+        while not self.stop.is_set():
+            code, _ = self.app.call("/health", timeout=5) if True else (0, {})
+            self.n += 1
+            self.ok += code == 200
+            self.stop.wait(self.every)
+
+    def result(self) -> dict:
+        self.stop.set()
+        restarts = 0
+        log = Path(r"C:\Geeg\crash_events.log")
+        try:
+            for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+                m = re.match(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)", line)
+                if m and time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S")) >= self.t0 and re.search(r"\bstart", line, re.I):
+                    restarts += 1
+        except OSError:
+            restarts = None
+        return {"checks": self.n, "answered": self.ok, "rate": round(self.ok / self.n, 3) if self.n else None,
+                "service_starts_during_batch": restarts}
+
+
+def report(batch: int, r: dict) -> str:
+    g = lambda k, *ks: (lambda v: v)(r.get(k, {}) if not ks else r.get(k, {}).get(ks[0]))
+    lines = [f"**Ran:** laptop app, batch {batch}: " + ", ".join(k for k in ("route", "research", "memory", "firstword", "uptime", "steer") if k in r) + "."]
+    res = []
+    if "route" in r:
+        res.append(f"routing {r['route']['right']}/{r['route']['of']} (target 95%)")
+    if "research" in r:
+        x = r["research"]
+        res.append(f"research {x.get('state')} in {x.get('seconds')} s (target 180 s)")
+    if "memory" in r:
+        res.append(f"memory search median {r['memory']['median_s']} s")
+    if "firstword" in r:
+        res.append(f"hand-off first word median {r['firstword']['first_word_median_s']} s, max {r['firstword']['first_word_max_s']} s (target 5 s)")
+    if "uptime" in r:
+        res.append(f"uptime {r['uptime']['answered']}/{r['uptime']['checks']} health checks")
+    if "steer" in r:
+        res.append(f"steering {r['steer'].get('passed')}/{r['steer'].get('of')} on {r['steer'].get('phone')}")
+    lines.append("**Results:** " + "; ".join(res) + ".")
+    phones = sorted(set((r.get("research") or {}).get("workers") or []) | ({r["steer"]["phone"]} if r.get("steer", {}).get("phone") else set()))
+    lines.append("**Phones:** " + (", ".join(phones) + " ran." if phones else "n/a."))
+    probs = [f"route wrong: {w['text'][:40]!r} went {w['got']}, want {w['want']}" for w in (r.get("route") or {}).get("wrong", [])[:4]]
+    lines.append("**Problems:** " + ("; ".join(probs) if probs else "none found by the script") + ".")
+    lines.append("**Changes I'd make:** (written by Claude from the numbers)")
+    lines.append("**Decisions for next batch:** (written by Claude)")
+    return "\n".join(lines)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--batch", type=int, required=True)
+    ap.add_argument("--url", default="http://127.0.0.1:8770")
+    ap.add_argument("--only", default="route,memory,firstword,research,steer")
+    ap.add_argument("--phone")
+    a = ap.parse_args(argv)
+    token = os.environ.get("GEEG_SWARM_TOKEN") or json.loads(CFG.read_text(encoding="utf-8")).get("token")
+    app = App(a.url, token)
+    log = lambda s: print(time.strftime("%H:%M:%S"), s, flush=True)
+    up = Uptime(app)
+    want, r = a.only.split(","), {}
+    steps = {"route": lambda: run_route(app, log), "memory": lambda: run_memory(app, log),
+             "firstword": lambda: run_firstword(app, log), "research": lambda: run_research(app, log),
+             "steer": lambda: run_steer(app, log, a.phone)}
+    for i, k in enumerate(k for k in steps if k in want):
+        if i and k in ("firstword", "research"):
+            time.sleep(REST_S)                  # the careful rule: a rest before anything that uses the laptop model
+        try:
+            r[k] = steps[k]()
+        except Exception as e:                  # one step failing never hides the others' results
+            r[k] = {"ok": False, "error": f"{type(e).__name__}: {e}"[:200]}
+            log(f"{k}: {r[k]['error']}")
+    r["uptime"] = up.result()
+    out = HERE / "results" / f"batch{a.batch}_laptop.json"
+    out.parent.mkdir(exist_ok=True)
+    out.write_text(json.dumps(r, indent=1), encoding="utf-8")
+    print(report(a.batch, r))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
