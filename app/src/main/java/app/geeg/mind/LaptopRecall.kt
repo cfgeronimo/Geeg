@@ -16,8 +16,13 @@ import org.json.JSONObject
  */
 class ChatSync(
     private val chats: ConversationStore,
+    /** What cfg had Geeg forget (H12): matching lines go out as a placeholder and are named in "hide". */
+    private val forgotten: Forgotten? = null,
     private val post: suspend (String) -> MemorySync.Reply?,
 ) {
+    /** How many forgotten items the laptop has been told about; a new one makes a sync due. */
+    @Volatile private var toldForgotten = 0
+
     /** The highest line id the laptop said it holds; null until it has been asked. */
     @Volatile private var have: Long? = null
 
@@ -26,6 +31,12 @@ class ChatSync(
         var held = have ?: send(emptyList(), more = false) ?: return false
         // The laptop holds more than the phone has: the phone's history was cleared, so start over.
         if (held > chats.lastId) held = 0
+        // Something new was forgotten: tell the laptop which lines it holds to hide, even with nothing else to send.
+        val forgottenNow = forgotten?.size ?: 0
+        if (forgottenNow != toldForgotten) {
+            send(emptyList(), more = false) ?: return false
+            toldForgotten = forgottenNow
+        }
         repeat(MAX_ROUNDS) {
             val page = chats.linesAfter(held, PAGE)
             if (page.isEmpty()) { have = held; return true }
@@ -40,13 +51,19 @@ class ChatSync(
     }
 
     /** True when there is something to send (or the laptop hasn't been asked yet). */
-    fun due(): Boolean = have.let { it == null || it != chats.lastId }
+    fun due(): Boolean = have.let { it == null || it != chats.lastId } || (forgotten?.size ?: 0) != toldForgotten
 
     /** After the laptop was away it is asked again, in case its copy was reset. */
     fun forget() { have = null }
 
     private suspend fun send(lines: List<Line>, more: Boolean): Long? {
-        val body = JSONObject().put("v", FORMAT).put("history", chats.historyId).put("lines", JSONArray(lines.map(::json))).put("more", more).toString()
+        val hide = forgotten?.let { f -> runCatching { f.hidden(chats.linesAfter(0, Int.MAX_VALUE)).takeLast(MAX_HIDE) }.getOrNull() }.orEmpty()
+        val body = JSONObject().put("v", FORMAT).put("history", chats.historyId)
+            .put("lines", JSONArray(lines.map { line -> json(line).apply { if (line.id in hide) put("text", Forgotten.PLACEHOLDER) } }))
+            .put("more", more)
+            // Every hidden line id, each time (the laptop just applies it again): it drops them from its search.
+            .apply { if (forgotten != null) put("hide", JSONArray(hide)) }
+            .toString()
         val reply = post(body)?.takeIf { it.code in 200..299 } ?: return null
         return runCatching { JSONObject(reply.body).getLong("have") }.getOrNull()
     }
@@ -56,6 +73,7 @@ class ChatSync(
         const val PAGE = 200
         const val MAX_ROUNDS = 10
         const val MAX_TEXT = 4_000
+        const val MAX_HIDE = 2_000
 
         fun json(line: Line): JSONObject = JSONObject()
             .put("id", line.id)

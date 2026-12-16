@@ -142,7 +142,7 @@ class LookUpBeforeAskingTest {
         notes.add("the garage code is 4421", 1)
         assertEquals("Forget this note: \"the garage code is 4421\"? Yes or no?", question("forget the garage code"))
         notes.add("garage door sticks, code pad is slow", 2)
-        assertEquals("Forgot: the garage code is 4421", ran("yes"))
+        assertEquals("Forgot: the garage code is 4421. $FORGOT_NOTE", ran("yes"))
         assertEquals(listOf("garage door sticks, code pad is slow"), notes.search("garage").map { it.text })
     }
 

@@ -183,6 +183,17 @@ The sections below were written as the plan. Where they differ, this is what the
 - **Tests:** retrieval ranking with fixtures.
 - **Status:** planned; `LearningLog` built (off).
 
+### 11c. Forget also hides old chat lines (Dec 16, cfg chose "Hide them")
+
+- **Reads:** "forget about the garage code" (tier C: read back, then yes).
+- **Decides:** the note is deleted as before. A fingerprint of its key words (hashes only, `mind/Forgotten.kt`, `files/forgotten.txt`) is kept; chat lines holding all those words are hidden: named in "hide" on POST /mind/chats, sent as "[forgotten]" from then on, and dropped from search matches on the phone.
+- **Source:** the phone's notes and chat history.
+- **Fallbacks:** laptop away → hidden on the phone at once, the laptop is told on the next sync.
+- **Needs yes:** the forget itself (unchanged). Hiding erases nothing; deleting `files/forgotten.txt` undoes it.
+- **Learns:** nothing.
+- **Tests:** `LaptopRecallTest.whatCfgHadGeegForgetIsHiddenFromTheLaptopsCopyButNotErased`.
+- **Status:** coded, not built or installed. Geeg says: "I won't bring it up from our old chats either; the chat history itself isn't erased."
+
 ### 11b. Code tools and the self-check (Dec 16)
 
 - **Reads:** "what day is 45 days from now", "what's the date 2 weeks before Christmas", "what day of the week is March 3", "how many r's are in strawberry", "how many words in …".

@@ -197,4 +197,40 @@ class LaptopRecallTest {
         }
         assertFalse(LaptopRecall.soundsUnsure("You decided on 40 cm deep shelves."))
     }
+
+    @Test
+    fun whatCfgHadGeegForgetIsHiddenFromTheLaptopsCopyButNotErased() = runTest {
+        val chats = store()
+        chats.add(user("remember that the garage code is 4421"), Channel.CHAT)
+        chats.add(geeg("Saved."), Channel.CHAT)
+        chats.add(user("what's the weather"), Channel.CHAT)
+        val laptop = Laptop()
+        val forgotten = Forgotten(java.io.File(dir.root, "forgotten.txt"))
+        val sync = ChatSync(chats, forgotten) { laptop.post(it) }
+        assertTrue(sync.syncOnce())
+        assertFalse(sync.due())
+
+        // cfg forgets the note: a sync is due, and it names the line to hide.
+        assertTrue(forgotten.add("the garage code is 4421"))
+        assertTrue(sync.due())
+        assertTrue(sync.syncOnce())
+        assertEquals("[${chats.linesAfter(0, 1).first().id}]", laptop.posts.last().getJSONArray("hide").toString())
+        assertFalse(sync.due())
+        // The phone's own history still has the line; only what leaves or is searched changes.
+        assertEquals(3, chats.linesAfter(0, 10).size)
+        assertTrue(forgotten.covers("cfg: remember that the garage code is 4421"))
+        assertFalse(forgotten.covers("what's the weather"))
+        assertFalse(forgotten.covers("the garage door is open"))
+        // Too vague to match on.
+        assertFalse(forgotten.add("ok"))
+        // Kept across restarts, as hashes: the words themselves are not in the file.
+        val file = java.io.File(dir.root, "forgotten.txt")
+        assertFalse(file.readText().contains("garage"))
+        assertTrue(Forgotten(file).covers("the garage code is 4421"))
+
+        // A line said again later goes out as a placeholder.
+        chats.add(user("the garage code is 4421 right?"), Channel.CHAT)
+        assertTrue(sync.syncOnce())
+        assertEquals(Forgotten.PLACEHOLDER, laptop.got.last().getString("text"))
+    }
 }

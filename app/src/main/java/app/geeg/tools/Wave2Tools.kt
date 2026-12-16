@@ -315,11 +315,11 @@ class NoteForget(private val notes: NotesStore) : Tool {
     override suspend fun run(args: Map<String, String>): ToolResult {
         val id = args["_id"]?.toLongOrNull()
         if (id != null) {
-            return if (notes.delete(id)) ToolResult.done("Forgot: ${args["_text"].orEmpty()}") else ToolResult.failed("That note was already gone.")
+            return if (notes.delete(id)) ToolResult.done("Forgot: ${args["_text"].orEmpty()}. $FORGOT_NOTE") else ToolResult.failed("That note was already gone.")
         }
         val n = notes.search(args.getValue("query"), 1).firstOrNull() ?: return ToolResult.failed("I couldn't find that note.")
         notes.delete(n.id)
-        return ToolResult.done("Forgot: ${n.text}")
+        return ToolResult.done("Forgot: ${n.text}. $FORGOT_NOTE")
     }
 }
 
@@ -345,3 +345,6 @@ class MemoryNotes : NotesStore {
         val STOP = setOf("the", "and", "what", "about", "did", "say", "where", "when", "who", "how", "for", "you", "that", "this", "with", "was", "are", "remember", "note", "notes")
     }
 }
+
+/** Said after a forget, so cfg knows what it covers (cfg chose "Hide them", Dec 16): the note is deleted, chat lines are hidden, not erased. */
+const val FORGOT_NOTE = "I won't bring it up from our old chats either; the chat history itself isn't erased."

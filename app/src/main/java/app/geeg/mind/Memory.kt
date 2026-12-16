@@ -164,12 +164,21 @@ class MemoryItems : MemoryStore {
  * The notes the phone tools keep, also filed in sorted memory: every new note gets a category, and
  * a forgotten note leaves memory too. The notes themselves stay where they were.
  */
-class FiledNotes(private val notes: NotesStore, private val memory: MemoryStore) : NotesStore {
+class FiledNotes(private val notes: NotesStore, private val memory: MemoryStore, private val forgotten: Forgotten? = null) : NotesStore {
     override fun add(text: String, at: Long): Long =
         notes.add(text, at).also { id -> runCatching { memory.add(MemoryText.categorize(text), text, at, id) } }
     override fun search(query: String, limit: Int) = notes.search(query, limit)
     override fun recent(limit: Int) = notes.recent(limit)
-    override fun delete(id: Long): Boolean = notes.delete(id).also { if (it) runCatching { memory.forgetNote(id) } }
+    override fun delete(id: Long): Boolean {
+        // The text is needed for the forgotten list before the note is gone.
+        val text = runCatching { notes.recent(Int.MAX_VALUE).firstOrNull { it.id == id }?.text }.getOrNull()
+        return notes.delete(id).also {
+            if (it) {
+                runCatching { memory.forgetNote(id) }
+                if (text != null) runCatching { forgotten?.add(text) }
+            }
+        }
+    }
 }
 
 /** Geeg's starter memory (docs/BASE_MEMORY.md): `CATEGORY<TAB>text` lines, `#` for comments. */

@@ -141,7 +141,7 @@ class Wave2Test {
         assertEquals("Got it, I'll remember that.", spoken("remember that sam likes oat milk"))
         assertEquals("the garage code is 4421", spoken("what did i tell you about the garage"))
         assertTrue(say("forget the garage code") is ToolRunner.Outcome.NeedsYes)
-        assertEquals("Forgot: the garage code is 4421", spoken("yes"))
+        assertEquals("Forgot: the garage code is 4421. $FORGOT_NOTE", spoken("yes"))
         assertEquals("I don't have anything saved about that.", spoken("what did i tell you about the garage"))
     }
 

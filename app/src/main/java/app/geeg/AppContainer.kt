@@ -142,7 +142,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     }
 
     /** The laptop's read-only copy of the conversations (step 7.7); rides on the memory sync switch. */
-    private val chatSync by lazy { app.geeg.mind.ChatSync(conversation) { body -> postToLaptop("/mind/chats", body) } }
+    private val chatSync by lazy { app.geeg.mind.ChatSync(conversation, forgotten) { body -> postToLaptop("/mind/chats", body) } }
 
     private val laptopRecall = app.geeg.mind.LaptopRecall { body -> postToLaptop("/mind/search", body, app.geeg.mind.LaptopRecall.TIMEOUT_MS.toInt()) }
     private val recallScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
@@ -152,7 +152,8 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         val up = handoff.state.value.let { it == app.geeg.laptop.LinkState.WIFI || it == app.geeg.laptop.LinkState.USB }
         if (!handoffOn || !memorySyncOn || !up) return emptyList()
         val asked = recallScope.async { laptopRecall.search(question) }
-        return kotlinx.coroutines.withTimeoutOrNull(app.geeg.mind.LaptopRecall.TIMEOUT_MS) { asked.await() }.orEmpty()
+        // A match that says something cfg had Geeg forget is dropped here too, whatever the laptop still holds.
+        return kotlinx.coroutines.withTimeoutOrNull(app.geeg.mind.LaptopRecall.TIMEOUT_MS) { asked.await() }.orEmpty().filterNot { forgotten.covers(it.text) }
     }
 
     /** POSTs JSON to the linked laptop app over the route that works (Wi-Fi address, then USB). Null when none answers. */
@@ -276,7 +277,9 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     /** Sorted memory on the phone (MIND_SPEC M3): facts, preferences, people, scripts, docs, events. */
     val memory by lazy { app.geeg.mind.SqliteMemory(appContext, plainNotes) }
 
-    private val filedNotes by lazy { app.geeg.mind.FiledNotes(plainNotes, memory) }
+    /** What cfg had Geeg forget, as key-word hashes (H12). */
+    val forgotten by lazy { app.geeg.mind.Forgotten(File(appContext.filesDir, "forgotten.txt")) }
+    private val filedNotes by lazy { app.geeg.mind.FiledNotes(plainNotes, memory, forgotten) }
 
     /** The phone tools: tried first for each chat message when switched on; otherwise the router. */
     val phoneTools = app.geeg.tools.PhoneTools(
