@@ -41,9 +41,10 @@ def load_bank(root: Path = ROOT) -> list[dict]:
 
 
 def trials(cases: list[dict]) -> list[dict]:
-    """One work item per (case, trial): a must case 3 times, others once."""
+    """One work item per (case, trial): evalbrain.trials_for (a must case 3 times, "trials" at levels 4-5, else once)."""
+    import evalbrain
     return [dict(c, id=f"{c['id']}~{t}", _case=c["id"], _trial=t)
-            for c in cases for t in range(1, (MUST_TRIALS if c.get("must") else 1) + 1)]
+            for c in cases for t in range(1, evalbrain.trials_for(c) + 1)]
 
 
 def fixed_check(case: dict, rec: dict) -> tuple[str, str | None]:

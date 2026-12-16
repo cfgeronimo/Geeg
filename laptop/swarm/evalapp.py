@@ -367,7 +367,8 @@ def play(ph, items, api, tfp, run_id, log, feed=None, model: str | None = None, 
             for r in got:
                 n += 1
                 it = byid.get(r.get("id")) or {}
-                fixed = None if it.get("tests") or not it else evalbrain.fixed(it, r.get("got") or "")[0]
+                fixed = None if it.get("tests") or not it else evalbrain.fixed(it, r.get("got") or "", None,
+                                                                               r.get("actions"))[0]
                 feed.line(pid, "answer", case=r.get("id"), text=r.get("got") or "", ms=r.get("ms"), n=n,
                           of=len(items), ok={"pass": True, "fail": False}.get(fixed))
                 phonelog.event(pid, "case", run=run_id, case=r.get("id"), ms=r.get("ms"),
@@ -512,7 +513,7 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
                 got, err = "", "privacy gate"
             tests_ok = api.run_tests(byid[pid], code_of(got) + "\n\n" + case["tests"]) \
                 if case.get("tests") and got else None
-            fixed, cause = evalbrain.fixed(case, got, tests_ok)
+            fixed, cause = evalbrain.fixed(case, got, tests_ok, r.get("actions"))
             lim = case.get("limit_ms") or PHONE_LIMIT_MS.get((pid, case.get("area")))
             if lim and (r.get("ms") or 0) > lim and fixed != "fail":
                 fixed, cause = "fail", "slow"
@@ -520,7 +521,8 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
                          "ms": r.get("ms"), "fixed": fixed, "cause": cause or None, "error": err,
                          "model": model.name[:-5] if model.name.endswith(".gguf") else model.name,
                          "device": devices.get(pid, pid), "route": r.get("route"),
-                         **{k: r[k] for k in ("prompt_tokens", "completion_tokens", "tokens") if r.get(k) is not None}})
+                         **{k: r[k] for k in ("prompt_tokens", "completion_tokens", "tokens", "first_token_ms", "actions")
+                            if r.get(k) is not None}})
     rows.sort(key=lambda r: (r["case"], r["trial"]))
     flag_tokens(rows)
     ef.write_results(run_id, rows, root)

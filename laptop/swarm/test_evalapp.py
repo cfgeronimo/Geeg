@@ -261,3 +261,30 @@ class TokenFlagTest(unittest.TestCase):
         rows.append({"tokens": {"prompt": 9000, "reused": 0, "written": 40, "answers": 1}})
         ea.flag_tokens(rows)
         self.assertEqual([("tokens_flag" in r) for r in rows], [False] * 6 + [True])
+
+
+class Batch2FieldsTest(EvalAppTest):
+    def test_tries_follow_trials_for(self):
+        import evalfarm as ef
+        items = ef.trials([{"id": "a", "must": True}, {"id": "b", "trials": 2, "level": 4}, {"id": "c"}])
+        self.assertEqual([i["id"] for i in items], ["a~1", "a~2", "a~3", "b~1", "b~2", "c~1"])
+
+    def test_first_word_time_and_actions_are_kept_and_checked(self):
+        seen = []
+        import evalbrain
+        old = evalbrain.fixed
+
+        def spy(case, got, tests_ok=None, actions=None):
+            seen.append(actions)
+            return old(case, got, tests_ok, actions)
+        evalbrain.fixed = spy
+        self.addCleanup(setattr, evalbrain, "fixed", old)
+
+        class A(Api):
+            def results(self, ph):
+                return [dict(r, first_token_ms=900, actions=[{"tool": "made_up", "confirmed": True}])
+                        for r in super().results(ph)]
+        self.go(A())
+        rows = self.rows()
+        self.assertTrue(rows and all(r["first_token_ms"] == 900 and r["actions"] for r in rows))
+        self.assertTrue(seen and all(a == [{"tool": "made_up", "confirmed": True}] for a in seen))
