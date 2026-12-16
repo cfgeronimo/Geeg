@@ -35,6 +35,10 @@ from . import models as _models
 DEFAULT_MODEL = "claude-opus-5-5"
 # $ per million tokens: input, output, cache read (claudeapi's shape), for every model in split/models.py.
 PRICES = {m: (d["in"], d["out"], round(d["in"] / 10, 4)) for m, d in _models.MODELS.items()}
+# same rows as claudeapi.PRICES ($/1M in, out, cache read), including models that are priced but not test subjects
+PRICES.update({"claude-fable-5-2": (8.0, 40.0, 0.2), "claude-fable-5-1": (10.0, 50.0, 0.25),
+               "claude-opus-5-5": (4.0, 20.0, 0.2), "claude-opus-5": (5.0, 25.0, 0.5),
+               "claude-sonnet-5-5": (2.0, 10.0, 0.1)})
 UNKNOWN_PRICE = (10.00, 50.00, 1.00)
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
