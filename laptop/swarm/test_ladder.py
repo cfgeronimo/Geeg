@@ -13,8 +13,10 @@ class FakeLearner:
     def quality(self, kind, model, tokens=None):
         return self.counts.get((kind, model), (0, 0))
 
+    knobs: dict = {}
+
     def knob(self, name, default):
-        return default
+        return self.knobs.get(name, default)
 
     def record_quality(self, kind, model, ok, weight=1.0, tokens=None):
         self.seen.append((kind, model, ok))
@@ -70,9 +72,22 @@ class LadderTest(unittest.TestCase):
         lr = FakeLearner()
         r = Ladder(lr).climb("Capital of Australia?", "QUICK_ANSWER", 1,
                              [rung("phone", "2b", "P5", "Sydney.", FAIL, retry="Sydney."), rung("L1", "9b", "L1", "Canberra.", PASS), TOP])
+        self.assertEqual((r["by"], [c["result"] for c in r["climbs"]]), ("L1", ["fail", "skipped", "pass"]))   # fail fast
+        self.assertEqual(lr.seen, [("QUICK_ANSWER", "2b", False), ("QUICK_ANSWER", "9b", True)])
+        lr = FakeLearner()
+        lr.knobs = {"fail_fast": 0}
+        r = Ladder(lr).climb("Capital of Australia?", "QUICK_ANSWER", 1,
+                             [rung("phone", "2b", "P5", "Sydney.", FAIL, retry="Sydney."), rung("L1", "9b", "L1", "Canberra.", PASS), TOP])
         self.assertEqual((r["by"], [c["result"] for c in r["climbs"]]), ("L1", ["fail", "fail", "pass"]))
         self.assertEqual(lr.seen, [("QUICK_ANSWER", "2b", False), ("QUICK_ANSWER", "2b", False), ("QUICK_ANSWER", "9b", True)])
         self.assertIn("P5 fail (wrong capital), checked by checker", ladder.say(r["climbs"]))
+
+    def test_a_device_error_still_gets_the_retry(self):
+        def down(q):
+            raise OSError("phone gone")
+        r = Ladder(FakeLearner()).climb("Capital of Australia?", "QUICK_ANSWER", 1,
+                                        [rung("phone", "2b", "P5", down, PASS, retry="Canberra."), rung("L1", "9b", "L1", "x", PASS), TOP])
+        self.assertEqual([c["result"] for c in r["climbs"]], ["error", "pass"])
         r = Ladder(FakeLearner()).climb("q?", "QUICK_ANSWER", 1, [rung("phone", "2b", "P5", "", PASS), rung("L1", "9b", "L1", "I can't help with that.", PASS), TOP])
         self.assertEqual((r["text"], r["top"]), (None, 2))               # everything below failed: the caller runs the top
 

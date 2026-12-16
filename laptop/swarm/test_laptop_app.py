@@ -249,6 +249,7 @@ class DispatchAndJobsTest(unittest.TestCase):
         def strict(b):
             p = b["messages"][-1]["content"]
             return "FAIL wrong" if p.startswith("You check") else ("MERGED" if p.startswith("Combine") else "bad answer")
+        l.knobs = {"fail_fast": 0}                     # the old cascade: once more elsewhere, then give up
         d = a.LearningDispatcher(s, l, fetch=FakeFetch({"P1": strict, "P5": strict}))
         jobs = a.Jobs(s, l)
         jid = jobs.add("g", parts=["only part"], kind="draft")
@@ -306,7 +307,7 @@ class DispatchAndJobsTest(unittest.TestCase):
             return '{"verdict":"pass","reason":"ok"}' if p.startswith("You check") else "A proper answer."
         d = a.LearningDispatcher(s, l, fetch=FakeFetch({w["id"]: (strong if w["id"] == big else phone) for w in WORKERS}))
         jobs = a.Jobs(s, l)
-        l.knobs = {"size_prior": 0, "time_weight": 2}          # phones are fast, the big model is slow: phones go first
+        l.knobs = {"size_prior": 0, "time_weight": 2, "fail_fast": 0}    # phones are fast, the big model is slow: phones go first
         for w in WORKERS:
             l.record_speed(w["id"], w["model"], {"prompt_per_second": 50, "predicted_per_second": 0.3 if w["id"] == big else 80})
         jid = jobs.add("g", parts=["classify this"], kind="classify")
@@ -318,6 +319,29 @@ class DispatchAndJobsTest(unittest.TestCase):
         self.assertEqual(j["parts"][0]["verdict"], "unchecked")
         self.assertEqual(s.get(j["parts"][0]["task_id"])["worker"], big)
         self.assertGreaterEqual(sum(r["bad"] for r in l.table()["quality"] if r["kind"] == "classify"), 2.0)
+
+    def test_fail_fast_sends_a_failed_part_straight_to_the_biggest(self):
+        s, l = fresh()
+        big = max(WORKERS, key=lambda w: a.model_size_b(w["model"]))["id"]
+
+        def phone(b):
+            p = b["messages"][-1]["content"]
+            return '{"verdict":"fail","reason":"wrong"}' if p.startswith("You check") else "I'm sorry, I can't help with that."
+
+        def strong(b):
+            p = b["messages"][-1]["content"]
+            return '{"verdict":"pass","reason":"ok"}' if p.startswith("You check") else "A proper answer."
+        d = a.LearningDispatcher(s, l, fetch=FakeFetch({w["id"]: (strong if w["id"] == big else phone) for w in WORKERS}))
+        jobs = a.Jobs(s, l)
+        l.knobs = {"size_prior": 0, "time_weight": 2}
+        for w in WORKERS:
+            l.record_speed(w["id"], w["model"], {"prompt_per_second": 50, "predicted_per_second": 0.3 if w["id"] == big else 80})
+        jid = jobs.add("g", parts=["classify this"], kind="classify")
+        drain(d, jobs, 120)
+        j = jobs.get(jid)
+        self.assertEqual(j["state"], "done")
+        self.assertEqual(s.get(j["parts"][0]["task_id"])["worker"], big)
+        self.assertEqual(sum(r["bad"] for r in l.table()["quality"] if r["kind"] == "classify"), 1.0)   # one phone try, not two
 
     def test_hard_checks_and_verdict_parsing(self):
         self.assertEqual(a.hard_check("  "), "empty answer")

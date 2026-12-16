@@ -1,4 +1,5 @@
 import json
+import json
 import os
 import tempfile
 import unittest
@@ -109,13 +110,23 @@ class LauncherTest(unittest.TestCase):
         loader.exec_module(m)
         d = Path(tempfile.mkdtemp())
         with mock.patch.object(m, "ROOT", d), mock.patch.object(m, "CONF", d / "laptop.json"), \
-                mock.patch.dict(os.environ, {"GEEG_SWARM_HOST": "192.168.1.7"}):
+                mock.patch.dict(os.environ, {"GEEG_SWARM_HOST": "192.168.1.7"}), \
+                mock.patch.object(m, "host_here", lambda ip: True):
             c1 = m.config()
             c2 = m.config()
         self.assertEqual(c1, c2)
         self.assertGreaterEqual(len(c1["swarm_token"]), 24)
         self.assertNotEqual(c1["swarm_token"], c1["phone_token"])
         self.assertEqual(c1["host"], "192.168.1.7")
+        # on another network (e.g. the N30's hotspot) the run uses today's address; the file keeps the home one
+        with mock.patch.object(m, "ROOT", d), mock.patch.object(m, "CONF", d / "laptop.json"), \
+                mock.patch.object(m, "host_here", lambda ip: ip == "192.168.21.229"), \
+                mock.patch.object(m, "lan_ip", lambda: "192.168.21.229"):
+            self.assertEqual(m.config()["host"], "192.168.21.229")
+        self.assertEqual(json.loads((d / "laptop.json").read_text())["host"], "192.168.1.7")
+        with mock.patch.object(m, "ROOT", d), mock.patch.object(m, "CONF", d / "laptop.json"), \
+                mock.patch.object(m, "host_here", lambda ip: False):
+            self.assertEqual(m.config()["host"], "127.0.0.1")
 
     def test_supervisor_restarts_a_crashed_service_and_stops_on_clean_exit(self):
         import importlib.util

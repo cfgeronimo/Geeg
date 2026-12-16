@@ -300,3 +300,27 @@ second or two. The command names are the same fixed list as sections 2 and 5 (`s
   `/commands` and `/v1` paths).
 - **Status:** built on the laptop (Dec 16). "Queue up" and playlists (sections 3 and 4) still need the Spotify
   account link and are not part of this.
+
+## 16. Worker web through the laptop: `web.search`, `web.read`, `web.evidence` (worker design 3.4, speed item 10)
+
+Used by the worker phones' agent only, never by job code and never by the N30. `laptop/swarm/webgate.py` runs as
+its own hidden process on 127.0.0.1:8772 (`pythonw webgate.py serve`); a phone reaches it through
+`adb reverse tcp:8772 tcp:8772`.
+
+- **Reads:** a search query from the agent (at most 200 characters and 12 words) plus the job id and its nonce.
+- **Decides:** the laptop does every search (Wikipedia, then DuckDuckGo HTML, organic results only), fetch and check
+  (rules W1 to W9: https only, public addresses only, no redirects to other hosts, text types only, 2 MB, hidden
+  text removed). `web.evidence` keeps only the passages closest to the question, ranked by EmbeddingGemma on :8092
+  (by words when it is down): about 750 tokens, numbered by source. The phone answers "answer, then [n]".
+  trafilatura's `extract()` pulls the main text when it is installed (cfg's yes, 23:06Z Dec 16).
+- **Switches** (C:\Geeg\webgate.json, changed only with the laptop admin token, never from a phone):
+  - `worker_web`: off. Turns web on for the practice and autoloop lanes.
+  - `web_real`: off. Also the real and split lanes. Select and held-out jobs never get web.
+  - `web.mode`: `enforce` (default) or `report`. Hard rules (W2 to W8) are enforced in both; in report mode a
+    tunable miss (host list, content types, rates) is still refused and logged as a tuning candidate.
+- **Leases:** the hub registers each web job with `POST /admin/job {job, phone, nonce, deadline, lane, question}`.
+- **Logs:** one line per decision in C:\Geeg\logs\webgate\<phone>\<date>.jsonl (rule, host, sizes; never the
+  query or the page text). Anything fetched marks the job's result as from the web (`tainted`).
+- **Tests:** `test_webgate.py` (no network: URL and address rules, redirects, cleaning, ids bound to phone and job,
+  evidence size and numbering, the HTTP refusals).
+- **Status:** built Dec 16, off. Not yet wired into the phone agent or the hub (swarm thread), not yet installed.
