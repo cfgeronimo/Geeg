@@ -1,0 +1,320 @@
+{
+ "about": "Swarm split model adapters (docs/SWARM_SPLIT_DESIGN.md section 10). Loaded by split/adapters.load(path, profile). {root} is GEEG_ROOT (default C:\\Geeg).",
+ "profiles": {
+  "live": {
+   "note": "Real devices: phones P1-P8 (llama-server over USB), the laptop model through the laptop app, Claude Opus on cfg's plan for planning only, and code.",
+   "adapters": [
+    {
+     "id": "P1",
+     "type": "phone_llama",
+     "url": "http://127.0.0.1:18091/v1",
+     "model": "local",
+     "family": "qwen",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ]
+    },
+    {
+     "id": "P2",
+     "type": "phone_llama",
+     "url": "http://127.0.0.1:18092/v1",
+     "model": "local",
+     "family": "qwen",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ]
+    },
+    {
+     "id": "P3",
+     "type": "phone_llama",
+     "url": "http://127.0.0.1:18093/v1",
+     "model": "local",
+     "family": "qwen",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ]
+    },
+    {
+     "id": "P4",
+     "type": "phone_llama",
+     "url": "http://127.0.0.1:18094/v1",
+     "model": "local",
+     "family": "qwen",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ]
+    },
+    {
+     "id": "P5",
+     "type": "phone_llama",
+     "url": "http://127.0.0.1:18095/v1",
+     "model": "local",
+     "family": "qwen",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ]
+    },
+    {
+     "id": "P6",
+     "type": "phone_llama",
+     "url": "http://127.0.0.1:18096/v1",
+     "model": "local",
+     "family": "qwen",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ]
+    },
+    {
+     "id": "P7",
+     "type": "phone_llama",
+     "url": "http://127.0.0.1:18097/v1",
+     "model": "local",
+     "family": "qwen",
+     "size_b": 4,
+     "roles": [
+      "step",
+      "check"
+     ]
+    },
+    {
+     "id": "P8",
+     "type": "phone_llama",
+     "url": "http://127.0.0.1:18098/v1",
+     "model": "local",
+     "family": "qwen",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ]
+    },
+    {
+     "id": "L1",
+     "type": "laptop_gate",
+     "url": "http://127.0.0.1:8770",
+     "family": "qwen",
+     "size_b": 9,
+     "roles": [
+      "step",
+      "plan",
+      "merge",
+      "check"
+     ]
+    },
+    {
+     "id": "helm",
+     "type": "helm",
+     "model": "opus",
+     "roles": [
+      "plan"
+     ]
+    },
+    {
+     "id": "code",
+     "type": "code",
+     "roles": [
+      "step",
+      "check"
+     ]
+    }
+   ]
+  },
+  "groq_haiku": {
+   "note": "cfg's test order, Dec 16: free Groq until it runs out, then Claude Haiku. Every worker stands in for a local model (simulated). Groq key 'groq' in keys.json, 95 requests a day per model.",
+   "chain_state": "{root}/split/chain-state.json",
+   "templates": {
+    "groq_20b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-20b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
+    },
+    "groq_120b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-120b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
+    },
+    "groq_qwen": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "qwen/qwen3-32b",
+     "family": "qwen",
+     "caps": {
+      "json_schema": false
+     },
+     "headroom": 300,
+     "extra": {
+      "reasoning_effort": "none"
+     }
+    },
+    "haiku": {
+     "type": "claude_cli",
+     "label": "haiku",
+     "model": "haiku",
+     "family": "claude",
+     "cost": "plan_capped",
+     "simulated": true
+    }
+   },
+   "adapters": [
+    {
+     "id": "V1",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "haiku"
+      }
+     ],
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "simulated": true,
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V2",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "haiku"
+      }
+     ],
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "simulated": true,
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V3",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "haiku"
+      }
+     ],
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "simulated": true,
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "L1",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_120b"
+      },
+      {
+       "use": "haiku"
+      }
+     ],
+     "size_b": 9,
+     "roles": [
+      "step",
+      "plan",
+      "merge",
+      "check"
+     ],
+     "simulated": true,
+     "stand_in_for": "the 9B laptop model"
+    },
+    {
+     "id": "X1",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_qwen"
+      },
+      {
+       "use": "haiku"
+      }
+     ],
+     "size_b": 4,
+     "roles": [
+      "check"
+     ],
+     "simulated": true,
+     "stand_in_for": "an other-family checker phone"
+    },
+    {
+     "id": "helm",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_120b"
+      },
+      {
+       "use": "haiku"
+      }
+     ],
+     "roles": [
+      "plan"
+     ],
+     "simulated": true,
+     "stand_in_for": "opus"
+    },
+    {
+     "id": "code",
+     "type": "code",
+     "roles": [
+      "step",
+      "check"
+     ]
+    }
+   ]
+  }
+ }
+}
