@@ -106,6 +106,17 @@ class LookUpBeforeAskingTest {
         assertTrue(replies.isEmpty())
     }
 
+    @Test
+    fun every_action_is_logged_for_the_farm_with_whether_it_waited_for_a_yes() {
+        ToolActions.take()
+        question("reply to Alex saying sounds good")
+        val asked = ToolActions.take().single()
+        assertEquals(ToolActions.Action("notifications.reply", "C", ran = false, confirmed = false), asked)
+        ran("yes")
+        val after = ToolActions.take()
+        assertTrue(after.single().ran && after.single().confirmed)
+    }
+
     // 2. Look up first, then ask, and keep that exact target.
 
     @Test

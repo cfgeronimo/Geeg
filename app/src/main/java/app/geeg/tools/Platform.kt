@@ -10,6 +10,13 @@ interface Alarms {
     fun showAlarms()
 }
 
+/** Alarms that do nothing: the test-farm build, so tools-on cases never leave anything to ring. */
+object NoAlarms : Alarms {
+    override fun setTimer(seconds: Long, label: String?) = Unit
+    override fun setAlarm(hour: Int, minute: Int, label: String?) = Unit
+    override fun showAlarms() = Unit
+}
+
 data class InstalledApp(val label: String, val packageName: String)
 
 interface Apps {

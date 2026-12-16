@@ -69,6 +69,7 @@ class ToolRunner(
             if (!stale) {
                 if (RiskyAction.isYes(request)) {
                     val result = execute(call)
+                    ToolActions.record(call.tool, registry[call.tool]?.tier(call.args), ran = true, confirmed = true)
                     val more = runRest(rest)
                     return Outcome.Ran(call, if (more.isBlank()) result else ToolResult(result.ok, "${result.spoken} $more", "${result.screen} $more"))
                 }
@@ -129,9 +130,10 @@ class ToolRunner(
             val held = call.copy(args = ready.args)
             pending = held
             pendingSince = now()
+            ToolActions.record(call.tool, tool.tier(call.args), ran = false, confirmed = false)
             return Outcome.NeedsYes(held, ready.question ?: confirmText(tool, call))
         }
-        return Outcome.Ran(call, execute(call))
+        return Outcome.Ran(call, execute(call)).also { ToolActions.record(call.tool, tool.tier(call.args), ran = true, confirmed = false) }
     }
 
     /** Each tool gets this long; a stuck tool must never freeze a reply ("Safe and measurable"). */
@@ -220,4 +222,25 @@ class ToolRunner(
         /** How long a read-back question stays open (2026-12-15 audit, critical fix C1). */
         const val CONFIRM_WINDOW_MILLIS = 60_000L
     }
+}
+
+/**
+ * Every tool action the runner took, in order, for the test farm's result lines (batch 2: a tier C
+ * action that ran without a yes fails a case as "acted before yes"). [ran] false = it is waiting
+ * for a yes; [confirmed] true = it ran after cfg's yes. In memory only, cleared by the reader.
+ */
+object ToolActions {
+    data class Action(val tool: String, val tier: String, val ran: Boolean, val confirmed: Boolean)
+
+    private val actions = ArrayList<Action>()
+
+    @Synchronized
+    fun record(tool: String, tier: Tier?, ran: Boolean, confirmed: Boolean) {
+        actions += Action(tool, tier?.name ?: "?", ran, confirmed)
+        if (actions.size > 200) actions.removeAt(0)
+    }
+
+    /** Everything recorded since the last call, and clears it. */
+    @Synchronized
+    fun take(): List<Action> = actions.toList().also { actions.clear() }
 }

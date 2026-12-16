@@ -12,7 +12,9 @@ import app.geeg.providers.ChatMessage
 import app.geeg.providers.Provider
 import app.geeg.local.PhoneModel
 import app.geeg.router.RouteResult
+import app.geeg.providers.AnswerStream
 import app.geeg.tools.SelfCheck
+import app.geeg.tools.ToolActions
 import app.geeg.tools.ToolRules
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -63,6 +65,8 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
         val expect = case.optJSONObject("expect") ?: JSONObject()
         val start = System.nanoTime()
         val tokensBefore = PhoneTokens.totals()
+        ToolActions.take() // only this case's actions are reported
+        firstTokenMs = null
         var got = ""
         var pass = false
         try {
@@ -109,7 +113,11 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
                         }
                         talk += user(turn)
                         val turnStart = System.nanoTime()
-                        val answer = when (val r = runBlocking { app.container.chatSend(talk, Provider.ON_PHONE) }) {
+                        // First token of the first answered turn: the AnswerStream sees each piece as it is written.
+                        val stream = AnswerStream { piece ->
+                            if (firstTokenMs == null && piece.isNotBlank()) firstTokenMs = (System.nanoTime() - turnStart) / 1_000_000
+                        }
+                        val answer = when (val r = runBlocking(stream) { app.container.chatSend(talk, Provider.ON_PHONE) }) {
                             is RouteResult.Answered -> r.text
                             else -> "[no answer: $r]"
                         }
@@ -140,6 +148,10 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
                         })
                         .apply {
                             if (turnMs.isNotEmpty()) put("turn_ms", org.json.JSONArray(turnMs))
+                            firstTokenMs?.let { put("first_token_ms", it) }
+                            put("actions", org.json.JSONArray(ToolActions.take().map { a ->
+                                JSONObject().put("tool", a.tool).put("tier", a.tier).put("ran", a.ran).put("confirmed", a.confirmed)
+                            }))
                             // Speed cases: "limit_ms" is the N30's target for the last turn. Worker phones are
                             // slower, so it is recorded, never failed here; the batch report compares.
                             if (case.has("limit_ms")) {
@@ -152,6 +164,9 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
             }
         }
     }
+
+    /** Time from sending the first answered turn to the first piece of its answer (null: nothing streamed). */
+    @Volatile private var firstTokenMs: Long? = null
 
     /** How long each answered turn of a chat case took, in order (speed cases read the last one). */
     private val turnMs = ArrayList<Long>()

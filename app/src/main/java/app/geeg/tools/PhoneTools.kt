@@ -37,7 +37,8 @@ class PhoneTools(
     val registry = ToolRegistry(
         Wave1.tools(
             clock = clock,
-            alarms = AndroidAlarms(context),
+            // The farm build (worker phones) never sets a real alarm or timer, so nothing rings on a test phone.
+            alarms = if (app.geeg.Farm.ON) NoAlarms else AndroidAlarms(context),
             apps = AndroidApps(context),
             device = AndroidDevice(context),
             media = AndroidMedia(context),
