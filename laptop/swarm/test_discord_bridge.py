@@ -89,37 +89,31 @@ class Formatting(unittest.TestCase):
         self.assertIn("[04:00:01]", ev)
         self.assertIn("service start", ev)
 
-    def test_plain_words(self):
+    def test_log_lines(self):
         mem = {}
-        self.assertIn("started writing", d.say_event("laptop model starts an answer", mem, at=100)[0])
-        line, lvl = d.say_event("laptop model finished", mem, at=112)
-        self.assertEqual((line, lvl), ("✅ The laptop model finished its answer in 12 s", "ok"))
-        self.assertIn("Heavy job started: **gradle build**", d.say_event("heavy lock taken by n30: gradle build", mem, at=0)[0])
-        self.assertIn("after 2 min", d.say_event("heavy lock given back by n30", {"heavy": 1}, at=121)[0])
-        self.assertIn("Discord", d.say_event("request discord CHAT: hello", {})[0])
-        self.assertIn("“what is 2+2”", d.say_event("request evalloop CHAT: what is 2+2", {})[0])
+        self.assertEqual(d.say_event("laptop model starts an answer", mem, at=100), ("laptop  answer started model=L1", "info"))
+        self.assertEqual(d.say_event("laptop model finished", mem, at=112), ("laptop  answer finished model=L1 dur=12s", "ok"))
+        self.assertEqual(d.say_event("heavy lock taken by n30: gradle build", mem, at=0)[0],
+                         'laptop  heavy_lock acquired by=n30 job="gradle build"')
+        self.assertIn("held=2m", d.say_event("heavy lock given back by n30", {"heavy": 1}, at=121)[0])
+        self.assertEqual(d.say_event("request n30 CHAT: secret", {})[0], "laptop  request received from=n30 kind=chat")
+        self.assertIn('text="what is 2+2"', d.say_event("request evalloop CHAT: what is 2+2", {})[0])
         self.assertEqual(d.say_event("service stop", {})[1], "bad")
-        self.assertIn("waiting for your yes", d.say_log({"task": 3, "to": "awaiting_approval", "kind": "LONG_RESEARCH"})[0])
-        self.assertIn("long research", d.say_log({"task": 3, "to": "running", "kind": "LONG_RESEARCH"})[0])
-        self.assertEqual(d.say_feed({"kind": "answer", "ok": False, "case": "c1", "n": 2, "of": 9, "ms": 1500}),
-                         ("❌ Case `c1` (2 of 9) failed in 1.5 s", "bad"))
-        self.assertIn("answered by **L1**", d.say_hub({"ok": 1, "kind": "CHAT", "worker": "L1", "seconds": 2.0, "text": "x"})[0])
+        self.assertEqual(d.say_log({"task": 3, "to": "awaiting_approval", "kind": "LONG_RESEARCH"}, "P3"),
+                         ("P3      task 3 awaiting_approval kind=long_research", "warn"))
+        self.assertEqual(d.say_feed({"source": "eval", "kind": "answer", "ok": False, "case": "c1", "n": 2, "of": 9, "ms": 1500}, "P1"),
+                         ("P1      eval case FAIL case=c1 progress=2/9 dur=1.5s", "bad"))
+        self.assertEqual(d.say_hub({"ok": 1, "kind": "CHAT", "route": "direct", "worker": "L1", "seconds": 2.0, "text": "x"})[0],
+                         "n30     request OK kind=chat route=direct worker=L1 dur=2.0s")
 
-    def test_tokens_in_words(self):
-        self.assertEqual(d.tok_words({"prompt": 1240, "completion": 310}), " · 1,240 tokens in, 310 out")
+    def test_tokens_and_no_emojis(self):
+        self.assertEqual(d.tok_words({"prompt": 1240, "completion": 310}), " tokens_in=1240 tokens_out=310")
         self.assertEqual(d.tok_words(None), "")
-        line = d.console_lines([(0, "✅ The laptop model finished", "ok")])[0]
-        self.assertIn("The laptop model finished", line)
+        line = d.console_lines([(0, "✅ laptop  answer finished", "ok")])[0]
+        self.assertIn("INFO", line)
+        self.assertIn("laptop  answer finished", line)
         self.assertNotIn("✅", line)
-
-    def test_cards_fit_and_colour(self):
-        rows = [(0, "line %d %s" % (i, "q" * 90), "bad" if i == 5 else "info") for i in range(300)]
-        msgs = d.cards(rows, "T")
-        self.assertEqual(msgs[0][0]["title"], "T")
-        self.assertEqual(msgs[0][0]["color"], d.RED)
-        for m in msgs:
-            self.assertLessEqual(len(m), 10)
-            self.assertLessEqual(sum(len(c["description"]) + len(c.get("title", "")) for c in m), 6000)
+        self.assertIn("ERROR", d.console_lines([(0, "x", "bad")])[0])
 
     def test_code_chunks_fit(self):
         out = d.code_chunks([f"line {i} " + "x" * 80 for i in range(100)])
@@ -233,7 +227,7 @@ class FakeDiscord:
             if method == "DELETE":
                 self.channels = [c for c in self.channels if c["id"] != p[1]]
                 return 200, {}, b"{}"
-            c = next(c for c in self.channels if c["id"] == p[1])
+            c = next(c for c in self.channels + self.threads if c["id"] == p[1])
             c.update(body or {})
             out = c
         elif p[0] == "channels" and p[2] == "threads":
@@ -308,7 +302,7 @@ class BridgeTest(unittest.TestCase):
         for key, (n, typ, _) in d.LAYOUT.items():
             self.assertEqual(names.get(n), typ, n)
         threads_ = [t["name"] for t in self.dc.threads]
-        self.assertIn("📱 N30 · Geeg's phone", threads_)
+        self.assertIn("N30 log (Geeg's phone)", threads_)
         for w in self.ids:
             self.assertTrue(any(w in t for t in threads_), w)
         before_threads = len(self.dc.threads)
@@ -367,15 +361,15 @@ class BridgeTest(unittest.TestCase):
         p1 = self.dc.posted(p1t)
         self.assertEqual(len(p1), 2)
         self.assertIn("chat-1", p1[1]["content"])
-        self.assertIn("passed", p1[1]["content"])
+        self.assertIn("eval case PASS case=chat-1", p1[1]["content"])
         self.assertTrue(p1[1]["content"].startswith("```ansi"))
         con = self.dc.posted(self.b.ch("laptop-console"))[0]["content"]
         self.assertTrue(con.startswith("```ansi"))
-        self.assertIn("The N30 asked for chat", con)
+        self.assertIn("request received from=n30 kind=chat", con)
         self.assertNotIn("**", con)
         self.assertNotIn("📥", con)      # no emojis in the console
         self.assertIn("[", con)
-        self.assertNotIn("hi", con.split("asked for chat")[1])      # the N30's words stay on the laptop
+        self.assertNotIn("text=", con)      # the N30's words stay on the laptop
         self.b.logs()
         self.assertEqual(len(self.dc.posted(p1t)), 2)      # nothing twice
 
@@ -394,7 +388,7 @@ class BridgeTest(unittest.TestCase):
                 f.write(f"{stamp(now - 10)} laptop model starts an answer\n{stamp(now - 2)} laptop model finished\n")
             self.b.logs()
             con = self.dc.posted(self.b.ch("laptop-console"))[-1]["content"]
-            self.assertIn("finished its answer in 8 s · 1,240 tokens in, 310 out", con)
+            self.assertIn("answer finished model=L1 dur=8s tokens_in=1240 tokens_out=310", con)
         finally:
             os.environ.pop("GEEG_TOKEN_LOG", None)
 

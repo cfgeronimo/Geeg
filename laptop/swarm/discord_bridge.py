@@ -74,7 +74,7 @@ LAYOUT = {
 }
 OLD_NAMES = {"geeg-status": "geeg-status", "laptop-console": "laptop-console", "steer": "steer", "geeg-dev": "geeg-dev"}
 OBSOLETE = re.compile(r"^(device-[a-z0-9]+|geeg-docs|batch-reports)$")      # text channels of the first layout (Dec 16)
-DEVICE_TITLE = {"N30": "📱 N30 · Geeg's phone", "L1": "💻 L1 · the laptop model"}
+DEVICE_TITLE = {"N30": "N30 log (Geeg's phone)", "L1": "L1 log (laptop model)"}
 
 # the N30's tier C rule (triage.CONFIRM): a command that does one of these asks first
 RISKY = re.compile(r"(^|[.;!?]\s*|\b(and|then|please|can you|could you|go ahead and)\s+)"
@@ -295,152 +295,126 @@ def event_line(text: str) -> str:
     return (paint("grey", f"[{when}]") + " " if when else "") + paint(color, clean(what, 220))
 
 
-# ---------- plain words (cfg, 12:55Z: "easier to understand"): one emoji and a short sentence per line, as cards that
-# read the same on the phone (Discord's phone app shows no colours inside ```ansi blocks)
+# ---------- log lines (cfg, 13:15Z: "no emojis, proper log language", no tokens spent): pure code, standard log format
+#   05:05:19 INFO  laptop  answer finished model=L1 dur=11s tokens_in=1240 tokens_out=310
+# time, level (INFO, WARN, ERROR), source, then the event and key=value fields. Nothing here calls a model.
 
-SOURCE_WORDS = {"n30": "the N30", "phone": "the N30", "call": "a call on the N30", "desktop": "the laptop window",
-                "v1": "an app", "discord": "Discord", "teacher": "the test teacher", "evalloop": "a test", "bench": "a speed test",
-                "farm": "a test", "together": "a test"}
 PRIVATE_SOURCES = ("n30", "phone", "call", "desktop", "discord")
-LEVEL_COLOR = {"bad": RED, "warn": YELLOW, "ok": GREEN, "info": BLUE}
 
 
-def words(kind: str | None) -> str:
-    return (kind or "").replace("_", " ").lower() or "a question"
+def _q(text, n: int = 80) -> str:
+    t = clean(text, n).replace('"', "'")
+    return f'"{t}"'
+
+
+def _kind(kind: str | None) -> str:
+    return (kind or "unknown").lower()
 
 
 def say_event(what: str, mem: dict, show_text: bool = False, at: float | None = None) -> tuple[str, str]:
-    """A crash_events.log entry in plain words, and how it went (ok, info, warn, bad). `mem` keeps the time an answer
-    or a heavy job started, so the line that ends it can say how long it took."""
+    """A crash_events.log entry as a log line ("laptop  answer finished dur=11s"), and its level (ok, info, warn, bad).
+    `mem` keeps when an answer or a heavy job started, so the line that ends it carries dur=."""
     w = what.strip()
     m = re.match(r"request (\S+) ([A-Z_]*):\s?(.*)$", w)
     if m:
         src, kind, text = m.groups()
-        who = SOURCE_WORDS.get(src, src)
-        quote = "" if (src in PRIVATE_SOURCES and not show_text) or not text.strip() else f" · “{clean(text, 90)}”"
-        return f"📥 **{who[:1].upper() + who[1:]}** asked for {words(kind)}{quote}", "info"
+        quote = "" if (src in PRIVATE_SOURCES and not show_text) or not text.strip() else f" text={_q(text)}"
+        return f"laptop  request received from={src} kind={_kind(kind)}{quote}", "info"
     m = re.match(r"(.+?) starts an answer$", w)
     if m:
         mem["answer"] = at
-        return f"✍️ The {m.group(1)} started writing an answer", "info"
+        return f"laptop  answer started model={'L1' if 'laptop model' in m.group(1) else clean(m.group(1), 30)}", "info"
     m = re.match(r"(.+?) finished$", w)
     if m:
-        took = f" in {at - mem.pop('answer'):.0f} s" if at and mem.get("answer") else ""
-        return f"✅ The {m.group(1)} finished its answer{took}", "ok"
+        took = f" dur={at - mem.pop('answer'):.0f}s" if at and mem.get("answer") else ""
+        return f"laptop  answer finished model={'L1' if 'laptop model' in m.group(1) else clean(m.group(1), 30)}{took}", "ok"
     m = re.match(r"(.+?) waits for (.+?): (.*)$", w)
     if m:
-        return f"⏳ The {m.group(1)} is waiting its turn: {clean(m.group(2), 40)} is busy with {clean(m.group(3), 80)}", "warn"
+        return f"laptop  answer waiting reason=heavy_lock held_by={clean(m.group(2), 30)} job={_q(m.group(3), 60)}", "warn"
     m = re.match(r"heavy lock taken by (.+?): (.*)$", w)
     if m:
         mem["heavy"] = at
-        return f"🔒 Heavy job started: **{clean(m.group(2), 90)}** ({clean(m.group(1), 30)}). Other heavy work waits.", "warn"
+        return f"laptop  heavy_lock acquired by={clean(m.group(1), 30)} job={_q(m.group(2), 70)}", "warn"
     m = re.match(r"heavy lock given back by (.+)$", w)
     if m:
-        took = f" after {(at - mem.pop('heavy')) / 60:.0f} min" if at and mem.get("heavy") else ""
-        return f"🔓 Heavy job finished{took} ({clean(m.group(1), 30)}). The laptop is free for the next one.", "ok"
+        took = f" held={(at - mem.pop('heavy')) / 60:.0f}m" if at and mem.get("heavy") else ""
+        return f"laptop  heavy_lock released by={clean(m.group(1), 30)}{took}", "ok"
     if w.startswith("recover: cleared"):
-        return "🧹 Cleared a heavy-job lock left behind by a program that had stopped", "warn"
+        return f"laptop  heavy_lock cleared reason=owner_gone detail={_q(w[16:], 60)}", "warn"
     if w == "service start":
-        return "🟢 **Laptop app started**", "ok"
+        return "laptop  service started", "ok"
     if w == "service stop":
-        return "🔴 **Laptop app stopped**", "bad"
+        return "laptop  service stopped", "bad"
     if re.search(r"(?i)crash|fail|error|unexpected|power", w):
-        return f"⚠️ {clean(w, 160)}", "bad"
-    return f"▫️ {clean(w, 160)}", "info"
+        return f"laptop  {clean(w, 160)}", "bad"
+    return f"laptop  {clean(w, 160)}", "info"
 
 
-STATE_WORDS = {"queued": ("📨", "waiting in line"), "assigned": ("📤", "handed over"), "running": ("✍️", "working on it"),
-               "completed": ("✅", "done"), "failed": ("❌", "failed"), "cancelled": ("🚫", "cancelled"),
-               "awaiting_approval": ("🛑", "waiting for your yes"), "awaiting_verification": ("🔎", "being checked")}
-
-
-def say_log(r: dict) -> tuple[str, str]:
-    icon, word = STATE_WORDS.get(r.get("to") or "", ("▫️", r.get("to") or "?"))
-    s = f"{icon} Task **#{r.get('task')}** ({words(r.get('kind'))}): {word}"
-    if r.get("to") in ("queued", "assigned") and r.get("prompt"):
-        s += f" · “{clean(r['prompt'], 80)}”"
+def say_log(r: dict, who: str = "device") -> tuple[str, str]:
+    """A task state change (GET /devices/<id>/log) as a log line."""
+    to = r.get("to") or "unknown"
+    s = f"{who:<7} task {r.get('task')} {to} kind={_kind(r.get('kind'))}"
+    if to in ("queued", "assigned") and r.get("prompt"):
+        s += f" prompt={_q(r['prompt'])}"
     if r.get("error"):
-        s += f" · {clean(r['error'], 90)}"
-    return s, "bad" if r.get("to") == "failed" else "ok" if r.get("to") == "completed" else "info"
+        s += f" error={_q(r['error'], 90)}"
+    return s, "bad" if to == "failed" else "warn" if to == "awaiting_approval" else "ok" if to == "completed" else "info"
 
 
-def say_feed(r: dict) -> tuple[str, str]:
-    k, src = r.get("kind"), {"farm": "test farm", "eval": "eval", "bake": "bake-off", "together": "together test"}.get(r.get("source"), "test")
-    prog = f" ({r['n']} of {r['of']})" if r.get("n") is not None and r.get("of") else ""
-    secs = f" in {r['ms'] / 1000:.1f} s" if r.get("ms") else ""
-    case = f" `{clean(r['case'], 40)}`" if r.get("case") else ""
+def say_feed(r: dict, who: str = "device") -> tuple[str, str]:
+    """A test-farm or eval line (threads.Feed) as a log line."""
+    k, src = r.get("kind"), r.get("source") or "test"
+    prog = f" progress={r['n']}/{r['of']}" if r.get("n") is not None and r.get("of") else ""
+    dur = f" dur={r['ms'] / 1000:.1f}s" if r.get("ms") else ""
+    case = f" case={clean(r['case'], 40)}" if r.get("case") else ""
+    model = f" model={clean(r['model'], 40)}" if r.get("model") else ""
+    head = f"{who:<7} {src} "
     if k == "start":
-        return f"🏁 **{src.capitalize()} run started**{prog or (' · ' + str(r['of']) + ' cases' if r.get('of') else '')}", "info"
+        return f"{head}run started run={clean(r.get('run'), 40)}" + (f" cases={r['of']}" if r.get("of") else "") + model, "info"
     if k == "done":
-        return f"🏆 **{src.capitalize()} run finished** {clean(r.get('text'), 120)}".rstrip(), "ok"
+        return f"{head}run finished run={clean(r.get('run'), 40)}" + (f" summary={_q(r.get('text'), 100)}" if r.get("text") else ""), "ok"
     if k == "answer":
-        mark, lvl = ("✅ passed", "ok") if r.get("ok") else ("❌ failed", "bad") if r.get("ok") is False else ("❔ to be graded", "info")
-        return f"{mark.split()[0]} Case{case}{prog} {mark.split(' ', 1)[1]}{secs}", lvl
+        res, lvl = ("PASS", "ok") if r.get("ok") else ("FAIL", "bad") if r.get("ok") is False else ("UNGRADED", "info")
+        return f"{head}case {res}{case}{prog}{dur}", lvl
     if k == "error":
-        return f"⚠️ Case{case}{prog}: {clean(r.get('text'), 120)}", "bad"
+        return f"{head}case ERROR{case}{prog} error={_q(r.get('text'), 100)}", "bad"
     if k == "case":
-        return f"▶️ Case{case}{prog} started", "info"
-    return f"▫️ {clean(r.get('text'), 140)}", "info"
+        return f"{head}case started{case}{prog}", "info"
+    return f"{head}{k or 'log'} {clean(r.get('text'), 140)}", "info"
 
 
 def say_hub(r: dict, show_text: bool = False) -> tuple[str, str]:
+    """One N30 request from GET /hub/log as a log line. The request text only if cfg switched it on."""
     ok = r.get("ok")
-    icon, lvl = ("✅", "ok") if ok else ("❌", "bad") if ok is not None else ("⏳", "info")
-    where = r.get("worker") or r.get("tool") or r.get("route") or "?"
-    took = f" in {r['seconds']:.1f} s" if isinstance(r.get("seconds"), (int, float)) else ""
-    s = f"{icon} Asked for {words(r.get('kind'))} → answered by **{where}**{took}"
+    status, lvl = ("OK", "ok") if ok else ("FAILED", "bad") if ok is not None else ("PENDING", "info")
+    s = f"n30     request {status} kind={_kind(r.get('kind'))} route={r.get('route') or 'unknown'}" \
+        f" worker={r.get('worker') or r.get('tool') or 'none'}"
+    if isinstance(r.get("seconds"), (int, float)):
+        s += f" dur={r['seconds']:.1f}s"
     if show_text and r.get("text"):
-        s += f" · “{clean(r['text'], 80)}”"
+        s += f" text={_q(r['text'])}"
     if ok is not None and not ok and r.get("note"):
-        s += f" · {clean(r['note'], 80)}"
+        s += f" error={_q(r['note'], 80)}"
     return s, lvl
 
 
-def cards(items: list[tuple[float, str, str]], title: str) -> list[list[dict]]:
-    """(time, line, level) rows as cards: `04:12` then the line; a card's colour is its worst row. Returns messages,
-    each within Discord's limits (10 cards, 6,000 characters)."""
-    rank = {"bad": 3, "warn": 2, "ok": 1, "info": 0}
-    made, desc, worst = [], [], "info"
-    for at, line, lvl in items:
-        row = (f"`{time.strftime('%H:%M', time.localtime(at))}` " if at else "") + line
-        if desc and sum(len(x) + 1 for x in desc) + len(row) > 2800:
-            made.append({"description": "\n".join(desc), "color": LEVEL_COLOR[worst]})
-            desc, worst = [], "info"
-        desc.append(row[:2800])
-        worst = lvl if rank[lvl] > rank[worst] else worst
-    if desc:
-        made.append({"description": "\n".join(desc), "color": LEVEL_COLOR[worst]})
-    if made:
-        made[0]["title"] = title
-    out, pack, size = [], [], 0
-    for c in made:
-        n = len(c["description"]) + len(c.get("title", ""))
-        if pack and (size + n > 5800 or len(pack) >= 10):
-            out.append(pack)
-            pack, size = [], 0
-        pack.append(c)
-        size += n
-    if pack:
-        out.append(pack)
-    return out
-
-
 def tok_words(g: dict | None) -> str:
-    """ · 1,240 tokens in, 310 out (empty when the log has nothing for it)."""
+    """ tokens_in=1240 tokens_out=310 (empty when the token log has nothing for it). Counts only: read from a file."""
     if not g or not (g.get("prompt") or g.get("completion")):
         return ""
-    return f" · {g.get('prompt') or 0:,} tokens in, {g.get('completion') or 0:,} out"
+    return f" tokens_in={g.get('prompt') or 0} tokens_out={g.get('completion') or 0}"
 
 
-LEVEL_PAINT = {"bad": "red", "warn": "yellow", "ok": "green", "info": "white"}
+LEVEL_NAME = {"bad": ("ERROR", "red"), "warn": ("WARN", "yellow"), "ok": ("INFO", "green"), "info": ("INFO", "white")}
 
 
 def console_lines(rows: list[tuple[float, str, str]]) -> list[str]:
-    """(time, plain-words line, level) as console lines: grey [HH:MM:SS], then the sentence coloured by how it went."""
+    """(time, log line, level) as console lines: HH:MM:SS LEVEL source event key=value. Only the level is coloured."""
     out = []
     for at, line, lvl in rows:
-        text = re.sub(r"^[^\w\[(“\"]+\s*", "", line.replace("**", "").replace("`", ""))      # cfg 13:02Z: no emojis
-        out.append((paint("grey", f"[{hhmm(at)}]") + " " if at else "") + paint(LEVEL_PAINT.get(lvl, "white"), text))
+        name, color = LEVEL_NAME.get(lvl, ("INFO", "white"))
+        text = re.sub(r"[\u2190-\u21ff\u2300-\u23ff\u2460-\u27bf\u2900-\u2bff\ufe0f\u200d\U0001F000-\U0001FAFF]", "", line.replace("**", "").replace("`", "")).strip()      # no emojis
+        out.append(f"{paint('grey', hhmm(at)) + ' ' if at else ''}{paint(color, f'{name:<5}')} {text}")
     return out
 
 
@@ -903,9 +877,18 @@ class Bridge:
         chans = {k: v for k, v in chans.items() if k in LAYOUT}
         self.state.update(channels=chans, category=cat["id"])
         self.save()
+        titles = self.state.setdefault("thread_titles", {})
         for wid in ["N30"] + [w for w in device_ids if w.upper() != "N30"]:
-            self.thread_for(f"dev:{wid}", "devices", DEVICE_TITLE.get(wid.upper(), f"🐝 {wid} · worker phone"),
-                            [{"title": DEVICE_TITLE.get(wid.upper(), f"🐝 {wid} · worker phone"), "color": BLUE,
+            want = DEVICE_TITLE.get(wid.upper(), f"{wid} log (worker phone)")
+            tid = (self.state.get("threads") or {}).get(f"dev:{wid}")
+            if tid and titles.get(tid) != want:      # an older title (with emojis) becomes the plain one
+                try:
+                    self.dc.call("PATCH", f"/channels/{tid}", {"name": want})
+                    titles[tid] = want
+                except HttpError:
+                    pass
+            self.thread_for(f"dev:{wid}", "devices", DEVICE_TITLE.get(wid.upper(), f"{wid} log (worker phone)"),
+                            [{"title": DEVICE_TITLE.get(wid.upper(), f"{wid} log (worker phone)"), "color": BLUE,
                               "description": f"Everything **{wid}** does lands in this thread: task changes, test-farm and eval lines."
                               + ("\nThe N30 shows where each request went, never what was asked." if wid.upper() == "N30" else "")}])
         return {"category": cat["id"], "made": made, "renamed": renamed, "removed": removed, "channels": len(chans)}
@@ -1035,7 +1018,7 @@ class Bridge:
             return sent
         for d in devices:
             wid = str(d.get("id"))
-            chan = self.thread_for(f"dev:{wid}", "devices", DEVICE_TITLE.get(wid.upper(), f"🐝 {wid} · worker phone"))
+            chan = self.thread_for(f"dev:{wid}", "devices", DEVICE_TITLE.get(wid.upper(), f"{wid} log (worker phone)"))
             if not chan:
                 continue
             fk, lk = f"feed:{wid}", f"log:{wid}"
@@ -1046,11 +1029,11 @@ class Bridge:
                 cur[fk] = max([r["id"] for r in feed] or [0])
                 cur[lk] = max([r["at"] for r in log] or [self.now()])
                 continue
-            rows = [(r.get("at") or 0, *say_feed(r)) for r in feed]
+            rows = [(r.get("at") or 0, *say_feed(r, wid)) for r in feed]
             done = [r for r in log if r.get("to") == "completed"]
             per_task = self.tokens(min(r["at"] for r in done) - 3600, max(r["at"] for r in done) + 5, "task") if done else {}
             for r in log:
-                line, lvl = say_log(r)
+                line, lvl = say_log(r, wid)
                 if r.get("to") == "completed":
                     line += tok_words(per_task.get(str(r.get("task"))))
                 rows.append((r.get("at") or 0, line, lvl))
