@@ -95,7 +95,7 @@ def main(argv=None) -> int:
     import heavy
     with heavy.Turn("checker benchmark", who="bench") as turn:      # the laptop load rule: one heavy job at a time
         if not turn:
-            print("Not started:", heavy.other(who="bench") or heavy.room() or "the lock could not be taken")
+            print("Not started:", heavy.other(who="bench") or heavy.waiter("bench") or heavy.room() or "the lock could not be taken")
             return 2
         out = run(Client(a.url, token), by=a.by, rest=a.rest)
     path = HERE / "results" / f"checkbench-{a.by}-{time.strftime('%Y%m%d-%H%M%S')}.json"

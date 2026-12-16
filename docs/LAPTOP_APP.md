@@ -461,7 +461,8 @@ This laptop cuts its power when heavy work overlaps, so everything heavy takes t
 `C:\Geeg\heavy.lock` (`{"who", "what", "at"}`; older than 45 minutes counts as left by a crash). The app takes it
 while a swarm job runs, for the nightly reflection and for a picture; `bench30.py` and `checkbench.py` take it as
 "bench". While another session holds it, job parts and test runs wait, practice runs are skipped and a picture is
-not started. Nothing heavy starts with less than 2 GB of memory free. cfg's live answers never wait for the lock.
+not started. A session that wants the next turn writes `C:\Geeg\heavy.wait` (`{"who", "what", "at"}`, ignored after 15 minutes);
+the app and the benchmarks then leave a free lock for it. Nothing heavy starts with less than 2 GB of memory free. cfg's live answers never wait for the lock.
 A picture is also not started while the laptop model is writing an answer. While the lock is held, the app writes
 a line every 10 s to `C:\Geeg\heavy_log.csv` (time, who, what, GPU °C, watts, load, VRAM, free RAM), flushed to
 disk, so the last lines before a sudden power-off show what was running. Pictures are switched off for now

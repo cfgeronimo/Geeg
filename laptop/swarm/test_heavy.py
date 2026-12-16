@@ -38,6 +38,16 @@ class Heavy(unittest.TestCase):
         self.assertEqual(heavy.holder()["who"], "unknown")
         self.assertFalse(heavy.take("swarm job"))
 
+    def test_a_free_lock_is_left_for_a_session_that_is_waiting(self):
+        import json
+        w = self.p.with_suffix(".wait")
+        w.write_text(json.dumps({"who": "n30", "what": "install", "at": time.time()}))
+        self.assertFalse(heavy.take("benchmark", "bench"))
+        self.assertTrue(heavy.take("install", "n30"))                    # the waiter itself may take it
+        heavy.release("n30")
+        w.write_text(json.dumps({"who": "n30", "what": "install", "at": time.time() - heavy.WAIT_STALE_S - 5}))
+        self.assertTrue(heavy.take("benchmark", "bench"))                # a wait note left behind does not block forever
+
     def test_turn_and_memory(self):
         with heavy.Turn("reflection", ram=lambda: 8.0) as ok:
             self.assertTrue(ok)

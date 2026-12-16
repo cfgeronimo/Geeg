@@ -43,11 +43,33 @@ def holder(now: float | None = None, p: Path | None = None) -> dict | None:
     return {"who": str(d.get("who") or "unknown"), "what": str(d.get("what") or ""), "at": at}
 
 
+WAIT_STALE_S = 15 * 60
+
+
+def waiter(who: str = ME, now: float | None = None, p: Path | None = None) -> dict | None:
+    """Another session that has asked for the next turn (it wrote heavy.wait beside the lock), or None."""
+    w = (p or path()).with_suffix(".wait")
+    try:
+        d = json.loads(w.read_text(encoding="utf-8"))
+        at = float(d.get("at") or w.stat().st_mtime)
+    except (OSError, ValueError, TypeError):
+        try:
+            at, d = w.stat().st_mtime, {"who": "unknown", "what": ""}
+        except OSError:
+            return None
+    if (now or time.time()) - at > WAIT_STALE_S or d.get("who") == who:
+        return None
+    return {"who": str(d.get("who") or "unknown"), "what": str(d.get("what") or ""), "at": at}
+
+
 def take(what: str, who: str = ME, now: float | None = None, p: Path | None = None) -> bool:
-    """True when the lock is now ours (taken, or already ours and refreshed)."""
+    """True when the lock is now ours (taken, or already ours and refreshed). A free lock is left for a session
+    that is waiting for it: installs and deploys come before the app's own benchmarks, jobs and indexing."""
     p, now = p or path(), now or time.time()
     h = holder(now, p)
     if h and h["who"] != who:
+        return False
+    if h is None and waiter(who, now, p):
         return False
     body = json.dumps({"who": who, "what": what, "at": now, "when": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))})
     try:

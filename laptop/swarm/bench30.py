@@ -168,7 +168,7 @@ def main(argv=None) -> int:
     import heavy
     with heavy.Turn("benchmark30", who="bench") as turn:      # the laptop load rule: one heavy job at a time
         if not turn and not a.routes:
-            print("Not started:", heavy.other(who="bench") or heavy.room() or "the lock could not be taken")
+            print("Not started:", heavy.other(who="bench") or heavy.waiter("bench") or heavy.room() or "the lock could not be taken")
             return 2
         out = run(Client(a.url, conf["token"]), tasks, a.brain, a.routes, rest=a.rest)
     name = f"benchmark30-{'routes' if a.routes else re.sub(r'[^A-Za-z0-9]+', '', a.brain)}-{time.strftime('%Y%m%d-%H%M%S')}.json"
