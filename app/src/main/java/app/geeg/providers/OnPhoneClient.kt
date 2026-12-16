@@ -48,18 +48,32 @@ class OnPhoneClient(
         return ProviderResult.Success(text, inputTokens, LocalText.approxTokens(text), phoneModel.id)
     }
 
+    private var anchor: ChatMessage? = null
+    private var anchorIndex = -1
+
     /**
      * The newest messages that fit the phone's context, always including the latest one. The start
-     * moves in steps of [WINDOW_STEP] messages, not one message per turn, so the beginning of the
-     * prompt stays the same for several turns and the engine's prompt cache is not thrown away on
-     * every message of a long chat (a cold read of the whole window takes the phone most of a minute).
+     * stays on the same message from turn to turn for as long as the window fits, so the beginning
+     * of the prompt is unchanged and the engine's prompt cache holds. Only when the window is full
+     * does the start jump forward, and then far enough to leave half the window free: one re-read
+     * of half a window, then many cached turns again.
      */
+    @Synchronized
     internal fun recent(messages: List<ChatMessage>): List<ChatMessage> {
-        var start = 0
-        while (start < messages.lastIndex && messages.subList(start, messages.size).sumOf { it.text.length } > MAX_PROMPT_CHARS) {
-            start = minOf(start + WINDOW_STEP, messages.lastIndex)
+        fun size(from: Int) = messages.subList(from, messages.size).sumOf { it.text.length }
+        var start = anchorIndex
+        val holds = start in messages.indices && messages[start] == anchor && size(start) <= MAX_PROMPT_CHARS
+        if (!holds) {
+            start = 0
+            if (size(0) > MAX_PROMPT_CHARS) {
+                while (start < messages.lastIndex && size(start) > MAX_PROMPT_CHARS / 2) start++
+                // Begin on something cfg said, not in the middle of an exchange.
+                while (start < messages.lastIndex && messages[start].role != ChatMessage.Role.USER) start++
+            }
         }
-        // Still too big inside the last step (very long messages): keep the newest that fit.
+        anchor = messages.getOrNull(start)
+        anchorIndex = start
+        // Still too big (one very long message): keep the newest that fit.
         val kept = ArrayDeque<ChatMessage>()
         var chars = 0
         for (message in messages.subList(start, messages.size).asReversed()) {
@@ -88,8 +102,5 @@ class OnPhoneClient(
          * 60 s. Older turns are covered by the memory reminder in the second system message.
          */
         const val MAX_PROMPT_CHARS = 6_000
-
-        /** The window's start moves this many messages at a time (three exchanges). */
-        const val WINDOW_STEP = 6
     }
 }

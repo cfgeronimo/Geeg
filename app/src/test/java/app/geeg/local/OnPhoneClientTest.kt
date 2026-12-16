@@ -59,12 +59,24 @@ class OnPhoneClientTest {
     }
 
     @Test
-    fun theWindowStartStaysPutForSeveralTurnsSoThePromptCacheHolds() {
-        val all = (0 until 19).map { ChatMessage(ChatMessage.Role.USER, "m$it " + "x".repeat(496 - "m$it ".length + 4)) }
-        val starts = (14..18).map { n -> client.recent(all.take(n)).first().text.substringBefore(' ') }
-        assertEquals(listOf("m6", "m6", "m6", "m6", "m6"), starts)
-        assertEquals("m12", client.recent(all).first().text.substringBefore(' '))
-        assertEquals(all.take(5), client.recent(all.take(5)))
+    fun theWindowStartStaysPutUntilTheWindowIsFullThenJumpsHalfAWindow() {
+        val all = (0 until 21).map { ChatMessage(ChatMessage.Role.USER, "m$it " + "x".repeat(500 - "m$it ".length)) }
+        fun first(n: Int) = client.recent(all.take(n)).first().text.substringBefore(' ')
+        // 12 messages fill the window; the 13th makes it jump to keep half (6 messages).
+        assertEquals(listOf("m0", "m0"), listOf(first(5), first(12)))
+        assertEquals(List(7) { "m7" }, (13..19).map(::first))
+        assertEquals("m15", first(21))
+        // A different conversation starts again from its own beginning.
+        val other = listOf(ChatMessage(ChatMessage.Role.USER, "new chat"))
+        assertEquals(other, client.recent(other))
+    }
+
+    @Test
+    fun aJumpLandsOnSomethingCfgSaid() {
+        val all = (0 until 14).map {
+            ChatMessage(if (it % 2 == 0) ChatMessage.Role.USER else ChatMessage.Role.ASSISTANT, "m$it " + "x".repeat(495))
+        }
+        assertEquals(ChatMessage.Role.USER, client.recent(all).first().role)
     }
 
     @Test
