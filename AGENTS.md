@@ -38,7 +38,18 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
      - pictures.
    - When you're waiting for the lock, write `C:\Geeg\heavy.wait`.
    - Keep each hold to about 10 minutes.
-   - N30 builds are exempt, but they still write the lock.
+   - No exemptions (cfg, Dec 16, after the 00:50 power cut: "Make sure all other jobs won't
+     replicate that"). Every Gradle build or test run, N30 backup and N30 install also waits.
+     N30 builds go first in the queue, but they wait too:
+     1. If another thread holds a lock under 45 minutes old, wait for it to clear.
+     2. Wait for `C:\Geeg\l1.writing` (the laptop's 9B model writing an answer) to go away, up to
+        60 s. If it is older than 10 minutes, report it as stale; never delete it.
+     3. Write your own lock and do one job.
+     4. Stop the Gradle daemon (`gradlew --stop`), also after a failure.
+     5. Delete your lock.
+   - Never send a request to the laptop's model (hand-off or "checked by" checks, memory questions
+     that hand off) while your own build or test run is going. Do those with no lock held, one at a
+     time.
    - Pictures are off, and they never run beside the 9B.
 3. **Nothing personal goes to a worker phone or a free cloud model.** That covers cfg's memory,
    chats, old chat exports, names and message text. Workers get task-scoped packets and work-only
@@ -63,8 +74,9 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
 
 ## Quick answers
 - **Who may install on the N30?** Only the N30 thread, after a verified backup and green tests.
-- **What must you hold before a heavy laptop job?** `C:\Geeg\heavy.lock`. N30 builds write it but
-  don't wait for it.
+- **What must you hold before a heavy laptop job?** `C:\Geeg\heavy.lock`, and every job waits
+  for it, N30 builds included. Also wait for `C:\Geeg\l1.writing` to go away, and stop Gradle after
+  each run.
 - **What may be sent to a worker phone?** Only task text and work-only memory, never anything personal.
 - Test farm (finish plan step 8): the farm build is `gradlew :app:assembleFarm :app:assembleFarmAndroidTest` (package `app.geeg.test`, test package `app.geeg.test.test`, runner `androidx.test.runner.AndroidJUnitRunner`, sandbox laptop port from `-PfarmPort`, default 8779). It goes on worker phones only and kills itself on the N30. Tests are in `app/src/androidTest`.
 - Install gate (`tools/n30-install-gate.ps1`, reads `C:\Geeg\farm\reports\<commit>.json`): the live N30 gets a build only when the farm report for that exact commit is all green (phone shards plus any laptop reruns), the JVM tests, build and lint passed on the laptop, and the backup is verified. Any red or missing shard means no install.
