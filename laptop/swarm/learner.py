@@ -265,7 +265,20 @@ class Learner:
             secs *= 1.5               # hot phones throttle
         return secs
 
+    def record_battery(self, worker: str, level: int | None):
+        self.__dict__.setdefault("_battery", {})[worker] = level
+
+    def battery(self, worker: str) -> int | None:
+        return self.__dict__.get("_battery", {}).get(worker)
+
+    def low_battery(self, w: dict) -> bool:
+        """A phone under the low-battery line (default 20%) is left to charge: no work goes to it."""
+        lvl = self.battery(w["id"])
+        return lvl is not None and lvl < self.knob("low_battery", 20)
+
     def too_hot(self, w: dict) -> bool:
+        if self.low_battery(w):      # treated like a hot phone everywhere work is handed out
+            return True
         t = self.speed(w["id"], w.get("model"))["temp_c"]
         t = t if t is not None else w.get("temp_c")
         return t is not None and t >= self.knob("hot_c", HOT_C)

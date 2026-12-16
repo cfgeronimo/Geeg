@@ -85,7 +85,7 @@ PRODUCT_TYPES = {".md": "text/markdown; charset=utf-8", ".html": "text/html; cha
                  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
 V1_JOB_WAIT_S = 140         # how long an N30 hand-off waits for a swarm job before the brain answers alone
-PART_DEADLINE_S = 150      # a job part that runs longer than this on one worker is moved
+PART_DEADLINE_S = 90       # a job part that runs longer than this on one worker is moved
 WAIT_MAX_S = 30
 HEAT_EVERY_S = 30
 
@@ -221,7 +221,7 @@ def phone_state(store: c.Store, learner: Learner, now: float | None = None) -> l
     now = now or time.time()
     busy = store.busy_workers()
     return [{"id": w["id"], "model": w.get("model"), "up": c.is_available(w, now), "busy": w["id"] in busy,
-             "hot": learner.too_hot(w), "held": w["id"] in learner.held, "size_b": model_size_b(w.get("model"))}
+             "hot": learner.too_hot(w), "low": learner.low_battery(w), "battery": learner.battery(w["id"]), "held": w["id"] in learner.held, "size_b": model_size_b(w.get("model"))}
             for w in store.workers() if re.fullmatch(r"P\d+", w["id"])]
 
 
@@ -293,7 +293,11 @@ class LearningDispatcher(c.Dispatcher):
             elif req.get("min_b") and any(model_size_b(w.get("model")) >= req["min_b"] for w in live):
                 free = [w for w in free if model_size_b(w.get("model")) >= req["min_b"]]   # checker >= producer
             elif req.get("job") and not t["want_worker"] and req.get("kind") not in ("check", "plan", "merge"):
-                pool = self.learner.pool(req.get("kind") or DEFAULT_KIND, live, req)       # parts stay with the best few
+                # parts stay with the best few, and only with workers expected to finish inside the part's time limit:
+                # live, parts kept landing on phones that could not finish in time and had to be moved (a job ran past 11 min)
+                limit = req.get("deadline_s") or self.learner.knob("part_deadline_s", PART_DEADLINE_S)
+                quick = [w for w in live if self.learner.expected_seconds(w, req) <= limit * 0.8]
+                pool = self.learner.pool(req.get("kind") or DEFAULT_KIND, quick or live, req)
                 free = [w for w in free if w["id"] in pool]
             if not free:
                 continue
@@ -1201,6 +1205,12 @@ def heat_once(store: c.Store, learner: Learner, su=None, parse=None):
         t = cpu_temp(zones)
         if t is not None:
             learner.record_temp(w["id"], w["model"], t)
+        try:      # battery level, read only: a phone that is nearly empty is left to charge
+            from provision import parse_battery
+            lvl = parse_battery(su(w["serial"], "dumpsys battery", check=False, timeout=15) or "").get("level")
+            learner.record_battery(w["id"], lvl if isinstance(lvl, int) else None)
+        except Exception:
+            pass
 
 
 def main() -> int:
