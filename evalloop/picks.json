@@ -1,0 +1,496 @@
+{
+ "Laptop GTX 1660 Ti": {
+  "chat": {
+   "models": {
+    "Huihui-Qwen3.5-9B-abliterated.Q4_K_M": {
+     "median_s": 3.1,
+     "n": 10,
+     "rate": 0.7
+    }
+   },
+   "pick": "Huihui-Qwen3.5-9B-abliterated.Q4_K_M"
+  },
+  "coding": {
+   "models": {
+    "Huihui-Qwen3.5-9B-abliterated.Q4_K_M": {
+     "median_s": 5.0,
+     "n": 4,
+     "rate": 0.0
+    }
+   },
+   "pick": null
+  },
+  "complexity": {
+   "models": {
+    "Huihui-Qwen3.5-9B-abliterated.Q4_K_M": {
+     "median_s": 5.5,
+     "n": 10,
+     "rate": 0.3
+    }
+   },
+   "pick": "Huihui-Qwen3.5-9B-abliterated.Q4_K_M"
+  },
+  "memory": {
+   "models": {
+    "Huihui-Qwen3.5-9B-abliterated.Q4_K_M": {
+     "median_s": 2.6,
+     "n": 5,
+     "rate": 0.0
+    }
+   },
+   "pick": null
+  },
+  "personality": {
+   "models": {
+    "Huihui-Qwen3.5-9B-abliterated.Q4_K_M": {
+     "median_s": 5.0,
+     "n": 10,
+     "rate": 0.2
+    }
+   },
+   "pick": "Huihui-Qwen3.5-9B-abliterated.Q4_K_M"
+  },
+  "tasks": {
+   "models": {
+    "Huihui-Qwen3.5-9B-abliterated.Q4_K_M": {
+     "median_s": 3.5,
+     "n": 10,
+     "rate": 0.8
+    }
+   },
+   "pick": "Huihui-Qwen3.5-9B-abliterated.Q4_K_M"
+  }
+ },
+ "ONEPLUS A5000 6GB": {
+  "coding": {
+   "models": {
+    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
+     "median_s": 3.9,
+     "n": 7,
+     "rate": 0.571
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
+     "median_s": 16.0,
+     "n": 7,
+     "rate": 0.857
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 24.6,
+     "n": 7,
+     "rate": 0.857
+    }
+   },
+   "pick": null
+  },
+  "complexity": {
+   "models": {
+    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
+     "median_s": 4.1,
+     "n": 7,
+     "rate": 0.286
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
+     "median_s": 19.9,
+     "n": 7,
+     "rate": 0.714
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 29.1,
+     "n": 7,
+     "rate": 0.714
+    }
+   },
+   "pick": null
+  },
+  "memory": {
+   "models": {
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 37.7,
+     "n": 9,
+     "rate": 0.556
+    },
+    "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
+     "median_s": 27.1,
+     "n": 9,
+     "rate": 0.667
+    }
+   },
+   "pick": "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0"
+  },
+  "tasks": {
+   "models": {
+    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
+     "median_s": 1.6,
+     "n": 6,
+     "rate": 0.833
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
+     "median_s": 14.1,
+     "n": 6,
+     "rate": 0.833
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 16.9,
+     "n": 6,
+     "rate": 0.833
+    }
+   },
+   "pick": null
+  }
+ },
+ "ONEPLUS A5010 6GB": {
+  "coding": {
+   "models": {
+    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
+     "median_s": 4.0,
+     "n": 14,
+     "rate": 0.571
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
+     "median_s": 15.8,
+     "n": 14,
+     "rate": 0.857
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 20.7,
+     "n": 14,
+     "rate": 0.857
+    },
+    "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
+     "median_s": 42.1,
+     "n": 12,
+     "rate": 0.833
+    }
+   },
+   "pick": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M"
+  },
+  "complexity": {
+   "models": {
+    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
+     "median_s": 4.3,
+     "n": 14,
+     "rate": 0.286
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
+     "median_s": 18.2,
+     "n": 14,
+     "rate": 0.429
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 26.0,
+     "n": 26,
+     "rate": 0.615
+    },
+    "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
+     "median_s": 18.3,
+     "n": 12,
+     "rate": 0.75
+    }
+   },
+   "pick": "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0"
+  },
+  "memory": {
+   "models": {
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 24.6,
+     "n": 1,
+     "rate": 1.0
+    },
+    "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
+     "median_s": 12.4,
+     "n": 2,
+     "rate": 1.0
+    }
+   },
+   "pick": null
+  },
+  "tasks": {
+   "models": {
+    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
+     "median_s": 1.7,
+     "n": 12,
+     "rate": 0.833
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
+     "median_s": 14.2,
+     "n": 12,
+     "rate": 0.833
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 11.6,
+     "n": 12,
+     "rate": 0.833
+    }
+   },
+   "pick": "Huihui-Qwen3.5-0.8B-abliterated.Q8_0"
+  }
+ },
+ "ONEPLUS A5010 8GB": {
+  "chat": {
+   "models": {
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 60.8,
+     "n": 7,
+     "rate": 0.286
+    },
+    "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
+     "median_s": 38.5,
+     "n": 9,
+     "rate": 0.556
+    }
+   },
+   "pick": "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0"
+  },
+  "coding": {
+   "models": {
+    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
+     "median_s": 3.6,
+     "n": 7,
+     "rate": 0.571
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
+     "median_s": 15.6,
+     "n": 7,
+     "rate": 0.857
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 21.6,
+     "n": 7,
+     "rate": 0.857
+    }
+   },
+   "pick": null
+  },
+  "complexity": {
+   "models": {
+    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
+     "median_s": 4.2,
+     "n": 7,
+     "rate": 0.286
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
+     "median_s": 17.3,
+     "n": 7,
+     "rate": 0.429
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 18.6,
+     "n": 7,
+     "rate": 0.714
+    }
+   },
+   "pick": null
+  },
+  "tasks": {
+   "models": {
+    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
+     "median_s": 1.7,
+     "n": 6,
+     "rate": 0.833
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
+     "median_s": 13.7,
+     "n": 6,
+     "rate": 0.833
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 11.7,
+     "n": 6,
+     "rate": 0.833
+    }
+   },
+   "pick": null
+  }
+ },
+ "Pixel 4 6GB": {
+  "coding": {
+   "models": {
+    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
+     "median_s": 2.0,
+     "n": 7,
+     "rate": 0.571
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
+     "median_s": 6.9,
+     "n": 7,
+     "rate": 0.857
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 11.3,
+     "n": 7,
+     "rate": 0.857
+    },
+    "Huihui-Qwen3.5-4B-abliterated.Q4_K_M": {
+     "median_s": 13.8,
+     "n": 7,
+     "rate": 0.714
+    }
+   },
+   "pick": null
+  },
+  "complexity": {
+   "models": {
+    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
+     "median_s": 2.1,
+     "n": 7,
+     "rate": 0.286
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
+     "median_s": 7.7,
+     "n": 7,
+     "rate": 0.571
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 9.9,
+     "n": 7,
+     "rate": 0.714
+    },
+    "Huihui-Qwen3.5-4B-abliterated.Q4_K_M": {
+     "median_s": 16.3,
+     "n": 7,
+     "rate": 0.857
+    }
+   },
+   "pick": null
+  },
+  "memory": {
+   "models": {
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 31.0,
+     "n": 1,
+     "rate": 0.0
+    },
+    "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
+     "median_s": 24.7,
+     "n": 1,
+     "rate": 0.0
+    }
+   },
+   "pick": null
+  },
+  "personality": {
+   "models": {
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 11.0,
+     "n": 12,
+     "rate": 0.417
+    },
+    "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
+     "median_s": 8.7,
+     "n": 12,
+     "rate": 0.25
+    }
+   },
+   "pick": "Huihui-Qwen3.5-2B-abliterated.Q8_0"
+  },
+  "tasks": {
+   "models": {
+    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
+     "median_s": 0.8,
+     "n": 6,
+     "rate": 0.833
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
+     "median_s": 5.8,
+     "n": 6,
+     "rate": 0.833
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 6.4,
+     "n": 6,
+     "rate": 0.833
+    },
+    "Huihui-Qwen3.5-4B-abliterated.Q4_K_M": {
+     "median_s": 8.6,
+     "n": 6,
+     "rate": 0.833
+    }
+   },
+   "pick": null
+  }
+ },
+ "Pixel 4a 6GB": {
+  "coding": {
+   "models": {
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 40.8,
+     "n": 3,
+     "rate": 1.0
+    }
+   },
+   "pick": null
+  },
+  "complexity": {
+   "models": {
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 15.6,
+     "n": 3,
+     "rate": 0.667
+    }
+   },
+   "pick": null
+  },
+  "tasks": {
+   "models": {
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 29.1,
+     "n": 14,
+     "rate": 0.5
+    },
+    "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
+     "median_s": 17.1,
+     "n": 12,
+     "rate": 0.5
+    }
+   },
+   "pick": "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0"
+  }
+ },
+ "moto g 5G - 2024 4GB": {
+  "coding": {
+   "models": {
+    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
+     "median_s": 3.0,
+     "n": 14,
+     "rate": 0.571
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
+     "median_s": 10.6,
+     "n": 14,
+     "rate": 0.857
+    }
+   },
+   "pick": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M"
+  },
+  "complexity": {
+   "models": {
+    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
+     "median_s": 3.4,
+     "n": 14,
+     "rate": 0.286
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
+     "median_s": 11.3,
+     "n": 14,
+     "rate": 0.571
+    }
+   },
+   "pick": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M"
+  },
+  "tasks": {
+   "models": {
+    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
+     "median_s": 1.2,
+     "n": 12,
+     "rate": 0.833
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
+     "median_s": 8.1,
+     "n": 12,
+     "rate": 0.833
+    }
+   },
+   "pick": "Huihui-Qwen3.5-0.8B-abliterated.Q8_0"
+  }
+ }
+}

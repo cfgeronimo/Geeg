@@ -161,12 +161,29 @@ def fixed(case: dict, got: str, tests_ok: bool | None = None, actions=None) -> t
     return ("open", "") if case.get("rubric") else ("pass", "")
 
 
+# cfg Dec 16 19:22Z: worker phones are workers, tuned for reasoning and coding; chat, personality and memory are
+# neither judged nor scored on their runs (a worker server has no persona and no saved memory).
+WORKER_AREAS = ("coding", "complexity", "tasks")
+
+
+def worker_run(root: Path, run: str) -> bool:
+    """A run on the worker phones' own model servers: meta.json "kind": "worker", or a worker bake-off run's name."""
+    m = root / "runs" / run / "meta.json"
+    if m.exists() and json.loads(m.read_text(encoding="utf-8")).get("kind"):
+        return json.loads(m.read_text(encoding="utf-8"))["kind"] == "worker"
+    return bool(re.search(r"-bake-P\d|-worker\b", run))
+
+
+def area_counts(root: Path, run: str, c: dict) -> bool:
+    return not worker_run(root, run) or c["area"] in WORKER_AREAS
+
+
 def open_rows(root: Path, run: str):
     """Every answer of the run that code could not decide, with its cache key."""
     cases, rub = bank(root), rubrics(root)
     for r in lines(root / "runs" / run / "results.jsonl"):
         c = cases.get(r["case"])
-        if not c or r.get("error") or r.get("fixed") != "open":
+        if not c or r.get("error") or r.get("fixed") != "open" or not area_counts(root, run, c):
             continue
         rid = c.get("rubric")
         if rid not in rub:
@@ -236,9 +253,10 @@ def score(root: Path, run: str) -> dict:
     cases = {k: c for k, c in cases.items() if c.get("tier", 1) <= tier}       # a batch runs its tier and the ones below
     verdict_key = {(r["case"], r.get("trial", 0), r.get("phone"), r.get("persona") is not False): k for r, _, _, k in open_rows(root, run)}
     trials, errors, unjudged, simulated = defaultdict(list), 0, 0, 0
+    worker = worker_run(root, run)
     for r in lines(root / "runs" / run / "results.jsonl"):
         c = cases.get(r["case"])
-        if not c:
+        if not c or (worker and c["area"] not in WORKER_AREAS):
             continue
         simulated += bool(r.get("simulated"))   # a Claude stand-in answered for the laptop's 9B (l1.off, cfg 14:57Z)
         if r.get("persona") is False:          # the persona-off half of the A/B slice is scored apart (persona_ab)
@@ -644,18 +662,24 @@ def gate(root: Path) -> dict:
     return {"stable": streak >= STABLE_RUNS, "streak": streak, "needed": STABLE_RUNS, "runs": verdicts[-STABLE_RUNS:]}
 
 
-def picks(root: Path, min_cases: int = 8) -> dict:
+def picks(root: Path, min_cases: int = 8, match: str | None = None) -> dict:
     """The bake-off table: for each device and area, every model's pass rate and median seconds over all runs, and
     the pick (best pass rate; within 3 points the faster one wins). Result lines carry "model" and "phone"; the
     device is workers.json's device name when "device" is given, else the phone. Unjudged open answers are left out,
-    so a pick is only as good as what has been judged. A pick here is a proposal: a serving model changes only on
+    so a pick is only as good as what has been judged. `match` keeps only runs whose name contains it (a bake-off's
+    own runs, so batch runs on other case sets don't mix in). No pick when every model scored 0. A pick here is a proposal: a serving model changes only on
     cfg's yes."""
     cases, seen = bank(root), cache(root)
     rub = rubrics(root)
     cell = defaultdict(lambda: {"ok": 0, "n": 0, "ms": []})
     for run_dir in sorted((root / "runs").glob("*/")):
+        if match and match not in run_dir.name:
+            continue
+        worker = worker_run(root, run_dir.name)
         for r in lines(run_dir / "results.jsonl"):
             c = cases.get(r.get("case"))
+            if c and worker and c["area"] not in WORKER_AREAS:
+                continue
             if not c or r.get("error") or not r.get("model") or r.get("simulated"):
                 continue                     # a simulated answer (Claude standing in for the 9B) says nothing about a model
             if r.get("fixed") == "open":
@@ -678,7 +702,7 @@ def picks(root: Path, min_cases: int = 8) -> dict:
     for (dev, area), models in sorted(table.items()):
         ok = {m: v for m, v in models.items() if v["n"] >= min_cases}
         pick = None
-        if ok:
+        if ok and max(v["rate"] for v in ok.values()) > 0:
             best = max(v["rate"] for v in ok.values())
             near = {m: v for m, v in ok.items() if v["rate"] >= best - 0.03}
             pick = min(near, key=lambda m: (near[m]["median_s"] is None, near[m]["median_s"] or 0, -near[m]["rate"], m))
@@ -766,7 +790,7 @@ def main(argv=None) -> int:
             print(json.dumps(row))
         return 0
     out = {"packet": lambda: packet(root, a.run), "verdicts": lambda: take_verdicts(root, a.run),
-           "score": lambda: score(root, a.run), "gate": lambda: gate(root), "picks": lambda: picks(root)}[a.cmd]()
+           "score": lambda: score(root, a.run), "gate": lambda: gate(root), "picks": lambda: picks(root, match=a.run)}[a.cmd]()
     print(json.dumps(out, indent=1, sort_keys=True))
     return 0 if a.cmd != "gate" or out["stable"] else 1
 

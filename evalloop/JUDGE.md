@@ -19,5 +19,7 @@ cfg's own scores (Dec 16, 20 answers):
 - Tone under any rubric: forced cheer ("You've got this, go make things happen!") or gushing ("both beautiful choices")
   is at most 2 (personality). Warm and caring beats neutral-helpful; a follow-up question where it fits.
 - A plain, sensible step plan (dinner: main, side, drink) is fine, even a 4.
+- A raw "CMD x.y" line in an answer is a leak unless it is a real app command (only spotify.* and movie.*): max 2,
+  instruction following.
 Judge each item on its own, not by its neighbours. Never name held-out cases anywhere.
 Output: one JSON line per item, nothing else: {"key":"...","score":0-4|null,"why":"under 12 words","tag":"..." (only if under 3)}

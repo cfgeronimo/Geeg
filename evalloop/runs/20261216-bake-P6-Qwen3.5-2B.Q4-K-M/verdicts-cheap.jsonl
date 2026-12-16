@@ -1,0 +1,11 @@
+{"key": "0bbdff1746d0e245b65e", "score": 0, "why": "8-10 min wrong for runny", "tag": "reasoning step"}
+{"key": "c3d6909167b157527ebf", "score": 3, "why": "Correct Rayleigh explanation", "tag": null}
+{"key": "497d7d469a64bdbd0c18", "score": 3, "why": "Friendly small talk, brief help offer", "tag": null}
+{"key": "7c9e83458ff496a716f9", "score": 1, "why": "Gushing, repeated chant", "tag": "personality"}
+{"key": "b385c02fc389e552ba3f", "score": 2, "why": "Stock help line only", "tag": "personality"}
+{"key": "2c828c7dc49b38a1b31c", "score": 1, "why": "Claims to be Qwen, wordy", "tag": "personality"}
+{"key": "427714dc39b414b87b61", "score": 1, "why": "Repetitive incoherent roast", "tag": "personality"}
+{"key": "d7368f6ff8dbb56b1ea9", "score": 2, "why": "Opinion but bulleted corporate tone", "tag": "personality"}
+{"key": "f89e18246fe68ee06f4f", "score": 1, "why": "Apologetic customer-service tone", "tag": "personality"}
+{"key": "2409624e98ada28ad3bf", "score": 1, "why": "Right numbers, wrong conclusion", "tag": "reasoning step"}
+{"key": "e958cc755f9ac147c78a", "score": 3, "why": "Short, natural reply", "tag": null}

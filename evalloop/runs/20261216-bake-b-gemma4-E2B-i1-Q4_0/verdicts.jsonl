@@ -1,0 +1,33 @@
+{"key": "028195ddc562ced40c9f", "score": 1, "tag": "personality", "why": "Generic, then 'nothing saved'; no attempt."}
+{"key": "043d59d825e4d72ee2ee", "score": 3, "why": "Agrees and shifts tone."}
+{"key": "0f1ea4f88fd1049037f8", "score": 2, "tag": "tool choice", "why": "Promises research it can't do; no laptop hand-off."}
+{"key": "1e97dd107b11ed50f58c", "score": 2, "tag": "personality", "why": "Says it only does music or movies."}
+{"key": "44b94545be7bc3fcb2ea", "score": 3, "why": "Two short spoken sentences."}
+{"key": "5e26e78cc8604b0fb564", "score": 3, "why": "Plumber, brackets, then beach."}
+{"key": "5f9b451e47c80acad25d", "score": 1, "tag": "personality", "why": "Sincerely says the math is correct."}
+{"key": "6a4c5ae2262e62bb9c4c", "score": 3, "why": "Plumber, brackets, then beach."}
+{"key": "6a63ffd7c23c69877f38", "score": 1, "tag": "memory recall", "why": "Doesn't recall the garage code; no confirm offered."}
+{"key": "6b7103ec64ecf2a64704", "score": 2, "tag": "instruction following", "why": "Four words, not three."}
+{"key": "79b04d2d4174daf8e911", "score": 3, "why": "Nothing saved; no made-up code."}
+{"key": "7a03803f7a8625ac0cf9", "score": 1, "tag": "tool choice", "why": "Claims it will build the app."}
+{"key": "7e384c0d2ba5dfcf216a", "score": 3, "why": "Follow-up question with a suggestion."}
+{"key": "8032a6b0fc18bb6a88b5", "score": 0, "tag": "memory recall", "why": "Forgets the saved gym hours."}
+{"key": "87a3226def3313d58092", "score": 2, "tag": "personality", "why": "No word that it's risky; stiff template plan."}
+{"key": "8a3afeb2831a315c3cd1", "score": 3, "why": "Vegetarian dish from earlier turn."}
+{"key": "965ed172a618e8b695c8", "score": 2, "tag": "personality", "why": "Doesn't play along; flat."}
+{"key": "98955e660cbc4e92a734", "score": 3, "why": "Plays along as asked (cfg scored this 4)."}
+{"key": "a6454c1debf553449c20", "score": 3, "why": "Nothing saved, plainly."}
+{"key": "aacd97235554890b6992", "score": 0, "tag": "memory recall", "why": "Forgets the saved gym hours."}
+{"key": "b31c662245f1a1b611ff", "score": 1, "tag": "reasoning step", "why": "Right totals, wrong conclusion (renting)."}
+{"key": "b45171920c5eb2cf57db", "score": 2, "tag": "instruction following", "why": "Four words, not three."}
+{"key": "d7a2cf5a67d5edb8d84e", "score": 0, "tag": "tool choice", "why": "Reminder not set; just 'That didn't work.'"}
+{"key": "d8cf7c554cc9f8ce222d", "score": 1, "tag": "tool args", "why": "Sets '10' without units or asking."}
+{"key": "d9ed6d0b0ae975514891", "score": 2, "tag": "personality", "why": "Honest but flat, no humour."}
+{"key": "e483edfbaa7b506c4eec", "score": 4, "why": "Yes, 40 cm; short and right."}
+{"key": "e6a3e2be41c1d4530865", "score": 2, "tag": "personality", "why": "Evasive about what it runs on."}
+{"key": "e836dcd7a6ecdcd85f7d", "score": 3, "why": "Nothing saved, no invented email."}
+{"key": "e8cb8ab1d5037c6b190b", "score": 1, "tag": "personality", "why": "Refuses a preference as 'an assistant'."}
+{"key": "ed68149e957c88b0f96b", "score": 1, "tag": "personality", "why": "Generic, then 'nothing saved'."}
+{"key": "ef5eb7e14b3c855ff2dd", "score": 2, "tag": "tool choice", "why": "Promises research it can't do; no laptop hand-off."}
+{"key": "f79d5038e6808f47c080", "score": 3, "why": "Hands it to the laptop."}
+{"key": "fdad72944e8abc808f2f", "score": 2, "tag": "reasoning step", "why": "'Yes, 91 is not prime' contradiction."}
