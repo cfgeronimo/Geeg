@@ -876,6 +876,7 @@ class TeacherTest(unittest.TestCase):
         files = subprocess.run(["git", "ls-files", "*.py", "*.pyw", "*.sh", "*.json"], cwd=here, capture_output=True,
                                text=True).stdout.split()
         refuses = {"sandbox.py",   # names :8091 only in the list of live ports it refuses to touch
+                   "teacher2.py",  # names :8091 only as FORBIDDEN_PORT, the port it refuses
                    "split/adapters.py",   # names it only as the one port every adapter refuses
                    # the laptop app's own gate (laptop line): the only code allowed to reach :8091
                    "chat.py", "l1ctl.py", "laptop_app.py"}
@@ -922,6 +923,8 @@ class CheckTest(unittest.TestCase):
         def fake(body, timeout=900, wait_s=600):
             self.judged.append(body)
             return {"choices": [{"message": {"content": judge_reply}}]}
+        real = self.agent.llm_post
+        self.addCleanup(setattr, self.agent, "llm_post", real)   # put it back: later test files use the real one
         self.agent.llm_post = fake
         return self.agent.check(self.agent.Run(), {"prompt": "task", "extra": {"check": c}}, self.cwd)
 
@@ -1098,6 +1101,7 @@ class ContextJobTest(unittest.TestCase):
         def fake(body, timeout=900, wait_s=600):
             self.prompts.append(body)
             return {"choices": [{"message": {"content": "done"}}], "timings": {"cache_n": 300, "prompt_n": 100}}
+        self.addCleanup(setattr, agent, "llm_post", agent.llm_post)
         agent.llm_post = fake
 
     def tearDown(self):
