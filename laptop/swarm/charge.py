@@ -3,6 +3,7 @@ two cuts with ~5.7 A of phone charging on the hub). Workers only: the N30 (de55e
 
     py charge.py status                 battery %, current mA, charging on/off, per phone
     py charge.py pause P1 | resume P1
+    py charge.py resume [all]          every worker back to the 40-80 % hold, one at a time, 20 s apart
     py charge.py auto [--loop 60]       apply the rule (once, or every 60 s until stopped; resumes all on exit)
 
 Switches (root, all undoable; the 40-80 % hold in geeg-tune.sh stays as it is):
@@ -171,6 +172,9 @@ def main(argv: list[str]) -> int:
     ph = Phones()
     if o.cmd == "status":
         print(json.dumps(status(ph), indent=1))
+        return 0
+    if o.cmd == "resume" and o.phone in (None, "all"):
+        resume_all(ph)
         return 0
     if o.cmd in ("pause", "resume"):
         if o.phone not in ph.ws:
