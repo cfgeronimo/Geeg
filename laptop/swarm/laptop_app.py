@@ -1000,6 +1000,213 @@ def with_memory(msgs: list[dict], mind, text: str, recall=None, recall_good: flo
     return out
 
 
+# ---------- the split and the always-on test loop (split/autoloop.py), seen from the app ----------
+# Every model call of a /split job goes through split/adapters.py: the laptop model only through its gate adapter
+# (laptop_gate, this app on :8770), never its own server on :8091; phones only through the power gate (waves).
+SPLIT_PROFILE = os.environ.get("GEEG_SPLIT_PROFILE", "groq_haiku")      # the same default as python -m split.splitrun
+SPLIT_JOB_ID = re.compile(r"^j-[A-Za-z0-9-]{1,60}$")
+SPLIT_KEEP = 50                    # finished /split answers kept in memory (the filled answer never goes to disk)
+SPLIT_RESULTS: dict[str, dict] = {}
+SPLIT_LOCK = threading.Lock()
+LOOP_REPORTS = 10
+
+
+def split_root() -> Path:
+    """GEEG_SPLIT_ROOT (C:\\Geeg\\split on the laptop). Refuses a Windows path on another OS (no "C:\\..." folder in
+    a working directory)."""
+    from split import autoloop
+    return autoloop._no_drive_path_here(autoloop.default_root())
+
+
+def split_adapters(profile: str) -> dict:
+    """The adapters of one profile in split/adapters.json. Tests replace this with offline fakes."""
+    from split import adapters as split_ads
+    return split_ads.load(None, profile)
+
+
+def split_no_laptop_model(ads: dict) -> None:
+    """Belt and braces on top of the adapters' own rule: nothing may name the laptop 9B's server (:8091)."""
+    from split import adapters as split_ads
+    for a in ads.values():
+        for u in [getattr(a, "url", None)] + [getattr(m, "url", None) for m in getattr(a, "members", None) or []]:
+            if u and urllib.parse.urlparse(str(u)).port == split_ads.LAPTOP_MODEL_PORT:
+                raise ValueError(f"{getattr(a, 'id', '?')} names the laptop model's own server; only its gate may")
+
+
+def _split_status(d: Path, job: str, **kw) -> dict:
+    from split import autoloop
+    st = autoloop.read_json(d / "app.json", {}) or {}
+    st.update(job=job, **kw)
+    autoloop.write_json(d / "app.json", st)
+    return st
+
+
+def split_start(b: dict) -> tuple[int, dict]:
+    """POST /split: a task.v1 card (already scrubbed on the N30) or {"text"} (scrubbed here, the slot map kept in
+    memory only). Runs intake + splitrun.run_task in a background thread; returns (202, {"job"})."""
+    from split import contract, devtasks, intake, splitrun
+    names = devtasks.deny_names()
+    slots: dict = {}
+    arm = str(b.get("arm") or "D").upper()
+    if arm not in splitrun.ARMS:
+        return 400, {"error": f"arm must be one of {', '.join(splitrun.ARMS)}"}
+    job = splitrun.new_job_id()
+    if b.get("card") == "task.v1":
+        try:
+            contract.check_card(b)
+        except contract.ContractError as e:
+            return 400, {"error": f"bad card: {e}"}
+        card = dict(b)
+    elif isinstance(b.get("text"), str) and b["text"].strip():
+        card = intake.make_card(b["text"], names=names, slots_out=slots, id=job, test_arm=arm)
+    else:
+        return 400, {"error": "need a task.v1 card or text"}
+    # a ready-made card is screened whole (goal, constraints, inputs, deliverables all reach Groq and phones);
+    # an intake card was built from text that intake already scrubbed
+    why = devtasks.screen(card if b.get("card") == "task.v1" else card["goal"], names)
+    if why:      # the same rule as for worker phones and free hosted models
+        return 422, {"error": f"That stays on the laptop ({why}); the split was not started."}
+    try:
+        root = split_root()
+        ads = split_adapters(SPLIT_PROFILE)
+        split_no_laptop_model(ads)
+    except Exception as e:      # noqa: BLE001 - no profile, no keys, a Windows path here: say so, start nothing
+        return 503, {"error": f"split unavailable: {type(e).__name__}: {e}"[:300]}
+    d = root / "jobs" / job
+    _split_status(d, job, state="running", arm=arm, route=card.get("route"), profile=SPLIT_PROFILE,
+                  started=round(time.time(), 3))
+
+    def work():
+        try:
+            import waves
+            gate = waves.default_gate()
+        except Exception:      # noqa: BLE001 - no power gate: phones refused below
+            gate = None
+        try:
+            if gate is None and any(getattr(a, "phone", False) for a in ads.values()):
+                raise RuntimeError("no power gate, so no phones")
+            rep = splitrun.run_task(card, ads, names=names, arm=arm, job_dir=d, job_id=job, slots=slots, gate=gate)
+            with SPLIT_LOCK:
+                SPLIT_RESULTS[job] = rep
+                for k in list(SPLIT_RESULTS)[:-SPLIT_KEEP]:
+                    SPLIT_RESULTS.pop(k, None)
+            _split_status(d, job, state="done", ended=round(time.time(), 3), score=rep.get("score"),
+                          unsure=rep.get("unsure"), fallback=rep.get("fallback"), simulated=rep.get("simulated"))
+        except Exception as e:      # noqa: BLE001 - BudgetExhausted, a dead adapter, a privacy refusal: the job fails
+            _split_status(d, job, state="failed", ended=round(time.time(), 3), error=f"{type(e).__name__}: {e}"[:300])
+
+    threading.Thread(target=work, name=f"split {job}", daemon=True).start()
+    return 202, {"job": job, "state": "running", "route": card.get("route"), "slots": sorted(slots)}
+
+
+def split_view(job: str) -> dict | None:
+    """GET /split/<job>: the state from the job folder, the report when done (the answer with personal words back
+    in only while this app holds it in memory)."""
+    from split import autoloop, splitlog
+    if not SPLIT_JOB_ID.match(job):
+        return None
+    d = split_root() / "jobs" / job
+    st = autoloop.read_json(d / "app.json", None)
+    evs = splitlog.load(d)
+    if st is None and not evs:
+        return None
+    out = dict(st or {"job": job, "state": "running"})
+    done = next((e for e in reversed(evs) if e.get("kind") == "done"), None)
+    if done is not None and out.get("state") == "running":
+        out["state"] = "done"
+    out["events"] = len(evs)
+    with SPLIT_LOCK:
+        rep = SPLIT_RESULTS.get(job)
+    if rep is not None:
+        out["report"] = rep
+    elif done is not None:
+        out["report"] = dict(done.get("report") or {}, answer=done.get("answer") or "")
+    return out
+
+
+def loop_reports(name: str | None = None) -> dict:
+    root = split_root()
+    rd = root / "reports"
+    try:
+        files = sorted((p for p in rd.glob("*.md") if p.is_file()), key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
+    except OSError:
+        files = []
+    names = [p.name for p in files[:LOOP_REPORTS]]
+    pick = None
+    if name:
+        pick = next((p for p in files if p.name == name), None)
+        if pick is None:
+            raise KeyError(name)
+    elif files:
+        pick = files[0]
+    text = pick.read_text(encoding="utf-8", errors="replace") if pick else ""
+    return {"reports": names, "latest": pick.name if pick else None, "text": text}
+
+
+def loop_answer(iid: str, answer: str) -> tuple[int, dict]:
+    """POST /loop/yes: cfg's answer goes to the loop's inbox as a command file (the loop applies it next turn)."""
+    from split import autoloop
+    if answer not in ("yes", "no"):
+        return 400, {"error": "answer must be yes or no"}
+    root = split_root()
+    if iid not in autoloop.CfgYes(root).items():
+        return 404, {"error": "no such queued item"}
+    name = f"{time.strftime('%Y%m%d-%H%M%S')}-app-{os.urandom(3).hex()}.json"
+    autoloop.write_json(root / "inbox" / name, {"cmd": answer, "id": iid, "by": "app"})
+    return 202, {"queued": name, "id": iid, "answer": answer}
+
+
+LOOP_PANEL = b"""
+<div id="tloop" class="card" hidden>
+  <div class="row" style="align-items:center">
+    <div><b>Test loop</b> <span id="tlstate" class="pill">?</span></div>
+    <div class="mute" id="tlspent"></div>
+    <div style="flex:0 0 auto"><button class="btn primary small" id="tlplay">Play</button>
+      <button class="btn small" id="tlstop">Stop</button></div>
+  </div>
+  <div class="mute" id="tlwhy"></div>
+  <div>Last report: <a href="#" id="tlrep">none yet</a></div>
+  <div id="tlyes"></div>
+</div>
+<script>
+(() => {
+  const box = document.getElementById("tloop"), sub = document.querySelector("#testing .page .sub");
+  if (!box || !sub) return;
+  sub.after(box); box.hidden = false;
+  const show = async () => {
+    if (document.getElementById("testing").hidden) return;
+    try {
+      const s = await api("/loop"), r = await api("/loop/reports"), y = await api("/loop/yes");
+      $("tlstate").textContent = s.state; $("tlstate").className = "pill " + (s.state === "playing" ? "ok" : s.state === "paused" ? "warn" : "");
+      $("tlspent").textContent = "Spent $" + Number(s.spent_usd || 0).toFixed(2);
+      $("tlwhy").textContent = s.reason || "";
+      $("tlrep").textContent = r.latest || "none yet"; $("tlrep").dataset.name = r.latest || "";
+      $("tlyes").innerHTML = (y.items || []).map(i => `<div class="row" style="align-items:center"><div>${esc(i.id)}: ${esc(i.what)}</div>` +
+        `<div style="flex:0 0 auto"><button class="btn small" data-yes="${esc(i.id)}" data-a="yes">Yes</button> ` +
+        `<button class="btn small" data-yes="${esc(i.id)}" data-a="no">No</button></div></div>`).join("");
+    } catch (e) { $("tlwhy").textContent = e.message; }
+  };
+  $("tlplay").onclick = async () => { try { await api("/loop/play", {}); } catch (e) { toast(e.message); } show(); };
+  $("tlstop").onclick = async () => { try { await api("/loop/stop", {}); } catch (e) { toast(e.message); } show(); };
+  $("tlrep").onclick = async ev => { ev.preventDefault(); const n = ev.target.dataset.name; if (!n) return;
+    const r = await api("/loop/reports?name=" + encodeURIComponent(n));
+    window.open(URL.createObjectURL(new Blob([r.text], { type: "text/plain" })), "_blank"); };
+  $("tlyes").onclick = async ev => { const b = ev.target.closest("[data-yes]"); if (!b) return;
+    try { await api("/loop/yes", { id: b.dataset.yes, answer: b.dataset.a }); toast("Sent to the loop"); } catch (e) { toast(e.message); } };
+  show(); setInterval(show, 15000);
+})();
+</script>
+"""
+
+
+def with_loop_panel(page: bytes) -> bytes:
+    """The Desktop page with the small "Test loop" panel (it moves itself to the top of the Testing page)."""
+    i = page.rfind(b"</body>")
+    if i < 0 or b'id="tloop"' in page:
+        return page
+    return page[:i] + LOOP_PANEL + page[i:]
+
+
 def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, phone_token: str = "",
                      vault: Vault | None = None, exps: Experiments | None = None, tests: TestRunner | None = None,
                      mind: Mind | None = None, engine: ChatEngine | None = None, triage: Triage | None = None,
@@ -1013,6 +1220,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
     cloud_lock = threading.Lock()   # one paid request at a time
     v1_turn = threading.Lock()      # one hand-off from the phone at a time; the next one waits its turn
     page = (HERE / "desktop.html").read_bytes() if (HERE / "desktop.html").exists() else b"<h1>Geeg</h1>"
+    page = with_loop_panel(page)
 
     class H(Base):
         server_version = "geeg-laptop"
@@ -1147,6 +1355,8 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                 if kind:
                     out["explain"] = learner.explain(kind, store.workers())
                 return self.send(200, out)
+            if parts[:1] in (["loop"], ["split"]):      # the split and the always-on test loop
+                return self.gate(False) and self.split_get(parts, q)
             return super().do_GET()
 
         def do_POST(self):
@@ -1268,7 +1478,51 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                     return
                 with tokenlog.tag(source="n30" if self.auth_level() == "phone" else "v1"):
                     return self.chat(b)
+            if parts[:1] in (["loop"], ["split"]):
+                if not self.gate(False):
+                    return
+                b = self.body()
+                return None if b is None else self.split_post(parts, b)
             return super().do_POST()
+
+        # ----- the split and the always-on test loop -----
+        def split_get(self, parts: list, q: dict):
+            from split import autoloop
+            try:
+                if parts == ["loop"]:
+                    return self.send(200, autoloop.Control(split_root()).state())
+                if parts == ["loop", "reports"]:
+                    name = urllib.parse.unquote_plus(q.get("name", "")) or None
+                    try:
+                        return self.send(200, loop_reports(name))
+                    except KeyError:
+                        return self.send(404, {"error": "no such report"})
+                if parts == ["loop", "yes"]:
+                    return self.send(200, {"items": autoloop.CfgYes(split_root()).open_items()})
+                if len(parts) == 2 and parts[0] == "split":
+                    v = split_view(parts[1])
+                    return self.send(200, v) if v else self.send(404, {"error": "no such split job"})
+            except (OSError, RuntimeError, ValueError) as e:
+                return self.send(503, {"error": f"split loop unavailable: {e}"[:300]})
+            return self.send(404, {"error": "not found"})
+
+        def split_post(self, parts: list, b: dict):
+            from split import autoloop
+            try:
+                if parts == ["split"]:
+                    return self.send(*split_start(b))
+                ctl = autoloop.Control(split_root())
+                if parts == ["loop", "play"]:
+                    return self.send(200, (ctl.play("app"), ctl.state())[1])
+                if parts == ["loop", "stop"]:
+                    return self.send(200, (ctl.stop("app"), ctl.state())[1])
+                if parts == ["loop", "pause"]:
+                    return self.send(200, (ctl.pause("app", str(b.get("reason") or "paused from the app")), ctl.state())[1])
+                if parts == ["loop", "yes"]:
+                    return self.send(*loop_answer(str(b.get("id") or ""), str(b.get("answer") or "").lower()))
+            except (OSError, RuntimeError, ValueError) as e:
+                return self.send(503, {"error": f"split loop unavailable: {e}"[:300]})
+            return self.send(404, {"error": "not found"})
 
         # ----- hand-off -----
         def new_handoff(self, b: dict, source: str) -> dict:

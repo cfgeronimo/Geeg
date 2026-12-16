@@ -12,7 +12,8 @@ from unittest import mock
 
 from split import adapters as ad
 from split import devloop as dl
-from split.fakeclaude import BudgetExhausted, FakeClaudeApi
+from split import models
+from split.fakeclaude import BudgetExhausted, FakeClaudeApi, RateLimited
 
 DAY = 86400.0
 NOW = time.mktime((2026, 12, 16, 12, 0, 0, 0, 0, -1))
@@ -74,8 +75,12 @@ class MatrixTest(Base):
         slices = sorted({c["slice"] for c in m})
         self.assertEqual(slices, ["area:coding", "area:tasks", "regression"])     # chat is level 2: only regression
         labels = {c["label"] for c in m}
+        subjects = {models.subject_profile(x) for x in models.SUBJECTS}
+        self.assertEqual(len(subjects), 8)
         self.assertEqual(labels, {"claude_haiku_all", "claude_mix", "groq_then_claude", "local_live_api_plan",
-                                  "groq_then_claude+groq-only"})
+                                  "groq_then_claude+groq-only"} | subjects)
+        self.assertEqual({c["label"] for c in dl.build_matrix(cases(), name="subjects", config=self.config)},
+                         subjects)
         self.assertTrue(all(c["arms"] == "ABCD" for c in m if not c["groq_only"]))
         self.assertTrue(all(c["arms"] == "ABD" for c in m if c["groq_only"]))     # no Opus without the API
         self.assertTrue(all(c["needs_devices"] == (c["profile"] == "local_live_api_plan") for c in m))
@@ -145,27 +150,38 @@ class MoneyTest(Base):
         self.assertEqual(dl.role_models(p["groq_haiku"])["worker"], (None, 0.0))      # Claude on the plan: not API
         self.assertFalse(dl.uses_api(p["groq_haiku"]))
 
-    def test_pacer_refuses_over_budget(self):
-        api = FakeClaudeApi()
-        pz = dl.Pacer({**dl.DEFAULTS, "day_cap_usd": 5, "hard_stop_usd": 150}, api)
-        h = [entry("x|A|s", cost=4.5, day="2026-12-16")]
-        self.assertEqual(pz.left(h, NOW)[0], 0.5)
-        self.assertTrue(pz.can_start(0.4, h, NOW)[0])
-        ok, why = pz.can_start(0.6, h, NOW)
-        self.assertFalse(ok)
-        self.assertIn("left today", why)
-        api.ledger.append(("dev-tasks", 149.9))          # total stop counts every tag in the shared ledger
-        ok, why = pz.can_start(0.2, [], NOW)
-        self.assertFalse(ok)
-        self.assertIn("left in all", why)
-        self.assertTrue(pz.can_start(0.0, [], NOW)[0])  # free runs always may go
+    def test_no_caps_of_our_own(self):
+        api = FakeClaudeApi(budget_usd=None)
+        pz = dl.Pacer(dict(dl.DEFAULTS), api)
+        h = [entry("x|A|s", cost=500.0, day="2026-12-16")]        # big spend today: no cap of ours refuses it
+        self.assertTrue(pz.can_start(1000.0, h, NOW)[0])
+        self.assertNotIn("hard_stop_usd", dl.DEFAULTS)
+        self.assertNotIn("day_cap_usd", dl.DEFAULTS)
+        self.assertFalse(hasattr(dl, "AllowanceUsed"))
+        self.assertTrue(pz.can_start(0.0, [], NOW)[0])           # free runs always may go
         self.assertFalse(dl.Pacer(dl.DEFAULTS, None).can_start(0.1, [], NOW)[0])   # no claudeapi module
 
-    def test_daily_reset(self):
-        pz = dl.Pacer({**dl.DEFAULTS, "day_cap_usd": 5}, FakeClaudeApi())
+    def test_api_unusable_refuses_paid_runs(self):
+        api = FakeClaudeApi(budget_usd=5.0)
+        api.ledger.append(("dev-tasks", 5.0))                  # claudeapi's own ledger cap: nothing left
+        ok, why = dl.Pacer(dict(dl.DEFAULTS), api).can_start(0.1, [], NOW)
+        self.assertFalse(ok)
+        self.assertIn("nothing is left", why)
+
+    def test_credit_out_and_rate_limit_hold_paid_runs(self):
+        pz = dl.Pacer(dict(dl.DEFAULTS), FakeClaudeApi())
+        co = dict(entry("x|A|s", day="2026-12-16"), stopped="credit_out")
+        self.assertIn("credit_out", pz.can_start(0.1, [co], NOW)[1])
+        self.assertTrue(pz.can_start(0.1, [co], NOW + DAY)[0])  # tried again the next day
+        rl = dict(entry("x|A|s", t_end=NOW - 60), stopped="rate_limited")
+        self.assertIn("rate_limited", pz.can_start(0.1, [rl], NOW)[1])
+        self.assertTrue(pz.can_start(0.1, [rl], NOW + 3600)[0])
+
+    def test_spend_is_metered(self):
+        pz = dl.Pacer(dict(dl.DEFAULTS), FakeClaudeApi())
         h = [entry("x|A|s", cost=5.0, day="2026-12-15")]
-        self.assertEqual(pz.left(h, NOW)[0], 5.0)
-        self.assertEqual(pz.left(h, NOW - DAY)[0], 0.0)
+        self.assertEqual(pz.today_spent(h, NOW), 0.0)
+        self.assertEqual(pz.today_spent(h, NOW - DAY), 5.0)
 
     def test_ewma_correction(self):
         c = dl.combo("claude_mix", "AB", "area:tasks")
@@ -181,35 +197,28 @@ class MoneyTest(Base):
         self.assertEqual(dl.per_case_usd(dl.combo("groq_then_claude", "ABD", "s", groq_only=True), [], self.config,
                                          cfg), 0.0)
 
-    def test_meter_allowance(self):
+    def test_meter_counts_and_flags(self):
         api = FakeClaudeApi(lambda req: "x" * 4000)
-        m = dl.Meter(api, allowance=0.0001)
+        m = dl.Meter(api)
         m.complete("hi", model="claude-opus-5-5", max_tokens=10)
+        m.complete("again", model="claude-opus-5-5", max_tokens=10)
         self.assertGreater(m.used, 0)
+        self.assertEqual((m.calls, m.exhausted), (2, None))
         self.assertEqual(api.calls[0]["tag"], "split-loop")
-        with self.assertRaises(dl.AllowanceUsed):
-            m.complete("again", model="claude-opus-5-5", max_tokens=10)
-        self.assertEqual((m.exhausted, len(api.calls)), ("allowance", 1))
-
-    def test_run_allowance_does_not_mark_the_model_used_up_for_the_day(self):
-        # Review fix: the per-run allowance raised BudgetExhausted, which ClaudeApi maps to Exhausted until
-        # midnight; a Chain then saved "Haiku API used up" in chain-state.json for the rest of the day.
-        api = FakeClaudeApi(lambda req: "x" * 4000)
-        m = dl.Meter(api, allowance=0.0001)
-        state = Path(self.tmp.name) / "chain-state.json"
-        member = ad.ClaudeApi("h", "claude-haiku-5-5", api=m, dev_ok=True)
-        chain = ad.Chain("V1", [member], state_path=state)
-        chain.complete("one")
-        with self.assertRaises(ad.AdapterError):
-            chain.complete("two")
-        self.assertEqual(m.exhausted, "allowance")
-        self.assertFalse(chain.exhausted(member), "a run's own allowance must not block the model until midnight")
+        m2 = dl.Meter(FakeClaudeApi(lambda req: RateLimited("429")))
+        with self.assertRaises(RateLimited):
+            m2.complete("x", model="claude-haiku-5-5")
+        self.assertEqual(m2.exhausted, "rate_limited")
+        m3 = dl.Meter(FakeClaudeApi(lambda req: BudgetExhausted("credit")))
+        with self.assertRaises(BudgetExhausted):
+            m3.complete("x", model="claude-haiku-5-5")
+        self.assertEqual(m3.exhausted, "credit_out")
 
     def test_unreadable_ledger_refuses_paid_runs(self):
         class Broken(FakeClaudeApi):
             def spent(self, tag=None):
                 raise OSError("spend.json locked")
-        pz = dl.Pacer({**dl.DEFAULTS, "day_cap_usd": 5, "hard_stop_usd": 150}, Broken())
+        pz = dl.Pacer(dict(dl.DEFAULTS), Broken())
         ok, why = pz.can_start(0.1, [], NOW)
         self.assertFalse(ok)
         self.assertIn("ledger", why)
@@ -243,7 +252,7 @@ class LoopTest(Base):
         self.assertEqual(json.loads(rows[0])["profile"], e["label"])
         self.assertTrue((self.dir / "loop" / e["run"] / "split_summary.json").exists())
 
-    def test_budget_exhausted_mid_run_stops_cleanly(self):
+    def test_credit_out_mid_run_stops_paid_part_and_free_runs_go_on(self):
         n = {"calls": 0}
 
         def responder(req):
@@ -262,15 +271,21 @@ class LoopTest(Base):
                 return report("")          # run_task answers empty when the model is out
             return report()
 
+        groq = dl.combo("groq_then_claude", "ABD", "area:tasks", groq_only=True)
         d = self.loop(api, task_runner=runner, ads_for=ads_for, cfg={"cases_per_run": 2},
-                      matrix=[dl.combo("claude_mix", "ABCD", "area:tasks")])
-        res = d.loop(max_steps=5)
-        self.assertEqual(res["status"], "budget_stop")
+                      matrix=[dl.combo("claude_mix", "ABCD", "area:tasks"), groq])
+        res = d.once()
+        self.assertEqual(res["status"], "credit_out")     # reported, not raised
         h = dl.read_history(self.dir / "loop")
-        self.assertEqual(len(h), 1)                       # the loop ended after that run
-        self.assertTrue(h[0]["stopped"].startswith("budget (ledger"))
-        self.assertEqual(h[0]["rows"], 4)                 # case 1's four arms kept; the case that hit the cap not
+        self.assertEqual(h[0]["stopped"], "credit_out")
+        self.assertEqual(h[0]["rows"], 4)                 # case 1's four arms kept; the case that hit it not
         self.assertEqual(h[0]["n_cases"], 1)
+        res2 = d.loop(max_steps=3)                        # the loop goes on: free runs only today
+        self.assertEqual(res2["status"], "ran")
+        later = dl.read_history(self.dir / "loop")[1:]
+        self.assertTrue(later and all(e["groq_only"] for e in later))
+        self.now += DAY
+        self.assertFalse(d.once()["entry"]["groq_only"])  # paid runs are tried again the next day
 
     def test_stop_and_pause_files(self):
         d = self.loop(FakeClaudeApi())
@@ -302,9 +317,9 @@ class LoopTest(Base):
         self.now += DAY
         self.assertEqual(d.once()["status"], "ran")
 
-    def test_groq_only_after_budget(self):
-        api = FakeClaudeApi()
-        api.ledger.append(("dev-tasks", 150.0))           # the hard stop is reached
+    def test_groq_only_when_the_ledger_is_spent(self):
+        api = FakeClaudeApi(budget_usd=150.0)
+        api.ledger.append(("dev-tasks", 150.0))           # claudeapi's own cap is reached (not ours)
         d = self.loop(api)
         res = d.once()
         self.assertEqual(res["status"], "ran")
@@ -324,6 +339,37 @@ class LoopTest(Base):
         d.cfg["with_devices"] = True
         self.assertTrue(d.available(c))
 
+    def test_l1_standin_while_l1_off(self):
+        (self.dir / "l1.off").write_text("")
+        api = FakeClaudeApi(lambda req: "4")
+        ads = dl.l1_standin(ad.load(profile="local_live_api_plan", api=api), dl.Meter(api))
+        self.assertIsInstance(ads["L1"], ad.ClaudeApi)
+        self.assertEqual((ads["L1"].model, ads["L1"].size_b, ads["L1"].simulated), ("claude-haiku-5-5", 9, True))
+        self.assertTrue((self.dir / "l1.off").exists())           # never deleted
+        (self.dir / "l1.off").unlink()
+        ads = dl.l1_standin(ad.load(profile="local_live_api_plan", api=api), dl.Meter(api))
+        self.assertIsInstance(ads["L1"], ad.LaptopGate)          # the laptop app's gate, never :8091
+
+    def test_rate_limited_backs_off_and_goes_on(self):
+        api = FakeClaudeApi(lambda req: RateLimited("429"))
+
+        def ads_for(c, meter):
+            return {"L1": ad.ClaudeApi("L1", "claude-haiku-5-5", api=meter, dev_ok=True)}
+
+        def runner(text, ads, **kw):
+            try:
+                ads["L1"].complete(text)
+            except ad.Exhausted:
+                return report("")
+            return report()
+
+        d = self.loop(api, task_runner=runner, ads_for=ads_for,
+                      matrix=[dl.combo("claude_mix", "ABCD", "area:tasks")])
+        self.assertEqual(d.once()["status"], "rate_limited")
+        self.assertEqual(d.once()["status"], "nothing")            # backing off
+        self.now += 3600
+        self.assertEqual(d.once()["status"], "rate_limited")       # tried again later
+
     def test_groq_only_strips_api_members(self):
         ads = ad.load(profile="groq_then_claude", api=FakeClaudeApi())
         free = dl.groq_only(ads)
@@ -341,11 +387,11 @@ class ReportTest(unittest.TestCase):
         h = [entry("claude_mix|ABCD|area:tasks", cost=1.0, n_cases=4, arms={"D": (4, 3), "A": (4, 1)}),
              entry("claude_haiku_all|ABCD|area:tasks", cost=0.2, n_cases=4, arms={"D": (4, 3), "A": (4, 1)}),
              entry("claude_mix|ABCD|area:tasks", cost=0.5, n_cases=1, day="2026-12-15")]
-        lines = dl.report_lines(h, today="2026-12-16", hard_stop=150)
+        lines = dl.report_lines(h, today="2026-12-16", remaining={"total": 48.3})
         self.assertTrue(lines[0].startswith("Verdict: 3 test runs"))
         self.assertIn("$1.20 spent today", lines[0])
-        self.assertIn("$1.70 in all", lines[0])
-        self.assertIn("$148.30 left", lines[0])
+        self.assertIn("$1.70 in all (no cap of ours)", lines[0])
+        self.assertIn("claudeapi ledger left: total $48.30", lines[0])
         self.assertIn("Split (arm C or D) is best in 1 of 1 areas", lines[0])
         text = "\n".join(lines)
         self.assertIn("claude_mix D: 3/4 (75%); tasks 3/4 (75%); L4 3/4 (75%)", text)

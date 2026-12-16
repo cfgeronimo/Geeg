@@ -133,7 +133,8 @@ class Score(unittest.TestCase):
         self.assertEqual(merge.score(p, v, {"a": True, "b": False, "c": True, "d": True}), 0.75)
 
     def test_fallback(self):
-        self.assertTrue(merge.should_fallback(0.4, True, 100))
+        self.assertFalse(merge.should_fallback(0.4, True, 100))      # F3: a passed final check keeps a low score
+        self.assertTrue(merge.should_fallback(0.4, None, 100))
         self.assertTrue(merge.should_fallback(0.9, False, 100))
         self.assertTrue(merge.should_fallback(0.9, True, 0))
         self.assertFalse(merge.should_fallback(0.5, True, 10))

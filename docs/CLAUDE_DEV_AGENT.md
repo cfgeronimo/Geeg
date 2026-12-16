@@ -4,9 +4,9 @@ For cfg's order of Dec 16. Not committed. Not yet run on the real API; built aga
 
 ## 0. The answer in five lines
 
-1. Built: an always-on test loop (`split/devloop.py`) that runs the four arms on four model mixes, plus eight dev tasks (`split/devtasks.py`) that write proposals only.
-2. Money: a hard stop at $150 of the $200. The last $50 is yours. The loop also has a $5 daily cap, and each dev task has a $1 cap per run.
-3. A day of the loop buys about 25 paid runs (about 75 cases, about 300 answers), plus free Groq-only runs.
+1. Built: an always-on test loop (`split/devloop.py`) that runs the four arms on the model mixes and on eight test-subject models, plus eight dev tasks (`split/devtasks.py`) that write proposals only.
+2. Money (cfg, Dec 16 update): no spending caps in our code. The $150 hard stop, the $5 daily pacer, the per-run allowance and the $1 per-task cap are gone. Spend is still metered per run and per task for the reports. The only stop is `claudeapi` itself: when it raises BudgetExhausted (credit or its ledger cap), the paid part pauses and records `credit_out`, and the free Groq runs go on.
+3. Models: one table in `split/models.py` (eight Claude models with prices), our role picks, and `roles.json` overrides.
 4. API rows are stand-ins, so they are marked simulated and never promote anything. They tell us which mix and which arm to try on real devices.
 5. Use now: Batches, prompt caching, structured outputs, effort per task, the Models API and token counting. Later: web search, code execution, advisor. Not: cloud Managed Agents.
 
@@ -15,85 +15,115 @@ For cfg's order of Dec 16. Not committed. Not yet run on the real API; built aga
 All commands run from `laptop/swarm`. Use `--dry` first: it runs offline with a fake Claude and fake money.
 
 **The test loop: `split/devloop.py` (tag `split-loop`)**
-- Picks a run, checks the money, runs the arms, records the real cost, sleeps 120 s, repeats.
+- Picks a run, checks the API is usable, runs the arms, records the real cost, sleeps 120 s, repeats.
 - One run, then a report: `python -m split.devloop --once [--dry]`
-- Always on: `python -m split.devloop --loop [--max-usd-day 5] [--hard-stop 150] [--matrix default|api|groq]`
+- Always on: `python -m split.devloop --loop [--matrix default|api|groq|subjects]`
 - Report: `python -m split.devloop --report [--since 2026-12-16]`
-- Other flags: `--max-runs-day 40`, `--sleep 120`, `--cases-per-run 3`, `--with-devices` (adds the live-phone mix).
+- Other flags: `--max-runs-day N` (0 = no limit, the default), `--sleep 120`, `--cases-per-run 3`, `--with-devices` (adds the live-phone mix).
 - No console window: start it with `pythonw -m split.devloop --loop`, or from a hidden scheduled task. No launcher is built yet (question W1).
 - Stop: create the file `C:\Geeg\split\loop.stop`. The loop ends between cases. Finished rows are kept.
 - Pause: create `C:\Geeg\split\loop.pause`; delete it to resume.
+- Credit out: if `claudeapi` raises BudgetExhausted, the run stops between cases with `stopped: "credit_out"`, paid runs pause until the next day, Groq-only runs go on, and the loop reports instead of crashing. RateLimited: the run stops with `rate_limited` and paid runs back off 15 minutes.
+- l1.off: while it is there, the live-device mix's L1 is the `l1_standin` role (Haiku 5.5 via the API). The loop never deletes l1.off and never calls `:8091`.
 - Outputs: `C:\Geeg\split\loop\<run>\split_results.jsonl` (the same rows as the batch loop, plus `profile` and `combo`), and one line per run in `C:\Geeg\split\loop\loop_history.jsonl`.
 
 **The built-in agent: `split/devtasks.py` (tag `dev-tasks`)**
-- One task: `python -m split.devtasks <task> [--dry] [--max-usd 1.0] [--no-batch] [--run R --results P --verdicts P --area A --n N --k K --range A..B --profile NAME --device ID] [--arg key=value]`
-- A queue: `python -m split.devtasks --queue C:\Geeg\split\devtasks\queue.jsonl` (in order; a batch still running is collected next time, not paid twice).
+- One task: `python -m split.devtasks <task> [--dry] [--no-batch] [--roles PATH] [--run R --results P --verdicts P --area A --n N --k K --range A..B --profile NAME --device ID] [--arg key=value]`
+- A queue: `python -m split.devtasks --queue C:\Geeg\split\devtasks\queue.jsonl` (in order; a batch still running is collected next time, not paid twice; `credit_out` or `rate_limited` leaves the item pending and stops the queue).
 - Stop: no stop file; each task is one short job. Don't start the queue.
+- Statuses: ok, refused (privacy), pending (batch running), credit_out, rate_limited, error.
 - Outputs: `C:\Geeg\split\devtasks\<task>\<date>.*`, plus a log line in `devtasks_history.jsonl` there.
 - Prompts: `laptop/swarm/prompts/devtasks/<task>.txt`.
 
 **The adapter: `ClaudeApi` in `split/adapters.py`**
-- New adapter type `claude_api`, cost class `paid_dev`. The privacy guard runs before every call.
+- Adapter type `claude_api`, cost class `paid_dev`. Calls `claudeapi.complete(prompt, *, model, system, max_tokens, json_schema, effort, cache_system, timeout_s, tag)`; `claudeapi` is imported lazily, so the adapters load without it. The privacy guard runs before every call.
+- BudgetExhausted becomes `Exhausted(reason="credit_out")` and RateLimited becomes `Exhausted(reason="rate_limited", 15 min)`, so a Chain falls through to its next member. A refusal comes back as finish `refusal`, not an error.
 - Only profiles marked `"purpose": "test"` or `"dev"` may use `paid_dev` members. Real use keeps the free local models.
+- Tests and `--dry` use `split/fakeclaude.py`, which mirrors `claudeapi` (same function names and signatures, `remaining()` returns a dict, same exceptions, refusals returned).
 
-**The model mixes: four new profiles in `split/adapters.json`** (existing profiles unchanged)
+**The models: `split/models.py`**
+
+| Model | $ in / out per 1M | Notes |
+|---|---|---|
+| claude-fable-5-2 | 8 / 40 | thinking always on; set depth with effort |
+| claude-opus-5-5 | 4 / 20 | thinking can't be turned off; default effort medium, so we always send it |
+| claude-opus-4-8 | 5 / 25 | |
+| claude-sonnet-5-5 | 2 / 10 | |
+| claude-sonnet-5 | 2 / 10 | |
+| claude-sonnet-4-6 | 3 / 15 | no xhigh effort (steps down to high) |
+| claude-haiku-5-5 | 0.10 / 0.50 | |
+| claude-haiku-4-5 | 1 / 5 | takes no effort setting |
+
+No temperature on any model. Our role picks (`role(name)` gives model and effort):
+
+| Role | Model | Effort |
+|---|---|---|
+| next_batch_planner, case_writer, prompt_tuner | claude-fable-5-2 | medium |
+| helm_planner (arm C) | claude-opus-5-5 | medium |
+| top_judge | claude-opus-5-5 | low |
+| cheap_judge | claude-sonnet-5-5 | low |
+| l1_standin (laptop 9B while l1.off) | claude-haiku-5-5 | default |
+| log_triage | claude-haiku-5-5 | default |
+
+Overrides: `C:\Geeg\split\roles.json` (or `GEEG_ROLES`, or `--roles`), e.g. `{"top_judge": {"model": "claude-fable-5-2", "effort": "low"}}`. Dev tasks use the roles: grade_open (cheap_judge for levels 4-5, must and safety; Haiku 5.5 routine; top_judge audits 1 in 10), gen_cases (case_writer), tune_plan_prompt (prompt_tuner), triage_logs and device_notes (log_triage). Test subjects: all eight models.
+
+**The model mixes: profiles in `split/adapters.json`** (existing profiles unchanged)
 - `claude_haiku_all`: Haiku 5.5 stands in for the phones and the laptop, Sonnet 5.5 checks, Opus 5.5 plans arm C.
 - `claude_mix`: Haiku workers, Sonnet as the laptop model, Haiku as the other checker, Opus plans arm C.
-- `groq_then_claude`: free Groq first. When a Groq model runs out, it hands over to Haiku (or Sonnet for the laptop role). Opus plans arm C.
+- `groq_then_claude`: free Groq first. When a Groq model's quota is gone (Exhausted), the chain hands over to Haiku 5.5 (the laptop role too). Opus plans arm C.
 - `local_live_api_plan`: real phones P1-P8 and the laptop through the L1 gate. Only arm C's planner is Opus. Needs the phones up and your go for the batch.
+- `subject_<short>` (eight: `subject_fable_5_2`, `subject_opus_5_5`, `subject_opus_4_8`, `subject_sonnet_5_5`, `subject_sonnet_5`, `subject_sonnet_4_6`, `subject_haiku_5_5`, `subject_haiku_4_5`): the subject model stands in for the phones and the laptop and plans arm C; X1 checks with Sonnet 5.5 (Haiku 5.5 when the subject is a Sonnet). The default matrix rotates through them.
+- Groq's other-family checker is now `qwen/qwen3.8-27b` (`qwen/qwen3-32b` is no longer served).
 
-Tests: 319 split tests pass. A review fixed 8 defects, each with a new test.
+Tests: `cd laptop/swarm && python3 -m pytest -q -p no:cacheprovider test_split_*.py` (all offline; fake Claude, temp folders).
 
-## 2. Budget plan for the $200
+## 2. Money
 
-**Hard rules in code**
-- Hard stop: $150 across both tags. Both the loop and every dev task check the shared ledger first. The last $50 is yours.
-- Ledger unreadable: no paid call.
-- Loop: $5 a day, 40 runs a day. A run whose estimate is over what's left doesn't start.
-- Dev tasks: $1 per task run (`--max-usd`), checked before sending.
+**Rules in code (cfg, Dec 16 update: no caps of ours, maximize use)**
+- No hard stop, no daily cap, no per-run allowance, no per-task cap.
+- A paid run or task is refused only when the API is unusable: `claudeapi` missing, its ledger unreadable, or `remaining()` says a cap it keeps is at zero.
+- BudgetExhausted (credit or `claudeapi`'s own ledger cap): record `credit_out`, stop the paid part, let Groq and free arms continue. The loop tries paid runs again the next day.
+- RateLimited: back off (15 minutes) and retry.
+- The stop file and the pause file stay.
 
-**Price per case, all four arms** (from devloop's price table, before real-cost correction)
+**Price per case, all four arms** (devloop's price table, before real-cost correction; groq_then_claude assumes half the calls fall through to Claude)
 
 | Mix | A | B | C | D | One case, ABCD | One run (3 cases) |
 |---|---|---|---|---|---|---|
 | claude_haiku_all | $0.0002 | $0.0003 | $0.043 | $0.008 | $0.052 | $0.16 |
 | claude_mix | $0.0002 | $0.006 | $0.050 | $0.020 | $0.077 | $0.23 |
-| groq_then_claude | about $0.0001 | $0.003 | $0.043 | $0.010 | $0.057 | $0.17 |
+| groq_then_claude | $0.0001 | $0.0002 | $0.037 | $0.001 | $0.038 | $0.11 |
 | local_live_api_plan | $0 | $0 | $0.036 | $0 | $0.036 | $0.11 |
+| subject_fable_5_2 | $0.019 | $0.026 | $0.187 | $0.140 | $0.372 | $1.12 |
+| subject_opus_5_5 | $0.010 | $0.013 | $0.096 | $0.073 | $0.192 | $0.58 |
+| subject_opus_4_8 | $0.012 | $0.016 | $0.119 | $0.090 | $0.237 | $0.71 |
+| subject_sonnet_5_5 / subject_sonnet_5 | $0.005 | $0.006 | $0.046 | $0.034 | $0.091 | $0.27 |
+| subject_sonnet_4_6 | $0.007 | $0.010 | $0.068 | $0.051 | $0.136 | $0.41 |
+| subject_haiku_5_5 | $0.0002 | $0.0003 | $0.008 | $0.008 | $0.017 | $0.05 |
+| subject_haiku_4_5 | $0.002 | $0.003 | $0.029 | $0.023 | $0.057 | $0.17 |
 | groq-only (ABD) | $0 | $0 | (none) | $0 | $0 | $0 |
 
-Arm C (Opus, always thinking) is most of the cost.
-
-**What a day buys at the $5 cap**
-- About 25 paid runs: about 75 cases and about 300 graded answer rows.
-- Plus free Groq-only runs, up to the 40-run daily cap.
-- Grading the "open" rows (most are Haiku, levels 4-5 and must cases go to Sonnet, batched): about $0.20-0.40 a day.
-- Dev tasks: about $1-2 a day at the normal mix (section 4).
-
-**Suggested split of the $150 usable**
-- Test loop: about $100, which is about 20 days at $5.
-- Dev tasks: about $50.
-- Reserve: the $50 above the hard stop, untouched.
-- The dev-tasks share is not enforced in code yet (question B2).
+Arm C (a thinking planner) is most of the cost in the mixes; Fable 5.2 as the subject is the dearest run.
 
 **How spend is tracked**
 - The shared ledger `C:\Geeg\claude-api\spend.json` (in `claudeapi`). Every call is tagged `split-loop` or `dev-tasks`.
 - After each run the loop reads its real spend and corrects that combo's estimate.
-- Costs also go in `loop_history.jsonl` and `devtasks_history.jsonl`. `--report` shows spent and left.
+- Costs also go in `loop_history.jsonl` and `devtasks_history.jsonl`. `--report` shows spent and what the `claudeapi` ledger still allows.
+- Note: `claudeapi.PRICES` lists only Opus 5.5, Sonnet 5.5 and Haiku 5.5; it charges the other five models at its "unknown" price ($10 / $50), so its ledger over-counts them until its table is extended (that file is owned elsewhere).
 
 ## 3. The test loop
 
 **Run matrix (`--matrix default`)**
 - Slices: each area's level 4-5 cases, plus "regression" (cases named in `evalloop/failures.jsonl`).
-- For each slice: each API mix with arms ABCD, plus one Groq-only run with arms ABD (no Opus).
-- `--matrix api` drops Groq-only runs; `--matrix groq` keeps only them. Live phones join only with `--with-devices`.
+- For each slice: each API mix and each `subject_<model>` profile with arms ABCD, plus one Groq-only run with arms ABD (no paid planner).
+- `--matrix api` drops Groq-only runs; `--matrix groq` keeps only them; `--matrix subjects` keeps only the subject profiles. Live phones join only with `--with-devices`.
 
 **How the next run is chosen**
 - Score = (1/(1 + runs so far) + staleness) x (1 + weakness) x (1 + disagreement).
 - Staleness: hours since last run / 24, at most 1. Never run counts as 1.
 - Weakness: 1 minus the slice's pass rate (0.5 if unknown).
 - Disagreement: the biggest pass-rate gap between mixes there.
-- So: new and long-unrun runs first, weighted to weak areas and where mixes disagree. Runs the money rules refuse are skipped.
+- So: new and long-unrun runs first, weighted to weak areas and where mixes disagree. Paid runs are skipped only while the API is unusable (credit_out, rate limit back-off, unreadable ledger).
 
 **What gets compared**
 - Model mixes: Haiku-everywhere vs Haiku+Sonnet vs Groq-first vs live phones with an Opus planner.
@@ -108,15 +138,15 @@ Arm C (Opus, always thinking) is most of the cost.
 
 ## 4. The built-in agent's tasks
 
-All tasks: privacy-screened before sending, capped before sending, written to the devtasks folder only. Never applied.
+All tasks: privacy-screened before sending, metered (no cap of ours), written to the devtasks folder only. Never applied. Models below are the defaults; the roles in section 1 decide them now.
 
 | Task | What it does | Model + effort | Cost per run | Output | Batch Flow step | Guard rails |
 |---|---|---|---|---|---|---|
 | `grade_open` | Judges rows graded "open" | Haiku low; Sonnet low for levels 4-5, must, safety; 1 in 10 audited by Opus | $0.05-0.40 per 100 rows, batched | `.verdicts.jsonl`, `.md` | 19 Grade | Judge doesn't see arm or model; verdicts are proposals |
 | `judge_agreement` | Agreement between judges (or your key) per area, rubric, level; flags rubric lines to revise | Sonnet low | $0.02-0.10 | `.md` | 19, 27 | Proposes rubric edits only |
 | `diagnose_failures` | Groups failed rows by area, arm, tag; causes with evidence; proposed regression cases | Sonnet medium | $0.20-0.60 | `.md`, `.cases.jsonl` | 20 Diagnose, 25 | Held-out cases only counted; never applied |
-| `gen_cases` | New made-up level 4-5 cases for an area, deduped against the bank, 20% held out | Sonnet medium | $0.10-0.50 for 10 cases | `.cases.jsonl`, `.md` | 2 Update the tests | Bank changes need your yes |
-| `tune_plan_prompt` | K variants of the split plan prompt, scored on a train slice, picked on held-out | Opus medium | $0.30-1.00 (scoring counts toward the cap) | `.md`, `<date>/<variant>.txt` | 27 Improve the process | Template never edited; stops at the cap and proposes nothing |
+| `gen_cases` | New made-up level 4-5 cases for an area, deduped against the bank, 20% held out | Fable 5.2 medium (case_writer) | $0.40-2.00 for 10 cases | `.cases.jsonl`, `.md` | 2 Update the tests | Bank changes need your yes |
+| `tune_plan_prompt` | K variants of the split plan prompt, scored on a train slice, picked on held-out | Fable 5.2 medium (prompt_tuner) | $0.50-2.00 (scoring is metered too) | `.md`, `<date>/<variant>.txt` | 27 Improve the process | Template never edited; on credit_out or a rate limit the scores are partial and nothing is proposed |
 | `triage_logs` | Findings per worker phone from log tails, crash and heat logs | Haiku low | $0.02-0.10 | `.md` | 14, 18, 21 | Worker phones only, never the N30; read-only |
 | `review_diff` | Read-only review of `git diff A..B -- laptop/swarm` against Geeg's rules and for bugs | Sonnet medium | $0.30-1.00 | `.md` | 5, 6, 9 | Diff screened first; comments only, never commits |
 | `device_notes` | Drafts for `docs/devices/<ID>.md` from loop history and logs | Haiku low | $0.02-0.10 | `<date>/<ID>.md`, index `.md` | 21 Device files | Drafts only; docs folder is locked |
@@ -171,7 +201,7 @@ Notes:
 - **Free local models stay the default.**
 - **No 9B:** nothing calls `:8091`. The laptop model is reached only through the L1 gate (live-phone mix only).
 - **No console windows:** subprocesses run hidden; start the loop with `pythonw`.
-- **Money:** section 2.
+- **Money:** section 2 (no caps of ours; stop file, pause file, credit_out pause).
 
 ## 7. Questions and decisions for cfg
 
@@ -186,7 +216,7 @@ Notes:
 
 **Builds**
 - B1. Ask the provider thread for `models()`, `count_tokens()` and `tools=`: (a) yes, all three (pick); (b) only the first two.
-- B2. Dev-tasks spend: (a) $50 total with a $2 daily cap, enforced in code (pick); (b) only the $1 per run cap, as now.
+- B2. Dev-tasks spend: decided by cfg on Dec 16: no caps in our code; metered only.
 - B3. Build `noise`, `reportfill`, `routefit` next: (a) yes, in that order (pick); (b) `noise` only; (c) later.
 
 **Safety**
@@ -196,4 +226,82 @@ Notes:
 **Workflow and architecture**
 - W1. Keeping the loop on: (a) a hidden scheduled task with `pythonw`, starts at login (pick); (b) you start it by hand; (c) only during set hours.
 - W2. Who runs dev tasks: (a) a nightly queue after the loop's day ends (pick); (b) only when the manager asks; (c) after each batch.
-- W3. Daily cap: (a) $5 for the loop (pick); (b) $3 to stretch to 30+ days; (c) $8 for faster answers.
+- W3. Daily cap: decided by cfg on Dec 16: none; the loop runs until `claudeapi` says the credit is out.
+- W4. `claudeapi.PRICES` lacks five of the eight models (charged at $10 / $50): (a) ask the provider thread to add them from `split/models.py` (pick); (b) leave it.
+
+## Always-on loop
+
+`split/autoloop.py` closes the loop: press play once and it plans, runs, grades and reports batch after batch, picks up after a crash or a power cut, reports to Discord, and never waits for you. It answers question W1 with (a).
+
+**Install and use**
+- Install: from `laptop/swarm`, run `powershell -ExecutionPolicy Bypass -File install_splitloop.ps1`. This adds two hidden scheduled tasks. "Geeg Split Loop" starts `pythonw run_splitloop.pyw` at logon. "Geeg Split Loop Watchdog" runs every 5 minutes. To remove them: `-Uninstall`.
+- The loop starts as **stopped**. Press play in the app (`Control(root).play()`), on Discord, or with `py -3 -m split.autoloop play`.
+- Other commands: `stop` writes `loop.stop`, and a running batch stops at the next safe point. `pause`, `status`, and `run [--once] [--dry]`.
+- Folder: `C:\Geeg\split`, or the `GEEG_SPLIT_ROOT` env var.
+  - `control.json`: the state (`playing`, `stopped` or `paused`), plus since, by, reason, heartbeat, pid, batch, last_report and spent_usd.
+  - `checkpoint.json`: the batch in flight.
+  - `history.jsonl`: one line per batch.
+  - `reports/`, `cases/proposed/`, `proposals/`, `cfg_yes.jsonl`, `inbox/`.
+  - `logs/autoloop.log`, with lines in the form `HH:MM:SS LEVEL source event k=v`.
+- Only one copy runs at a time. A second copy finds port 8775 (127.0.0.1) taken and exits 0. `loop.lock` holds the pid.
+
+**One cycle**
+1. **Plan.** The `next_batch_planner` role (Fable 5.2) reads the last batch, the history and `evalloop/failures.jsonl`. It returns JSON: focus areas, case ids to rerun, new case ideas, subject models, prompt changes, and needs-yes items.
+   - The reply is checked against the schema and the bank's rules: known areas, case ids and subjects only, at most 3 new cases and 3 reruns, and the privacy screen.
+   - The `case_writer` role writes the new cases into `cases/proposed/<batch>.jsonl`. Each must be level 4-5, at least width 2, made up, and not a duplicate. They run as **trial** cases only. The bank is never changed.
+   - Prompt changes go to `proposals/<batch>-prompts.md`. They are proposals only.
+   - With no paid API, the plan comes from code: the weakest areas, last batch's failures, and the next subject in the rotation.
+2. **Run.** Every case runs in arms A-D through `splitarms.run_arms`, on one `subject_<model>` profile per batch, rotating through all eight models.
+   - A checkpoint is written after every case.
+   - Live phones (`local_live_api_plan`) run only when all of these hold:
+     - `settings.json` has `"with_devices": true`.
+     - heavy.lock holds no laptop GPU work.
+     - The coordinator (:8771) answers.
+     - It is every other batch.
+   - The waves power gate (at most 3 phones, 20 s apart) still decides inside each split job.
+   - Otherwise the batch uses API stand-ins, and every row is marked simulated, so it never promotes anything.
+3. **Grade.** The same routing as `evalgrade.py`:
+   - Code checks go first.
+   - Open answers go to `cheap_judge` (Sonnet).
+   - Must, safety, top rubrics and levels 4-5 go straight to `top_judge` (Opus).
+   - A cheap score of 2 or null goes to the top judge again, and so does a fixed 1-in-10 audit sample.
+   - The judge never sees the arm or the model.
+4. **Report.** `reports/report-<batch>.md` uses your layout: Verdict line; What we tested; Results; What got better; Problems; Decisions; Tokens and $; Questions and decisions for you.
+   - A copy goes to the Discord outbox as `report-<batch>.md`. The outbox is `C:\Geeg\discord\outbox`, or the `GEEG_DISCORD_OUTBOX` env var.
+   - Short progress lines go to the outbox as `dev-<stamp>.md`.
+   - Everything is scrubbed first. Reports carry ids, areas, counts and money, never answers or case text. Emails, phone numbers, addresses and deny-list names become slots.
+5. **Your yes.** Anything that needs your yes is added to `cfg_yes.jsonl` with an id and posted once as `report-yes-<id>.md`: a model swap on a device, a locked target change, a merge to main, downloads, adding trial cases to the bank, prompt changes. The loop never waits for the answer.
+6. **Inbox.** The Discord bridge writes files to `inbox/*.json` in the form `{"cmd": "play"|"stop"|"pause"|"status"|"yes"|"no", "id"?, "by"}`. Each file is applied, then deleted. "yes" and "no" only record your answer; nothing is applied by the loop.
+
+**Crash resume**
+- On start, an unfinished `checkpoint.json` carries on from its case index, and finished cases are skipped.
+- An arm whose split job left a `job.jsonl` is finished with `splitrun.resume`.
+- A case that was started twice without finishing (it crashed the process) is skipped as an error row.
+- A thread keeps the heartbeat fresh while a long case runs, but only while the loop makes progress (30 min stall limit).
+- If the state is playing and the heartbeat is older than 3 minutes, the watchdog kills the old pid and starts the task again.
+
+**Money and errors**
+- There are no caps of ours.
+- On BudgetExhausted (the credit, or claudeapi's ledger cap):
+  - The rest of the day runs on the free Groq-only profile (arms A, B, D).
+  - A case that was cut off half-paid is run again on the free profile.
+  - One outbox line is posted per day.
+  - If nothing free can run either, the loop pauses itself with the reason and plays again after midnight.
+- On RateLimited, the rest of the batch runs on the free profile, and paid calls back off for 15 minutes.
+- An exception in a case becomes error rows. An exception in a cycle is logged, and the loop goes on after a backoff (30 s, doubling to 15 min).
+- `loop.pause` (a file you create by hand) and a heavy.lock held for a batch or bake hold the loop, as in devloop.
+
+**Settings** (`C:\Geeg\split\settings.json`, all optional): `cases_per_batch` (6), `arms` ("ABCD"), `sleep_s` (60), `budget_s` (300), `with_devices` (false), `max_new_cases` (3), `max_reruns` (3), `dry` (false).
+
+**Tests:** `test_split_autoloop.py`. They cover:
+- play, stop and pause
+- one copy only
+- crash resume and skipping a case that keeps crashing
+- inbox commands
+- the cfg-yes queue
+- the report in the outbox, scrubbed
+- the BudgetExhausted fallback and the self-pause
+- a bad case or a failed cycle not killing the loop
+- the watchdog
+
+All tests run offline, with temp folders.

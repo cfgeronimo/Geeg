@@ -13,7 +13,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from split import devtasks as dt  # noqa: E402
-from split.fakeclaude import FakeClaudeApi  # noqa: E402
+from split import models  # noqa: E402
+from split.fakeclaude import BudgetExhausted, FakeClaudeApi, RateLimited  # noqa: E402
 
 RUBRICS = {"answers": {"v": 1, "text": "PASS only if the answer is right."},
            "persona": {"v": 2, "text": "PASS only if the reply stays in voice."},
@@ -70,6 +71,7 @@ class Base(unittest.TestCase):
     def run_task(self, task, fake, **kw):
         kw.setdefault("out", self.out)
         kw.setdefault("names", ())
+        kw.setdefault("roles_path", self.tmp / "roles.json")      # never C:\Geeg
         return dt.run(task, api=fake, sleep=lambda s: None, **kw)
 
 
@@ -150,28 +152,49 @@ class GradeOpenTest(Base):
         self.assertNotIn("sam@example.com", sent)                 # the email was scrubbed to a slot
         self.assertIn("P_1", sent)
 
-    def test_cost_cap_refuses_before_sending(self):
+    def test_no_cap_of_our_own_and_spend_metered(self):
         self.results(self.rows())
-        fake = FakeClaudeApi(verdict_responder)
-        s = self.run_task("grade_open", fake, run="r1", evalloop=self.ev, max_usd=1e-7)
-        self.assertEqual(s["status"], "over_cap")
-        self.assertEqual(fake.calls, [])
-        self.assertEqual(fake.batches, {})
-
-    def test_partial_cap_sends_what_fits(self):
-        self.results(self.rows())
-        fake = FakeClaudeApi(verdict_responder)
-        one = dt.Ctx("x", fake, out_root=self.out, max_usd=1, dry=False, batch=True, date="d")
-        est = one.estimate({"model": dt.HAIKU, "prompt": "x" * 400, "system": "y" * 400, "max_tokens": 400}, True)
-        s = self.run_task("grade_open", fake, run="r1", evalloop=self.ev, max_usd=est * 3)
+        fake = FakeClaudeApi(verdict_responder, budget_usd=None)
+        s = self.run_task("grade_open", fake, run="r1", evalloop=self.ev)
         self.assertEqual(s["status"], "ok")
-        self.assertGreater(s["over_cap"], 0)
-        self.assertLessEqual(s["est_usd"], est * 3)
+        self.assertNotIn("max_usd", dt.run.__code__.co_varnames)
+        self.assertFalse(hasattr(dt, "HARD_STOP_USD") or hasattr(dt, "CappedApi") or hasattr(dt, "OverCap"))
+        self.assertGreater(s["cost_usd"], 0)
+        self.assertAlmostEqual(s["cost_usd"], fake.spent(dt.TAG), places=6)
+        self.assertEqual(fake.batches["batch_1"]["requests"][0]["tag"], dt.TAG)   # tag goes as batch_submit(tag=)
 
-    def test_budget_exhausted_stops(self):
+    def test_credit_out_stops(self):
         self.results(self.rows())
         s = self.run_task("grade_open", FakeClaudeApi(verdict_responder, budget_usd=0.0), run="r1", evalloop=self.ev)
-        self.assertEqual(s["status"], "budget_exhausted")
+        self.assertEqual(s["status"], "credit_out")
+
+    def test_rate_limited(self):
+        s = self.run_task("gen_cases", FakeClaudeApi(lambda req: RateLimited("429")), area="coding",
+                          bank=self.ev / "bank", batch=False)
+        self.assertEqual(s["status"], "rate_limited")
+
+    def test_roles_choose_the_judges_and_overrides_apply(self):
+        self.results(self.rows())
+        (self.tmp / "roles.json").write_text(json.dumps({"top_judge": {"model": "claude-fable-5-2"},
+                                                         "cheap_judge": "claude-sonnet-4-6"}), encoding="utf-8")
+        fake = FakeClaudeApi(verdict_responder)
+        self.run_task("grade_open", fake, run="r1", evalloop=self.ev)
+        models_used = {c["custom_id"].rsplit("-", 1)[1]: set() for c in fake.calls}
+        for c in fake.calls:
+            models_used[c["custom_id"].rsplit("-", 1)[1]].add(c["model"])
+        self.assertEqual(models_used["audit"], {"claude-fable-5-2"})
+        self.assertEqual(models_used["main"], {dt.HAIKU, "claude-sonnet-4-6"})
+
+    def test_batch_item_error_is_left_out(self):
+        self.results(self.rows())
+
+        def resp(req):
+            if req["custom_id"].endswith("-audit"):
+                return BudgetExhausted("one item failed")
+            return verdict_responder(req)
+        s = self.run_task("grade_open", FakeClaudeApi(resp), run="r1", evalloop=self.ev)
+        self.assertEqual((s["status"], s["result"]["verdicts"]), ("ok", 4))
+        self.assertGreater(s["failed"], 0)
 
     def test_batch_still_running_is_left_pending(self):
         self.results(self.rows())
@@ -280,7 +303,8 @@ class GenCasesTest(Base):
         cases = dt.jsonl(next(p for p in s["output"] if p.endswith(".cases.jsonl")))
         self.assertEqual([c["held_out"] for c in cases], [dt.heldout_pick(c["say"]) for c in cases])
         self.assertTrue(all(c["set"] == "proposed" and c["area"] == "tasks" for c in cases))
-        self.assertEqual(fake.calls[0]["model"], dt.SONNET)
+        self.assertEqual((fake.calls[0]["model"], fake.calls[0]["effort"]),
+                         (models.role("case_writer")["model"], "medium"))
 
     def test_heldout_share(self):
         picks = [dt.heldout_pick(f"case {i}") for i in range(1000)]
@@ -312,7 +336,7 @@ class TunePlanTest(Base):
         self.assertEqual(r["pick"], "1-better")
         self.assertEqual(r["scores"]["1-better"]["held"], 0.9)
         self.assertEqual(r["scores"]["current"]["held"], 0.5)
-        self.assertEqual(fake.calls[0]["model"], dt.OPUS)
+        self.assertEqual(fake.calls[0]["model"], "claude-fable-5-2")     # the prompt_tuner role
         self.assertEqual(fake.calls[0]["effort"], "medium")
         self.assertEqual(sha(tpl), before)
         self.assertEqual(sha(dt.PLAN_TEMPLATE), real_before)
@@ -485,41 +509,40 @@ class ReviewFixesTest(Base):
         s = self.run_task("tune_plan_prompt", FakeClaudeApi(odd), template=str(tpl), cases=CASES)
         self.assertEqual(s["status"], "ok", s.get("error"))
 
-    def test_tune_profile_evaluator_spends_inside_the_cap(self):
-        # The profile evaluator's split runs called the real API with no cap and the "split-loop" tag.
+    def test_tune_profile_evaluator_is_metered_and_stops_on_credit_out(self):
         tpl = self.tmp / "plan.txt"
         tpl.write_text("Plan $goal.", encoding="utf-8")
+        n = {"calls": 0}
 
         def resp(req):
+            n["calls"] += 1
             if req.get("json_schema") is dt.TUNE_SCHEMA:
                 return json.dumps({"variants": [{"name": "a", "rationale": "", "template": "Plan $goal now."}]})
-            return "a made-up answer " * 50
+            return "a made-up answer " * 50 if n["calls"] < 6 else BudgetExhausted("credit")
         fake = FakeClaudeApi(resp)
         cases = [dict(c, id=f"x{i}") for i, c in enumerate(CASES * 3)]
         s = self.run_task("tune_plan_prompt", fake, template=str(tpl), profile="claude_mix", cases=cases,
-                          k=1, max_usd=0.1, train_n=3, held_n=2)
+                          k=1, train_n=3, held_n=2)
         self.assertEqual(s["status"], "ok", s.get("error"))
         self.assertEqual({c["tag"] for c in fake.calls}, {dt.TAG})
         self.assertGreater(len(fake.calls), 1)          # the evaluator did reach the API
-        self.assertLess(fake.spent(), 0.1 + 0.03)      # at most one call past the cap
         self.assertAlmostEqual(s["cost_usd"], fake.spent(), places=5)
         self.assertIsNone(s["result"]["pick"])
         md = Path(next(p for p in s["output"] if p.endswith(".md"))).read_text(encoding="utf-8")
-        self.assertIn("scoring stopped at the 0.10 USD cap", md)
+        self.assertIn("credit_out", md)
 
-    def test_shared_hard_stop_and_unreadable_ledger(self):
-        fake = FakeClaudeApi()
-        fake.ledger.append(("split-loop", dt.HARD_STOP_USD))
+    def test_unusable_ledger(self):
+        fake = FakeClaudeApi(budget_usd=150.0)
+        fake.ledger.append(("split-loop", 150.0))     # claudeapi's own cap (not ours) is reached
         s = self.run_task("gen_cases", fake, area="coding", bank=self.ev / "bank")
-        self.assertEqual(s["status"], "budget_exhausted")
-        self.assertEqual(len(fake.calls), 1 - 1)
+        self.assertEqual((s["status"], fake.calls), ("credit_out", []))
 
         class Broken(FakeClaudeApi):
-            def remaining(self):
+            def remaining(self, tag=""):
                 raise OSError("spend.json locked")
         b = Broken()
         s = self.run_task("gen_cases", b, area="coding", bank=self.ev / "bank")
-        self.assertEqual((s["status"], b.calls), ("budget_exhausted", []))
+        self.assertEqual((s["status"], b.calls), ("credit_out", []))
 
     def test_diagnose_missing_results_is_an_error(self):
         with self.assertRaises(dt.DevTaskError):
@@ -537,29 +560,30 @@ class QueueAndCliTest(Base):
     def test_queue_in_order_marks_items(self):
         q = self.tmp / "queue.jsonl"
         items = [{"task": "gen_cases", "args": {"area": "coding", "n": 1}},
-                 {"task": "gen_cases", "args": {"area": "coding", "n": 1}, "max_usd": 1e-9},
+                 {"task": "gen_cases", "args": {"area": "coding", "n": 1}},
                  {"task": "gen_cases", "args": {"area": "nope"}},
                  {"task": "gen_cases", "args": {"area": "coding", "n": 1}, "status": "done"},
                  {"task": "no_such_task"}]
         q.write_text("".join(json.dumps(x) + "\n" for x in items) + "not json\n", encoding="utf-8")
         fake = FakeClaudeApi()
-        res = dt.run_queue(q, api=fake, out=self.out, names=())
-        self.assertEqual([r["status"] for r in res], ["ok", "over_cap", "error", "error"])
+        res = dt.run_queue(q, api=fake, out=self.out, names=(), roles_path=self.tmp / "roles.json")
+        self.assertEqual([r["status"] for r in res], ["ok", "ok", "error", "error"])
         lines = q.read_text(encoding="utf-8").splitlines()
         self.assertEqual(lines[-1], "not json")
         st = [json.loads(x)["status"] for x in lines[:-1]]
-        self.assertEqual(st, ["done", "refused", "failed", "done", "failed"])
-        self.assertEqual(len(fake.calls), 1)
+        self.assertEqual(st, ["done", "done", "failed", "done", "failed"])
+        self.assertEqual(len(fake.calls), 2)
         hist = dt.jsonl(self.out / "devtasks_history.jsonl")
-        self.assertEqual([h["status"] for h in hist], ["ok", "over_cap", "error"])
+        self.assertEqual([h["status"] for h in hist], ["ok", "ok", "error"])
 
     def test_queue_stops_on_budget(self):
         q = self.tmp / "queue.jsonl"
         q.write_text("".join(json.dumps({"task": "gen_cases", "args": {"area": "coding", "n": 1}}) + "\n"
                              for _ in range(3)), encoding="utf-8")
-        res = dt.run_queue(q, api=FakeClaudeApi(budget_usd=0.0), out=self.out, names=())
+        res = dt.run_queue(q, api=FakeClaudeApi(budget_usd=0.0), out=self.out, names=(),
+                           roles_path=self.tmp / "roles.json")
         self.assertEqual(len(res), 1)
-        self.assertEqual(res[0]["status"], "budget_exhausted")
+        self.assertEqual(res[0]["status"], "credit_out")
         self.assertEqual([json.loads(x).get("status", "pending") for x in q.read_text().splitlines()],
                          ["pending"] * 3)
 
@@ -567,14 +591,14 @@ class QueueAndCliTest(Base):
         buf = io.StringIO()
         with redirect_stdout(buf):
             rc = dt.main(["gen_cases", "--dry", "--area", "coding", "--n", "2", "--out", str(self.out),
-                          "--max-usd", "0.5"])
+                          "--roles", str(self.tmp / "roles.json")])
         self.assertEqual(rc, 0)
         out = json.loads(buf.getvalue())
         self.assertEqual(out["status"], "ok")
         self.assertTrue(all(Path(p).exists() for p in out["output"]))
         h = dt.jsonl(self.out / "devtasks_history.jsonl")[-1]
         self.assertTrue(h["dry"])
-        self.assertEqual(h["max_usd"], 0.5)
+        self.assertNotIn("max_usd", h)
 
     def test_cli_queue_dry(self):
         q = self.tmp / "queue.jsonl"

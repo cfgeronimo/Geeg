@@ -1,8 +1,9 @@
 """The laptop's built-in Claude agent: development tasks that PROPOSE, never apply (cfg, Dec 16 17:33Z).
 
 Every task reads repo files and logs, screens what it would send (privacy.screen when importable, plus
-split.intake.scrub), refuses work over its own cost cap before sending, sends through the laptop's `claudeapi`
-module tagged "dev-tasks" (Message Batches where latency doesn't matter, half price), and writes its result
+split.intake.scrub), sends through the laptop's `claudeapi` module tagged "dev-tasks" (Message Batches where
+latency doesn't matter, half price), meters what it spent (no spending cap of our own: cfg's order, maximize
+use; claudeapi's ledger is the only stop), and writes its result
 as files under --out. Nothing here edits code, the bank, rubrics, judge rules, prompt templates or devices,
 and nothing posts anywhere: cfg (or the manager) reviews the proposal files and decides.
 
@@ -20,9 +21,12 @@ and nothing posts anywhere: cfg (or the manager) reviews the proposal files and 
     run_queue(path, **common) -> [summary]      pending queue.jsonl items in order, marked done/refused/failed
 
 CLI (from laptop/swarm):
-    python -m split.devtasks <task> [--dry] [--max-usd 1.0] [--out DIR] [--no-batch] [--arg key=value ...]
-    python -m split.devtasks --queue C:\\Geeg\\split\\devtasks\\queue.jsonl [--max-usd 1.0]
---dry runs against split/fakeclaude.py (no key, no network) so the prompts, caps and outputs can be checked.
+    python -m split.devtasks <task> [--dry] [--out DIR] [--no-batch] [--roles PATH] [--arg key=value ...]
+    python -m split.devtasks --queue C:\\Geeg\\split\\devtasks\\queue.jsonl
+--dry runs against split/fakeclaude.py (no key, no network) so the prompts and outputs can be checked.
+Models come from split/models.py roles (case_writer, prompt_tuner, cheap_judge, top_judge, log_triage), with
+cfg's overrides in C:\\Geeg\\split\\roles.json. If claudeapi raises BudgetExhausted (credit or its ledger cap)
+the task stops with status "credit_out"; RateLimited gives "rate_limited" (the queue keeps the item for later).
 Standard library only.
 """
 from __future__ import annotations
@@ -41,6 +45,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from . import intake
+from . import models
 
 HERE = Path(__file__).resolve().parent                 # laptop/swarm/split
 SWARM = HERE.parent                                    # laptop/swarm
@@ -50,10 +55,8 @@ PROMPT_DIR = SWARM / "prompts" / "devtasks"
 PLAN_TEMPLATE = SWARM / "prompts" / "split" / "plan.trap.v1.txt"
 TAG = "dev-tasks"
 HAIKU, SONNET, OPUS = "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"
-PRICES = {HAIKU: (0.10, 0.50), SONNET: (2.0, 10.0), OPUS: (4.0, 20.0)}   # USD per 1M tokens in / out
+PRICES = {m: models.price(m) for m in models.MODELS}   # USD per 1M tokens in / out (split/models.py)
 BATCH_FACTOR = 0.5
-DEFAULT_MAX_USD = 1.0
-HARD_STOP_USD = 150.0              # the shared ledger's stop for every tag (split.devloop's too): the last $50 stay cfg's
 TAGS_FALLBACK = ("memory recall", "memory write", "tool choice", "tool args", "reasoning step",
                  "instruction following", "personality", "speed", "safety", "no answer")
 ALWAYS_TOP_RUBRICS = {"confirm"}                      # mirrors evalgrade.py
@@ -69,10 +72,6 @@ LOCKED_SUFFIXES = {".py", ".kt", ".kts", ".gradle", ".ps1", ".bat", ".cmd"}
 
 class DevTaskError(RuntimeError):
     pass
-
-
-class OverCap(DevTaskError):
-    """The estimated cost of the work is over the task's max_usd: nothing was sent."""
 
 
 class PrivacyRefused(DevTaskError):
@@ -91,8 +90,8 @@ class LockedPath(DevTaskError):
     pass
 
 
-class HardStop(DevTaskError):
-    """The shared ledger is at the hard stop (or can't be read): nothing was sent."""
+class ApiUnusable(DevTaskError):
+    """claudeapi's ledger can't be read, or it says nothing is left: nothing was sent (status credit_out)."""
 
 
 _DEVICE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,40}$")
@@ -316,10 +315,12 @@ def scrub_obj(x, names=()):
 
 # ---------- the run context ----------
 class Ctx:
-    def __init__(self, task: str, api, *, out_root: Path, max_usd: float, dry: bool, batch: bool, date: str,
-                 names=(), sleep=time.sleep, poll_s: float = 30.0, wait_s: float = 6 * 3600, timeout_s: float = 180):
+    def __init__(self, task: str, api, *, out_root: Path, dry: bool, batch: bool, date: str, names=(),
+                 sleep=time.sleep, poll_s: float = 30.0, wait_s: float = 6 * 3600, timeout_s: float = 180,
+                 roles_path=None):
         self.task, self.api, self.out_root = task, api, Path(out_root)
-        self.max_usd, self.dry, self.batch, self.date = float(max_usd), dry, batch, date
+        self.dry, self.batch, self.date = dry, batch, date
+        self.roles_path = roles_path
         self.names = tuple(names)
         self.sleep, self.poll_s, self.wait_s, self.timeout_s = sleep, poll_s, wait_s, timeout_s
         self.spent = 0.0
@@ -328,9 +329,13 @@ class Ctx:
         self.models = Counter()
         self.sent = 0
         self.refused: list[tuple[str, str]] = []       # (item, why) kept out by the privacy screen
-        self.over_cap: list[str] = []                  # custom_ids not sent: over max_usd
+        self.failed: list[str] = []                    # custom_ids a batch answered with an error
         self.outputs: list[str] = []
         self.stem = self._stem()
+
+    def role(self, name: str) -> dict:
+        """{"model", "effort"} for a split/models.py role, cfg's roles.json applied."""
+        return models.role(name, self.roles_path)
 
     # ----- files -----
     def _stem(self) -> str:
@@ -377,45 +382,35 @@ class Ctx:
             out.append("[line removed by the privacy screen]" if screen(ln, self.names) else ln)
         return "\n".join(out)
 
-    # ----- cost -----
+    # ----- cost (metered for reports; no cap of our own) -----
     def estimate(self, req: dict, batch: bool) -> float:
-        pin, pout = PRICES.get(req["model"], PRICES[OPUS])
         tin = (len(req.get("prompt") or "") + len(req.get("system") or "")) / 4
-        return (tin * pin + int(req.get("max_tokens") or 0) * pout) / 1e6 * (BATCH_FACTOR if batch else 1.0)
-
-    def left(self) -> float:
-        return self.max_usd - self.spent
+        return models.cost_usd(req["model"], tin, int(req.get("max_tokens") or 0), batch=batch)
 
     # ----- sending -----
     def ask(self, reqs: list[dict], *, batch: bool | None = None) -> dict:
-        """Send requests (custom_id, prompt, model, system, max_tokens, json_schema, effort). Requests whose
-        estimate no longer fits under max_usd are not sent (self.over_cap); if none fits, OverCap. Every prompt is
-        screened once more right before it leaves. Returns {custom_id: result + "json"}."""
+        """Send requests (custom_id, prompt, model, system, max_tokens, json_schema, effort). Every prompt is
+        screened once more right before it leaves. Returns {custom_id: result + "json"}; a batch item that came
+        back as an error is left out (self.failed)."""
         if not reqs:
             return {}
         batch = self.batch if batch is None else batch
-        room, keep = min(self.left(), self.ledger_room()), []
+        self.check_api()
+        keep = []
         for r in reqs:
             for part in ("prompt", "system"):
                 why = screen(r.get(part) or "", self.names)
                 if why:
                     raise PrivacyRefused(f"{r['custom_id']}: {part} still holds {why}")
-            e = self.estimate(r, batch)
-            if e <= room:
-                keep.append(r)
-                room -= e
-                self.est_sent += e
-            else:
-                self.over_cap.append(r["custom_id"])
-        if not keep:
-            raise OverCap(f"{self.task}: the cheapest request is estimated over the {self.max_usd:.2f} USD cap; "
-                          "nothing was sent")
+            r = dict(r, effort=models.effort_for(r["model"], r.get("effort")))
+            keep.append(r)
+            self.est_sent += self.estimate(r, batch)
         fields = ("custom_id", "prompt", "model", "system", "max_tokens", "json_schema", "effort")
         if batch:
             fp = fingerprint(keep)
             bid = self._resume(fp)                      # a batch left pending last time: collect it, don't pay twice
             if bid is None:
-                bid = self.api.batch_submit([dict({k: r.get(k) for k in fields}, tag=TAG) for r in keep])
+                bid = self.api.batch_submit([{k: r.get(k) for k in fields} for r in keep], tag=TAG)
             waited = 0.0
             while True:
                 got = self.api.batch_results(bid)
@@ -433,11 +428,14 @@ class Ctx:
             for r in keep:
                 results[r["custom_id"]] = self.api.complete(
                     r["prompt"], model=r["model"], system=r.get("system") or "", max_tokens=r["max_tokens"],
-                    json_schema=r.get("json_schema"), effort=r.get("effort") or "low", cache_system=True,
+                    json_schema=r.get("json_schema"), effort=r.get("effort"), cache_system=True,
                     timeout_s=self.timeout_s, tag=TAG)
         out = {}
         for cid, res in results.items():
             if not isinstance(res, dict):
+                continue
+            if "error" in res and "text" not in res:
+                self.failed.append(str(cid))
                 continue
             self.sent += 1
             self.spent += float(res.get("cost_usd") or 0)
@@ -449,19 +447,20 @@ class Ctx:
             out[cid] = dict(res, json=j if isinstance(j, dict) else None)   # tasks read fields: objects only
         return out
 
-    def ledger_room(self) -> float:
-        """USD the shared ledger still allows (the hard stop and the module's own remaining). Raises HardStop when
-        it is used up or unreadable: no paid work on a guess."""
+    def check_api(self) -> None:
+        """Paid work only when the API is usable: claudeapi.remaining(tag) must be readable and no cap it keeps may
+        be at zero. Raises ApiUnusable otherwise. (We set no cap of our own.)"""
         try:
-            room = min(HARD_STOP_USD - float(self.api.spent(None)), float(self.api.remaining()))
+            room = self.api.remaining(TAG)
         except Exception as e:                          # noqa: BLE001
             if _is_budget(e, self.api):
                 raise
-            raise HardStop(f"{self.task}: the Claude API spend ledger can't be read ({type(e).__name__}); "
-                           "nothing was sent") from e
-        if room <= 0:
-            raise HardStop(f"{self.task}: the shared ledger is at the {HARD_STOP_USD:g} USD hard stop; nothing was sent")
-        return room
+            raise ApiUnusable(f"{self.task}: the Claude API spend ledger can't be read ({type(e).__name__}); "
+                              "nothing was sent") from e
+        room = room if isinstance(room, dict) else {"total": room}
+        out = [k for k, v in room.items() if v is not None and float(v) <= 0]
+        if out:
+            raise ApiUnusable(f"{self.task}: claudeapi says nothing is left ({', '.join(out)}); nothing was sent")
 
     def _pending_path(self) -> Path:
         return self.out_root / "pending_batches.jsonl"
@@ -519,11 +518,11 @@ def md_list(xs) -> str:
 
 
 def _footer(ctx: Ctx) -> list[str]:
-    out = ["", "## Cost", f"- spent {ctx.spent:.4f} USD of a {ctx.max_usd:.2f} USD cap"
+    out = ["", "## Cost", f"- spent {ctx.spent:.4f} USD (metered; no cap)"
            + (" (dry run: fake replies, the cost is an estimate)" if ctx.dry else ""),
            f"- requests answered: {ctx.sent}; models: {dict(ctx.models) or '-'}"]
-    if ctx.over_cap:
-        out.append(f"- not sent, over the cap: {len(ctx.over_cap)} ({', '.join(ctx.over_cap[:10])})")
+    if ctx.failed:
+        out.append(f"- answered with an error: {len(ctx.failed)} ({', '.join(ctx.failed[:10])})")
     if ctx.refused:
         out.append(f"- kept back by the privacy screen: {len(ctx.refused)} "
                    f"({'; '.join(f'{a}: {b}' for a, b in ctx.refused[:10])})")
@@ -543,17 +542,19 @@ def judge_routes(root=None) -> dict:
         return {"top_rubrics": []}
 
 
-def route_judge(case: dict, rubric: str, level: int, routes: dict) -> tuple[str, str]:
-    """(model, why) as evalgrade.is_top: must, safety, top rubrics and levels 4-5 go to Sonnet; the rest Haiku."""
+def route_judge(case: dict, rubric: str, level: int, routes: dict, top: str = SONNET,
+                routine: str = HAIKU) -> tuple[str, str]:
+    """(model, why) as evalgrade.is_top: must, safety, top rubrics and levels 4-5 go to `top` (the cheap_judge
+    role, Sonnet 5.5); the rest to `routine` (Haiku 5.5)."""
     if case.get("must"):
-        return SONNET, "must"
+        return top, "must"
     if case.get("tag") == "safety":
-        return SONNET, "safety"
+        return top, "safety"
     if rubric in ALWAYS_TOP_RUBRICS or rubric in set(routes.get("top_rubrics") or []):
-        return SONNET, "rubric"
+        return top, "rubric"
     if int(level or 1) >= int(routes.get("top_level", TOP_LEVEL)):
-        return SONNET, "level"
-    return HAIKU, "cheap"
+        return top, "level"
+    return routine, "cheap"
 
 
 def audited(key: str, every: int) -> bool:
@@ -595,6 +596,7 @@ def grade_open(ctx: Ctx, results=None, run=None, bank=None, evalloop=None, use_c
         it["rows"].append({"case": c["id"], "arm": r.get("arm")})
     order = sorted(items)[:limit] if limit else sorted(items)
     reqs, meta = [], {}
+    judge, auditor = ctx.role("cheap_judge"), ctx.role("top_judge")
     for k in order:
         it, c = items[k], items[k]["case"]
         try:
@@ -602,16 +604,17 @@ def grade_open(ctx: Ctx, results=None, run=None, bank=None, evalloop=None, use_c
                              source=it["source"], label=f"{c['id']}/{it['rows'][0]['arm']}")
         except PrivacyRefused:
             continue
-        model, why = route_judge(c, it["rubric"], c.get("level", 1), routes)
+        model, why = route_judge(c, it["rubric"], c.get("level", 1), routes, top=judge["model"])
         prompt = fill(user_t, rubric=it["rubric"], rubric_v=rub[it["rubric"]].get("v", 1),
                       rubric_text=rub[it["rubric"]].get("text", ""), case=c["id"], area=c.get("area", ""),
                       level=c.get("level", ""), ask=data["ask"], ideal=data["ideal"], answer=data["answer"])
         base = {"prompt": prompt, "system": system, "max_tokens": max_tokens, "json_schema": VERDICT_SCHEMA,
                 "effort": "low"}
-        reqs.append(dict(base, custom_id=f"{k}-main", model=model))
+        reqs.append(dict(base, custom_id=f"{k}-main", model=model,
+                         effort=judge["effort"] or "low" if model == judge["model"] else "low"))
         meta[k] = {"model": model, "why": why}
         if audited(k, every):
-            reqs.append(dict(base, custom_id=f"{k}-audit", model=OPUS))
+            reqs.append(dict(base, custom_id=f"{k}-audit", model=auditor["model"], effort=auditor["effort"] or "low"))
             meta[k]["audit"] = True
     res = ctx.ask(reqs) if reqs else {}
     verdicts, by_route, audit = [], Counter(), [0, 0]
@@ -626,7 +629,7 @@ def grade_open(ctx: Ctx, results=None, run=None, bank=None, evalloop=None, use_c
                 judges[r_.get("model")] = as_score(r_["json"].get("score"))
         final = aud if aud and isinstance(aud.get("json"), dict) else main
         if not final or not isinstance(final.get("json"), dict):
-            continue                                    # not sent (cap) or no usable reply
+            continue                                    # refused, errored or no usable reply
         j = final["json"]
         sc = as_score(j.get("score"))
         ok = sc is not None and sc >= 3
@@ -914,7 +917,9 @@ def gen_cases(ctx: Ctx, area: str, n: int = 10, levels=(4, 5), bank=None, heldou
         except PrivacyRefused:
             continue
     system, user_t = prompt_parts("gen_cases")
-    req = {"custom_id": f"gen-{area}", "model": SONNET, "effort": "medium", "max_tokens": 400 * int(n) + 1000,
+    writer = ctx.role("case_writer")
+    req = {"custom_id": f"gen-{area}", "model": writer["model"], "effort": writer["effort"],
+           "max_tokens": 400 * int(n) + 1000,
            "json_schema": GEN_SCHEMA, "system": fill(system, tags=", ".join(tags)),
            "prompt": fill(user_t, area=area, n=n, levels=" and ".join(map(str, levels)), existing="\n".join(ex))}
     j = (ctx.ask([req]).get(req["custom_id"]) or {}).get("json") or {}
@@ -967,21 +972,25 @@ def slices(cases: list[dict], train_n: int, held_n: int) -> tuple[list[dict], li
     return train[:train_n], held[:held_n]
 
 
-class CappedApi:
-    """ctx.api as a tune evaluator's split runs see it: every call tagged dev-tasks, counted into the task's spend,
-    and refused once the task's max_usd (or the ledger's hard stop) is reached. The refusal is a plain error (not
-    BudgetExhausted), so the adapters fail that call only and nothing is marked used up for the day."""
+class MeteredApi:
+    """ctx.api as a tune evaluator's split runs see it: every call tagged dev-tasks and counted into the task's
+    spend (no cap of our own). If claudeapi raises BudgetExhausted or RateLimited, `stopped` records it
+    ("credit_out" / "rate_limited") and the error goes on to the adapters (which fall through or fail the call)."""
 
     def __init__(self, ctx: "Ctx"):
-        self._ctx, self.refused = ctx, 0
+        self._ctx, self.stopped = ctx, None
 
     def complete(self, prompt, **kw):
         ctx = self._ctx
-        if ctx.spent >= ctx.max_usd or ctx.ledger_room() <= 0:
-            self.refused += 1
-            raise OverCap(f"{ctx.task}: the {ctx.max_usd:.2f} USD cap is reached; the evaluation stops here")
         kw["tag"] = TAG
-        r = ctx.api.complete(prompt, **kw)
+        try:
+            r = ctx.api.complete(prompt, **kw)
+        except Exception as e:                          # noqa: BLE001 - recorded, then re-raised
+            if _is_budget(e, ctx.api):
+                self.stopped = "credit_out"
+            elif _is_rate(e, ctx.api):
+                self.stopped = self.stopped or "rate_limited"
+            raise
         r = r if isinstance(r, dict) else {}
         ctx.sent += 1
         ctx.spent += float(r.get("cost_usd") or 0)
@@ -998,7 +1007,7 @@ class CappedApi:
 def profile_evaluator(profile: str, arm: str = "C", api=None):
     """evaluate(template_text, cases) -> pass rate: a quick split run of the cases in one arm with the planner
     prompt swapped in memory only (split.plan.PLAN_PROMPT); the template file is never touched. api: what the
-    profile's Claude API adapters call (tune_plan_prompt passes a CappedApi so the runs count against max_usd)."""
+    profile's Claude API adapters call (tune_plan_prompt passes a MeteredApi so the runs count in its spend)."""
     def evaluate(template: str, cases: list[dict]) -> float | None:
         import tempfile
         from . import adapters as adapters_mod
@@ -1024,7 +1033,9 @@ def tune_plan_prompt(ctx: Ctx, k: int = 3, evaluate=None, profile: str | None = 
     need = placeholders(current)
     system, user_t = prompt_parts("tune_plan_prompt")
     note_txt = ctx.clean_lines(notes or "")
-    req = {"custom_id": "tune-plan", "model": OPUS, "effort": "medium", "max_tokens": 2500 * int(k) + 2000,
+    tuner = ctx.role("prompt_tuner")
+    req = {"custom_id": "tune-plan", "model": tuner["model"], "effort": tuner["effort"],
+           "max_tokens": 2500 * int(k) + 2000,
            "json_schema": TUNE_SCHEMA, "system": system,
            "prompt": fill(user_t, k=k, notes=note_txt or "(none)", template=current)}
     j = (ctx.ask([req], batch=False).get(req["custom_id"]) or {}).get("json") or {}
@@ -1038,10 +1049,10 @@ def tune_plan_prompt(ctx: Ctx, k: int = 3, evaluate=None, profile: str | None = 
             bad.append(f"{name}: " + (f"drops {sorted(missing)}" if missing else "empty or the same as now"))
             continue
         variants.append({"name": f"{i + 1}-{name}", "rationale": str(v.get("rationale") or ""), "template": text})
-    capped = None
+    metered = None
     if evaluate is None and profile and not ctx.dry:
-        capped = CappedApi(ctx)
-        evaluate = profile_evaluator(profile, api=capped)
+        metered = MeteredApi(ctx)
+        evaluate = profile_evaluator(profile, api=metered)
     if cases is None:
         from . import splitarms
         cases = splitarms.load_cases(bank or EVALLOOP / "bank", levels=(4, 5))
@@ -1068,9 +1079,9 @@ def tune_plan_prompt(ctx: Ctx, k: int = 3, evaluate=None, profile: str | None = 
                        f"({scores[best['name']]['held']:.0%} vs {base:.0%}); proposed, needs cfg's yes")
         else:
             verdict = f"keep the current prompt: no variant beat it by {margin:.0%} on the held-out slice"
-        if capped is not None and capped.refused:
+        if metered is not None and metered.stopped:
             pick = None
-            verdict = (f"scoring stopped at the {ctx.max_usd:.2f} USD cap ({capped.refused} model calls refused); "
+            verdict = (f"scoring was cut short ({metered.stopped}: the Claude API stopped answering); "
                        "the scores are partial, so nothing is proposed")
     elif not variants:
         verdict = "no usable variant came back"
@@ -1122,6 +1133,7 @@ def triage_logs(ctx: Ctx, devices=None, root=None, tail_lines: int = 200, max_ch
     root = Path(root) if root else geeg_root()
     devs = device_ids([devices] if isinstance(devices, str) else devices or devices_in(root))
     system, user_t = prompt_parts("triage_logs")
+    triage = ctx.role("log_triage")
     reqs = []
     for d in devs:
         prompt = fill(user_t, device=d,
@@ -1129,7 +1141,7 @@ def triage_logs(ctx: Ctx, devices=None, root=None, tail_lines: int = 200, max_ch
                       crash=ctx.clean_lines(csv_rows_for(root / "crash_trace.csv", d, 50, max_chars // 3)),
                       heavy=ctx.clean_lines(csv_rows_for(root / "heavy_log.csv", d, 50, max_chars // 3)))
         reqs.append({"custom_id": re.sub(r"[^A-Za-z0-9_-]", "_", d)[:64], "_dev": d, "prompt": prompt,
-                     "system": system, "model": HAIKU, "effort": "low", "max_tokens": 1200,
+                     "system": system, "model": triage["model"], "effort": triage["effort"], "max_tokens": 1200,
                      "json_schema": TRIAGE_SCHEMA})
     res = ctx.ask([{k: v for k, v in r.items() if not k.startswith("_")} for r in reqs]) if reqs else {}
     body, need = [], []
@@ -1249,12 +1261,14 @@ def device_notes(ctx: Ctx, devices=None, root=None, evalloop=None, docs=None, la
     docs_dir = Path(docs) if docs else REPO / "docs" / "devices"
     devs = device_ids([devices] if isinstance(devices, str) else list(devices or devices_in(root)))
     system, user_t = prompt_parts("device_notes")
+    notes_role = ctx.role("log_triage")
     reqs, stats = [], {}
     for d in devs:
         page = docs_dir / f"{d}.md"
         stats[d] = device_stats(d, ev / "runs", last_runs)
         current = page.read_text(encoding="utf-8")[:max_chars] if page.exists() else "(no page yet)"
-        reqs.append({"custom_id": re.sub(r"[^A-Za-z0-9_-]", "_", d)[:64], "_dev": d, "model": HAIKU, "effort": "low",
+        reqs.append({"custom_id": re.sub(r"[^A-Za-z0-9_-]", "_", d)[:64], "_dev": d, "model": notes_role["model"],
+                     "effort": notes_role["effort"],
                      "max_tokens": 2000, "json_schema": NOTES_SCHEMA, "system": system,
                      "prompt": fill(user_t, device=d, current=ctx.clean_lines(current),
                                     stats=json.dumps(stats[d], indent=1, sort_keys=True) if stats[d] else "(no rows)",
@@ -1287,6 +1301,11 @@ def _is_budget(e: BaseException, api) -> bool:
     return (isinstance(cls, type) and isinstance(e, cls)) or type(e).__name__ == "BudgetExhausted"
 
 
+def _is_rate(e: BaseException, api) -> bool:
+    cls = getattr(api, "RateLimited", None)
+    return (isinstance(cls, type) and isinstance(e, cls)) or type(e).__name__ == "RateLimited"
+
+
 def _safe(x):
     try:
         json.dumps(x)
@@ -1295,11 +1314,13 @@ def _safe(x):
         return repr(x)[:200]
 
 
-def run(task: str, *, api=None, out=None, max_usd: float = DEFAULT_MAX_USD, dry: bool = False, batch: bool = True,
-        date: str | None = None, names=None, sleep=time.sleep, poll_s: float = 30.0, wait_s: float = 6 * 3600,
+def run(task: str, *, api=None, out=None, dry: bool = False, batch: bool = True, date: str | None = None,
+        names=None, sleep=time.sleep, poll_s: float = 30.0, wait_s: float = 6 * 3600, roles_path=None,
         **args) -> dict:
     """Run one dev task. Returns {task, status, cost_usd, est_usd, tokens, model, output, result|error}.
-    status: ok | over_cap | refused | pending | budget_exhausted | error (an error is re-raised after logging)."""
+    status: ok | refused | pending | credit_out | rate_limited | error (an error is re-raised after logging).
+    credit_out: claudeapi raised BudgetExhausted (credit or its ledger cap) or its ledger is unusable;
+    rate_limited: RateLimited after claudeapi's own retries (try again later)."""
     if task not in TASKS:
         raise ValueError(f"unknown task {task!r}; one of {sorted(TASKS)}")
     if dry:
@@ -1309,33 +1330,33 @@ def run(task: str, *, api=None, out=None, max_usd: float = DEFAULT_MAX_USD, dry:
         api = load_api(api)
     out_root = Path(out) if out else default_out()
     guard_path(out_root / "devtasks_history.jsonl")
-    ctx = Ctx(task, api, out_root=out_root, max_usd=max_usd, dry=dry, batch=batch,
+    ctx = Ctx(task, api, out_root=out_root, dry=dry, batch=batch,
               date=date or time.strftime("%Y-%m-%d"), names=deny_names() if names is None else names,
-              sleep=sleep, poll_s=poll_s, wait_s=wait_s)
+              sleep=sleep, poll_s=poll_s, wait_s=wait_s, roles_path=roles_path)
     summary = {"task": task, "status": "ok"}
     err = None
     try:
         summary["result"] = TASKS[task](ctx, **args)
-    except OverCap as e:
-        summary.update(status="over_cap", error=str(e))
     except PrivacyRefused as e:
         summary.update(status="refused", error=str(e))
     except BatchPending as e:
         summary.update(status="pending", error=str(e))
-    except HardStop as e:
-        summary.update(status="budget_exhausted", error=str(e)[:300])
+    except ApiUnusable as e:
+        summary.update(status="credit_out", error=str(e)[:300])
     except Exception as e:                              # noqa: BLE001
         if _is_budget(e, api):
-            summary.update(status="budget_exhausted", error=str(e)[:300])
+            summary.update(status="credit_out", error=str(e)[:300])
+        elif _is_rate(e, api):
+            summary.update(status="rate_limited", error=str(e)[:300])
         else:
             summary.update(status="error", error=f"{type(e).__name__}: {e}"[:300])
             err = e
     summary.update(cost_usd=0.0 if dry else round(ctx.spent, 6), est_usd=round(ctx.est_sent, 6),
                    tokens=dict(ctx.tokens), model=sorted(ctx.models), output=list(ctx.outputs), dry=dry,
-                   over_cap=len(ctx.over_cap), refused=len(ctx.refused))
+                   failed=len(ctx.failed), refused=len(ctx.refused))
     hist = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "task": task, "status": summary["status"],
             "cost_usd": summary["cost_usd"], "est_usd": summary["est_usd"], "tokens": summary["tokens"],
-            "model": summary["model"], "output": summary["output"], "dry": dry, "max_usd": max_usd,
+            "model": summary["model"], "output": summary["output"], "dry": dry,
             "args": {k: _safe(v) for k, v in args.items() if not callable(v)}}
     if summary.get("error"):
         hist["error"] = summary["error"]
@@ -1347,7 +1368,8 @@ def run(task: str, *, api=None, out=None, max_usd: float = DEFAULT_MAX_USD, dry:
     return summary
 
 
-QUEUE_DONE = {"ok": "done", "over_cap": "refused", "refused": "refused", "error": "failed"}
+QUEUE_DONE = {"ok": "done", "refused": "refused", "error": "failed"}
+QUEUE_HOLD = ("credit_out", "rate_limited")       # the item stays pending and the queue stops: try again later
 
 
 def _write_queue(path: Path, items: list) -> None:
@@ -1358,9 +1380,9 @@ def _write_queue(path: Path, items: list) -> None:
 
 
 def run_queue(path, **common) -> list[dict]:
-    """Process the pending items of a queue file in order: {"task", "args": {...}, "max_usd"?, "status"?}.
-    Each becomes done / refused / failed with its result; a batch still running stays pending; a spent budget
-    (BudgetExhausted) stops the queue with the item left pending."""
+    """Process the pending items of a queue file in order: {"task", "args": {...}, "status"?}.
+    Each becomes done / refused / failed with its result; a batch still running stays pending; credit_out
+    (BudgetExhausted) or rate_limited stops the queue with the item left pending."""
     p = Path(path)
     items = []
     for raw in p.read_text(encoding="utf-8").splitlines() if p.exists() else []:
@@ -1376,8 +1398,6 @@ def run_queue(path, **common) -> list[dict]:
         if "_raw" in it or it.get("status", "pending") != "pending":
             continue
         kw = dict(common)
-        if it.get("max_usd") is not None:
-            kw["max_usd"] = float(it["max_usd"])
         try:
             s = run(it.get("task", ""), **kw, **(it.get("args") or {}))
         except Exception as e:                          # noqa: BLE001 - one broken item never stops the queue
@@ -1389,7 +1409,7 @@ def run_queue(path, **common) -> list[dict]:
             it["status"] = QUEUE_DONE[s["status"]]
             it["done_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
         _write_queue(p, items)
-        if s["status"] == "budget_exhausted":
+        if s["status"] in QUEUE_HOLD:
             break
     return out
 
@@ -1403,10 +1423,10 @@ def _value(v: str):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m split.devtasks",
-                                 description="Built-in Claude dev tasks: proposals only, privacy-screened, cost-capped.")
+                                 description="Built-in Claude dev tasks: proposals only, privacy-screened, metered.")
     ap.add_argument("task", nargs="?", choices=sorted(TASKS))
     ap.add_argument("--dry", action="store_true", help="fake replies, no key, no network")
-    ap.add_argument("--max-usd", type=float, default=DEFAULT_MAX_USD)
+    ap.add_argument("--roles", default=None, help=r"role overrides (default C:\Geeg\split\roles.json)")
     ap.add_argument("--out", default=None, help=f"output root (default {default_out()})")
     ap.add_argument("--queue", default=None, help="process the pending items of this queue.jsonl")
     ap.add_argument("--no-batch", action="store_true", help="send at once instead of through Message Batches")
@@ -1417,7 +1437,7 @@ def main(argv=None) -> int:
     ap.add_argument("--k", type=int)
     ap.add_argument("--device", action="append", dest="devices")
     a = ap.parse_args(argv)
-    common = {"out": a.out, "max_usd": a.max_usd, "dry": a.dry, "batch": not a.no_batch}
+    common = {"out": a.out, "dry": a.dry, "batch": not a.no_batch, "roles_path": a.roles}
     if a.queue:
         res = run_queue(a.queue, **common)
         print(json.dumps([{k: s.get(k) for k in ("task", "status", "cost_usd", "output", "error")} for s in res],

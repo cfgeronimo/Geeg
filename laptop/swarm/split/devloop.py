@@ -3,27 +3,32 @@ cfg's order of Dec 16: "create the testing loop that it can constantly do as tes
 
 In plain words, over and over:
 
-    1. pick the next run from the matrix: a model mix (profile in split/adapters.json) x arms (A, B, C, D) x a slice
-       of the bank (one area's level 4-5 cases, or the regression cases in evalloop/failures.jsonl). Never-run and
-       long-unrun combos come first, weighted toward areas that pass least and slices where the model mixes
-       disagree. Deterministic for a given history.
-    2. check the money: a hard stop at $150 of the $200 (the last $50 stay cfg's), $5 a day, and no run whose
-       estimate is over what is left today or in all. Groq-only runs cost $0 and may go on after the API money is
-       spent (Groq pacing as in splitarms).
+    1. pick the next run from the matrix: a model mix (profile in split/adapters.json: the mixes, and one
+       subject_<model> profile per test subject in split/models.py) x arms (A, B, C, D) x a slice of the bank (one
+       area's level 4-5 cases, or the regression cases in evalloop/failures.jsonl). Never-run and long-unrun
+       combos come first, weighted toward areas that pass least and slices where the model mixes disagree.
+       Deterministic for a given history.
+    2. check the API is usable. There is no spending cap of ours (cfg's order: maximize use); a paid run is
+       refused only when the claudeapi module is missing, its ledger can't be read or says nothing is left, after
+       a "credit_out" (BudgetExhausted) until the next day, or for 15 minutes after a "rate_limited" stop.
+       Groq-only runs cost $0 and always may go (Groq pacing as in splitarms).
     3. run it with splitarms.run_arms (rows in <runs-dir>/<run>/split_results.jsonl, the same rows as the batch
-       loop, plus "profile" and "combo"), then read the real spend from claudeapi.spent("split-loop") and correct
-       that combo's per-case estimate (EWMA).
+       loop, plus "profile" and "combo"), then read the real spend from claudeapi.spent("split-loop") (metered for
+       the reports) and correct that combo's per-case estimate (EWMA).
     4. write one line to <runs-dir>/loop_history.jsonl and sleep (120 s by default).
 
 Safety: C:\\Geeg\\split\\loop.stop ends the loop; loop.pause holds it; a heavy.lock held by someone else whose
-'what' names a batch or a bake holds it too (API and Groq runs use no GPU, so other heavy jobs don't). At most
-max_runs_day runs a day. If the API itself says the budget is used up mid-run, the run stops cleanly (finished
-rows and the history line are kept) and the loop ends. Nothing personal: the bank is made-up data and every API
-call still goes through the adapters' privacy guard. This loop never changes the bank, rubrics, rules or code.
+'what' names a batch or a bake holds it too (API and Groq runs use no GPU, so other heavy jobs don't). If claudeapi
+raises BudgetExhausted (credit or its ledger cap) mid-run, the paid run stops cleanly (finished rows and the
+history line, stopped "credit_out", are kept), paid runs pause, and the free Groq-only runs go on; the loop
+reports and never crashes on it. RateLimited: the run stops ("rate_limited") and paid runs back off. While
+l1.off is there, the live-device mix's L1 is the l1_standin role (Haiku 5.5), never the laptop 9B model directly. Nothing
+personal: the bank is made-up data and every API call still goes through the adapters' privacy guard. This loop
+never changes the bank, rubrics, rules or code.
 
 CLI:
     python -m split.devloop --once [--dry]                 one run, then the report
-    python -m split.devloop --loop [--max-usd-day 5] [--hard-stop 150] [--matrix default|api|groq] [--dry]
+    python -m split.devloop --loop [--matrix default|api|groq|subjects] [--dry]
     python -m split.devloop --report [--since 2026-12-16]
 --dry: offline (fakeclaude + splitarms' scripted adapters), fake money, a temp runs folder unless --runs-dir.
 Standard library only.
@@ -39,21 +44,23 @@ import time
 from pathlib import Path
 
 from . import adapters as adapters_mod
-from . import splitarms, splitrun
+from . import models, splitarms, splitrun
 
 TAG = "split-loop"
 HISTORY = "loop_history.jsonl"
 PROFILES = ("claude_haiku_all", "claude_mix", "groq_then_claude", "local_live_api_plan")
+SUBJECT_PROFILES = tuple(models.subject_profile(m) for m in models.SUBJECTS)
 GROQ_ONLY_FROM = "groq_then_claude"
-DEFAULTS = {"hard_stop_usd": 150.0, "day_cap_usd": 5.0, "max_runs_day": 40, "sleep_s": 120.0, "cases_per_run": 3,
-            "ewma_alpha": 0.3, "batch": False, "chain_api_share": 0.5, "with_devices": False, "budget_s": 300.0,
-            "rpm": 9.0}
+# No money caps (cfg). max_runs_day 0 = no limit on runs either.
+DEFAULTS = {"max_runs_day": 0, "sleep_s": 120.0, "cases_per_run": 3, "ewma_alpha": 0.3, "batch": False,
+            "chain_api_share": 0.5, "with_devices": False, "budget_s": 300.0, "rpm": 9.0,
+            "rate_backoff_s": 900.0}
 LOCK_STALE_S = 45 * 60              # heavylock.STALE_S
 TIE_POINTS = 5.0                    # a cheaper mix within 5 points of a pricier one "ties" it
 TIE_MIN_N = 3                       # graded cases each side before a tie is worth asking about
 
-# $ per 1M tokens (in, out). Message Batches are half price (batch flag).
-PRICES = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.0, 10.0), "claude-opus-5-5": (4.0, 20.0)}
+# $ per 1M tokens (in, out), from split/models.py. Message Batches are half price (batch flag).
+PRICES = {m: models.price(m) for m in models.MODELS}
 BATCH_DISCOUNT = 0.5
 # Calls per case per arm, by role (split runs: about three steps, each checked, plus plan and merge).
 CALLS = {"A": {"worker": 1}, "B": {"L1": 1}, "C": {"helm": 1, "worker": 3, "X1": 3, "L1": 2},
@@ -117,10 +124,7 @@ def uses_api(prof: dict) -> bool:
 
 
 def call_usd(model: str | None, tin: int, tout: int, batch: bool = False) -> float:
-    if not model:
-        return 0.0
-    pin, pout = PRICES.get(model, max(PRICES.values()))
-    return (tin * pin + tout * pout) / 1e6 * (BATCH_DISCOUNT if batch else 1.0)
+    return models.cost_usd(model, tin, tout, batch=batch)
 
 
 def arm_case_usd(prof: dict, arm: str, *, batch: bool = False, chain_share: float = 0.5) -> float:
@@ -165,8 +169,9 @@ def combo(profile: str, arms, slice_: str, *, groq_only: bool = False, needs_dev
 
 def build_matrix(cases: list[dict], *, name: str = "default", config: dict | None = None,
                  regression_ids=()) -> list[dict]:
-    """default: every API profile x arms ABCD x each level 4-5 area (and 'regression'), plus Groq-only runs
-    (groq_then_claude without its API members, arms ABD: no Opus). api: without the Groq-only runs. groq: only them."""
+    """default: every API mix and every subject_<model> profile x arms ABCD x each level 4-5 area (and
+    'regression'), plus Groq-only runs (groq_then_claude without its API members, arms ABD: no paid planner).
+    api: without the Groq-only runs. groq: only them. subjects: only the subject profiles."""
     config = config or read_config()
     profs = config.get("profiles") or {}
     areas = sorted({str(c.get("area")) for c in cases if c.get("level") in (4, 5) and c.get("area")})
@@ -178,10 +183,14 @@ def build_matrix(cases: list[dict], *, name: str = "default", config: dict | Non
             for p in PROFILES:
                 if p in profs:
                     out.append(combo(p, "ABCD", s, needs_devices=bool(profs[p].get("needs_devices"))))
+        if name in ("default", "api", "subjects"):
+            for p in SUBJECT_PROFILES:
+                if p in profs:
+                    out.append(combo(p, "ABCD", s))
         if name in ("default", "groq") and GROQ_ONLY_FROM in profs:
             out.append(combo(GROQ_ONLY_FROM, "ABD", s, groq_only=True))
     if not out:
-        raise ValueError(f"matrix {name!r} is empty (names: default, api, groq)")
+        raise ValueError(f"matrix {name!r} is empty (names: default, api, groq, subjects)")
     return out
 
 
@@ -299,7 +308,8 @@ def per_case_usd(c: dict, history: list[dict], config: dict, cfg: dict) -> float
 
 
 class Pacer:
-    """The money rules. api: the claudeapi module (or a stand-in), or None when it isn't installed."""
+    """Whether a paid run may start. No spending cap of ours: only "is the API usable?". api: the claudeapi module
+    (or a stand-in), or None when it isn't installed."""
 
     def __init__(self, cfg: dict, api, *, dry: bool = False):
         self.cfg, self.api, self.dry = cfg, api, dry
@@ -316,63 +326,67 @@ class Pacer:
                 pass
         return sum(float(e.get("cost_usd") or 0) for e in history if bool(e.get("dry")) == self.dry)
 
-    def left(self, history: list[dict], now: float) -> tuple[float, float]:
-        """(left today, left in all) in USD."""
-        day_left = float(self.cfg["day_cap_usd"]) - self.today_spent(history, now)
-        total_left = float(self.cfg["hard_stop_usd"]) - self.total_spent(history)
-        if self.api is not None:
-            try:
-                total_left = min(total_left, float(self.api.remaining()))
-            except Exception:                           # noqa: BLE001
-                pass
-        return max(0.0, day_left), max(0.0, total_left)
+    def remaining(self) -> dict | None:
+        """claudeapi.remaining(TAG) as a dict (only for reports and the usable check), or None if unreadable."""
+        if self.api is None:
+            return None
+        try:
+            r = self.api.remaining(TAG)
+        except Exception:                               # noqa: BLE001
+            return None
+        return r if isinstance(r, dict) else {"total": float(r)}
+
+    def held_back(self, history: list[dict], now: float) -> str | None:
+        """A recent credit_out (until the next day) or rate_limited stop (rate_backoff_s) holds paid runs back."""
+        today = day_of(now)
+        for e in reversed(history):
+            st = e.get("stopped") or ""
+            if st == "credit_out" and e.get("day") == today:
+                return "the Claude API credit (or claudeapi's ledger cap) ran out today (credit_out)"
+            if st == "rate_limited" and now - float(e.get("t_end") or 0) < float(self.cfg["rate_backoff_s"]):
+                return "backing off after a Claude API rate limit (rate_limited)"
+        return None
 
     def can_start(self, est: float, history: list[dict], now: float) -> tuple[bool, str]:
         if est <= 0:
             return True, "free run"
         if self.api is None:
             return False, "the claudeapi module is not installed"
+        held = self.held_back(history, now)
+        if held:
+            return False, held
         try:                                            # no paid run on a guess: the shared ledger must be readable
             float(self.api.spent(None))
-            float(self.api.remaining())
+            room = self.api.remaining(TAG)
         except Exception as e:                          # noqa: BLE001
             return False, f"the Claude API spend ledger can't be read ({type(e).__name__})"
-        day_left, total_left = self.left(history, now)
-        if total_left <= 0:
-            return False, f"the ${self.cfg['hard_stop_usd']:g} hard stop is reached"
-        if est > total_left:
-            return False, f"estimate ${est:.3f} is over the ${total_left:.3f} left in all"
-        if est > day_left:
-            return False, f"estimate ${est:.3f} is over the ${day_left:.3f} left today"
+        room = room if isinstance(room, dict) else {"total": room}
+        out = [k for k, v in room.items() if v is not None and float(v) <= 0]
+        if out:
+            return False, f"claudeapi says nothing is left ({', '.join(out)})"
         return True, "ok"
 
 
-class AllowanceUsed(RuntimeError):
-    """This run's own allowance is used (not the shared ledger). Deliberately not named BudgetExhausted: the
-    adapters map that to Exhausted until midnight, and a Chain would save that in chain-state.json for the whole day."""
-
-
 class Meter:
-    """The claudeapi module as one run sees it: every call tagged split-loop, counted, and refused (as
-    AllowanceUsed) once the run's allowance is used. `exhausted` says why the money stopped, if it did."""
+    """The claudeapi module as one run sees it: every call tagged split-loop and counted (metering only, no cap).
+    `exhausted` says why the API stopped answering: "credit_out" (BudgetExhausted) or "rate_limited"."""
 
-    def __init__(self, api, allowance: float, tag: str = TAG):
-        self._api, self.allowance, self.tag = api, float(allowance), tag
+    def __init__(self, api, tag: str = TAG):
+        self._api, self.tag = api, tag
         self.used, self.calls, self.tokens_in, self.tokens_out = 0.0, 0, 0, 0
         self.exhausted: str | None = None
         self.BudgetExhausted = getattr(api, "BudgetExhausted", None) or _BudgetExhausted
         self.RateLimited = getattr(api, "RateLimited", None) or _RateLimited
 
     def complete(self, prompt, **kw):
-        if self.used >= self.allowance:
-            self.exhausted = self.exhausted or "allowance"
-            raise AllowanceUsed(f"this run's ${self.allowance:.3f} is used")
         kw["tag"] = self.tag
         try:
             r = self._api.complete(prompt, **kw)
         except Exception as e:
             if isinstance(e, self.BudgetExhausted) or type(e).__name__ == "BudgetExhausted":
-                self.exhausted = "ledger"
+                self.exhausted = "credit_out"
+            elif isinstance(e, self.RateLimited) or type(e).__name__ == "RateLimited":
+                self.exhausted = self.exhausted or "rate_limited"
             raise
         self.calls += 1
         self.used += float((r or {}).get("cost_usd") or 0.0)
@@ -446,10 +460,23 @@ def dry_ads(c: dict, config_path, meter) -> dict:
     return ads
 
 
+def l1_standin(ads: dict, meter) -> dict:
+    """While l1.off is there, a LaptopGate L1 becomes the l1_standin role (Haiku 5.5 through the API, simulated):
+    the laptop model's own server is never called, and l1.off is left alone."""
+    a = ads.get("L1")
+    if isinstance(a, adapters_mod.LaptopGate) and adapters_mod.l1_off() and meter is not None:
+        r = models.role("l1_standin")
+        ads["L1"] = adapters_mod.ClaudeApi("L1", r["model"], effort=r["effort"], tag=TAG, api=meter, dev_ok=True,
+                                           family=models.MODELS[r["model"]]["family"], size_b=a.size_b,
+                                           roles=set(a.roles), simulated=True, stand_in_for="the 9B laptop model")
+    return ads
+
+
 def live_ads(c: dict, config_path, meter, rpm: float) -> dict:
     ads = adapters_mod.load(config_path, c["profile"], api=meter)
     if c.get("groq_only"):
         ads = groq_only(ads)
+    ads = l1_standin(ads, meter)
     splitarms.pace(ads, splitarms.Pacer(rpm))
     return ads
 
@@ -546,11 +573,10 @@ class DevLoop:
     def run(self, c: dict, cases: list[dict], est: float, history: list[dict]) -> dict:
         now = self.clock()
         run_id = time.strftime("%Y%m%d-%H%M%S", time.localtime(now)) + "-loop-" + re.sub(r"[^\w.-]+", "-", c["label"])
-        day_left, total_left = self.pacer.left(history, now)
         meter = None
         before = None
         if not c.get("groq_only") and self.api is not None:
-            meter = Meter(self.api, min(day_left, total_left))
+            meter = Meter(self.api)
             try:
                 before = float(self.api.spent(TAG))
             except Exception:                           # noqa: BLE001
@@ -562,12 +588,12 @@ class DevLoop:
 
         def runner(text, ads_, **kw):
             if meter is not None and meter.exhausted:
-                raise StopRun("budget")
+                raise StopRun(meter.exhausted)
             if self.stop_requested():
                 raise StopRun("stop file")
             rep = self.task_runner(text, ads_, **kw)
-            if meter is not None and meter.exhausted:        # money ran out inside this case: don't keep its row
-                raise StopRun("budget")
+            if meter is not None and meter.exhausted:        # the API stopped inside this case: don't keep its row
+                raise StopRun(meter.exhausted)
             return rep
 
         self.log(f"devloop: run {run_id}: {c['label']} arms {c['arms']} on {c['slice']} "
@@ -577,7 +603,7 @@ class DevLoop:
                                budget_s=float(self.cfg["budget_s"]), runner=runner,
                                job_root=self.job_root or (self.runs_dir / "jobs" if self.dry else None), log=None)
         except StopRun as e:
-            stopped = str(e) if str(e) != "budget" else f"budget ({meter.exhausted if meter else '?'})"
+            stopped = str(e)
         rows = self._tag_rows(run_id, c)
         summary = splitarms.summarize(rows, run=run_id)
         splitarms.write_summary(summary, self.runs_dir)
@@ -631,14 +657,15 @@ class DevLoop:
 
     # ----- the loop -----
     def once(self) -> dict:
-        """One step: {"status": ran|stopped|paused|day_limit|nothing|budget_stop|skipped, ...}."""
+        """One step: {"status": ran|stopped|paused|day_limit|nothing|credit_out|rate_limited|skipped, ...}.
+        credit_out / rate_limited: the paid run stopped early; the loop goes on (free runs, later paid ones)."""
         if self.stop_requested():
             return {"status": "stopped", "why": "loop.stop is there"}
         b = self.blocked()
         if b:
             return {"status": "paused", "why": b}
         history = self.history()
-        if self.runs_today(history) >= int(self.cfg["max_runs_day"]):
+        if int(self.cfg["max_runs_day"] or 0) and self.runs_today(history) >= int(self.cfg["max_runs_day"]):
             return {"status": "day_limit", "why": f"{self.cfg['max_runs_day']} runs today"}
         c, est, cases, why = self.plan(history)
         if c is None:
@@ -647,8 +674,12 @@ class DevLoop:
         if entry.get("skipped"):
             return {"status": "skipped", "why": entry["skipped"]}
         st = entry.get("stopped") or ""
-        if st.startswith("budget (ledger"):
-            return {"status": "budget_stop", "why": "the Claude API says the budget is used up", "entry": entry}
+        if st == "credit_out":
+            self.log("devloop: credit_out: claudeapi raised BudgetExhausted; paid runs pause, free runs go on")
+            return {"status": "credit_out", "why": "the Claude API credit (or claudeapi's ledger cap) ran out",
+                    "entry": entry}
+        if st == "rate_limited":
+            return {"status": "rate_limited", "why": "the Claude API kept answering 429; backing off", "entry": entry}
         if st == "stop file":
             return {"status": "stopped", "why": "loop.stop is there", "entry": entry}
         return {"status": "ran", "entry": entry}
@@ -658,7 +689,7 @@ class DevLoop:
         while max_steps is None or steps < max_steps:
             steps += 1
             last = self.once()
-            if last["status"] in ("stopped", "budget_stop"):
+            if last["status"] == "stopped":
                 self.log(f"devloop: ending: {last['why']}")
                 return last
             if last["status"] != "ran":
@@ -722,9 +753,19 @@ def ties(best: dict) -> list[dict]:
     return out
 
 
-def report_lines(history: list[dict], since: str | None = None, *, hard_stop: float = DEFAULTS["hard_stop_usd"],
-                 day_cap: float = DEFAULTS["day_cap_usd"], today: str | None = None,
-                 spent_total: float | None = None, remaining: float | None = None) -> list[str]:
+def _left_text(remaining) -> str:
+    """claudeapi.remaining() for the report: what its ledger still allows (its own caps; we set none)."""
+    if remaining is None:
+        return ""
+    if not isinstance(remaining, dict):
+        remaining = {"total": remaining}
+    if not remaining:
+        return ", the claudeapi ledger has no cap set"
+    return ", claudeapi ledger left: " + ", ".join(f"{k} ${float(v):.2f}" for k, v in sorted(remaining.items()))
+
+
+def report_lines(history: list[dict], since: str | None = None, *, today: str | None = None,
+                 spent_total: float | None = None, remaining=None) -> list[str]:
     """The loop's report: verdict line, pass rates per mix and arm (by area and level), money, the best mix per
     area so far, then Workflow-and-architecture questions where a cheaper mix ties a pricier one."""
     today = today or time.strftime("%Y-%m-%d")
@@ -733,9 +774,10 @@ def report_lines(history: list[dict], since: str | None = None, *, hard_stop: fl
     money_hist = [e for e in history if bool(e.get("dry")) == dry]
     spent_today = sum(float(e.get("cost_usd") or 0) for e in money_hist if e.get("day") == today)
     total = spent_total if spent_total is not None else sum(float(e.get("cost_usd") or 0) for e in money_hist)
-    left = remaining if remaining is not None else max(0.0, hard_stop - total)
-    money = (f"${spent_today:.2f} spent today (cap ${day_cap:g}), ${total:.2f} in all, ${left:.2f} left before the "
-             f"${hard_stop:g} stop" + (" (dry run: fake money)" if dry else ""))
+    credit_out = sum(1 for e in hist if e.get("stopped") == "credit_out")
+    money = (f"${spent_today:.2f} spent today, ${total:.2f} in all (no cap of ours){_left_text(remaining)}"
+             + (f"; {credit_out} run(s) stopped on credit_out" if credit_out else "")
+             + (" (dry run: fake money)" if dry else ""))
     if not hist:
         return [f"Verdict: no test runs yet{' since ' + since if since else ''}. {money}."]
     agg = _agg(hist)
@@ -782,12 +824,10 @@ def main(argv=None) -> int:
     g.add_argument("--loop", action="store_true")
     g.add_argument("--report", action="store_true")
     ap.add_argument("--dry", action="store_true", help="offline: fakeclaude and scripted adapters, fake money")
-    ap.add_argument("--max-usd-day", type=float, default=DEFAULTS["day_cap_usd"])
-    ap.add_argument("--hard-stop", type=float, default=DEFAULTS["hard_stop_usd"])
     ap.add_argument("--max-runs-day", type=int, default=DEFAULTS["max_runs_day"])
     ap.add_argument("--sleep", type=float, default=DEFAULTS["sleep_s"])
     ap.add_argument("--cases-per-run", type=int, default=DEFAULTS["cases_per_run"])
-    ap.add_argument("--matrix", default="default", help="default | api | groq")
+    ap.add_argument("--matrix", default="default", help="default | api | groq | subjects")
     ap.add_argument("--with-devices", action="store_true", help="include local_live_api_plan (live phones)")
     ap.add_argument("--batch", action="store_true", help="price estimates at the Message Batches half price")
     ap.add_argument("--rpm", type=float, default=DEFAULTS["rpm"])
@@ -800,11 +840,13 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     runs_dir = Path(a.runs_dir) if a.runs_dir else (Path(tempfile.mkdtemp(prefix="geeg-devloop-dry-")) if a.dry
                                                      else adapters_mod.root() / "split" / "loop")
-    cfg = {"day_cap_usd": a.max_usd_day, "hard_stop_usd": a.hard_stop, "max_runs_day": a.max_runs_day,
+    cfg = {"max_runs_day": a.max_runs_day,
            "sleep_s": a.sleep, "cases_per_run": a.cases_per_run, "with_devices": a.with_devices, "batch": a.batch,
            "rpm": a.rpm}
     if a.report:
-        print("\n".join(report_lines(read_history(runs_dir), a.since, hard_stop=a.hard_stop, day_cap=a.max_usd_day)))
+        api, _ = (None, "") if a.dry else load_api()
+        rem = Pacer(DEFAULTS, api).remaining() if api is not None else None
+        print("\n".join(report_lines(read_history(runs_dir), a.since, remaining=rem)))
         return 0
     config = read_config(a.config)
     cases = splitarms.load_cases(a.bank, levels=())
@@ -812,7 +854,7 @@ def main(argv=None) -> int:
     matrix = build_matrix(cases, name=a.matrix, config=config, regression_ids=reg)
     if a.dry:
         from .fakeclaude import FakeClaudeApi
-        api, why = FakeClaudeApi(_dry_responder, budget_usd=200.0), ""
+        api, why = FakeClaudeApi(_dry_responder, budget_usd=None), ""
     else:
         api, why = load_api()
         if api is None:
@@ -822,14 +864,9 @@ def main(argv=None) -> int:
     print(f"devloop: {len(matrix)} combos, runs in {runs_dir}")
     res = dl.once() if a.once else dl.loop(a.max_steps)
     print(f"devloop: {res['status']}" + (f" ({res['why']})" if res.get("why") else ""))
-    rem = None
-    if api is not None:
-        try:
-            rem = min(float(api.remaining()), a.hard_stop - float(api.spent(None)))
-        except Exception:                               # noqa: BLE001
-            rem = None
-    print("\n".join(report_lines(dl.history(), a.since, hard_stop=a.hard_stop, day_cap=a.max_usd_day, remaining=rem)))
-    return 0 if res["status"] in ("ran", "nothing", "day_limit", "stopped") else 3
+    rem = dl.pacer.remaining()
+    print("\n".join(report_lines(dl.history(), a.since, remaining=rem)))
+    return 0 if res["status"] in ("ran", "nothing", "day_limit", "stopped", "credit_out", "rate_limited") else 3
 
 
 if __name__ == "__main__":

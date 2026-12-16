@@ -20,7 +20,7 @@ import json
 import re
 import string
 
-from . import contract
+from . import codeops, contract
 
 VOTES_HARD = {"start": 2, "max": 3, "lead": 2}
 TRAVEL_MIN = 10                     # minutes between errands when the card gives none
@@ -29,8 +29,9 @@ DEFAULT_ERRAND_MIN = 30             # minutes for an errand whose length the car
 # ---------- the prompt ----------
 _PLAN_PROMPT_COPY = """\
 You plan a job for a group of small models. You do not answer the job. You cut it into steps that small
-models (1B to 9B) can each answer in one short, checkable reply. Code checks every reply and a laptop
-model joins them at the end.
+models (1B to 9B) can each answer in one short, checkable reply. Code checks every reply, then the pipeline
+itself joins the answers and checks the whole answer: never add a step that merges, combines, reviews or
+checks earlier steps.
 
 JOB
 Goal: $goal
@@ -47,11 +48,16 @@ HOW TO PLAN
 4. Every deliverable above must be named in the title of at least one step.
 5. A step may use only the results of earlier steps (deps). No loops.
 6. If a step is arithmetic, dates, counting, sorting or scheduling, code can do it: set "code_able": true
-   and give "code": {"op": "calc" | "dates" | "sort" | "count" | "schedule", "args": {...}}.
+   and give "code": {"op": ..., "args": {...}}. The only ops that exist are: $ops.
+   Never invent another op; if none fits, set "code_able": false and a model does the step.
 7. For a coding job you write NO code. Name each function, its signature and its tests; one step per
-   function, then a step for the tests.
+   function. Every code step MUST carry "tests": a few lines of Python asserts that call the function
+   (for example "assert add(2, 3) == 5"), so code can run them. Then a step for the tests.
 8. Do NOT put the final answer, or a guess at it, anywhere in the plan.
 9. Never copy slot tokens such as P_1 or P_2 into a step. They stand for personal words that stay private.
+10. "accept": the rules the WHOLE final answer must keep, copied word for word from the goal (word or
+   length limits, the form asked for such as "the app, not an outline", what must be included). The
+   pipeline gives them to the model that joins the answers and checks them at the end.
 
 EACH STEP
   "id": "s1", "s2", ... in order
@@ -63,11 +69,12 @@ EACH STEP
   "schema": a small JSON schema, only when format is json
   "deps": ids of earlier steps whose results it needs
   "code_able": true or false, and "code" when true
+  "tests": for a code step, Python asserts that call its function (required for code steps)
   "checks": optional, from hard, format, math, dates, exec, checker, votes
 
 REPLY WITH JSON ONLY, no words before or after:
-{"facts": ["..."], "trap": "...", "steps": [{"id": "s1", "kind": "extract", "size": "S", "title": "...",
- "format": "short_text", "deps": [], "code_able": false}]}
+{"facts": ["..."], "trap": "...", "accept": ["..."], "steps": [{"id": "s1", "kind": "extract", "size": "S",
+ "title": "...", "format": "short_text", "deps": [], "code_able": false}]}
 """
 PROMPT_FILE = contract.TEMPLATE_DIR / "plan.trap.v1.txt"
 
@@ -88,7 +95,24 @@ def fill_prompt(card: dict, prompt: str | None = None) -> str:
         goal=card.get("goal", ""), kind=card.get("kind", ""), level=card.get("level", ""),
         budget_s=card.get("budget_s", 300), deliverables="; ".join(card.get("deliverables") or []) or "(none named)",
         constraints="; ".join(card.get("constraints") or []) or "(none)", max_steps=contract.MAX_STEPS,
-        kinds=", ".join(contract.KINDS), formats=", ".join(contract.FORMATS))
+        kinds=", ".join(contract.KINDS), formats=", ".join(contract.FORMATS), ops=ops_line())
+
+
+# ---------- the code ops a plan may name (F5: the planner once invented op "exec") ----------
+OP_HINTS = {"calc": '{"expr": "(1.10 - 1.00) / 2"}', "count": '{"items": [...], "of": x} or {"text": "..."}',
+            "date_add": '{"date": "2026-12-16T09:00", "minutes": 90}', "dates": "same as date_add",
+            "exec_tests": '{"code": "...", "tests": "..."}', "extract_code": '{"text": "..."}',
+            "schedule": '{"errands": [{"name", "minutes", "start" or "deadline"}], "travel_min": 10}',
+            "sort": '{"items": [...], "reverse": false}'}
+
+
+def known_ops() -> list[str]:
+    """The ops codeops really has, sorted."""
+    return sorted(codeops.OPS)
+
+
+def ops_line() -> str:
+    return "; ".join(f"{op} {OP_HINTS[op]}" if op in OP_HINTS else op for op in known_ops())
 
 
 # ---------- parse ----------
@@ -139,6 +163,10 @@ def _one_step(r: dict, sid: str, deps: list[str], job: str) -> dict:
     raw_checks = r.get("checks") if isinstance(r.get("checks"), list) else []
     checks = [c for c in raw_checks if isinstance(c, str) and (c in contract.CHECKS or c.startswith("exec"))] or None
     code = r.get("code") if isinstance(r.get("code"), dict) else None
+    vars_ = dict(r.get("vars")) if isinstance(r.get("vars"), dict) else {}
+    tests = _tests_text(r.get("tests"))
+    if tests and not vars_.get("tests"):
+        vars_["tests"] = tests
     try:
         max_tokens = max(1, min(2000, int(r.get("max_tokens") or 300)))
     except (TypeError, ValueError):
@@ -146,13 +174,60 @@ def _one_step(r: dict, sid: str, deps: list[str], job: str) -> dict:
     s = contract.step(sid, kind, str(r.get("title") or r.get("task") or "").strip(), size=size,
                       text=str(r.get("text") or ""), deps=deps, format=fmt, schema=schema, checks=checks,
                       code_able=bool(r.get("code_able")), code=code, max_tokens=max_tokens,
-                      lang=r.get("lang") if isinstance(r.get("lang"), str) else None, vars=r.get("vars") if isinstance(r.get("vars"), dict) else None)
+                      lang=r.get("lang") if isinstance(r.get("lang"), str) else None, vars=vars_ or None)
+    if is_code_step(s) and step_tests(s) and not any(str(c).startswith("exec") for c in s["checks"]):
+        s["checks"].append("exec")                     # the planner gave tests: run them
     if isinstance(r.get("votes"), dict):                # only whole numbers; check() judges the ranges
         s["votes"].update({k: v for k, v in r["votes"].items()
                            if k in ("start", "max", "lead") and isinstance(v, int) and not isinstance(v, bool)})
     s["job"] = job
     return s
 
+
+def _tests_text(t) -> str:
+    """A step's tests as one block of Python: a string, or a list of assert lines."""
+    if isinstance(t, list):
+        return "\n".join(str(x).strip() for x in t if str(x).strip())
+    return t.strip() if isinstance(t, str) else ""
+
+
+def is_code_step(s: dict) -> bool:
+    return (s.get("output") or {}).get("format") == "code" or s.get("kind") == "code"
+
+
+def step_tests(s: dict, check: str = "exec") -> str:
+    """The tests an exec check of this step would run (verify.check_exec's lookup), or ""."""
+    vars_ = s.get("vars") or {}
+    name = check.split(":", 1)[1] if ":" in check else ""
+    return str((vars_.get(name) if name else None) or vars_.get("tests") or "").strip()
+
+
+_WRITES_TESTS = re.compile(r"^\W*(?:write|add|create|make|list|name)\s+(?:the\s+|some\s+|a\s+few\s+|\d+\s+)?"
+                           r"(?:unit\s*|unittest\s+|pytest\s+|test\s+)?(?:tests?|test cases?)\b", re.I)
+
+
+def writes_tests(s: dict) -> bool:
+    """A step whose job is to write the tests themselves: there is nothing to run them against yet."""
+    return bool(_WRITES_TESTS.search(str(s.get("title") or "")))
+
+
+def untested_exec(s: dict) -> list[str]:
+    """The exec checks of a step that have no tests to run."""
+    return [c for c in s.get("checks") or [] if str(c).startswith("exec") and not step_tests(s, str(c))]
+
+
+def downgrade_untested(s: dict) -> bool:
+    """F1: an exec check with nothing to run becomes a checker (a code step that scores 0.3 forever helps no one).
+    True when the step changed."""
+    if not untested_exec(s):
+        return False
+    out = []
+    for c in s["checks"]:
+        c = "checker" if str(c).startswith("exec") and not step_tests(s, str(c)) else c
+        if c not in out:
+            out.append(c)
+    s["checks"] = out
+    return True
 
 def parse(text: str, *, job: str, goal: str, planner: str = "L1") -> dict:
     """plan.v1 from a planner's reply: JSON in or out of a code fence, an object with "steps" or a bare list.
@@ -174,11 +249,98 @@ def parse(text: str, *, job: str, goal: str, planner: str = "L1") -> dict:
         deps = [new_id[str(x)] for x in raw_deps if str(x) in new_id]      # earlier steps only
         steps.append(_one_step(r, sid, list(dict.fromkeys(deps)), job))
         new_id.setdefault(str(r.get("id", sid)), sid)
+    untested = []
+    for st in steps:                                    # F1: an exec check with no tests becomes a checker
+        if not st.get("code_able") and downgrade_untested(st) and is_code_step(st) and not writes_tests(st):
+            untested.append(st["id"])
     meta = d if isinstance(d, dict) else {}
     facts = [str(f) for f in meta.get("facts") or []] if isinstance(meta.get("facts"), list) else []
-    return contract.plan(job, goal, steps, planner=planner, facts=facts, trap=str(meta.get("trap") or ""),
-                         merge_style=(meta.get("merge") or {}).get("style", "answer")
-                         if isinstance(meta.get("merge"), dict) else "answer")
+    acc = meta.get("accept")
+    acc = [acc] if isinstance(acc, str) else acc
+    accept = [str(a).strip() for a in acc if str(a).strip()] if isinstance(acc, list) else []
+    p = contract.plan(job, goal, steps, planner=planner, facts=facts, trap=str(meta.get("trap") or ""),
+                      merge_style=(meta.get("merge") or {}).get("style", "answer")
+                      if isinstance(meta.get("merge"), dict) else "answer", accept=accept[:8])
+    if untested:
+        p["untested"] = untested                        # make() asks the planner once for their tests
+    return p
+
+
+# ---------- plan-level merge and check steps (F4: the pipeline merges and checks itself) ----------
+_MERGE_TITLE = re.compile(r"\b(?:merge|combine|assemble|compile|join|integrate|put together|bring together|stitch)\b"
+                          r".{0,80}\b(?:results?|answers?|outputs?|steps?|parts?|pieces|sections?|s\d+|above|"
+                          r"everything|all)\b|\bfinal (?:answer|response|output|report|reply)\b", re.I | re.S)
+_CHECK_TITLE = re.compile(r"^\W*(?:check|verify|review|validate|proofread|double[- ]check|cross[- ]check|"
+                          r"confirm|audit|critique)\b", re.I)
+# The title must point at other steps' work ("the results of s1-s3", "the answer above", "from the draft"):
+# "Write the final report for the board" or "Review the contract clauses" are real work, not a merge or check.
+_REFS_OTHERS = re.compile(r"\bs\d+\b|\b(?:results?|answers?|outputs?|findings|steps?|parts?|pieces|sections?|"
+                          r"drafts?|work)\s+(?:of|from|in|above|so far|before)\b|\b(?:the|each|every|all)\s+"
+                          r"(?:previous|earlier|prior|above|other)\b|\babove\b|\bprevious(?:ly)?\b|"
+                          r"\b(?:from|of|using|on)\s+(?:the\s+)?(?:results?|answers?|outputs?|drafts?|findings)\b|"
+                          r"\b(?:all|the)\s+(?:results|answers|outputs|parts|pieces|sections)\b", re.I)
+
+
+def _sole_cover(s: dict, p: dict, card: dict | None) -> bool:
+    """True when the plan would stop covering one of the card's deliverables without step s."""
+    if not card or not card.get("deliverables"):
+        return False
+    rest = _words(" ".join(step_text(o) for o in p.get("steps") or [] if o is not s))
+    every = rest | _words(step_text(s))
+    return any((need := _words(d)) and need & every and not need & rest for d in card["deliverables"])
+
+
+def is_merge_or_check(s: dict, p: dict, card: dict | None = None) -> bool:
+    """A step that only joins or checks what earlier steps wrote: kind merge, or a last step (nothing depends on
+    it) that reads earlier steps and whose title merges, writes the final answer, or checks/reviews the earlier
+    steps' work by name. Never a step that alone covers one of the card's deliverables."""
+    if _sole_cover(s, p, card):
+        return False
+    if s.get("kind") == "merge":
+        return True
+    if not s.get("deps") or s.get("code_able") or is_code_step(s):
+        return False
+    if any(s.get("id") in (o.get("deps") or []) for o in p.get("steps") or []):
+        return False
+    title = str(s.get("title") or "")
+    if not _REFS_OTHERS.search(title):
+        return False
+    return bool(_MERGE_TITLE.search(title) or (s.get("kind") == "check" or _CHECK_TITLE.search(title)))
+
+
+def strip_merge_steps(p: dict, card: dict | None = None) -> list[str]:
+    """Remove plan-level merge and check steps (never the last step left, never the only step covering a card
+    deliverable). Returns the removed ids."""
+    gone: list[str] = []
+    while True:
+        steps = p.get("steps") or []
+        hit = next((s for s in reversed(steps) if is_merge_or_check(s, p, card)), None)
+        if hit is None or len(steps) <= 1:
+            break
+        gone.append(hit["id"])
+        p["steps"] = [s for s in steps if s is not hit]
+        for s in p["steps"]:
+            if hit["id"] in (s.get("deps") or []):
+                s["deps"] = [d for d in s["deps"] if d != hit["id"]]
+                (s.get("inputs") or {})["from"] = list(s["deps"])
+    if gone and isinstance(p.get("merge"), dict):
+        p["merge"]["order"] = [i for i in p["merge"].get("order") or [] if i not in gone]
+    return gone
+
+
+def salvage(p: dict) -> list[str]:
+    """Last-chance fixes before a plan is given up (F1, F5): untested exec checks become checkers and a step
+    naming an op codeops does not have is handed to a model. Returns what changed, one note per fix."""
+    notes = []
+    for s in p.get("steps") or []:
+        op = (s.get("code") or {}).get("op") if s.get("code_able") or s.get("code") else None
+        if op is not None and op not in codeops.OPS:
+            s["code_able"], s["code"] = False, None
+            notes.append(f"{s.get('id')}: unknown op {op!r} handed to a model")
+        if downgrade_untested(s):
+            notes.append(f"{s.get('id')}: exec with no tests became checker")
+    notes += [f"{i}: code step kept without tests (checked by a checker)" for i in p.pop("untested", None) or []]
+    return notes
 
 
 # ---------- code-able steps ----------
@@ -303,7 +465,8 @@ def check(p: dict, card: dict | None = None, *, secrets=(), expected_answer=None
             bad.append(f"{sid}: privacy screen: {why}")
     if expected_answer is not None:                                   # 7: no answer in the plan (tests)
         ans = _norm(str(expected_answer)).strip()
-        whole = _norm(every + " " + " ".join(p.get("facts") or []) + " " + str(p.get("trap") or ""))
+        whole = _norm(every + " " + " ".join(p.get("facts") or []) + " " + str(p.get("trap") or "") + " " +
+                      " ".join(str(a) for a in (p.get("merge") or {}).get("accept") or []))
         if len(ans) >= 2 and f" {ans} " in whole:
             bad.append("the plan contains the expected answer")
     if est_seconds and graph_ok and steps:                            # 8: time fits the budget
@@ -314,6 +477,18 @@ def check(p: dict, card: dict | None = None, *, secrets=(), expected_answer=None
     for s in steps:                                                   # 9: code-able work goes to code
         if s.get("kind") == "calc" and not s.get("code_able") and arithmetic(step_text(s)):
             bad.append(f"{s.get('id')}: arithmetic step not marked code_able")
+    for s in steps:                                                   # F5: only ops codeops really has
+        op = (s.get("code") or {}).get("op")
+        if (s.get("code_able") or s.get("code")) and op and op not in codeops.OPS:
+            bad.append(f"{s.get('id')}: code op {op!r} does not exist; use one of {', '.join(known_ops())} "
+                       f"or set code_able false")
+    for s in steps:                                                   # F1: exec needs tests to run
+        if untested_exec(s):
+            bad.append(f"{s.get('id')}: has an exec check but no tests; give \"tests\" (Python asserts)")
+    if graph_ok and len(steps) > 1:                                   # F4: the pipeline merges and checks itself
+        for s in steps:
+            if is_merge_or_check(s, p, card):
+                bad.append(f"{s.get('id')}: a merge/check step; drop it, the pipeline merges and checks itself")
     return bad
 
 
@@ -432,6 +607,7 @@ def _single_plan(card: dict) -> dict | None:
     kind, fmt = _KIND_STEP.get(card.get("kind"), ("reason", "text"))
     s1 = contract.step("s1", kind, card["goal"], format=fmt, votes=dict(VOTES_HARD), max_tokens=600,
                        lang="python" if fmt == "code" else None)
+    downgrade_untested(s1)                          # F1: no tests to run here, so a checker reads it
     return contract.plan(card.get("id") or "job", card["goal"], [s1], planner="template",
                          budget_s=card.get("budget_s", 300))
 
@@ -467,16 +643,32 @@ def make(card: dict, ask=None, *, secrets=(), expected_answer=None, est_seconds=
         log.append({"event": "no_planner"})
         return None, log
     prompt = fill_prompt(card)
+    tried: list[dict] = []
     for attempt in (1, 2):
+        stripped: list[str] = []
         try:
             p = mark_code_able(parse(ask(prompt), job=card.get("id") or "job", goal=card["goal"], planner=planner))
+            stripped = strip_merge_steps(p, card)
             problems = check(p, card, **kw)
+            if attempt == 1 and p.get("untested"):     # F1: ask once for the tests of every code step
+                problems += [f"{i}: code step has no tests; give \"tests\" (Python asserts that call its function)"
+                             for i in p["untested"]]
         except Exception as e:                          # a planner crash or junk reply counts as a bad plan
             p, problems = None, [f"{type(e).__name__}: {e}"]
-        log.append({"event": "plan", "attempt": attempt, "planner": planner, "ok": not problems,
-                    "problems": problems})
+        ev = {"event": "plan", "attempt": attempt, "planner": planner, "ok": not problems, "problems": problems}
+        if stripped:
+            ev["stripped"] = stripped
+        log.append(ev)
         if not problems:
+            p.pop("untested", None)
             return p, log
+        if p is not None:
+            tried.append(p)
         prompt = fill_prompt(card) + _problem_note(problems)
+    for p in reversed(tried):                           # the newest plan first: fix what code can fix
+        notes = salvage(p)
+        if notes and not check(p, card, **kw):
+            log.append({"event": "salvaged", "fixes": notes})
+            return p, log
     log.append({"event": "give_up", "tag": "plan"})
     return None, log

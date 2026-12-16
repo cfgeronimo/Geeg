@@ -350,7 +350,57 @@ def checker(step: dict, answer: str, ask) -> tuple[bool | None, str]:
     except Exception as e:  # noqa: BLE001  a checker that fails is no verdict, not a fail
         return None, f"the checker did not answer: {str(e)[:80]}"
     ok, reason = _verdict(reply if isinstance(reply, str) else str(reply or ""))
-    return (ok, reason or ("pass" if ok else "fail")) if ok is not None else (None, "the checker's reply could not be read")
+    if ok is None:
+        return None, "the checker's reply could not be read"
+    reason = reason or ("pass" if ok else "fail")
+    return combine_checks([(ok, reason)])
+
+
+# ---------- F7: a fail over trivia is "not sure", not a fail ----------
+TRIVIAL = re.compile(
+    r"\b(?:spaces?|space character|whitespace|white space|spacing|indent(?:ation|ed)?|tabs?|blank lines?|newlines?|"
+    r"line breaks?|capitali[sz](?:ation|ed|e)|upper ?case|lower ?case|case[- ]sensitive|"
+    r"punctuation|commas?|periods?|full stops?|semicolons?|colons?|quotes?|quotation(?: marks)?|apostrophes?|"
+    r"hyphens?|dashes?|formatting|formatted|markdown|bold|italics?|emojis?|wording|worded|"
+    r"phrasing|phrased|stylistic|spelling|spelled|grammar|grammatical|cosmetic|nitpick|"
+    r"verbose|verbosity|concise|brevity|preamble|code fences?|backticks?)\b", re.I)
+# Words that make a complaint about the answer itself, not its look. Generic words such as "minor", "bullet",
+# "heading" or "trailing" are not trivia: "minor arithmetic slip" or "missing the trailing return" are real fails.
+SUBSTANTIVE = re.compile(
+    r"\b(?:wrong|incorrect|inaccurate|false|error|errors|bugs?|crash(?:es)?|exception|fails? to|does not (?:work|run|"
+    r"compile|answer|address|include|cover|contain|list|give|follow)|doesn'?t (?:work|run|compile|answer|address|"
+    r"include|cover|contain|list|give|follow)|miscalculat\w*|calculation|math|arithmetic|sum|total|count|"
+    r"product|result|should be|ought to be|instead of|not \d|only \d+ (?:of|out of)|\d+ (?:of|out of) (?:the )?\d+|"
+    r"required|requires?|requested|asked for|incomplete|partial|truncated|cut off|"
+    r"contradict\w*|not (?:an? )?answer|"
+    r"off[- ]topic|irrelevant|hallucinat\w*|made[- ]up|unsafe|deadline|order)\b", re.I)
+# "missing / omits / lacks X" is a real fail unless X itself is trivia ("missing a trailing period").
+_MISSING = re.compile(r"\b(?:missing|misses|omits?|omitted|omitting|lacks?|lacking|leaves? out|left out|"
+                      r"without|no)\s+((?:\S+\s*){1,3})", re.I)
+
+
+def trivial_reason(why: str) -> bool:
+    """True when a checker's fail reason is only about format or trivia ("omits the space character", "bad
+    capitalization"), not about whether the answer is right. When in doubt it is not trivial."""
+    t = str(why or "")
+    if not TRIVIAL.search(t) or SUBSTANTIVE.search(t):
+        return False
+    return all(TRIVIAL.search(m.group(1)) for m in _MISSING.finditer(t))
+
+
+def combine_checks(results: list[tuple]) -> tuple[bool | None, str]:
+    """One verdict from several checker copies [(ok, reason)]: any pass with no real fail -> pass; a real fail
+    -> fail; every fail trivial or format-only (and no pass) -> None ("not sure"), so a nitpick never kills a step."""
+    got = [(ok, str(why or "")) for ok, why in results if ok is not None]
+    if not got:
+        return None, "no checker verdict"
+    real = [w for ok, w in got if ok is False and not trivial_reason(w)]
+    if real:
+        return False, real[0]
+    passes = [w for ok, w in got if ok is True]
+    if passes:
+        return True, passes[0]
+    return None, "unsure: only trivial or format-only complaints: " + got[0][1][:150]
 
 
 # ---------- V3 votes ----------

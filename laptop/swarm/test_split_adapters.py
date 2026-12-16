@@ -413,7 +413,7 @@ class LoadTest(Base):
         self.assertEqual(d["V1"].members[0].model, "openai/gpt-oss-20b")
         self.assertEqual((d["V1"].size_b, d["L1"].size_b), (2, 9))
         self.assertEqual(d["L1"].members[0].model, "openai/gpt-oss-120b")
-        self.assertEqual((d["X1"].members[0].model, d["X1"].family), ("qwen/qwen3-32b", "qwen"))
+        self.assertEqual((d["X1"].members[0].model, d["X1"].family), ("qwen/qwen3.8-27b", "qwen"))
         self.assertFalse(d["X1"].members[0].caps()["json_schema"])     # Groq's structured outputs are gpt-oss only
         self.assertTrue(d["V1"].members[0].caps()["json_schema"])
         self.assertNotEqual(d["X1"].family, d["V1"].family)
@@ -459,10 +459,12 @@ class ClaudeApiTest(Base):
         with self.assertRaises(ad.Exhausted) as e:
             a.complete("q")
         self.assertGreater(e.exception.until, time.time() + 60)
+        self.assertEqual(e.exception.reason, "credit_out")
         b = ad.ClaudeApi("Y", api=self.api(lambda req: RateLimited("429")), dev_ok=True, guard=no_guard)
         with self.assertRaises(ad.Exhausted) as e2:
             b.complete("q")
         self.assertLess(e2.exception.until, time.time() + 1000)
+        self.assertEqual(e2.exception.reason, "rate_limited")
         c = ad.ClaudeApi("Z", api=self.api(lambda req: ValueError("bad")), dev_ok=True, guard=no_guard)
         with self.assertRaises(ad.AdapterError) as e3:
             c.complete("q")
@@ -518,8 +520,8 @@ class ClaudeApiTest(Base):
         self.assertEqual((mix["L1"].model, mix["X1"].model), ("claude-sonnet-5-5", "claude-haiku-5-5"))
         g = ad.load(profile="groq_then_claude", api=api)
         for k, first, last in (("V1", "openai/gpt-oss-20b", "claude-haiku-5-5"),
-                               ("L1", "openai/gpt-oss-120b", "claude-sonnet-5-5"),
-                               ("X1", "qwen/qwen3-32b", "claude-haiku-5-5")):
+                               ("L1", "openai/gpt-oss-120b", "claude-haiku-5-5"),
+                               ("X1", "qwen/qwen3.8-27b", "claude-haiku-5-5")):
             self.assertEqual((g[k].members[0].model, g[k].members[1].model), (first, last))
             self.assertTrue(g[k].members[1].dev_ok and g[k].members[1].simulated)
         self.assertIsInstance(g["helm"], ad.ClaudeApi)
@@ -534,6 +536,38 @@ class ClaudeApiTest(Base):
         r = d["V2"].complete("What is 2 + 2?")
         self.assertEqual((r["by"], r["text"], r["simulated"]), ("V2/haiku-api", "4", True))
         self.assertEqual(api.calls[0]["tag"], "split-loop")
+
+    def test_real_signature_effort_and_refusal(self):
+        import inspect
+        import claudeapi
+        from split import fakeclaude
+        for name in ("complete", "batch_submit", "batch_results", "spent", "remaining"):
+            real = inspect.signature(getattr(claudeapi, name))
+            self.assertEqual(inspect.signature(getattr(fakeclaude, name)), real, name)
+            self.assertEqual(inspect.signature(getattr(fakeclaude.FakeClaudeApi(), name)), real, name)
+        api = self.api(lambda req: {"stop_reason": "refusal"})
+        a = ad.ClaudeApi("V1", "claude-haiku-4-5", effort="low", api=api, dev_ok=True, guard=no_guard)
+        r = a.complete("q", json_schema={"type": "object"})
+        self.assertEqual((r["text"], r["finish"]), ("", "refusal"))
+        self.assertIsNone(api.calls[0]["effort"])         # Haiku 4.5 takes no effort setting
+        h = ad.ClaudeApi("V2", api=self.api(budget_usd=10.0), dev_ok=True, guard=no_guard).health()
+        self.assertTrue(h["online"])
+        self.assertEqual(h["remaining_usd"], {"total": 10.0})
+        self.assertFalse(ad.ClaudeApi("V3", api=self.api(budget_usd=0.0), dev_ok=True).health()["online"])
+
+    def test_subject_profiles(self):
+        from split import models
+        api = self.api()
+        for m in models.SUBJECTS:
+            with self.subTest(model=m):
+                d = ad.load(profile=models.subject_profile(m), api=api)
+                self.assertEqual(set(d), {"V1", "V2", "V3", "L1", "X1", "helm", "code"})
+                for k in ("V1", "V2", "V3", "L1", "helm"):
+                    self.assertEqual(d[k].model, m)
+                    self.assertTrue(d[k].dev_ok)
+                self.assertTrue(d["V1"].simulated and not d["helm"].simulated)
+                self.assertEqual(d["helm"].effort, models.effort_for(m, "medium"))
+                self.assertNotEqual(d["X1"].family, d["V1"].family)
 
     def test_live_profile_keeps_paid_dev_refused(self):
         e = {"id": "C9", "type": "claude_api", "model": "claude-haiku-5-5"}

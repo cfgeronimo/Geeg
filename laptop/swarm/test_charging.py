@@ -1,7 +1,11 @@
 """Charging rotation rule, charge readings and the USB drop log (no phones)."""
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import charging as c
+import phonelog
 
 
 class RotationTest(unittest.TestCase):
@@ -50,7 +54,8 @@ class ReadingTest(unittest.TestCase):
             if serial is None:
                 return "List of devices attached\na\tdevice\nb\toffline\n"
             return "l=50 s=Charging i=-400000 u=450000"
-        out = c.once(workers, adb, c.UsbWatch(), log=logs.append)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(phonelog, "ROOT", Path(tmp) / "workers"):
+            out = c.once(workers, adb, c.UsbWatch(), log=logs.append)       # phone logs go to a temp dir only
         self.assertEqual(list(out), ["P1"])
         self.assertTrue(logs[0].startswith("usb: 1 phones (P1)"))
         self.assertIn("total 450 mA", logs[1])

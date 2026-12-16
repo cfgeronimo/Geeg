@@ -221,7 +221,10 @@ def run_arms(cases: list[dict], ads: dict, *, run: str, arms=ARMS, runs_dir=RUNS
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / RESULTS).write_text("", encoding="utf-8")
     rows = []
+    paused = ""
     for case in cases:
+        if paused:
+            break
         for arm in arms:
             kw = {"arm": arm, "names": names, "budget_s": budget_s, "expected_answer": case.get("ideal"),
                   "tests": case.get("tests")}
@@ -233,6 +236,8 @@ def run_arms(cases: list[dict], ads: dict, *, run: str, arms=ARMS, runs_dir=RUNS
             except Exception as e:                      # noqa: BLE001 - one broken case never stops the batch
                 rep = {"answer": "", "tags": ["route"], "error": f"{type(e).__name__}: {e}"[:300],
                        "seconds": round(time.monotonic() - t0, 2), "simulated": False}
+                if credit_out(e):                       # the Claude credit or ledger cap is spent: pause, report
+                    paused = rep["error"]
             ok, how = grade(case, rep.get("answer") or "")
             row = {"run": run, "case": case.get("id"), "area": case.get("area"), "level": case.get("level"),
                    "arm": arm, "pass": ok, "grade": how, "answer": rep.get("answer") or "",
@@ -249,7 +254,21 @@ def run_arms(cases: list[dict], ads: dict, *, run: str, arms=ARMS, runs_dir=RUNS
             if log:
                 log(f"split arms: {row['case']} {arm} {'pass' if ok else 'fail' if ok is False else 'open'} "
                     f"{row['seconds']} s{' (simulated)' if row['simulated'] else ''}")
+            if paused:
+                if log:
+                    log(f"split arms: paused, the Claude budget is spent ({paused}); {len(rows)} rows kept")
+                break
     return rows
+
+
+def credit_out(e: BaseException) -> bool:
+    """claudeapi.BudgetExhausted, raw or as the adapters' Exhausted(reason "credit_out"), anywhere in the chain."""
+    seen = 0
+    while e is not None and seen < 8:
+        if type(e).__name__ == "BudgetExhausted" or getattr(e, "reason", "") == "credit_out":
+            return True
+        e, seen = e.__cause__ or e.__context__, seen + 1
+    return False
 
 
 # ---------- the summary ----------

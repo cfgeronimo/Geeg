@@ -173,7 +173,7 @@
      "usage_path": "{root}/split/groq-usage.json",
      "simulated": true,
      "label": "groq",
-     "model": "qwen/qwen3-32b",
+     "model": "qwen/qwen3.8-27b",
      "family": "qwen",
      "caps": {
       "json_schema": false
@@ -513,7 +513,7 @@
    ]
   },
   "groq_then_claude": {
-   "note": "Free Groq first; when a Groq model runs out its chain hands over to the Claude API (Haiku 5.5, Sonnet 5.5 for the laptop model). Opus 5.5 plans in arm C.",
+   "note": "Free Groq first; when a Groq model's quota is gone its chain falls through (Exhausted) to the Claude API: Haiku 5.5 for every stand-in, the laptop model included. Opus 5.5 plans in arm C.",
    "purpose": "test",
    "chain_state": "{root}/split/chain-state.json",
    "templates": {
@@ -555,7 +555,7 @@
      "usage_path": "{root}/split/groq-usage.json",
      "simulated": true,
      "label": "groq",
-     "model": "qwen/qwen3-32b",
+     "model": "qwen/qwen3.8-27b",
      "family": "qwen",
      "caps": {
       "json_schema": false
@@ -573,15 +573,6 @@
      "tag": "split-loop",
      "simulated": true,
      "label": "haiku-api"
-    },
-    "sonnet_api": {
-     "type": "claude_api",
-     "model": "claude-sonnet-5-5",
-     "effort": "low",
-     "family": "claude-sonnet",
-     "tag": "split-loop",
-     "simulated": true,
-     "label": "sonnet-api"
     }
    },
    "adapters": [
@@ -650,7 +641,7 @@
        "use": "groq_120b"
       },
       {
-       "use": "sonnet_api"
+       "use": "haiku_api"
       }
      ],
      "size_b": 9,
@@ -830,6 +821,766 @@
      ],
      "simulated": false,
      "note": "the planner under test in arm C: real Opus, not a stand-in"
+    },
+    {
+     "id": "code",
+     "type": "code",
+     "roles": [
+      "step",
+      "check"
+     ]
+    }
+   ]
+  },
+  "subject_fable_5_2": {
+   "note": "Test subject claude-fable-5-2: it stands in for the worker phones and the laptop model and plans in arm C (helm). X1 checks with claude-sonnet-5-5 (another family). Cost paid_dev (tag split-loop).",
+   "purpose": "test",
+   "subject": "claude-fable-5-2",
+   "templates": {
+    "subject": {
+     "type": "claude_api",
+     "model": "claude-fable-5-2",
+     "effort": "low",
+     "family": "claude-fable",
+     "tag": "split-loop",
+     "simulated": true,
+     "label": "fable_5_2"
+    }
+   },
+   "adapters": [
+    {
+     "id": "V1",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V2",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V3",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "L1",
+     "use": "subject",
+     "size_b": 9,
+     "roles": [
+      "step",
+      "plan",
+      "merge",
+      "check"
+     ],
+     "stand_in_for": "the 9B laptop model"
+    },
+    {
+     "id": "X1",
+     "type": "claude_api",
+     "model": "claude-sonnet-5-5",
+     "effort": "low",
+     "family": "claude-sonnet",
+     "tag": "split-loop",
+     "simulated": true,
+     "size_b": 4,
+     "roles": [
+      "check"
+     ],
+     "stand_in_for": "an other-family checker phone"
+    },
+    {
+     "id": "helm",
+     "type": "claude_api",
+     "model": "claude-fable-5-2",
+     "effort": "medium",
+     "family": "claude-fable",
+     "tag": "split-loop",
+     "roles": [
+      "plan"
+     ],
+     "simulated": false,
+     "note": "the subject as arm C's planner"
+    },
+    {
+     "id": "code",
+     "type": "code",
+     "roles": [
+      "step",
+      "check"
+     ]
+    }
+   ]
+  },
+  "subject_opus_5_5": {
+   "note": "Test subject claude-opus-5-5: it stands in for the worker phones and the laptop model and plans in arm C (helm). X1 checks with claude-sonnet-5-5 (another family). Cost paid_dev (tag split-loop).",
+   "purpose": "test",
+   "subject": "claude-opus-5-5",
+   "templates": {
+    "subject": {
+     "type": "claude_api",
+     "model": "claude-opus-5-5",
+     "effort": "low",
+     "family": "claude-opus",
+     "tag": "split-loop",
+     "simulated": true,
+     "label": "opus_5_5"
+    }
+   },
+   "adapters": [
+    {
+     "id": "V1",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V2",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V3",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "L1",
+     "use": "subject",
+     "size_b": 9,
+     "roles": [
+      "step",
+      "plan",
+      "merge",
+      "check"
+     ],
+     "stand_in_for": "the 9B laptop model"
+    },
+    {
+     "id": "X1",
+     "type": "claude_api",
+     "model": "claude-sonnet-5-5",
+     "effort": "low",
+     "family": "claude-sonnet",
+     "tag": "split-loop",
+     "simulated": true,
+     "size_b": 4,
+     "roles": [
+      "check"
+     ],
+     "stand_in_for": "an other-family checker phone"
+    },
+    {
+     "id": "helm",
+     "type": "claude_api",
+     "model": "claude-opus-5-5",
+     "effort": "medium",
+     "family": "claude-opus",
+     "tag": "split-loop",
+     "roles": [
+      "plan"
+     ],
+     "simulated": false,
+     "note": "the subject as arm C's planner"
+    },
+    {
+     "id": "code",
+     "type": "code",
+     "roles": [
+      "step",
+      "check"
+     ]
+    }
+   ]
+  },
+  "subject_opus_4_8": {
+   "note": "Test subject claude-opus-4-8: it stands in for the worker phones and the laptop model and plans in arm C (helm). X1 checks with claude-sonnet-5-5 (another family). Cost paid_dev (tag split-loop).",
+   "purpose": "test",
+   "subject": "claude-opus-4-8",
+   "templates": {
+    "subject": {
+     "type": "claude_api",
+     "model": "claude-opus-4-8",
+     "effort": "low",
+     "family": "claude-opus",
+     "tag": "split-loop",
+     "simulated": true,
+     "label": "opus_4_8"
+    }
+   },
+   "adapters": [
+    {
+     "id": "V1",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V2",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V3",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "L1",
+     "use": "subject",
+     "size_b": 9,
+     "roles": [
+      "step",
+      "plan",
+      "merge",
+      "check"
+     ],
+     "stand_in_for": "the 9B laptop model"
+    },
+    {
+     "id": "X1",
+     "type": "claude_api",
+     "model": "claude-sonnet-5-5",
+     "effort": "low",
+     "family": "claude-sonnet",
+     "tag": "split-loop",
+     "simulated": true,
+     "size_b": 4,
+     "roles": [
+      "check"
+     ],
+     "stand_in_for": "an other-family checker phone"
+    },
+    {
+     "id": "helm",
+     "type": "claude_api",
+     "model": "claude-opus-4-8",
+     "effort": "medium",
+     "family": "claude-opus",
+     "tag": "split-loop",
+     "roles": [
+      "plan"
+     ],
+     "simulated": false,
+     "note": "the subject as arm C's planner"
+    },
+    {
+     "id": "code",
+     "type": "code",
+     "roles": [
+      "step",
+      "check"
+     ]
+    }
+   ]
+  },
+  "subject_sonnet_5_5": {
+   "note": "Test subject claude-sonnet-5-5: it stands in for the worker phones and the laptop model and plans in arm C (helm). X1 checks with claude-haiku-5-5 (another family). Cost paid_dev (tag split-loop).",
+   "purpose": "test",
+   "subject": "claude-sonnet-5-5",
+   "templates": {
+    "subject": {
+     "type": "claude_api",
+     "model": "claude-sonnet-5-5",
+     "effort": "low",
+     "family": "claude-sonnet",
+     "tag": "split-loop",
+     "simulated": true,
+     "label": "sonnet_5_5"
+    }
+   },
+   "adapters": [
+    {
+     "id": "V1",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V2",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V3",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "L1",
+     "use": "subject",
+     "size_b": 9,
+     "roles": [
+      "step",
+      "plan",
+      "merge",
+      "check"
+     ],
+     "stand_in_for": "the 9B laptop model"
+    },
+    {
+     "id": "X1",
+     "type": "claude_api",
+     "model": "claude-haiku-5-5",
+     "effort": "low",
+     "family": "claude-haiku",
+     "tag": "split-loop",
+     "simulated": true,
+     "size_b": 4,
+     "roles": [
+      "check"
+     ],
+     "stand_in_for": "an other-family checker phone"
+    },
+    {
+     "id": "helm",
+     "type": "claude_api",
+     "model": "claude-sonnet-5-5",
+     "effort": "medium",
+     "family": "claude-sonnet",
+     "tag": "split-loop",
+     "roles": [
+      "plan"
+     ],
+     "simulated": false,
+     "note": "the subject as arm C's planner"
+    },
+    {
+     "id": "code",
+     "type": "code",
+     "roles": [
+      "step",
+      "check"
+     ]
+    }
+   ]
+  },
+  "subject_sonnet_5": {
+   "note": "Test subject claude-sonnet-5: it stands in for the worker phones and the laptop model and plans in arm C (helm). X1 checks with claude-haiku-5-5 (another family). Cost paid_dev (tag split-loop).",
+   "purpose": "test",
+   "subject": "claude-sonnet-5",
+   "templates": {
+    "subject": {
+     "type": "claude_api",
+     "model": "claude-sonnet-5",
+     "effort": "low",
+     "family": "claude-sonnet",
+     "tag": "split-loop",
+     "simulated": true,
+     "label": "sonnet_5"
+    }
+   },
+   "adapters": [
+    {
+     "id": "V1",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V2",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V3",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "L1",
+     "use": "subject",
+     "size_b": 9,
+     "roles": [
+      "step",
+      "plan",
+      "merge",
+      "check"
+     ],
+     "stand_in_for": "the 9B laptop model"
+    },
+    {
+     "id": "X1",
+     "type": "claude_api",
+     "model": "claude-haiku-5-5",
+     "effort": "low",
+     "family": "claude-haiku",
+     "tag": "split-loop",
+     "simulated": true,
+     "size_b": 4,
+     "roles": [
+      "check"
+     ],
+     "stand_in_for": "an other-family checker phone"
+    },
+    {
+     "id": "helm",
+     "type": "claude_api",
+     "model": "claude-sonnet-5",
+     "effort": "medium",
+     "family": "claude-sonnet",
+     "tag": "split-loop",
+     "roles": [
+      "plan"
+     ],
+     "simulated": false,
+     "note": "the subject as arm C's planner"
+    },
+    {
+     "id": "code",
+     "type": "code",
+     "roles": [
+      "step",
+      "check"
+     ]
+    }
+   ]
+  },
+  "subject_sonnet_4_6": {
+   "note": "Test subject claude-sonnet-4-6: it stands in for the worker phones and the laptop model and plans in arm C (helm). X1 checks with claude-haiku-5-5 (another family). Cost paid_dev (tag split-loop).",
+   "purpose": "test",
+   "subject": "claude-sonnet-4-6",
+   "templates": {
+    "subject": {
+     "type": "claude_api",
+     "model": "claude-sonnet-4-6",
+     "effort": "low",
+     "family": "claude-sonnet",
+     "tag": "split-loop",
+     "simulated": true,
+     "label": "sonnet_4_6"
+    }
+   },
+   "adapters": [
+    {
+     "id": "V1",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V2",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V3",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "L1",
+     "use": "subject",
+     "size_b": 9,
+     "roles": [
+      "step",
+      "plan",
+      "merge",
+      "check"
+     ],
+     "stand_in_for": "the 9B laptop model"
+    },
+    {
+     "id": "X1",
+     "type": "claude_api",
+     "model": "claude-haiku-5-5",
+     "effort": "low",
+     "family": "claude-haiku",
+     "tag": "split-loop",
+     "simulated": true,
+     "size_b": 4,
+     "roles": [
+      "check"
+     ],
+     "stand_in_for": "an other-family checker phone"
+    },
+    {
+     "id": "helm",
+     "type": "claude_api",
+     "model": "claude-sonnet-4-6",
+     "effort": "medium",
+     "family": "claude-sonnet",
+     "tag": "split-loop",
+     "roles": [
+      "plan"
+     ],
+     "simulated": false,
+     "note": "the subject as arm C's planner"
+    },
+    {
+     "id": "code",
+     "type": "code",
+     "roles": [
+      "step",
+      "check"
+     ]
+    }
+   ]
+  },
+  "subject_haiku_5_5": {
+   "note": "Test subject claude-haiku-5-5: it stands in for the worker phones and the laptop model and plans in arm C (helm). X1 checks with claude-sonnet-5-5 (another family). Cost paid_dev (tag split-loop).",
+   "purpose": "test",
+   "subject": "claude-haiku-5-5",
+   "templates": {
+    "subject": {
+     "type": "claude_api",
+     "model": "claude-haiku-5-5",
+     "effort": "low",
+     "family": "claude-haiku",
+     "tag": "split-loop",
+     "simulated": true,
+     "label": "haiku_5_5"
+    }
+   },
+   "adapters": [
+    {
+     "id": "V1",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V2",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V3",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "L1",
+     "use": "subject",
+     "size_b": 9,
+     "roles": [
+      "step",
+      "plan",
+      "merge",
+      "check"
+     ],
+     "stand_in_for": "the 9B laptop model"
+    },
+    {
+     "id": "X1",
+     "type": "claude_api",
+     "model": "claude-sonnet-5-5",
+     "effort": "low",
+     "family": "claude-sonnet",
+     "tag": "split-loop",
+     "simulated": true,
+     "size_b": 4,
+     "roles": [
+      "check"
+     ],
+     "stand_in_for": "an other-family checker phone"
+    },
+    {
+     "id": "helm",
+     "type": "claude_api",
+     "model": "claude-haiku-5-5",
+     "effort": "medium",
+     "family": "claude-haiku",
+     "tag": "split-loop",
+     "roles": [
+      "plan"
+     ],
+     "simulated": false,
+     "note": "the subject as arm C's planner"
+    },
+    {
+     "id": "code",
+     "type": "code",
+     "roles": [
+      "step",
+      "check"
+     ]
+    }
+   ]
+  },
+  "subject_haiku_4_5": {
+   "note": "Test subject claude-haiku-4-5: it stands in for the worker phones and the laptop model and plans in arm C (helm). X1 checks with claude-sonnet-5-5 (another family). Cost paid_dev (tag split-loop).",
+   "purpose": "test",
+   "subject": "claude-haiku-4-5",
+   "templates": {
+    "subject": {
+     "type": "claude_api",
+     "model": "claude-haiku-4-5",
+     "effort": null,
+     "family": "claude-haiku",
+     "tag": "split-loop",
+     "simulated": true,
+     "label": "haiku_4_5"
+    }
+   },
+   "adapters": [
+    {
+     "id": "V1",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V2",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V3",
+     "use": "subject",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "L1",
+     "use": "subject",
+     "size_b": 9,
+     "roles": [
+      "step",
+      "plan",
+      "merge",
+      "check"
+     ],
+     "stand_in_for": "the 9B laptop model"
+    },
+    {
+     "id": "X1",
+     "type": "claude_api",
+     "model": "claude-sonnet-5-5",
+     "effort": "low",
+     "family": "claude-sonnet",
+     "tag": "split-loop",
+     "simulated": true,
+     "size_b": 4,
+     "roles": [
+      "check"
+     ],
+     "stand_in_for": "an other-family checker phone"
+    },
+    {
+     "id": "helm",
+     "type": "claude_api",
+     "model": "claude-haiku-4-5",
+     "effort": null,
+     "family": "claude-haiku",
+     "tag": "split-loop",
+     "roles": [
+      "plan"
+     ],
+     "simulated": false,
+     "note": "the subject as arm C's planner"
     },
     {
      "id": "code",

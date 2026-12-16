@@ -50,6 +50,8 @@ SOLO_SYSTEM = "Answer the request directly and completely. No preamble."
 TAGS = ("plan", "step", "vote", "check", "merge", "route", "time", "privacy")
 CHARS_PER_TOKEN = 4                # rough size of a token, for cutting a step's context to limits.ctx_tokens
 CUT = " [cut]"
+CUT_GROW = 2                       # F9: a reply stopped by its length is asked once more with this much more room
+MAX_ROOM = 2000                    # the contract's largest max_tokens for one call
 
 
 class PaidRefused(ValueError):
@@ -207,8 +209,9 @@ class Job:
 
     # ----- every adapter call goes through here -----
     def call(self, a, prompt: str, *, purpose: str, max_tokens: int, step: dict | None = None,
-             timeout_s: float = 90, system: str = "") -> dict:
-        """One adapter call: logged, tokens counted per source (helm apart). Refused marks the job 'privacy'."""
+             timeout_s: float = 90, system: str = "", retry_cut: bool = True) -> dict:
+        """One adapter call: logged, tokens counted per source (helm apart). Refused marks the job 'privacy'.
+        F9: a reply cut off by its length (finish "length") is asked once more with more room."""
         if a.cost == "paid" and not self.allow_paid:
             raise PaidRefused(f"{a.id} is a paid model; cfg did not pick it for this task")
         if is_helm(a) and purpose != "plan":
@@ -234,7 +237,22 @@ class Job:
         self.log.event("call", device=a.id, purpose=purpose, step=sid, step_kind=(step or {}).get("kind"),
                        model=r.get("model"), seconds=r.get("seconds"), simulated=r.get("simulated"),
                        finish=r.get("finish"))
+        if retry_cut and r.get("finish") == "length" and a.id != "code":
+            room = self.more_room(a, max_tokens)
+            if room > int(max_tokens):
+                self.log.event("retry_cut", device=a.id, purpose=purpose, step=sid, max_tokens=room)
+                return self.call(a, prompt, purpose=purpose, max_tokens=room, step=step, timeout_s=timeout_s,
+                                 system=system, retry_cut=False)
         return r
+
+    @staticmethod
+    def more_room(a, max_tokens: int) -> int:
+        """The room for the one retry of a cut-off reply: CUT_GROW times as much, within the adapter's caps."""
+        try:
+            cap = int((a.caps() or {}).get("max_tokens") or MAX_ROOM)
+        except Exception:                               # noqa: BLE001 - an adapter without caps: the contract's cap
+            cap = MAX_ROOM
+        return max(int(max_tokens), min(int(max_tokens) * CUT_GROW, max(cap, int(max_tokens))))
 
     def no_secrets(self, prompt: str, system: str = "") -> None:
         """Last stop before any model: a personal slot value (kept on the N30) in the text refuses the call."""
@@ -475,22 +493,57 @@ class Job:
             self.tag("route")
         return out
 
-    def final_check(self, goal: str, text: str) -> bool | None:
+    def final_check(self, goal: str, text: str, p: dict | None = None) -> bool | None:
+        return self.check_answer(goal, text, p)[0]
+
+    def check_answer(self, goal: str, text: str, p: dict | None = None) -> tuple[bool | None, str]:
+        """The last check of the merged answer -> (ok, why). Cheapest first: hard check, the word limit the job
+        sets, the case's tests (they decide), the code steps' own tests on the merged code, then a checker that
+        sees the job's constraints and acceptance rules. A checker that fails only over trivia is "not sure"."""
+        p = p or {"goal": goal}
+
+        def done(ok, why):
+            self.log.event("check", status={True: "pass", False: "fail"}.get(ok, "unsure"), why=str(why)[:300])
+            return ok, why
+
         why = verify.hard_check(text)
         if why:
-            self.log.event("check", status="fail", why=why)
-            return False
+            return done(False, why)
+        limit = merge.word_limit(p)
+        if limit and merge.prose_words(text) > limit:
+            return done(False, f"{merge.prose_words(text)} words; the job allows at most {limit}")
         if self.tests:
             r = json.loads(codeops.run("exec_tests", {"code": codeops.extract_code(text), "tests": self.tests}))
-            self.log.event("check", status="pass" if r.get("pass") else "fail", why="case tests")
-            return bool(r.get("pass"))
+            return done(bool(r.get("pass")), "case tests" + ("" if r.get("pass") else ": " + r.get("out", "")[-600:]))
+        own = merge.acceptance_tests(p) if (p.get("merge") or {}).get("style") == "code" else ""
+        if own:
+            r = json.loads(codeops.run("exec_tests", {"code": codeops.extract_code(text), "tests": own}))
+            if not r.get("pass"):
+                return done(False, "the steps' tests fail on the merged code: " + r.get("out", "")[-600:])
         merger = self.ads.get(self.merge_id)
         chk = self.checker_for([merger.id] if merger else [])
         if chk is None:
-            return None
-        ok, why = verify.checker({"title": goal}, text, self.ask_fn(chk, "check", CHECK_TOKENS))
-        self.log.event("check", status={True: "pass", False: "fail"}.get(ok, "unsure"), why=why)
-        return ok
+            return (done(True, "the steps' tests pass on the merged code") if own else (None, "no checker"))
+        rules = merge.constraints(p) + merge.accept(p)
+        task = {"title": goal, "inputs": {"text": ("The whole answer must keep:\n" + "\n".join(f"- {c}" for c in rules))
+                                          if rules else ""}}
+        ok, why = verify.checker(task, text, self.ask_fn(chk, "check", CHECK_TOKENS))
+        return done(ok, why)
+
+    def repair(self, p: dict, text: str, why: str) -> str:
+        """F2: one repair pass: the failure goes back to the merge model once. "" when it could not answer."""
+        merger = self.ads.get(self.merge_id)
+        if merger is None or self.left() <= 0:
+            return ""
+        n = MAX_ROOM if (p.get("merge") or {}).get("style") == "code" or "```" in text else MERGE_TOKENS
+        try:
+            fixed = self.call(merger, merge.repair_prompt(p, text, why, n), purpose="merge",
+                              max_tokens=n).get("text", "").strip()
+        except Exception as e:                          # noqa: BLE001 - no repair: the fallback stays
+            self.log.event("repair", status="fail", why=f"{type(e).__name__}: {e}"[:200])
+            return ""
+        self.log.event("repair", status="done", why=str(why)[:300])
+        return fixed
 
     def split(self, card: dict, p: dict | None, kept: dict | None = None) -> dict:
         """Plan (unless given), run, merge, final check, fallback. -> part of the report."""
@@ -501,7 +554,10 @@ class Job:
                 self.log.event("fallback", status="fallback", why="no valid plan")
                 return {"plan": None, "answer": self.solo(self.ads.get(self.merge_id), card["goal"]), "score": None,
                         "fallback": True, "unsure": False}
+            p = self.attach_rules(p, card)
             self.log.event("plan", plan=p, steps=len(p["steps"]))
+        else:
+            p = self.attach_rules(p, card)
         self.run_steps(p, kept)
         merger = self.ads.get(self.merge_id)
         text, merged_ok = "", True
@@ -518,7 +574,13 @@ class Job:
             merged_ok = False
             self.tag("merge")
             self.log.event("merge", status="fail", why=f"{type(e).__name__}: {e}"[:200])
-        final_ok = self.final_check(card["goal"], text) if merged_ok else False
+        final_ok, why = self.check_answer(card["goal"], text, p) if merged_ok else (False, "no merge")
+        if final_ok is False and merged_ok and text.strip():
+            fixed = self.repair(p, text, why)            # F2: one repair pass before any fallback
+            if fixed:
+                ok2, why2 = self.check_answer(card["goal"], fixed, p)
+                if ok2 is not False:
+                    text, final_ok = fixed, ok2
         if final_ok is False and merged_ok:
             self.tag("check")
         sc = merge.score(p, self.verified, card.get("deliverables"), text)
@@ -532,6 +594,15 @@ class Job:
             self.log.event("fallback", status="fallback", score=sc, why="score, check or time")
             text = self.solo(merger, card["goal"])
         return {"plan": p, "answer": text, "score": sc, "fallback": fb, "unsure": unsure}
+
+    @staticmethod
+    def attach_rules(p: dict, card: dict) -> dict:
+        """The card's whole-answer constraints travel with the plan to the merge and the final check (F2)."""
+        cs = [str(c) for c in (card or {}).get("constraints") or [] if str(c).strip()]
+        if cs:
+            p = dict(p)
+            p["constraints"] = list(dict.fromkeys(list(p.get("constraints") or []) + cs))
+        return p
 
     # ----- the report -----
     def report(self, *, route: str, card: dict | None, part: dict, slots: dict) -> dict:

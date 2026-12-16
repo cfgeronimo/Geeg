@@ -44,6 +44,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from . import contract
+from . import models as _models
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_CONFIG = HERE / "adapters.json"
@@ -76,11 +77,14 @@ class AdapterError(RuntimeError):
 
 
 class Exhausted(AdapterError):
-    """A quota is used up: daily cap, HTTP 429, or Claude's usage limit. `until` is when to try again."""
+    """A quota is used up: daily cap, HTTP 429, or Claude's usage limit. `until` is when to try again. `reason`:
+    "quota" (a free tier's daily cap), "rate_limited" (back off, try again soon) or "credit_out" (the Claude API credit
+    or the claudeapi ledger's cap is spent)."""
 
-    def __init__(self, msg: str, until: float | None = None):
+    def __init__(self, msg: str, until: float | None = None, reason: str = "quota"):
         super().__init__(msg)
         self.until = until if until is not None else end_of_day()
+        self.reason = reason
 
 
 # ---------- privacy guard ----------
@@ -559,16 +563,21 @@ STOP_REASONS = {"end_turn": "stop", "stop_sequence": "stop", "max_tokens": "leng
 
 
 class ClaudeApi(Adapter):
-    """Claude via claudeapi.complete(). Counts as cost "paid_dev"; leaves home, so the privacy guard runs first.
-    BudgetExhausted -> Exhausted (until midnight) and RateLimited -> Exhausted (15 min), so a Chain falls through."""
+    """Claude via claudeapi.complete() (the real signature: complete(prompt, *, model, system, max_tokens,
+    json_schema, effort, cache_system, timeout_s, tag)). Counts as cost "paid_dev"; leaves home, so the privacy
+    guard runs first. We set no spending cap of our own: claudeapi keeps the key and the ledger.
+    BudgetExhausted (credit or ledger cap) -> Exhausted(reason "credit_out", until midnight) and RateLimited ->
+    Exhausted(reason "rate_limited", 15 min), so a Chain falls through to its next member. A refusal comes back as
+    finish "refusal" (empty text), never as an error."""
 
-    def __init__(self, id: str, model: str = "claude-haiku-5-5", *, effort: str = "low", tag: str = "split-loop",
+    def __init__(self, id: str, model: str = "claude-haiku-5-5", *, effort: str | None = "low", tag: str = "split-loop",
                  api=None, dev_ok: bool = False, cache_system: bool = True, family: str = "claude",
                  cost: str = "paid_dev", **kw):
         kw.setdefault("roles", ("step", "check"))
         kw.setdefault("caps", {"ctx": 200000, "json_schema": True, "max_tokens": 8000})
         super().__init__(id, family=family, cost=cost, leaves_home=True, **kw)
-        self.model, self.effort, self.tag, self.api = model, effort, tag, api
+        self.model, self.tag, self.api = model, tag, api
+        self.effort = _models.effort_for(model, effort)
         self.dev_ok, self.cache_system = bool(dev_ok), cache_system
 
     @property
@@ -586,8 +595,10 @@ class ClaudeApi(Adapter):
     def health(self) -> dict:
         h = {**super().health(), "model": self.model, "allowed": self.allowed()}
         try:
-            h["remaining_usd"] = float(self.module().remaining())
-            h["online"] = h["remaining_usd"] > 0
+            room = self.module().remaining(self.tag)
+            room = room if isinstance(room, dict) else {"total": float(room)}
+            h["remaining_usd"] = {k: float(v) for k, v in room.items()}
+            h["online"] = all(v > 0 for v in h["remaining_usd"].values())
         except Exception:                               # noqa: BLE001 - absent module or ledger: just offline
             h["online"] = False
         return h
@@ -609,15 +620,17 @@ class ClaudeApi(Adapter):
                              timeout_s=timeout_s, tag=self.tag)
         except Exception as e:                          # noqa: BLE001 - mapped below
             if _is(e, api, "BudgetExhausted"):
-                raise Exhausted(f"{self.id}: Claude API budget used up ({str(e)[:120]})") from e
+                raise Exhausted(f"{self.id}: Claude API credit_out ({str(e)[:120]})", reason="credit_out") from e
             if _is(e, api, "RateLimited"):
-                raise Exhausted(f"{self.id}: Claude API rate limit", until=time.time() + 900) from e
+                raise Exhausted(f"{self.id}: Claude API rate limit", until=time.time() + 900,
+                                reason="rate_limited") from e
             raise AdapterError(f"{self.id}: {type(e).__name__}: {str(e)[:200]}") from e
         if not isinstance(r, dict):
             raise AdapterError(f"{self.id}: claudeapi returned {type(r).__name__}")
         tin = _int(r.get("tokens_in")) + _int(r.get("cache_read")) + _int(r.get("cache_write"))
+        stop = str(r.get("stop_reason") or "end_turn")
         out = self.result(str(r.get("text") or "").strip(), model=str(r.get("model") or self.model),
-                          finish=STOP_REASONS.get(str(r.get("stop_reason") or "end_turn"), str(r.get("stop_reason"))),
+                          finish=STOP_REASONS.get(stop, stop),
                           tokens_in=tin, tokens_out=_int(r.get("tokens_out")), seconds=time.monotonic() - t0)
         try:
             out["cost_usd"] = round(float(r.get("cost_usd") or 0.0), 6)
