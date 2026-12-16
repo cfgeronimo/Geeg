@@ -362,12 +362,12 @@ class HelmTest(unittest.TestCase):
         meta = e.turn(cid, "again?", {}, lambda ev, d: evs.append((ev, d)))
         self.assertNotEqual(meta["worker"], "Claude")
         self.assertIn("limit", meta["helm_error"])
+        self.assertEqual(m.conversation(cid)["messages"][-1]["content"], "local answer")
         h.set(on=True)
         h.opener = FakeClaude(["picked by name"])
         self.assertEqual(e.turn(cid, "you there?", {"model": "helm"}, lambda ev, d: None)["worker"], "Claude")
         h.set(on=False)
         self.assertIn("switch it on", e.turn(cid, "still?", {"model": "helm"}, lambda ev, d: None)["error"])
-        self.assertEqual(m.conversation(cid)["messages"][-1]["content"], "local answer")
 
 
 class FitTest(unittest.TestCase):
