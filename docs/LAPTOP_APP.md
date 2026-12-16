@@ -574,3 +574,11 @@ test copy of the service on `127.0.0.1:8779`. It works the same on the laptop an
 elsewhere), its own tokens (in `sandbox.json` there), made-up data, and a stub model that gives a fixed answer; on a
 phone `--model-url` may point at the phone's own llama-server. It refuses the live folders and ports, and it never
 calls the live service, the laptop's models, Claude, a hosted model, adb or the swarm coordinator.
+
+## Ready answers, hidden chat lines, use counts (Dec 16)
+
+- **Ready answers** (`precompute.py`): "what's my plan today", "what are my open tasks" and "what did I decide recently" are put together by code from the laptop's records (PLAN and EVENT memory items that name today, open project tasks, project decisions of the last 14 days). No model runs. With nothing in the records there is no ready answer and the question goes to a model as before. The nightly run puts them together again; a change in the records does too. Laptop and N30 only.
+- **Forget hides old chat lines** (cfg, Dec 16: "Hide them"): `POST /mind/chats` takes `"hide": [line ids]`, the whole list each time. Hidden lines stay stored and are left out of every exchange the search can return; a line that arrives as `[forgotten]` is left out too. A memory forgotten on the phone also hides the old exchanges (phone chats and imported chats) that carry most of its key words; only the key words are kept, not the sentence. The training-set builder leaves the same exchanges out.
+- **Memory sync**: a put may carry `"origin"` (cfg, geeg, laptop, seed); a lesson is cfg's own or learned by that field when it is there. The reply's suggestions can hold one `{"sid", "kind": "uses", "counts": {"<item id>": n}}` with the uses since the phone last confirmed one (it confirms through `handled`).
+- **Reranker**: reads the best 4 matches, 200 characters each, and only when the best match is not clearly ahead (0.1). Off unless it adds under half a second and makes no test question worse.
+- A streamed `/v1` reply carries `"geeg": {by, checked_by, pending}` on its last piece, as the plain reply does.

@@ -145,6 +145,8 @@ class RecallTest(unittest.TestCase):
     def test_a_reranker_reorders_the_best_matches_and_a_dead_one_is_skipped(self):
         self.r.put("n30", "chat1/1", "", "cfg: which shelves for the garage\nassistant: you were comparing steel and pine shelves", 1.0)
         self.r.put("n30", "chat1/2", "", "cfg: garage shelves decision\nassistant: you decided on the steel shelves for the garage", 2.0)
+        recall.RERANK_CLEAR, clear = 9, recall.RERANK_CLEAR      # here every pair gets a second opinion
+        self.addCleanup(setattr, recall, "RERANK_CLEAR", clear)
         before = self.r.search("what did I decide about the garage shelves", 2)
         asked = []
 
@@ -162,6 +164,46 @@ class RecallTest(unittest.TestCase):
         n = len(asked)
         self.r.search("what did I decide about the garage shelves", 2)
         self.assertEqual(len(asked), n)                                                    # rested for a minute after the failure
+
+    def test_a_clear_winner_needs_no_reranker_and_the_reranker_reads_little(self):
+        self.r.put("n30", "chat1/1", "", "cfg: garage shelves decision\nassistant: you decided on the steel shelves for the garage " + "x" * 900, 1.0)
+        self.r.put("n30", "chat1/2", "", "cfg: the dog\nassistant: the puppy saw the vet about the garage door", 2.0)
+        asked = []
+        self.r.rerank = lambda q, texts: asked.append(texts) or [0.5] * len(texts)
+        hits = self.r.search("what did I decide about the garage shelves", 2)
+        self.assertGreaterEqual(hits[0]["score"] - hits[1]["score"], recall.RERANK_CLEAR)
+        self.assertEqual(asked, [])
+        recall.RERANK_CLEAR, clear = 9, recall.RERANK_CLEAR
+        self.addCleanup(setattr, recall, "RERANK_CLEAR", clear)
+        self.r.search("what did I decide about the garage shelves", 2)
+        self.assertTrue(asked and all(len(t) <= recall.RERANK_CHARS + 1 for t in asked[0]) and len(asked[0]) <= recall.RERANK_POOL)
+
+    def test_hidden_chat_lines_leave_every_search_and_come_back(self):
+        ln = lambda i, role, text: {"id": i, "c": 1, "role": role, "text": text, "at": i * 1000}
+        self.r.take_lines([ln(1, "USER", "my locker code is plum tango seven"), ln(2, "ASSISTANT", "Noted, plum tango seven."),
+                           ln(3, "USER", "which shelf for the paint"), ln(4, "ASSISTANT", "The top shelf.")])
+        find = lambda q: [h["text"] for h in self.r.search(q, 5)]
+        self.assertTrue(any("plum tango" in t for t in find("locker code plum tango")))
+        self.r.take_lines([], hide=[1, 2])
+        self.assertFalse(any("plum tango" in t for t in find("locker code plum tango")))
+        self.assertTrue(any("top shelf" in t.lower() for t in find("shelf for the paint")))
+        self.assertEqual(self.r.have_lines(), 4)                                      # hidden, not deleted
+        self.r.take_lines([ln(5, "USER", "[forgotten]"), ln(6, "ASSISTANT", "Okay.")], hide=[1, 2])
+        self.assertFalse(any("[forgotten]" in t for t in find("forgotten okay")))
+        self.r.take_lines([], hide=[2])                                                 # the list is the whole truth each time
+        self.assertTrue(any("locker code" in t for t in find("locker code plum tango")))
+        self.assertFalse(any("Noted, plum" in t for t in find("locker code plum tango")))
+
+    def test_a_forgotten_memory_hides_the_old_exchanges_that_say_it(self):
+        self.r.put("n30", "chat1/1", "", "cfg: my locker code is plum tango seven\nassistant: noted", 1.0)
+        self.r.put("import", "old/1/1", "gym", "cfg: the locker code plum tango seven again\nassistant: yes", 2.0)
+        self.r.put("n30", "chat1/2", "", "cfg: which locker at the gym\nassistant: the blue one", 3.0)
+        self.assertEqual(len(self.r.search("locker code plum tango", 5)), 3)
+        self.assertTrue(recall.note_forgotten(self.mind, "Locker code is plum tango seven"))
+        left = [h["ref"] for h in self.r.search("locker code plum tango", 5)]
+        self.assertEqual(left, ["chat1/2"])
+        self.assertFalse(recall.note_forgotten(self.mind, "ok"))                           # too little to go by
+        self.assertNotIn("is", self.mind.q("SELECT kw FROM recall_gone")[0]["kw"].split())  # key words only, not the sentence
 
     def test_the_rerank_client_reads_scores_by_index(self):
         post = lambda url, body, timeout: {"results": [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": -2.0}]}      # noqa: E731

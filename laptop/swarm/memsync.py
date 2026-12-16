@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 
+import recall
 import screen
 import time
 
@@ -24,6 +25,10 @@ CREATE TABLE IF NOT EXISTS synced (device TEXT NOT NULL, rid TEXT NOT NULL, v IN
 """
 
 
+ORIGINS = ("cfg", "geeg", "laptop", "seed")
+USES_SID = 1_000_000_000      # use-count reports are numbered apart from memory suggestions
+
+
 class Sync:
     def __init__(self, mind, now=time.time):
         self.mind, self.now = mind, now
@@ -33,6 +38,8 @@ class Sync:
             for col, kind in (("kind", "TEXT DEFAULT 'memory'"), ("explicit", "INTEGER DEFAULT 0")):
                 if col not in cols:
                     mind.db.execute(f"ALTER TABLE suggestion ADD COLUMN {col} {kind}")
+            if "origin" not in {r["name"] for r in mind.q("PRAGMA table_info(synced)")}:
+                mind.db.execute("ALTER TABLE synced ADD COLUMN origin TEXT")      # who first said it: cfg, geeg, laptop or seed
 
     # ----- state -----
     def state(self, device: str) -> dict:
@@ -100,9 +107,13 @@ class Sync:
                 ack = max(heads + [st.pop("head_seen", 0)]) if heads or st.get("head_seen") else since
             for hd in b.get("handled") or []:
                 if isinstance(hd, dict) and isinstance(hd.get("sid"), int):
+                    if (st.get("uses") or {}).get("sid") == hd["sid"]:      # the phone has these use counts now
+                        st["uses_sent"] = st.pop("uses")["totals"]
+                        continue
                     self.mind.x("UPDATE suggestion SET state=? WHERE id=? AND state='open'",
                                 ("accepted" if hd.get("accepted") else "rejected", hd["sid"]))
             st.update(ack=ack, at=int(self.now()))
+            self.uses(dev, st)
             self.mind.set_setting("sync:" + dev, st)
             try:      # the names the phones must never see follow the memory (laptop only)
                 screen.write_names(self.mind)
@@ -123,7 +134,27 @@ class Sync:
             if s.get("explicit"):
                 d["explicit"] = True
             sugg.append(d)
+        u = self.state(dev).get("uses")
+        if u:
+            sugg.append({"sid": u["sid"], "kind": "uses", "counts": u["counts"]})
         return {"format": FORMAT, "ack": ack, "need_full": need_full, "items": n, "suggestions": sugg}
+
+    def uses(self, dev: str, st: dict) -> None:
+        """How often each of the phone's lessons was in a prompt here since the phone last heard: the phone keeps
+        the count, the laptop only reports it. One report stays open until the phone says it has it."""
+        if st.get("uses"):
+            return
+        try:
+            rows = self.mind.q("SELECT s.rid AS rid, SUM(u.uses) AS n FROM lesson_use u JOIN synced s ON s.mid=u.mid "
+                               "WHERE s.device=? AND s.gone=0 GROUP BY s.rid", (dev,))
+        except Exception:      # no lesson has been counted yet
+            return
+        totals = {r["rid"]: int(r["n"] or 0) for r in rows}
+        sent = st.get("uses_sent") or {}
+        counts = {rid: n - int(sent.get(rid, 0)) for rid, n in totals.items() if n - int(sent.get(rid, 0)) > 0}
+        if counts:
+            st["uses_n"] = int(st.get("uses_n", 0)) + 1
+            st["uses"] = {"sid": USES_SID + st["uses_n"], "counts": counts, "totals": totals}
 
     def put(self, dev: str, ch: dict, gen: int) -> None:
         rid, v, text, now = str(ch["id"]), ch["v"], ch["text"].strip(), self.now()
@@ -146,12 +177,17 @@ class Sync:
             self.mind.x("DELETE FROM memory WHERE lower(text)=lower(?) AND id NOT IN (SELECT mid FROM synced WHERE mid IS NOT NULL)", (text,))
             mid = self.mind.x("INSERT INTO memory(category, text, source, created, updated, pinned, vec) VALUES(?,?,?,?,?,?,?)",
                               (cat, text, dev, float(ch.get("created") or now), *vals[2:])).lastrowid
-        self.mind.x("INSERT INTO synced(device, rid, v, mid, gone, gen) VALUES(?,?,?,?,0,?) ON CONFLICT(device, rid) DO UPDATE SET "
-                    "v=excluded.v, mid=excluded.mid, gone=0, gen=excluded.gen", (dev, rid, v, mid, gen))
+        origin = ch.get("origin") if ch.get("origin") in ORIGINS else None
+        self.mind.x("INSERT INTO synced(device, rid, v, mid, gone, gen, origin) VALUES(?,?,?,?,0,?,?) ON CONFLICT(device, rid) DO UPDATE SET "
+                    "v=excluded.v, mid=excluded.mid, gone=0, gen=excluded.gen, origin=COALESCE(excluded.origin, origin)",
+                    (dev, rid, v, mid, gen, origin))
 
     def forget(self, dev: str, rid: str, v: int) -> None:
         row = self.mind.q("SELECT v, mid FROM synced WHERE device=? AND rid=?", (dev, rid))
         if row and row[0]["mid"]:
+            m = self.mind.get(row[0]["mid"])
+            if m:      # the old conversations that say it are hidden from every search (only its key words are kept)
+                recall.note_forgotten(self.mind, m["text"], self.now)
             self.mind.x("DELETE FROM memory WHERE id=?", (row[0]["mid"],))      # the trigger clears the search entry
         self.mind.x("INSERT INTO synced(device, rid, v, mid, gone) VALUES(?,?,?,NULL,1) ON CONFLICT(device, rid) DO UPDATE SET "
                     "v=max(v, excluded.v), mid=NULL, gone=1", (dev, rid, v))

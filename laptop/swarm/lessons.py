@@ -57,7 +57,19 @@ def learned_texts(mind) -> set:
         return set()
 
 
+def origin(mind, mid: int) -> str | None:
+    try:
+        r = mind.q("SELECT origin FROM synced WHERE mid=? AND gone=0 LIMIT 1", (mid,))
+    except Exception:      # no phone link, or a link from before the phone sent it
+        return None
+    return r[0]["origin"] if r else None
+
+
 def is_learned(m: dict, learned: set) -> bool:
+    if m.get("origin") in ("cfg", "seed"):      # the phone says who first said it
+        return False
+    if m.get("origin") in ("geeg", "laptop"):
+        return True
     return (m.get("source") or "cfg") not in CFG_SOURCES or (m.get("text") or "").lower() in learned
 
 
@@ -76,6 +88,7 @@ def listing(mind, family: str) -> list[dict]:
     ready(mind)
     out, lt = [], learned_texts(mind)
     for m in mind.q("SELECT id, text, source, pinned, updated FROM memory WHERE forgotten=0 AND category='LESSON' ORDER BY updated DESC"):
+        m["origin"] = origin(mind, m["id"])
         n = counts(mind, m["id"], family)
         out.append({**m, **n, "state": state_of(m["source"], n, is_learned(m, lt))})
     return out
@@ -111,6 +124,7 @@ def record(mind, mids, family: str, helped: bool) -> int:
     rows = mind.q(f"SELECT id, source, text FROM memory WHERE category='LESSON' AND id IN ({','.join('?' * len(ids))})", tuple(ids))
     n, lt = 0, learned_texts(mind)
     for r in rows:
+        r["origin"] = origin(mind, r["id"])
         if not is_learned(r, lt):
             continue
         mind.x("INSERT INTO lesson_use(mid, family, uses, helped, hurt) VALUES(?,?,1,?,?) ON CONFLICT(mid, family) DO UPDATE SET "

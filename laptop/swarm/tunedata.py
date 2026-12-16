@@ -45,14 +45,7 @@ def scrub(text: str) -> tuple[str, int]:
     return text, n
 
 
-def holds_forgotten(text: str, forgotten: list[set]) -> bool:
-    """True when the text carries a forgotten memory: most of that item's own words are in it."""
-    low = text.lower()
-    for kw in forgotten:
-        n = sum(1 for w in kw if w in low)
-        if n >= 2 and n / len(kw) >= 0.6:
-            return True
-    return False
+holds_forgotten = recall.holds_forgotten
 
 
 def hide_names(text: str, names: list[str]) -> tuple[str, int]:
@@ -149,7 +142,7 @@ def main(argv=None) -> int:
         if (Path(a.mind) / "mind.db").exists():
             from mind import Mind
             m = Mind(a.mind)
-            forgotten = [r["text"] for r in m.q("SELECT text FROM memory WHERE forgotten=1")]
+            forgotten = [" ".join(sorted(kw)) for kw in recall.forgotten_words(m)]
             screen.write_names(m)
     except Exception as e:
         print(json.dumps({"warning": "memory not read: " + str(e)[:120]}), file=sys.stderr)

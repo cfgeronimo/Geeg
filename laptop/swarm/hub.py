@@ -102,6 +102,7 @@ def product_of(text: str) -> str:
 
 
 class Hub:
+    ready = None            # precompute.Ready.answer once the laptop app wires it: today's plan, open tasks, recent decisions
     media_parse = None      # media.parse once the laptop app wires it: films, music and HomeHub commands need no model
     def __init__(self, db, lock, triage=None, devices=None, fits=None, now=time.time):
         """triage: Triage (direct or swarm). devices() -> [{id, up, busy, hot, held, size_b}] for the phones.
@@ -164,6 +165,8 @@ class Hub:
             d.update(route="tool", tool="media", product="answer", why="a film, music or media server command")
         elif only_helpers:
             return False
+        elif self.ready is not None and self.ready(text):
+            d.update(route="tool", tool="ready", product="answer", why="kept ready from the laptop's own records")
         elif d["product"] == "image":
             d.update(route="tool", tool="image", why="it asks for a picture")
         elif MEMORY.search(text):

@@ -241,7 +241,8 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
             if parts[1] == "chats" and method == "POST":      # the phone's chat history, read only, for the meaning index
                 if b.get("v") != 1 or not isinstance(b.get("lines"), list):
                     return send(400, {"error": "v 1 and lines are needed"})
-                rec.take_lines(b["lines"], b.get("history") if isinstance(b.get("history"), int) else None)
+                rec.take_lines(b["lines"], b.get("history") if isinstance(b.get("history"), int) else None,
+                               b.get("hide") if isinstance(b.get("hide"), list) else None)
             if parts[1] == "chats":
                 hist = rec.mind.setting("recall_history")
                 return send(200, {"have": rec.have_lines(), **({"history": hist} if hist is not None else {})})

@@ -69,6 +69,7 @@ import screen
 import l1ctl
 import heavy
 import crashlog
+import precompute
 import ctxsend
 from imagegen import Images
 from memsync import Sync
@@ -1270,6 +1271,10 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                     v = {"id": "m0", "state": "completed", "progress": "completed", "worker": "Media", "text": mr["text"], "error": None,
                          "final": True}
                     hub.finish(hid, worker="Media", model="media", seconds=mr["seconds"], ok=mr["ok"])
+                if d["tool"] == "ready" and v is None and getattr(engine, "ready", None) is not None and engine.ready(text):
+                    v = {"id": "r0", "state": "completed", "progress": "completed", "worker": "Ready", "text": engine.ready(text),
+                         "error": None, "final": True}      # the laptop's own records, by code: no model, no phone
+                    hub.finish(hid, worker="Ready", model="records", seconds=0.0, ok=True)
                 extra = hub.run_helper(d["tool"], text) if d["tool"] in HELPERS else None
                 if extra:      # inside the user's own message, so the phone's system text and the chat template stay as they are
                     i = max((k for k, m in enumerate(msgs) if isinstance(m, dict) and m.get("role") == "user"), default=None)
@@ -1356,6 +1361,9 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                 for chunk in ({"role": "assistant", "content": v["text"]}, {}):
                     ev = {"id": v["id"], "object": "chat.completion.chunk", "model": label,
                           "choices": [{"index": 0, "delta": chunk, "finish_reason": None if chunk else "stop"}]}
+                    if not chunk:      # the last piece says who answered and who checked, as the plain reply does
+                        ev["geeg"] = {"by": v.get("worker") or label, **({"checked_by": v["checked_by"]} if v.get("checked_by") else {}),
+                                      "pending": False}
                     self.wfile.write(b"data: " + json.dumps(ev).encode() + b"\n\n")
                 self.wfile.write(b"data: [DONE]\n\n")
                 return
@@ -1554,6 +1562,8 @@ def main() -> int:
                     or learner.swarm_loses("research" if kind == "LONG_RESEARCH" else kind))
     hub = Hub(store.db, store.lock, triage, lambda: phone_state(store, learner), lambda kind, d: learner.fits(kind, d))
     threading.Thread(target=c.loop, args=(lambda: hub.settle(lambda ref: handoff_view(store, jobs, ref)), 3, stop), daemon=True).start()
+    ready = precompute.Ready(mind)
+    engine.ready = hub.ready = ready.answer
     hub.media_parse = media_mod.parse      # films, music and HomeHub commands are a tool, not a question for a model
     engine.jobs, engine.triage, engine.hub = jobs, triage, hub
     engine.ladder = Ladder(learner)
@@ -1597,7 +1607,7 @@ def main() -> int:
     def reflect_tick():
         r = engine.reflection.run()
         if r.get("ran"):
-            print(time.strftime("%H:%M:%S"), "nightly reflection:", r, flush=True)
+            print(time.strftime("%H:%M:%S"), "nightly reflection:", r, "ready answers:", ready.refresh(), flush=True)
     if os.environ.get("GEEG_REFLECT", "1") == "1":
         threading.Thread(target=c.loop, args=(reflect_tick, 600, stop), daemon=True).start()
     disp.helm = helm

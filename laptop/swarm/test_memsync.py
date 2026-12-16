@@ -92,6 +92,47 @@ class SyncTest(unittest.TestCase):
         self.full(put(0, "1", 1, "Parks on level 3"), head=1)
         self.assertEqual([(m["text"], m["source"]) for m in self.m.list()], [("Parks on level 3", "n30")])
 
+    def test_origin_is_kept_and_decides_whose_lesson_it_is(self):
+        import lessons
+        self.full(put(0, "1", 1, "Answer in one line when asked the time", "LESSON", origin="laptop"),
+                  put(0, "2", 1, "Call me cfg", "LESSON", origin="cfg"), put(0, "3", 1, "Old lesson", "LESSON", origin="nobody"), head=3)
+        got = {l["text"]: (l["origin"], l["state"]) for l in lessons.listing(self.m, "qwen")}
+        self.assertEqual(got["Answer in one line when asked the time"], ("laptop", "trial"))
+        self.assertEqual(got["Call me cfg"], ("cfg", "cfg"))
+        self.assertEqual(got["Old lesson"][0], None)
+        self.call(since=3, changes=[put(4, "1", 2, "Answer in one line when asked the time, always", "LESSON")])
+        self.assertEqual(lessons.listing(self.m, "qwen")[0]["origin"], "laptop")      # an edit without the field keeps it
+
+    def test_use_counts_go_to_the_phone_once_and_only_what_is_new(self):
+        import lessons
+        self.full(put(0, "7", 1, "Answer in one line when asked the time", "LESSON", origin="laptop"), head=1)
+        mid = self.m.q("SELECT mid FROM synced WHERE rid='7'")[0]["mid"]
+        code, a = self.call(since=1, changes=[])
+        self.assertFalse([s for s in a["suggestions"] if s["kind"] == "uses"])
+        lessons.record(self.m, [mid], "qwen", True)
+        lessons.record(self.m, [mid], "gemma", False)
+        code, a = self.call(since=1, changes=[])
+        u = [s for s in a["suggestions"] if s["kind"] == "uses"]
+        self.assertEqual(u[0]["counts"], {"7": 2})
+        lessons.record(self.m, [mid], "qwen", True)
+        code, b = self.call(since=1, changes=[])
+        self.assertEqual([s for s in b["suggestions"] if s["kind"] == "uses"], u)      # the same report until the phone has it
+        code, c = self.call(since=1, changes=[], handled=[{"sid": u[0]["sid"], "accepted": True}])
+        u2 = [s for s in c["suggestions"] if s["kind"] == "uses"]
+        self.assertEqual(u2[0]["counts"], {"7": 1})
+        self.assertNotEqual(u2[0]["sid"], u[0]["sid"])
+        code, d = self.call(since=1, changes=[], handled=[{"sid": u2[0]["sid"], "accepted": True}])
+        self.assertFalse([s for s in d["suggestions"] if s["kind"] == "uses"])
+
+    def test_forgetting_on_the_phone_hides_the_old_chats_that_say_it(self):
+        import recall
+        r = recall.Recall(self.m)
+        self.full(put(0, "1", 1, "Locker code is plum tango seven"), head=1)
+        r.put("n30", "chat1/1", "", "cfg: my locker code is plum tango seven\nassistant: noted", 1.0)
+        self.assertEqual(len(r.search("locker code plum tango", 5, sources=("n30",))), 1)
+        self.call(since=1, changes=[{"seq": 2, "op": "forget", "id": "1", "v": 2}])
+        self.assertEqual(r.search("locker code plum tango", 5, sources=("n30",)), [])
+
 
 if __name__ == "__main__":
     unittest.main()

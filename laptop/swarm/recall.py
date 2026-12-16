@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS recall_doc (id INTEGER PRIMARY KEY AUTOINCREMENT, sou
   title TEXT DEFAULT '', text TEXT NOT NULL, at REAL, hash TEXT NOT NULL, vec BLOB, UNIQUE(source, ref, part));
 CREATE INDEX IF NOT EXISTS recall_doc_hash ON recall_doc(hash);
 CREATE TABLE IF NOT EXISTS recall_line (id INTEGER PRIMARY KEY, c INTEGER, role TEXT, text TEXT, via TEXT, at REAL);
+CREATE TABLE IF NOT EXISTS recall_gone (kw TEXT PRIMARY KEY, at REAL);
 CREATE VIRTUAL TABLE IF NOT EXISTS recall_fts USING fts5(title, text, content='recall_doc', content_rowid='id', tokenize='porter unicode61');
 CREATE TRIGGER IF NOT EXISTS recall_ai AFTER INSERT ON recall_doc BEGIN
   INSERT INTO recall_fts(rowid, title, text) VALUES (new.id, new.title, new.text); END;
@@ -40,7 +41,11 @@ CHUNK = 900                  # characters; about 220 tokens, well inside a small
 DIMS = 256                   # vectors are cut to their first 256 numbers (Matryoshka models keep their meaning there)
 BATCH = 16
 MAX_EXPORT = 800 * 2 ** 20     # a conversations file bigger than this is left alone
-RERANK_POOL, RERANK_CHARS = 6, 600      # how many of the best matches the reranker reads, and how much of each
+RERANK_POOL, RERANK_CHARS = 4, 200      # how many of the best matches the reranker reads, and how much of each (live,
+                                        # Dec 16: 6 x 600 characters took 2.5 s on the processor, 6 short notes 0.35 s)
+RERANK_CLEAR = 0.1                      # a best match this far ahead of the next needs no second opinion
+FORGOTTEN = "[forgotten]"                # what the phone sends in place of a new line that says a forgotten thing
+CHAT_SOURCES = ("n30", "import")        # past conversations: a forgotten memory hides the exchanges that carry it
 MIN_COS = 0.30
 GOOD = 0.35                  # a search score at or above this is a real match; below it is a guess
 QUERY_PREFIX = "task: search result | query: "
@@ -79,6 +84,41 @@ def norm(v: list[float]) -> array.array:
 
 def keywords(q: str) -> list[str]:
     return [w for w in re.findall(r"[a-z0-9']{2,}", q.lower()) if w not in STOP][:12]
+
+
+def holds_forgotten(text: str, forgotten: list[set]) -> bool:
+    """True when the text carries a forgotten memory: most of that item's own words are in it."""
+    low = text.lower()
+    for kw in forgotten:
+        n = sum(1 for w in kw if w in low)
+        if n >= 2 and n / len(kw) >= 0.6:
+            return True
+    return False
+
+
+def note_forgotten(mind, text: str, now=time.time) -> bool:
+    """A memory the phone forgot: only its key words are kept (not the sentence), so the past conversations that
+    carry it stay out of every search. Nothing is deleted; the exchanges are hidden."""
+    kw = sorted(set(keywords(text or "")))
+    if len(kw) < 2:
+        return False
+    mind.x("CREATE TABLE IF NOT EXISTS recall_gone (kw TEXT PRIMARY KEY, at REAL)")
+    mind.x("INSERT OR REPLACE INTO recall_gone(kw, at) VALUES(?,?)", (" ".join(kw), now()))
+    return True
+
+
+def forgotten_words(mind) -> list[set]:
+    """The key words of every forgotten item: the phone's (kept as words) and the laptop's own (marked forgotten)."""
+    out = []
+    try:
+        out = [set(r["kw"].split()) for r in mind.q("SELECT kw FROM recall_gone")]
+    except Exception:
+        pass
+    for r in mind.q("SELECT text FROM memory WHERE forgotten=1"):
+        kw = set(keywords(r["text"]))
+        if len(kw) >= 2:
+            out.append(kw)
+    return out
 
 
 # ---------- readers for cfg's old chats ----------
@@ -262,14 +302,17 @@ class Recall:
     def clear_phone(self) -> int:
         """Drops the phone's chat lines and their index entries (its history was cleared there). -> lines dropped."""
         n = self.mind.x("DELETE FROM recall_line").rowcount
+        self.mind.set_setting("recall_hide", [])
         self.mind.x("DELETE FROM recall_doc WHERE source='n30'")
         self._vecs = None
         return n
 
-    def take_lines(self, lines: list, history: int | None = None) -> int:
+    def take_lines(self, lines: list, history: int | None = None, hide: list | None = None) -> int:
         """The N30's chat history, as it sends it: [{"id" rising, "c" chat number, "role" USER|ASSISTANT, "text", "via", "at" ms}].
         Lines are kept as they are and each chat touched is cut again into exchanges (cfg's line and the answers to it).
         history: a number the phone changes when its history is cleared; a new one drops what the laptop held.
+        hide: every line id cfg's "forget" covers (the whole list each time). Those lines stay stored and are left
+        out of the exchanges, so no search and no answer quotes them (cfg, Dec 16: "Hide them").
         -> the highest line id held."""
         if isinstance(history, int) and not isinstance(history, bool):
             if self.mind.setting("recall_history") not in (None, history):
@@ -285,16 +328,31 @@ class Recall:
             self.mind.x("INSERT OR REPLACE INTO recall_line(id, c, role, text, via, at) VALUES(?,?,?,?,?,?)",
                         (ln["id"], c_no, role, ln["text"][:8000], str(ln.get("via") or "")[:8], at))
             touched.add(c_no)
+        if isinstance(hide, list):
+            want = {i for i in hide[:2000] if isinstance(i, int) and not isinstance(i, bool)}
+            have = set(self.mind.setting("recall_hide", []) or [])
+            if want != have:
+                changed = sorted(want ^ have)
+                for k in range(0, len(changed), 500):
+                    part = changed[k:k + 500]
+                    touched.update(r["c"] for r in self.mind.q(f"SELECT DISTINCT c FROM recall_line WHERE id IN ({','.join('?' * len(part))})", part))
+                self.mind.set_setting("recall_hide", sorted(want))
+        hidden = set(self.mind.setting("recall_hide", []) or [])
         for c_no in touched:
-            rows = self.mind.q("SELECT id, role, text, at FROM recall_line WHERE c=? ORDER BY id", (c_no,))
-            group = []
+            rows = [r for r in self.mind.q("SELECT id, role, text, at FROM recall_line WHERE c=? ORDER BY id", (c_no,))
+                    if r["id"] not in hidden and r["text"].strip() != FORGOTTEN]
+            group, refs = [], set()
             for r in rows + [None]:
                 if group and (r is None or r["role"] == "cfg"):
                     text = "\n".join(f"{g['role']}: {g['text']}" for g in group)
+                    refs.add(f"chat{c_no}/{group[0]['id']}")
                     self.put("n30", f"chat{c_no}/{group[0]['id']}", "", text, group[0]["at"])
                     group = []
                 if r is not None:
                     group.append(r)
+            for r in self.mind.q("SELECT DISTINCT ref FROM recall_doc WHERE source='n30' AND ref LIKE ?", (f"chat{c_no}/%",)):
+                if r["ref"] not in refs:      # an exchange whose lines are hidden now
+                    self.remove("n30", r["ref"])
         return self.have_lines()
 
     def have_lines(self) -> int:
@@ -380,8 +438,11 @@ class Recall:
             out.append({"source": r["source"], "ref": r["ref"], "title": r["title"], "text": r["text"], "at": r["at"], "score": round(score, 3),
                         "by": "both" if "cos" in s and "kw" in s else "meaning" if "cos" in s else "words"})
         out.sort(key=lambda d: -d["score"])
+        gone = forgotten_words(self.mind)
         seen, top = set(), []
         for d in out:                                  # one chunk per text is enough
+            if gone and d["source"] in CHAT_SOURCES and holds_forgotten(d["title"] + "\n" + d["text"], gone):
+                continue                               # cfg said forget: the old exchange that says it stays hidden
             if (d["source"], d["ref"]) not in seen:
                 seen.add((d["source"], d["ref"]))
                 top.append(d)
@@ -407,6 +468,8 @@ class Recall:
         phone gets the two that really answer it. The matches keep the scores of the places they move to (the
         phone's bar stays the same bar). Without a reranker, or when it is slow or down, the order stays."""
         if self.rerank is None or len(hits) < 2 or self.now() < self._rerank_down:
+            return hits
+        if hits[0]["score"] - hits[1]["score"] >= RERANK_CLEAR:
             return hits
         pool = hits[:RERANK_POOL]
         try:

@@ -274,6 +274,7 @@ class ChatEngine:
         self.sleep = time.sleep
         self.ladder = None             # ladder.Ladder: smallest first, checked, then escalate
         self.media = None              # media.Media: films, music and HomeHub by voice
+        self.ready = None              # precompute.Ready.answer: today's plan, open tasks, recent decisions from the records
         self.sync = None               # memsync.Sync once set: with a phone linked the laptop only suggests
         self.images = None             # imagegen.Images when a local image model is installed
         self.products_root = None      # where finished documents, sheets and code projects are kept (the vault)
@@ -521,6 +522,10 @@ class ChatEngine:
                 meta.update(model="media", worker="Media", media={"command": r["command"], "ok": r["ok"]})
                 if not r["ok"]:
                     meta["media_failed"] = True
+            if route and route["tool"] == "ready" and self.ready is not None and self.ready(text):      # the laptop's own records, no model
+                answer.append(self.ready(text))
+                emit("token", {"text": answer[-1]})
+                meta.update(model="records", worker="Ready")
             if route and route["tool"] == "image":
                 if self.images is None or not self.images.ready() or self.products_root is None:
                     raise RuntimeError("I can't make pictures on the laptop yet. The image maker isn't installed."
