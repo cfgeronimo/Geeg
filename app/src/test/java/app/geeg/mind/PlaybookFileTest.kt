@@ -8,7 +8,7 @@ import org.junit.Test
 /** The phone's playbook now comes from assets/mind/playbook.md (shared with the laptop), unchanged in content. */
 class PlaybookFileTest {
 
-    /** What Cues.kt held before the move to the file, word for word. */
+    /** What Cues.kt held before the move to the file, word for word, plus the memory section (batch 1, docs/MIND_CHANGES.md). */
     private val before = listOf(
         """\b(calculate|how (much|many|long)|percent|total|average|divided|times|plus|minus|split)\b|\d+\s*[-+*/x]\s*\d+""" to
             "Numbers: list the numbers given, plan the steps, work them out one at a time, then check the result a second way.",
@@ -16,6 +16,8 @@ class PlaybookFileTest {
             "Why/how: first name the general principle behind it in one line, then apply it to this case.",
         """\b(research|look into|find out|what'?s the best|best way to)\b""" to
             "Research: split it into two or three smaller questions, answer each, compare, then give the answer with how sure you are and what's unknown.",
+        """\b(remember|what('?s| is| was) my|did i (say|tell)|do you know my|forget)\b""" to
+            "Saved facts: when two disagree, use the newest one and say it changed. If nothing is saved, say so plainly.",
         """\b(plan|organi[sz]e|schedule|roadmap|steps? (for|to)|project)\b""" to
             "Planning: name the goal, list at most three next steps, say which one comes first and why.",
         """\b(broken|not working|doesn'?t work|error|crash(es|ed)?|fix|bug|stuck|won'?t (start|turn|load|connect))\b""" to

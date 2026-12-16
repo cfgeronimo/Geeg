@@ -22,6 +22,10 @@ when: \b(research|look into|find out|what'?s the best|best way to)\b
 work: research, LONG_RESEARCH, plan, merge
 Research: split it into two or three smaller questions, answer each, compare, then give the answer with how sure you are and what's unknown.
 
+## memory
+when: \b(remember|what('?s| is| was) my|did i (say|tell)|do you know my|forget)\b
+Saved facts: when two disagree, use the newest one and say it changed. If nothing is saved, say so plainly.
+
 ## planning
 when: \b(plan|organi[sz]e|schedule|roadmap|steps? (for|to)|project)\b
 Planning: name the goal, list at most three next steps, say which one comes first and why.
