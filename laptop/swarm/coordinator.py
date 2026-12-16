@@ -376,8 +376,17 @@ def read_vitals(serial: str, run=subprocess.run) -> dict:
 IDLE_RISE_C, IDLE_WINDOW_S = 3.0, 600
 
 
-def running_now(store) -> set:
-    busy = set(store.busy_workers())
+def farm_held() -> set:
+    """Phones the test farm or an in-app eval run holds (hold.json): busy, though no coordinator job shows it."""
+    try:
+        import testfarm
+        return testfarm.held()
+    except Exception:  # noqa: BLE001  a missing or odd hold file never stops the vitals loop
+        return set()
+
+
+def running_now(store, held=None) -> set:
+    busy = set(store.busy_workers()) | (held or farm_held)()
     with store.lock:
         if store.db.execute("SELECT 1 FROM sqlite_master WHERE name='agent_tasks'").fetchone():
             busy |= {r[0] for r in store.db.execute("SELECT worker FROM agent_tasks WHERE state='running'")}
@@ -386,15 +395,19 @@ def running_now(store) -> set:
 
 def watch_light_duty(store, w: dict, v: dict, busy: set, stop, now: float) -> str | None:
     """Light-duty phones (worn battery): log battery temperature every reading; if it climbs 3 C or more over
-    10 min while the phone does nothing, stop its worker and flag it for cfg."""
+    10 min while the phone does nothing, stop its worker and flag it for cfg. "Nothing" means no job and no farm or
+    eval hold for the window and the 10 min before it: a phone cooling down from work warms its battery for a while
+    (P8 was stopped on Dec 16 by heat left over from an in-app run)."""
     if v.get("batt_c") is None:
         return None
     with store.lock:
         store.db.execute("INSERT INTO battery_watch VALUES (?,?,?,?)", (w["id"], now, v["batt_c"], int(w["id"] in busy)))
         rows = store.db.execute("SELECT temp_c, busy FROM battery_watch WHERE worker=? AND at>=? ORDER BY at",
                                 (w["id"], now - IDLE_WINDOW_S)).fetchall()
+        worked = store.db.execute("SELECT 1 FROM battery_watch WHERE worker=? AND at>=? AND busy=1 LIMIT 1",
+                                  (w["id"], now - 2 * IDLE_WINDOW_S)).fetchone()
         store.db.execute("DELETE FROM battery_watch WHERE at < ?", (now - 7 * 86400,))
-    if len(rows) < 3 or any(r[1] for r in rows):
+    if len(rows) < 3 or worked:
         return None
     if rows[-1][0] - min(r[0] for r in rows) >= IDLE_RISE_C:
         why = f"battery warming while idle: {min(r[0] for r in rows)} -> {rows[-1][0]} C"

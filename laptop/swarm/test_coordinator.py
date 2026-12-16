@@ -3,6 +3,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -451,6 +452,19 @@ class BatteryTest(Base):
                           now=t0 + 60 * i)
         self.assertEqual(stopped, ["P8"])
         self.assertIn("warming while idle", self.store.workers()[0]["battery_flag"])
+
+    def test_light_duty_ignores_warmth_left_over_from_work(self):
+        self.store.upsert_worker({"id": "P8", "serial": "P8", "ip": "127.0.0.1", "token": "t", "ram_gb": 6,
+                                  "duty": "light"})
+        stopped = []
+        t0 = time.time()
+        with mock.patch.object(c, "farm_held", return_value={"P8"}):   # an in-app run holds the phone
+            c.vitals_once(self.store, read=lambda s: {"cpu_c": 60, "batt_c": 30.0}, stop=stopped.append, now=t0)
+        for i, temp in enumerate((30.5, 31.5, 33.2), 1):               # it cools down and the battery warms
+            c.vitals_once(self.store, read=lambda s, t=temp: {"cpu_c": 40, "batt_c": t}, stop=stopped.append,
+                          now=t0 + 300 * i)
+        self.assertEqual(stopped, [])
+        self.assertIsNone(self.store.workers()[0]["battery_flag"])
 
     def test_failing_battery_stops_and_flags_worker(self):
         now = time.time()
