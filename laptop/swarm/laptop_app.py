@@ -2119,7 +2119,13 @@ def main() -> int:
     jobs.outcome = disp.ctx_jobs.outcome
     handler = make_app_handler(store, learner, jobs, token, phone_token, vault, exps, tests,
                                                                  mind, engine, triage, hub)
-    srv = ThreadingHTTPServer((c.HOST, c.PORT), handler)
+    try:
+        srv = ThreadingHTTPServer((c.HOST, c.PORT), handler)
+    except OSError as e:
+        # the saved address is gone (laptop on another network): serve on 127.0.0.1 rather than not at all
+        print(f"could not listen on {c.HOST}: {e}; using 127.0.0.1", flush=True)
+        c.HOST = "127.0.0.1"
+        srv = ThreadingHTTPServer((c.HOST, c.PORT), handler)
     # `adb reverse` delivers the N30's USB route to 127.0.0.1, so listen there too (tokens still apply)
     if c.HOST not in ("127.0.0.1", "0.0.0.0", "localhost", ""):
         try:

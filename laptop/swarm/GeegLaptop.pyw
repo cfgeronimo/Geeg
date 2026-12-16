@@ -46,6 +46,16 @@ def lan_ip() -> str:
     return "192.168.1.7"
 
 
+def host_here(ip: str) -> bool:
+    """True when this address belongs to the laptop right now (it can be bound)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind((ip, 0))
+        return True
+    except OSError:
+        return False
+
+
 def config() -> dict:
     ROOT.mkdir(parents=True, exist_ok=True)
     try:
@@ -62,6 +72,9 @@ def config() -> dict:
         changed = True
     if changed:
         CONF.write_text(json.dumps(conf, indent=2))
+    if not host_here(conf["host"]):
+        # another network (e.g. the N30's hotspot): use today's address for this run, keep the saved one for home
+        conf["host"] = lan_ip() if host_here(lan_ip()) else "127.0.0.1"
     return conf
 
 
