@@ -17,6 +17,26 @@ Shared by all commands:
 
 ---
 
+## How it works today (2026-12-16, checked against the code)
+
+The sections below were written as the plan. Where they differ, this is what the app does now:
+
+- **Order of checks** (`ToolRunner.handle`): an open yes/no question → the rule table (`ToolRules`) →
+  films and the media server to the laptop app → a model-picked tool → the chat model.
+- **Calls, texts, replies and forgetting a note** look up the person, message or note *first*. The
+  read-back names the real match ("Reply to Alex Kim on Messages: …"), and the yes acts on exactly
+  that one, even if a newer message arrives meanwhile. No match, or two matches, is said straight
+  away with no yes/no question.
+- **"Reply to Alex saying …"** goes to Alex's message. "Reply saying …" goes to the newest one.
+- **A routine** that reaches a step needing a yes waits there, then carries on with its remaining
+  steps after the yes. A "no" skips only that step. After 60 s with no answer nothing more runs.
+- **"Go back"** presses the screen's Back key. "Previous" or "go back a song" is the music.
+- **"When I'm home"** means the Wi-Fi network the laptop app was first reached on (`HomePlace`).
+- **`LearningLog` is built but not called anywhere.** Runs are logged in the tool log (Memory →
+  Tool log) and lessons come from the daily reflection instead. Learned shortcuts are not live.
+- **No "I'm home" or "I'm leaving" routine is built in.** cfg makes them: do the steps, then say
+  "save that as a routine called I'm home".
+
 ## 1. Ask a question (chat answer)
 
 - **Reads:** anything that is not a command. Wake word and filler dropped (`QueryRewriter`).

@@ -14,7 +14,22 @@ interface Tool {
     /** A: do it now. B: do it, say how to undo. C: read it back and wait for a clear yes. */
     fun tier(args: Map<String, String>): Tier = Tier.A
 
+    /**
+     * Called before a read-back: looks up who or what the call is about, so the question names the
+     * real match and the yes runs on exactly that one. [Prepared.Ready.args] may add held values
+     * under keys starting with "_" (the model can never set those: [ToolRegistry.check] drops them).
+     */
+    suspend fun prepare(args: Map<String, String>): Prepared = Prepared.Ready(args)
+
     suspend fun run(args: Map<String, String>): ToolResult
+}
+
+/** The result of [Tool.prepare]. */
+sealed interface Prepared {
+    /** Ask with [question] (null = the plain read-back) and, on a yes, run with [args]. */
+    data class Ready(val args: Map<String, String>, val question: String? = null) : Prepared
+    /** Nothing to ask: there is no match, or more than one. [spoken] says so. */
+    data class Stop(val spoken: String) : Prepared
 }
 
 enum class Tier { A, B, C }

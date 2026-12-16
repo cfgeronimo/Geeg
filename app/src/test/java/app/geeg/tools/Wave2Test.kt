@@ -116,8 +116,9 @@ class Wave2Test {
         assertEquals("Calling Mom.", spoken("yes"))
         assertEquals(listOf("+15550001"), calls)
 
-        say("call sam")
-        assertEquals("Which sam: Sam Lee or Sam Ortiz?", spoken("yeah"))
+        // Two Sams: Geeg asks which one straight away, before any "yes or no" question.
+        assertEquals("Which sam: Sam Lee or Sam Ortiz?", (say("call sam") as ToolRunner.Outcome.Cancelled).spoken)
+        assertFalse(runner.waitingForYes)
         assertEquals(1, calls.size)
 
         say("text Jordan saying on my way")

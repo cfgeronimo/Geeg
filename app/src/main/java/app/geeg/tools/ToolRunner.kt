@@ -35,6 +35,26 @@ class ToolRunner(
     var media: (suspend (String) -> String?)? = null
 
     private var pending: ToolCall? = null
+
+    /** A routine's steps still to run once the pending question is answered. */
+    private var afterPending: List<ToolCall> = emptyList()
+
+    /** Called by a routine that stopped at a question: [rest] runs after the yes or no. */
+    fun afterAnswer(rest: List<ToolCall>) { if (pending != null) afterPending = rest }
+
+    /** Runs [rest] in order until one asks; that one's later steps wait for its answer. */
+    private suspend fun runRest(rest: List<ToolCall>): String {
+        val said = ArrayList<String>()
+        for ((i, step) in rest.withIndex()) {
+            when (val o = runCall(step)) {
+                is Outcome.Ran -> said += o.result.spoken
+                is Outcome.NeedsYes -> { said += o.question; afterAnswer(rest.drop(i + 1)); break }
+                is Outcome.Cancelled -> said += o.spoken
+                Outcome.NotATool -> Unit
+            }
+        }
+        return said.joinToString(" ")
+    }
     private var pendingSince = 0L
 
     val waitingForYes: Boolean get() = pending != null && !lapsed()
@@ -43,12 +63,22 @@ class ToolRunner(
     suspend fun handle(request: String, useModel: Boolean = true): Outcome {
         pending?.let { call ->
             val stale = lapsed()
+            val rest = afterPending
             pending = null
+            afterPending = emptyList()
             if (!stale) {
-                if (RiskyAction.isYes(request)) return Outcome.Ran(call, execute(call))
+                if (RiskyAction.isYes(request)) {
+                    val result = execute(call)
+                    val more = runRest(rest)
+                    return Outcome.Ran(call, if (more.isBlank()) result else ToolResult(result.ok, "${result.spoken} $more", "${result.screen} $more"))
+                }
                 // Anything but a yes drops the call. A short reply is the answer ("no", "hmm"); a new
                 // request ("what is 15 percent of 80") is cfg moving on, so it is handled as usual.
-                if (!isNewRequest(request)) return Outcome.Cancelled()
+                // A "no" skips only that step: the rest of a routine still runs.
+                if (!isNewRequest(request)) {
+                    val more = runRest(rest)
+                    return if (more.isBlank()) Outcome.Cancelled() else Outcome.Cancelled("Okay, I skipped that. $more")
+                }
             }
         }
         app.geeg.providers.step(app.geeg.providers.Steps.TOOLS)
@@ -91,9 +121,15 @@ class ToolRunner(
         val tool = registry[call.tool] ?: return Outcome.NotATool
         val risky = tool.tier(call.args) == Tier.C || (request.isNotBlank() && RiskyAction.needsConfirm(request) && tool.tier(call.args) != Tier.A)
         if (risky) {
-            pending = call
+            // Look up first, so the read-back names the real match and the yes runs on exactly it.
+            val ready = when (val p = runCatching { tool.prepare(call.args) }.getOrElse { Prepared.Ready(call.args) }) {
+                is Prepared.Stop -> return Outcome.Cancelled(p.spoken)
+                is Prepared.Ready -> p
+            }
+            val held = call.copy(args = ready.args)
+            pending = held
             pendingSince = now()
-            return Outcome.NeedsYes(call, confirmText(tool, call))
+            return Outcome.NeedsYes(held, ready.question ?: confirmText(tool, call))
         }
         return Outcome.Ran(call, execute(call))
     }

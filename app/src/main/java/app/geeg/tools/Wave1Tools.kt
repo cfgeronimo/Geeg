@@ -510,13 +510,18 @@ class RoutineRun(private val routines: Routines) : Tool {
 
     override suspend fun run(args: Map<String, String>): ToolResult {
         val name = args.getValue("name")
-        val steps = routines.find(name) ?: return ToolResult.failed("I don't have a $name routine.")
+        val steps = routines.find(name) ?: return ToolResult.failed("I don't have a routine called $name yet. Do the steps one by one, then say: save that as a routine called $name.")
         val runner = routines.runner ?: return ToolResult.failed("Routines aren't ready yet.")
         val said = ArrayList<String>()
-        for (step in steps) {
+        for ((i, step) in steps.withIndex()) {
             when (val o = runner.runCall(step)) {
                 is ToolRunner.Outcome.Ran -> said += o.result.spoken
-                is ToolRunner.Outcome.NeedsYes -> return ToolResult.done((said + o.question).joinToString(" "))
+                is ToolRunner.Outcome.NeedsYes -> {
+                    // The steps after the question wait for its answer instead of being dropped.
+                    runner.afterAnswer(steps.drop(i + 1))
+                    return ToolResult.done((said + o.question).joinToString(" "))
+                }
+                is ToolRunner.Outcome.Cancelled -> said += o.spoken
                 else -> Unit
             }
         }

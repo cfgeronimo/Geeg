@@ -44,7 +44,7 @@ say **"yes"** to go ahead or **"no"** to cancel. The question lapses after 60 se
 |---|---|---|---|
 | Play something | "Play Hey Jude" | "Play Redbone on Spotify" | Checked |
 | Pause / resume | "Pause" / "Resume" | "Stop the music", "Continue" | Built |
-| Next / previous | "Skip" / "Previous" | "Next song", "Go back" | Built |
+| Next / previous | "Skip" / "Previous" | "Next song", "Go back a song" | Built |
 | What's on | "What's playing" | "What's this song" | Built |
 | Queue or playlist from your taste | "Queue up something like this" | "Make a playlist for the gym" | Coming (needs your Spotify sign-in) |
 
@@ -73,6 +73,7 @@ Without the laptop, Geeg says it can't play movies yet and points you to Moonfin
 | Text | "Text Alex saying I'm on my way" | "Message Sam that dinner is at 7" | Built |
 | Notifications | "Read my notifications" | "Clear my notifications" | Built |
 | Reply to the last one | "Reply saying sounds good" | | Built |
+| Reply to a person | "Reply to Alex saying sounds good" | "Reply to Alex with on my way" | Tonight |
 
 ## Notes and Geeg's memory
 | To do this | Say | Also works | Status |
@@ -93,7 +94,8 @@ Without the laptop, Geeg says it can't play movies yet and points you to Moonfin
 | Pick it up again | "Where were we" | "What's left on Garage shelves" | Checked |
 | Its files | "Show the files for Garage shelves" | ⋮ menu, then Projects | Checked |
 | Save a routine | "Save that as a routine called movie night" | | Checked |
-| Run a routine | "Good morning" | "Good night", "I'm home", "Run my movie night routine" | Built |
+| Run a routine | "Good morning" | "Good night", "Run my movie night routine" | Built |
+| Your own routine | Do the steps, then "Save that as a routine called I'm home" | then just say "I'm home" | Built |
 | Morning briefing | "Brief me" | "Morning briefing" | Built |
 
 ## Look things up

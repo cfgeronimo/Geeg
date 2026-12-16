@@ -57,7 +57,10 @@ class SafetyGateTest {
     fun calls_need_a_yes_even_with_made_up_bypass_arguments() {
         val o = run(ToolCall("phone.call", mapOf("who" to "Mom") + bypass))
         assertTrue(o is ToolRunner.Outcome.NeedsYes)
-        assertEquals(mapOf("who" to "Mom"), (o as ToolRunner.Outcome.NeedsYes).call.args)
+        // Only "who" survives from what was sent; the "_" keys are the contact Geeg itself looked up.
+        val args = (o as ToolRunner.Outcome.NeedsYes).call.args
+        assertEquals(mapOf("who" to "Mom"), args.filterKeys { !it.startsWith("_") })
+        assertEquals(mapOf("_name" to "Mom", "_number" to "+15550001"), args.filterKeys { it.startsWith("_") })
         assertTrue(calls.isEmpty())
     }
 

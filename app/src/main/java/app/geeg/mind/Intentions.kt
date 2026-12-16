@@ -3,7 +3,7 @@ package app.geeg.mind
 /**
  * "Remind me to … when I get home / next time we talk" (prospective memory, base memory "C"). Kept
  * as `plan` items in sorted memory and brought up once, on the first turn where the condition holds:
- * "home" means the phone is on Wi-Fi; "next time we talk" means at least [gapMillis] later. Geeg has
+ * "home" means the phone is on the home Wi-Fi ([app.geeg.local.HomePlace]); "next time we talk" means at least [gapMillis] later. Geeg has
  * no background trigger yet: the reminder comes when cfg next talks to Geeg.
  */
 class Intentions(
