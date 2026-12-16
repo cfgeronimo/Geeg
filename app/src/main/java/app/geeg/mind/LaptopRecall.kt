@@ -94,6 +94,9 @@ class LaptopRecall(private val post: suspend (String) -> MemorySync.Reply?) {
     /** How much of the matches the phone model is given: a quick look, or one deeper look. */
     enum class Depth { SHORT, DEEP }
 
+    /** What the question sorter picks before memory is searched at all. */
+    enum class Look { NONE, QUICK, DEEP }
+
     /** Real matches only (score at or above the laptop's "good" value), best first; empty on any failure. */
     suspend fun search(question: String, k: Int = SEARCH_HITS): List<Hit> {
         val reply = post(JSONObject().put("q", question.take(500)).put("k", k).toString())?.takeIf { it.code in 200..299 } ?: return emptyList()
@@ -131,9 +134,6 @@ class LaptopRecall(private val post: suspend (String) -> MemorySync.Reply?) {
         )
 
         fun isMemoryQuestion(text: String): Boolean = QUESTION.containsMatchIn(text.trim())
-
-        /** What the question sorter picks before memory is searched at all. */
-        enum class Look { NONE, QUICK, DEEP }
 
         /** "where's my passport", "what's our wifi password", "who is my dentist": about cfg, so worth a quick look. */
         private val PERSONAL = Regex(
