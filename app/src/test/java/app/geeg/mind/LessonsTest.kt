@@ -1,0 +1,61 @@
+package app.geeg.mind
+
+import app.geeg.TestDataStore
+import app.geeg.assist.AssistSettingsStore
+import app.geeg.providers.ChatMessage
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+class LessonsTest {
+
+    @get:Rule
+    val store = TestDataStore()
+
+    private val day = 24 * 60 * 60 * 1000L
+
+    @Test
+    fun correctionsAndToolFailuresBecomeLessons() {
+        val memory = MemoryItems()
+        val lessons = Lessons(memory) { 5L }
+        assertTrue(lessons.fromCorrection("Playing Jelly Fin on Spotify.", "No, I said Jellyfin, the movie app"))
+        assertFalse(lessons.fromCorrection("It's sunny.", "great, thanks"))
+        assertFalse(lessons.fromCorrection(null, "no, wrong"))
+        lessons.fromToolFailure("turn on the torch", "device.torch", "That didn't work.")
+        val all = memory.list(MemoryCategory.LESSON, 10)
+        assertEquals(2, all.size)
+        assertTrue(memory.search("open jellyfin").first().text.contains("Jellyfin, the movie app"))
+    }
+
+    @Test
+    fun reflectionMergesRepeatsAndDropsOldUnusedLessons() {
+        val memory = MemoryItems()
+        memory.add(MemoryCategory.LESSON, "same", 39 * day)
+        memory.add(MemoryCategory.LESSON, "same", 39 * day + 1)
+        memory.add(MemoryCategory.LESSON, "old", 3)
+        memory.add(MemoryCategory.FACT, "I work nights", 3) // cfg's own: never touched
+        assertEquals(2, Reflection.run(memory, now = 40 * day))
+        assertEquals(listOf("I work nights"), memory.all().map { it.text }.filter { it != "same" })
+        assertEquals(1, memory.all().count { it.text == "same" })
+    }
+
+    @Test
+    fun theLayerRecordsCorrectionsOnlyWhenSwitchedOn() = runTest {
+        val settings = AssistSettingsStore(store.dataStore)
+        val memory = MemoryItems()
+        val layer = MindLayer(Mind(MemoryProjects(), null, { 1L }, memory), settings, now = { 1L }, lessons = Lessons(memory) { 1L }, memory = memory)
+        val talk = listOf(
+            ChatMessage(ChatMessage.Role.USER, "play jellyfin"),
+            ChatMessage(ChatMessage.Role.ASSISTANT, "Playing Jelly Fin."),
+            ChatMessage(ChatMessage.Role.USER, "no, I said Jellyfin"),
+        )
+        layer.answer(talk)
+        assertTrue(memory.all().isEmpty())
+        settings.set(settings.get().copy(projectsMemory = true))
+        layer.answer(talk)
+        assertEquals(1, memory.list(MemoryCategory.LESSON).size)
+    }
+}

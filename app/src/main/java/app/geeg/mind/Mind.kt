@@ -13,6 +13,10 @@ class Mind(
     private val projects: ProjectStore,
     private val notes: NotesStore?,
     private val now: () -> Long = System::currentTimeMillis,
+    /** Sorted memory (MIND_SPEC M3); when set, it is searched instead of the plain notes. */
+    private val memory: MemoryStore? = null,
+    /** The names of a project's files (files/projects/<id>/). */
+    private val files: (Long) -> List<String> = { emptyList() },
 ) {
     /** The project being talked about: set by name, else the most recently touched one. */
     private var currentId: Long? = null
@@ -28,8 +32,10 @@ class Mind(
     }
 
     /** A reply when [text] is a project request, else null (the model or tools take it). */
-    fun handle(text: String): String? {
+    fun handle(text: String, lastAnswer: String? = null): String? {
         val t = text.trim().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
+        memoryRequest(t, lastAnswer)?.let { return it }
+        filesRequest(t)?.let { return it }
         Regex("^(start|create|make|new|open)( a)?( new)? project( called| named)? (.+)$", RegexOption.IGNORE_CASE).find(t)?.let {
             val name = it.groupValues[5].trim()
             find(name)?.takeIf { p -> norm(p.name) == norm(name) }?.let { p -> return "You already have ${p.name}. I'll keep working in it." .also { currentId = p.id } }
@@ -74,6 +80,53 @@ class Mind(
             val p = it.groupValues[1].takeIf(String::isNotBlank)?.let(::find) ?: current() ?: return null
             currentId = p.id
             return status(p, lead = "We were working on ${p.name}.")
+        }
+        return null
+    }
+
+    /** "show the files for garage shelves" / "open garage shelves files": names with links to open them. */
+    private fun filesRequest(t: String): String? {
+        val name = FILES_FOR.find(t)?.groupValues?.get(1) ?: FILES_OF.find(t)?.groupValues?.get(1) ?: return null
+        val p = find(name) ?: return null
+        currentId = p.id
+        val list = files(p.id)
+        if (list.isEmpty()) return "${p.name} has no files yet. Add them on its project page."
+        return "${p.name} has ${list.size} file${if (list.size == 1) "" else "s"}: " +
+            list.take(5).joinToString(", ") { "[$it](geeg://file/${p.id}/${java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20")})" } + "."
+    }
+
+    /** A link to the project a reply is about, for the chat to show as a button; null if none. */
+    fun linkFor(reply: String): String? {
+        if (reply.contains("geeg://")) return null
+        val p = current() ?: return null
+        return if (reply.contains(p.name)) "[Open ${p.name}](geeg://project/${p.id})" else null
+    }
+
+    /** "what do you know about me", "show my scripts", "save that as a doc". */
+    private fun memoryRequest(t: String, lastAnswer: String?): String? {
+        val m = memory ?: return null
+        if (Regex("^(?:who are you|what can you do|what are you|tell me about yourself)$", RegexOption.IGNORE_CASE).matches(t)) {
+            val self = m.list(MemoryCategory.SELF, 3).sortedBy { it.id }
+            if (self.isNotEmpty()) return self.joinToString(" ") { it.text }
+        }
+        if (Regex("^what (?:do you|else do you) know about me$", RegexOption.IGNORE_CASE).matches(t)) {
+            val about = listOf(MemoryCategory.FACT, MemoryCategory.PREFERENCE, MemoryCategory.PERSON, MemoryCategory.EVENT)
+                .flatMap { m.list(it, 3) }.take(8)
+            if (about.isEmpty()) return "Nothing yet. Tell me \"remember that …\" and I'll keep it, sorted."
+            return "Here's what I know: " + about.joinToString("; ") { it.text } + "."
+        }
+        Regex("^(?:show|list|read)(?: me)? (?:my|all|the)? ?(facts|preferences|people|persons|scripts|docs|events|notes|plans|lessons)$", RegexOption.IGNORE_CASE).find(t)?.let {
+            val category = MemoryCategory.named(it.groupValues[1]) ?: return null
+            if (category == MemoryCategory.NOTE) return null // the notes tool lists notes
+            val items = m.list(category, 5)
+            if (items.isEmpty()) return "No ${it.groupValues[1].lowercase()} saved yet."
+            return items.joinToString("; ", prefix = "Your ${it.groupValues[1].lowercase()}: ", postfix = ".") { i -> i.text.take(100) }
+        }
+        Regex("^save (?:that|this|it)(?: as an?)? (doc|script|note|fact)$", RegexOption.IGNORE_CASE).find(t)?.let {
+            val answer = lastAnswer?.takeIf { a -> a.isNotBlank() } ?: return "There's nothing of mine to save yet."
+            val category = MemoryCategory.named(it.groupValues[1]) ?: MemoryCategory.DOC
+            m.add(category, answer, now())
+            return "Saved as a ${category.spoken}."
         }
         return null
     }
@@ -127,7 +180,16 @@ class Mind(
         val latest = conversation.lastOrNull { it.role == ChatMessage.Role.USER }?.text.orEmpty()
         val lines = ArrayList<String>()
         val words = norm(latest).split(' ').filter { it.length > 3 }.toSet()
-        if (notes != null && words.isNotEmpty()) {
+        if (memory != null) {
+            val hits = memory.search(latest, 3)
+            memory.core().filter { c -> hits.none { it.id == c.id } }.takeIf { it.isNotEmpty() }?.let { core ->
+                lines += "About cfg: " + core.joinToString("; ") { it.text.take(80) }
+            }
+            if (hits.isNotEmpty()) {
+                memory.used(hits.map { it.id })
+                lines += "What cfg told you before: " + hits.joinToString("; ") { "(${it.category.spoken}) ${it.text.take(120)}" }
+            }
+        } else if (notes != null && words.isNotEmpty()) {
             val hits = notes.search(latest, 5).filter { n -> norm(n.text).split(' ').any { it in words } }.take(3)
             if (hits.isNotEmpty()) lines += "What cfg told you before: " + hits.joinToString("; ") { it.text.take(120) }
         }
@@ -138,6 +200,11 @@ class Mind(
         val older = conversation.dropLast(recentTurns).filter { it.role == ChatMessage.Role.USER }.takeLast(3)
         if (older.isNotEmpty()) lines += "Earlier in this conversation cfg asked: " + older.joinToString("; ") { it.text.take(80) }
         return lines.takeIf { it.isNotEmpty() }?.joinToString("\n")
+    }
+
+    private companion object {
+        val FILES_FOR = Regex("^(?:show|open|list|get)(?: me)? (?:the |my )?(?:files|documents|project files) (?:for|in|of|on) (?:the )?(.+?)(?: project)?$", RegexOption.IGNORE_CASE)
+        val FILES_OF = Regex("^(?:show|open|list)(?: me)? (?:the |my )?(.+?) (?:project )?(?:files|documents)$", RegexOption.IGNORE_CASE)
     }
 
     private fun norm(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()

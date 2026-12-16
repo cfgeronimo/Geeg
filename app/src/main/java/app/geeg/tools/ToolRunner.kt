@@ -36,7 +36,8 @@ class ToolRunner(
 
     val waitingForYes: Boolean get() = pending != null && !lapsed()
 
-    suspend fun handle(request: String): Outcome {
+    /** [useModel] false = only the instant rule table (the voice call can't wait for a model-picked tool). */
+    suspend fun handle(request: String, useModel: Boolean = true): Outcome {
         pending?.let { call ->
             val stale = lapsed()
             pending = null
@@ -44,7 +45,11 @@ class ToolRunner(
                 return if (RiskyAction.isYes(request)) Outcome.Ran(call, execute(call)) else Outcome.Cancelled()
             }
         }
-        val call = rules.matches(request).firstNotNullOfOrNull(registry::check) ?: viaModel(request) ?: return Outcome.NotATool
+        app.geeg.providers.step(app.geeg.providers.Steps.TOOLS)
+        val ruled = rules.matches(request).firstNotNullOfOrNull(registry::check)
+        // No tool plays video yet; the model would pick Spotify ("Playing movie on Spotify").
+        if (ruled == null && asksForVideo(request)) return Outcome.Cancelled(VIDEO_REPLY)
+        val call = ruled ?: (if (useModel && !notATool(request)) viaModel(request) else null) ?: return Outcome.NotATool
         return gate(call, request)
     }
 
@@ -52,6 +57,22 @@ class ToolRunner(
     suspend fun runCall(call: ToolCall, request: String = ""): Outcome {
         val checked = registry.check(call) ?: return Outcome.NotATool
         return gate(checked, request)
+    }
+
+    private val history = ArrayDeque<Pair<Long, ToolCall>>()
+
+    /** Tools that ran and worked in the last [withinMillis], oldest first (for "save that as a routine"). */
+    fun recentCalls(withinMillis: Long = 10 * 60 * 1000L, max: Int = 6): List<ToolCall> = synchronized(history) {
+        val from = now() - withinMillis
+        history.filter { it.first >= from }.map { it.second }.takeLast(max)
+    }
+
+    private fun remember(call: ToolCall, result: ToolResult) {
+        if (!result.ok || call.tool == "routine.run") return
+        synchronized(history) {
+            history.addLast(now() to call)
+            while (history.size > 20) history.removeFirst()
+        }
     }
 
     private suspend fun gate(call: ToolCall, request: String): Outcome {
@@ -65,19 +86,34 @@ class ToolRunner(
         return Outcome.Ran(call, execute(call))
     }
 
+    /** Each tool gets this long; a stuck tool must never freeze a reply ("Safe and measurable"). */
+    internal var toolTimeoutMillis: Long = TOOL_TIMEOUT_MILLIS
+
+    /** Called after every tool run: the call, its result and how long it took (the tool log). */
+    var onRan: (ToolCall, ToolResult, Long) -> Unit = { _, _, _ -> }
+
     private suspend fun execute(call: ToolCall): ToolResult {
         val tool = registry[call.tool] ?: return ToolResult.failed("I don't have that tool.")
-        return try {
-            tool.run(call.args)
+        app.geeg.providers.step(app.geeg.providers.Steps.forTool(call.tool))
+        val start = System.nanoTime()
+        val result = try {
+            kotlinx.coroutines.withTimeoutOrNull(toolTimeoutMillis) { tool.run(call.args) }
+                ?: ToolResult.failed("That took too long, so I stopped it.")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: SecurityException) {
             ToolResult.failed("Android didn't allow that. Geeg may need a permission in Settings.")
         } catch (e: Exception) {
             ToolResult.failed("That didn't work.")
         }
+        runCatching { onRan(call, result, (System.nanoTime() - start) / 1_000_000) }
+        remember(call, result)
+        return result
     }
 
     private suspend fun viaModel(request: String): ToolCall? {
         val group = pickGroup(request) ?: return null
+        app.geeg.providers.step(app.geeg.providers.Steps.CHOOSING_TOOL)
         val prompt = registry.promptFor(group) + "\nRequest: " + request.trim()
         val reply = askModel(prompt, registry.grammarFor(group)) ?: return null
         return registry.parse(reply)
@@ -97,6 +133,37 @@ class ToolRunner(
     }
 
     companion object {
+        const val TOOL_TIMEOUT_MILLIS = 20_000L
+
+        /** Chat, not a tool request, even with words like "day" or "time" in it. */
+        private val SMALL_TALK = Regex(
+            """^(?:hey |hi |yo |so )?(?:geeg,? )?(?:how (?:are|r) (?:you|u)|how'?s it going|how'?s (?:your|the) day|how was (?:your|ur) (?:day|night|weekend|morning)|what'?s up|how have you been|what are you up to|did you have a good (?:day|time))\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        /**
+         * Asking Geeg to write, plan or explain something is a job for a model's own words, never a
+         * model-picked tool ("Write a short plan for a beach day" once ran the calculator because of
+         * "day"). Writing a note, text, email or reminder is still a tool.
+         */
+        private val COMPOSE = Regex(
+            """^(?:hey |ok |okay )?(?:geeg,? )?(?:please |can you |could you |would you )*(?:(?:write|draft|compose|outline|brainstorm|plan|summari[sz]e|explain|describe|rewrite|proofread)\b(?! (?:(?:me|down) )?(?:a |an |the |my )?(?:quick |short |new )?(?:note|text|message|sms|email|mail|reminder|timer|alarm|event|appointment|screen|photo|picture|screenshot)\b)|(?:give|make|tell) me (?:a |an |some )?(?:short |quick |brief |good )?(?:plan|outline|summary|story|poem|essay|joke|ideas?)\b)""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** "play a movie", "put on the next episode", "watch a film on the tv" (but not "… on spotify"). */
+        private val VIDEO = Regex(
+            """^(?:hey |ok |okay )?(?:geeg,? )?(?:please |can you |could you |would you )*(?:play|put on|watch|start)\b(?!.*\bon spotify\b).*(?:\b(?:movie|film|episode|tv show|series|video)s?\b|\bon (?:the )?(?:tv|apple tv|jellyfin|moonfin)\b)""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** Said when cfg asks for a movie or show: no Geeg tool can play video yet. */
+        const val VIDEO_REPLY = "I can't play movies or shows yet. Open Moonfin on the Apple TV to pick one."
+
+        fun asksForVideo(request: String): Boolean = VIDEO.containsMatchIn(request.trim())
+
+        /** True when the request should never reach a model-picked tool. */
+        fun notATool(request: String): Boolean = request.trim().let { SMALL_TALK.containsMatchIn(it) || COMPOSE.containsMatchIn(it) }
+
         /** How long a read-back question stays open (2026-12-15 audit, critical fix C1). */
         const val CONFIRM_WINDOW_MILLIS = 60_000L
     }

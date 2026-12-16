@@ -1,5 +1,6 @@
 package app.geeg.ui.chat
 
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -24,6 +25,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -37,6 +40,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -89,9 +95,14 @@ private val ReadingWidth = 720.dp
 private const val MICROS_PER_CENT = Usd.MICROS_PER_DOLLAR / 100
 
 @Composable
-fun ChatRoute(viewModel: ChatViewModel, onOpenSettings: () -> Unit, onStartCall: (() -> Unit)? = null) {
+fun ChatRoute(
+    viewModel: ChatViewModel,
+    onOpenSettings: () -> Unit,
+    onStartCall: (() -> Unit)? = null,
+    onOpenLink: ((String) -> Unit)? = null,
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    ChatScreen(
+    androidx.compose.runtime.CompositionLocalProvider(LocalOpenLink provides onOpenLink) { ChatScreen(
         state = state,
         onSend = viewModel::send,
         onStop = viewModel::stop,
@@ -102,8 +113,59 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenSettings: () -> Unit, onStartCall:
         onStartCall = onStartCall,
         onCarryOn = viewModel::carryOn,
         onSomethingElse = viewModel::somethingElse,
-    )
+        onRetryStuck = viewModel::retryStuck,
+        onAskAgain = viewModel::askAgain,
+        onContinue = viewModel::continueAnswer,
+    ) }
 }
+
+/** Opens a geeg:// link from an answer or the menu (memory, projects, a project, a project file). */
+val LocalOpenLink = androidx.compose.runtime.staticCompositionLocalOf<((String) -> Unit)?> { null }
+
+private val GEEG_LINK = Regex("""\[([^\]]+)]\((geeg://[^)\s]+)\)""")
+
+/**
+ * The text an answer shows and its link chips. A link alone on its own line becomes only a chip
+ * (otherwise "Open Garage shelves" shows twice); a link inside a sentence keeps its label in the text.
+ */
+internal fun answerText(text: String): Pair<String, List<Pair<String, String>>> {
+    val links = GEEG_LINK.findAll(text).map { it.groupValues[1] to it.groupValues[2] }.toList()
+    val shown = text.lines()
+        .filterNot { line -> line.isNotBlank() && GEEG_LINK.replace(line, "").isBlank() }
+        .joinToString("\n")
+        .replace(GEEG_LINK) { it.groupValues[1] }
+        .trimEnd()
+    return shown to links
+}
+
+private val BOLD = Regex("""\*\*(.+?)\*\*|__(.+?)__""")
+private val HEADING = Regex("""^#{1,6}\s+(.+?)\s*#*$""")
+private val BULLET = Regex("""^(\s*)[*-]\s+""")
+
+/**
+ * Light Markdown for answers (bigger models write it): **bold**, "# Heading" lines as bold, and
+ * "* item" / "- item" as "• item". The marks themselves are not shown. Text without any is unchanged.
+ */
+internal fun richText(text: String): androidx.compose.ui.text.AnnotatedString =
+    androidx.compose.ui.text.buildAnnotatedString {
+        val bold = androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+        text.split("\n").forEachIndexed { i, raw ->
+            if (i > 0) append("\n")
+            val heading = HEADING.matchEntire(raw)
+            val line = heading?.groupValues?.get(1) ?: raw.replace(BULLET) { it.groupValues[1] + "• " }
+            val start = length
+            var at = 0
+            for (m in BOLD.findAll(line)) {
+                append(line.substring(at, m.range.first))
+                val from = length
+                append(m.groupValues[1].ifEmpty { m.groupValues[2] })
+                addStyle(bold, from, length)
+                at = m.range.last + 1
+            }
+            append(line.substring(at))
+            if (heading != null) addStyle(bold, start, length)
+        }
+    }
 
 /** Phase 15: "Where was I" when Geeg opens on an older conversation. */
 @Composable
@@ -136,8 +198,12 @@ fun ChatScreen(
     onStartCall: (() -> Unit)? = null,
     onCarryOn: () -> Unit = {},
     onSomethingElse: () -> Unit = {},
+    onRetryStuck: () -> Unit = {},
+    onAskAgain: () -> Unit = {},
+    onContinue: () -> Unit = {},
 ) {
     var draft by rememberSaveable { mutableStateOf("") }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
@@ -158,10 +224,14 @@ fun ChatScreen(
                 onPick = onPick,
                 sending = state.sending,
                 onSend = {
+                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                     onSend(draft)
                     draft = ""
                 },
-                onStop = onStop,
+                onStop = {
+                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                    onStop()
+                },
             )
         },
     ) { innerPadding ->
@@ -174,7 +244,15 @@ fun ChatScreen(
                 if (state.items.isEmpty()) {
                     Greeting()
                 } else {
-                    MessageList(state.items, state.sending, state.streaming, onRetry, onOpenSettings)
+                    MessageList(
+                        state = state,
+                        onRetry = onRetry,
+                        onOpenSettings = onOpenSettings,
+                        onRetryStuck = onRetryStuck,
+                        onStop = onStop,
+                        onAskAgain = onAskAgain,
+                        onContinue = onContinue,
+                    )
                 }
             }
         }
@@ -204,6 +282,16 @@ private fun ChatTopBar(
             }
             IconButton(onClick = onOpenSettings) {
                 Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings_title))
+            }
+            LocalOpenLink.current?.let { open ->
+                var menu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+                IconButton(onClick = { menu = true }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "More")
+                }
+                androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Memory") }, onClick = { menu = false; open("geeg://memory") })
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Projects") }, onClick = { menu = false; open("geeg://projects") })
+                }
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -241,17 +329,30 @@ private fun Greeting() {
 
 @Composable
 private fun MessageList(
-    items: List<ChatItem>,
-    sending: Boolean,
-    streaming: String,
+    state: ChatUiState,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
+    onRetryStuck: () -> Unit = {},
+    onStop: () -> Unit = {},
+    onAskAgain: () -> Unit = {},
+    onContinue: () -> Unit = {},
 ) {
+    val items = state.items
+    val sending = state.sending
+    val streaming = state.streaming
     val listState = rememberLazyListState()
-    LaunchedEffect(items.size, sending, streaming.length / 80) {
+    // A new row jumps to the end; while words stream in, the list follows the newest line,
+    // unless cfg has scrolled up to read.
+    LaunchedEffect(items.size, sending) {
         val rows = items.size + if (sending) 1 else 0
-        if (rows > 0) listState.animateScrollToItem(rows - 1)
+        if (rows > 0) listState.scrollToEnd(rows - 1, animate = true)
     }
+    LaunchedEffect(streaming.length / 40, state.stalled, state.step) {
+        val rows = items.size + if (sending) 1 else 0
+        if (rows > 0 && listState.nearEnd()) listState.scrollToEnd(rows - 1, animate = true)
+    }
+    val continuable = canContinue(items)
+    val lastAnswerId = (items.lastOrNull() as? ChatItem.Answer)?.takeIf { !sending }?.id
     LazyColumn(
         modifier = Modifier.widthIn(max = ReadingWidth).fillMaxSize(),
         state = listState,
@@ -259,21 +360,69 @@ private fun MessageList(
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         items(items, key = { it.id }) { item ->
-            when (item) {
-                is ChatItem.User -> UserBubble(item)
-                is ChatItem.Answer -> AnswerRow(item)
-                is Problem -> ProblemRow(item, onRetry, onOpenSettings)
+            // New rows fade and slide in instead of popping, like the big assistant apps.
+            Box(Modifier.animateItem()) {
+                when (item) {
+                    is ChatItem.User -> UserBubble(item)
+                    is ChatItem.Answer -> AnswerRow(item, onAskAgain = if (item.id == lastAnswerId && !item.stopped) onAskAgain else null)
+                    is Problem -> ProblemRow(item, onRetry, onOpenSettings, onContinue = if (continuable) onContinue else null)
+                }
             }
         }
         if (sending) {
-            // The answer appears word by word as the phone model writes it.
+            // While waiting: what Geeg is doing and for how long; then the answer, word by word.
             item(key = "thinking") {
-                if (streaming.isEmpty()) {
-                    ThinkingRow()
-                } else {
-                    SelectionContainer { Text(text = streaming, style = GeegText.Assistant) }
+                Column(Modifier.animateItem(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (streaming.isNotEmpty()) {
+                        SelectionContainer { Text(text = richText(streaming), style = GeegText.Assistant) }
+                    }
+                    // Hidden only once the words are coming (a Continue shows its step under the kept text).
+                    if (streaming.isEmpty() || state.step != app.geeg.providers.Steps.WRITING || state.stalled) {
+                        ThinkingRow(step = state.step, since = state.workingSince)
+                    }
+                    if (state.stalled) StuckRow(onRetryStuck, onStop)
                 }
             }
+        }
+    }
+}
+
+/** True when the end of the list is on screen or close below it (cfg is not reading further up). */
+private fun androidx.compose.foundation.lazy.LazyListState.nearEnd(): Boolean {
+    val info = layoutInfo
+    val last = info.visibleItemsInfo.lastOrNull() ?: return true
+    if (last.index < info.totalItemsCount - 1) return false
+    return last.offset + last.size - info.viewportEndOffset < info.viewportSize.height
+}
+
+/** Scrolls so the bottom of row [index] sits at the bottom of the screen (a tall answer shows its newest words). */
+private suspend fun androidx.compose.foundation.lazy.LazyListState.scrollToEnd(index: Int, animate: Boolean) {
+    if (layoutInfo.visibleItemsInfo.none { it.index == index }) scrollToItem(index)
+    val row = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } ?: return
+    val distance = (row.offset + row.size + layoutInfo.afterContentPadding - layoutInfo.viewportEndOffset).toFloat()
+    if (distance <= 0f) return
+    if (animate) animateScrollBy(distance) else scrollBy(distance)
+}
+
+/** Shown when nothing has moved for a while: say so, and offer Retry and Stop. */
+@Composable
+private fun StuckRow(onRetry: () -> Unit, onStop: () -> Unit) {
+    Column(
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            stringResource(R.string.stuck_title),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onRetry) {
+                Icon(androidx.compose.material.icons.Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(6.dp))
+                Text(stringResource(R.string.retry))
+            }
+            OutlinedButton(onClick = onStop) { Text(stringResource(R.string.stop)) }
         }
     }
 }
@@ -301,16 +450,39 @@ private fun UserBubble(item: ChatItem.User) {
 }
 
 @Composable
-private fun AnswerRow(item: ChatItem.Answer) {
+private fun AnswerRow(item: ChatItem.Answer, onAskAgain: (() -> Unit)? = null) {
+    val (shown, links) = answerText(item.text)
+    val open = LocalOpenLink.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SelectionContainer {
-            Text(text = item.text, style = GeegText.Assistant)
+            Text(text = richText(shown), style = GeegText.Assistant)
         }
-        Text(
-            text = answerCaption(item),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (open != null && links.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                links.take(3).forEach { (title, link) ->
+                    androidx.compose.material3.AssistChip(onClick = { open(link) }, label = { Text(title) })
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = if (item.stopped) stringResource(R.string.answer_stopped) else answerCaption(item),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (onAskAgain != null) {
+                val again = stringResource(R.string.ask_again)
+                IconButton(onClick = onAskAgain, modifier = Modifier.size(36.dp).semantics { contentDescription = again }) {
+                    Icon(
+                        androidx.compose.material.icons.Icons.Filled.Refresh,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -347,12 +519,13 @@ private fun attemptCaption(attempt: Attempt): String {
 }
 
 @Composable
-private fun ProblemRow(item: Problem, onRetry: () -> Unit, onOpenSettings: () -> Unit) {
+private fun ProblemRow(item: Problem, onRetry: () -> Unit, onOpenSettings: () -> Unit, onContinue: (() -> Unit)? = null) {
     val needsKey = item.kind == Problem.Kind.NEEDS_KEY
     val title = when (item.kind) {
         Problem.Kind.NEEDS_KEY -> stringResource(R.string.problem_needs_key)
         Problem.Kind.ALL_FAILED -> stringResource(R.string.problem_all_failed)
-        Problem.Kind.STOPPED -> stringResource(R.string.problem_stopped)
+        Problem.Kind.STOPPED ->
+            stringResource(if (onContinue != null) R.string.problem_stopped_partial else R.string.problem_stopped)
         Problem.Kind.UNEXPECTED -> stringResource(R.string.problem_unexpected)
     }
     val details = if (needsKey) {
@@ -376,25 +549,80 @@ private fun ProblemRow(item: Problem, onRetry: () -> Unit, onOpenSettings: () ->
             if (needsKey) {
                 Button(onClick = onOpenSettings) { Text(stringResource(R.string.open_settings)) }
             }
+            if (onContinue != null) {
+                // "Play": carry on from where the answer was stopped.
+                Button(onClick = onContinue) {
+                    Icon(androidx.compose.material.icons.Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text(stringResource(R.string.continue_answer))
+                }
+            }
             OutlinedButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
         }
     }
 }
 
+/**
+ * "Checking memory and projects · 4 s": what Geeg is doing now, with a light sweeping across the
+ * words the way Claude and ChatGPT show their thinking. Before the first step it says "Thinking".
+ */
 @Composable
-private fun ThinkingRow() {
-    val description = stringResource(R.string.thinking)
+internal fun ThinkingRow(step: String = "", since: Long = 0) {
+    val label = step.ifEmpty { stringResource(R.string.thinking_short) }
+    val spoken = step.ifEmpty { stringResource(R.string.thinking) }
+    var seconds by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    LaunchedEffect(since) {
+        seconds = 0L
+        while (since > 0) {
+            kotlinx.coroutines.delay(1_000)
+            seconds = ((System.currentTimeMillis() - since) / 1000).coerceAtLeast(0)
+        }
+    }
     val transition = rememberInfiniteTransition(label = "thinking")
+    val sweep by transition.animateFloat(
+        initialValue = -1f,
+        targetValue = 2f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 1_600)),
+        label = "sweep",
+    )
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    val bright = MaterialTheme.colorScheme.onSurface
+    val brush = androidx.compose.ui.graphics.Brush.linearGradient(
+        colors = listOf(dim, bright, dim),
+        start = androidx.compose.ui.geometry.Offset(sweep * 600f - 200f, 0f),
+        end = androidx.compose.ui.geometry.Offset(sweep * 600f + 200f, 0f),
+    )
     Row(
         modifier = Modifier
             .heightIn(min = 24.dp)
-            .semantics {
-                contentDescription = description
+            .semantics(mergeDescendants = true) {
+                contentDescription = spoken
                 liveRegion = LiveRegionMode.Polite
             },
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        ThinkingDots()
+        androidx.compose.animation.AnimatedContent(
+            targetState = label,
+            transitionSpec = {
+                (androidx.compose.animation.fadeIn(tween(220)) + androidx.compose.animation.slideInVertically { it / 2 }) togetherWith
+                    androidx.compose.animation.fadeOut(tween(160))
+            },
+            label = "step",
+        ) { shown ->
+            Text(shown, style = MaterialTheme.typography.bodyLarge.copy(brush = brush))
+        }
+        if (seconds >= 2) {
+            Text("· ${seconds}s", style = MaterialTheme.typography.labelMedium, color = dim)
+        }
+    }
+}
+
+@Composable
+private fun ThinkingDots() {
+    val transition = rememberInfiniteTransition(label = "dots")
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         repeat(3) { dot ->
             val alpha by transition.animateFloat(
                 initialValue = 0.3f,

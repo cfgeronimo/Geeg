@@ -117,7 +117,7 @@ class SegmentEars(
         try {
             stream.acceptWaveform(Gain.normalise(audio), SAMPLE_RATE)
             recognizer.decode(stream)
-            return CallWords.fixName(recognizer.getResult(stream).text.trim()).also {
+            return CallWords.tidy(CallWords.fixName(recognizer.getResult(stream).text.trim())).also {
                 CallLog.info("recognised ${audio.size * 1000L / SAMPLE_RATE} ms of speech in ${CallLog.since(start)} ms")
             }
         } finally {

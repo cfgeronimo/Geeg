@@ -58,4 +58,20 @@ class LaptopClientTest {
         val result = client("http://127.0.0.1:9").complete("q", messages, ApiKey("hub-token-123"))
         assertEquals(ProviderResult.Failure.Kind.UNAVAILABLE, (result as ProviderResult.Failure).kind)
     }
+
+    @Test
+    fun theLaptopAppNamesTheModelThatReallyAnsweredAndUsbNeedsNoWifi() = runTest {
+        hub.enqueue(
+            MockResponse().setBody(
+                """{"id":"1","object":"chat.completion","created":1,"model":"P2 qwen3.5-2b-q8",""" +
+                    """"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Done."}}]}""",
+            ),
+        )
+        onWifi = false
+        val usb = LaptopClient(HomeNetwork { onWifi }, hub.url("").toString().trimEnd('/'), Duration.ofSeconds(1), Duration.ofSeconds(5), allowOffWifi = true)
+        val result = usb.complete("geeg-auto", messages, ApiKey("phone-token"))
+
+        assertEquals("P2 qwen3.5-2b-q8", (result as ProviderResult.Success).model)
+        assertEquals("Bearer phone-token", hub.takeRequest().getHeader("Authorization"))
+    }
 }

@@ -88,16 +88,20 @@ class SherpaMouth(models: CallModels, wantKokoro: Boolean = false) : Mouth {
             track.play()
             val start = System.nanoTime()
             var first = true
-            tts.generateWithCallback(text, sid = speakerId, speed = 1.05f) { samples ->
-                if (stopped.get()) return@generateWithCallback 0
-                if (first) {
-                    first = false
-                    CallLog.info("voice: first audio after ${CallLog.since(start)} ms for ${text.length} chars")
+            val onSamples = nativeSamplesCallback { samples ->
+                if (stopped.get()) {
+                    0
+                } else {
+                    if (first) {
+                        first = false
+                        CallLog.info("voice: first audio after ${CallLog.since(start)} ms for ${text.length} chars")
+                    }
+                    track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
+                    written += samples.size
+                    1
                 }
-                track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
-                written += samples.size
-                1
             }
+            tts.generateWithCallback(text, sid = speakerId, speed = 1.05f, callback = onSamples)
             // Wait until the written audio has actually been played.
             while (coroutineContext.isActive && !stopped.get() && (track.playbackHeadPosition.toLong() and 0xFFFFFFFFL) < written) delay(20)
         }
@@ -123,3 +127,12 @@ class SherpaMouth(models: CallModels, wantKokoro: Boolean = false) : Mouth {
         const val KOKORO_AF_HEART = 3
     }
 }
+
+/**
+ * Wraps [block] for sherpa-onnx's generateWithCallback. Its native code looks up
+ * invoke([F)Ljava/lang/Integer; on the callback object. Kotlin 2 compiles plain lambdas through
+ * invokedynamic without that method, so the first spoken word crashed the app (JNI
+ * NoSuchMethodError, SIGABRT). A serializable lambda is compiled as a class that has it.
+ */
+internal fun nativeSamplesCallback(block: (FloatArray) -> Int): (FloatArray) -> Int =
+    @JvmSerializableLambda { samples: FloatArray -> block(samples) }

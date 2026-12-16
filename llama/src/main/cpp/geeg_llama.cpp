@@ -47,10 +47,31 @@ void setTokens(llama_batch_ext * batch, const llama_token * tokens, int32_t coun
     llama_batch_ext_set_output_logits(batch, count - 1, true);
 }
 
+// Gemma 4's turn format, which llama_chat_apply_template does not know yet (it would fall back to
+// ChatML, and the model then wrote its thinking into the answer). Rendered as the model's own
+// template does with thinking off: "<|turn>role\n" text "<turn|>\n", assistant is "model".
+void formatGemma4(const std::vector<llama_chat_message> & messages, std::string & out, bool addAssistant) {
+    out.clear();
+    for (const auto & m : messages) {
+        const std::string role = m.role;
+        out += "<|turn>";
+        out += role == "assistant" ? "model" : role;
+        out += "\n";
+        out += m.content;
+        out += "<turn|>\n";
+    }
+    if (addAssistant) out += "<|turn>model\n";
+}
+
 // Formats the conversation with the model's own chat template, or ChatML if it has none we know.
 bool format(const llama_model * model, const std::vector<llama_chat_message> & messages, std::string & out,
             bool addAssistant = true) {
-    const char * candidates[2] = {llama_model_chat_template(model, nullptr), "chatml"};
+    const char * own = llama_model_chat_template(model, nullptr);
+    if (own != nullptr && std::string(own).find("<|turn>") != std::string::npos) {
+        formatGemma4(messages, out, addAssistant);
+        return true;
+    }
+    const char * candidates[2] = {own, "chatml"};
     for (const char * tmpl : candidates) {
         if (tmpl == nullptr) continue;
         std::vector<char> buf(4096);

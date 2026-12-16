@@ -14,6 +14,35 @@ object CallWords {
     )
     private val greeting = Regex("^\\s*(hey|hi|ok|okay|yo)[ ,]+", RegexOption.IGNORE_CASE)
 
+    /** Two to six single letters in a row, as a recogniser writes spelled letters: "P. S. T.", "p s t". */
+    private val spelled = Regex("(?<![\\p{L}'])(?:[A-Za-z]\\.?[ ,]+){1,5}[A-Za-z]\\.?(?![\\p{L}'])")
+
+    /** cfg's words that the recognisers get wrong (calls on Dec 15), with what was meant. */
+    private val fixes = listOf(
+        Regex("\\bpok[eé]mon(?:s)? (?:go|goal|gold|bill|code|ko|geo)\\b", RegexOption.IGNORE_CASE) to "Pokémon GO",
+        Regex("\\bpok[eé]mon\\b", RegexOption.IGNORE_CASE) to "Pokémon",
+        Regex("\\bspot ?a ?fy\\b|\\bspotted fly\\b", RegexOption.IGNORE_CASE) to "Spotify",
+        Regex("\\bjelly ?fin\\b", RegexOption.IGNORE_CASE) to "Jellyfin",
+    )
+
+    /**
+     * Cleans up a heard line: spelled letters become one word ("T. s. t." → "TST", so a time zone
+     * or a code survives), and words cfg uses that the recogniser mishears are put right.
+     */
+    fun tidy(text: String): String {
+        var out = spelled.replace(text) { m ->
+            val letters = m.value.filter { it.isLetter() }
+            // "I a" or "a I" is speech, not spelling; spelling is shown in capitals.
+            if (letters.length < 2 || letters.equals("ia", ignoreCase = true) || letters.equals("ai", ignoreCase = true)) {
+                m.value
+            } else {
+                letters.uppercase() + if (m.value.trimEnd().endsWith('.') && m.range.last == text.lastIndex) "." else ""
+            }
+        }
+        for ((wrong, right) in fixes) out = wrong.replace(out, right)
+        return out
+    }
+
     /** Puts cfg's assistant's name back when it opens a request ("Hey Jig, play…" → "Hey Geeg, play…"). */
     fun fixName(text: String): String {
         val head = greeting.find(text)?.value ?: ""

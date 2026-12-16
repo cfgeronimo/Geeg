@@ -35,4 +35,11 @@ class SentenceChunkerTest {
         assertEquals(listOf("Buy milk"), chunker.add("- **Buy milk**\n"))
         assertNull(chunker.add("```\n").firstOrNull())
     }
+
+    @Test
+    fun theFirstPieceCanBeCutSooner() {
+        val chunker = SentenceChunker(minWordsBeforeComma = 8, firstMinWords = 4)
+        assertEquals(listOf("Oh nice, that sounds great,"), chunker.add("Oh nice, that sounds great, and "))
+        assertEquals(emptyList<String>(), chunker.add("then we can go, "))
+    }
 }

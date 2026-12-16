@@ -9,6 +9,7 @@ import app.geeg.commands.CommandingRouter
 import app.geeg.commands.HubCommandRunner
 import app.geeg.keys.ApiKeyStore
 import app.geeg.keys.KeystoreCipher
+import kotlinx.coroutines.launch
 import app.geeg.keys.SecretCipher
 import app.geeg.providers.ChatGptClient
 import app.geeg.providers.ClaudeClient
@@ -60,7 +61,18 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
 
     private val phoneEngine = LlamaEngine()
 
-    /** The chat's router: phone first, laptop on home Wi-Fi, then the cloud; plus fixed commands. */
+    /** The Geeg Laptop app's URL and phone token (encrypted). Read from files/laptop_link.json once. */
+    val laptopLinks = app.geeg.laptop.LaptopLinkStore(
+        appContext.getSharedPreferences("geeg_laptop_link", Context.MODE_PRIVATE),
+        cipher,
+    )
+
+    /** Mirrors the "Laptop hand-off" switch so routing can read it on every message. */
+    @Volatile private var handoffOn = false
+
+    val handoff = app.geeg.laptop.Handoff(on = { handoffOn }, links = { laptopLinks.get() })
+
+    /** The chat's router: phone only by default; with Laptop hand-off on, harder work goes to the laptop app. */
     val router = CommandingRouter(
         models = ModelRouter(
             clients = mapOf(
@@ -68,12 +80,14 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
                 Provider.CHATGPT to ChatGptClient(),
                 Provider.DEEPSEEK to DeepSeekClient(),
                 Provider.ON_PHONE to OnPhoneClient(phoneEngine, phoneModels) { mindLayer.system(it) },
-                Provider.LAPTOP to LaptopClient(homeNetwork),
+                Provider.LAPTOP to handoff.client(LaptopClient(homeNetwork)) { url ->
+                    LaptopClient(homeNetwork, url, allowOffWifi = url.startsWith("http://127.0.0.1"))
+                },
             ),
-            keys = keys,
-            models = StoredModels(settingsStore),
+            keys = handoff.keys(keys),
+            models = handoff.models(StoredModels(settingsStore)),
             spend = GuardedSpend(SpendGuard(settingsStore, spendStore)),
-            policy = RoutePolicy.PhoneOnly,
+            policy = RoutePolicy.switching { handoffOn },
         ),
         commands = commandRunner,
     )
@@ -83,6 +97,26 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         PreferenceDataStoreFactory.create { appContext.preferencesDataStoreFile("geeg_assist") },
     )
 
+    /**
+     * Imports a laptop link file if one was dropped in, then follows the "Laptop hand-off" switch
+     * for as long as the app runs. Started by GeegApplication only, so a test's own container
+     * never keeps a DataStore open.
+     */
+    fun watchLaptopHandoff() {
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
+            laptopLinks.importFrom(File(appContext.filesDir, "laptop_link.json"))
+            launch { handoff.watch({ url -> app.geeg.laptop.Handoff.httpReachable(url) }) }
+            assistSettings.settings.collect { handoffOn = it.laptopHandoff }
+        }
+    }
+
+    private val plainNotes by lazy { app.geeg.tools.SqliteNotes(appContext) }
+
+    /** Sorted memory on the phone (MIND_SPEC M3): facts, preferences, people, scripts, docs, events. */
+    val memory by lazy { app.geeg.mind.SqliteMemory(appContext, plainNotes) }
+
+    private val filedNotes by lazy { app.geeg.mind.FiledNotes(plainNotes, memory) }
+
     /** The phone tools: tried first for each chat message when switched on; otherwise the router. */
     val phoneTools = app.geeg.tools.PhoneTools(
         context = appContext,
@@ -91,6 +125,8 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         files = phoneModels,
         settings = settingsStore,
         fallback = { conversation, pick -> router.send(conversation, pick) },
+        notes = filedNotes,
+        onFailed = { request, tool, said -> mindLayer.toolFailed(request, tool, said) },
     )
 
     /** Speech files for the live voice call. */
@@ -103,20 +139,34 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     val callBrain = PhoneCallBrain(
         phoneEngine, phoneModels, settingsStore, router,
         system = { mindLayer.system(it, app.geeg.call.CALL_RULES) },
-        direct = { mindLayer.answer(it) },
+        direct = { history ->
+            mindLayer.answer(history)
+                ?: history.lastOrNull()?.takeIf { it.role == app.geeg.providers.ChatMessage.Role.USER }
+                    ?.let { phoneTools.spoken(it.text) }
+        },
     )
+
+    /** Projects, their tasks and decisions (SQLite on the phone). */
+    val projects by lazy { app.geeg.mind.SqliteProjects(appContext) }
+
+    /** Each project's files: `files/projects/<id>/`. */
+    fun projectFolder(id: Long) = File(appContext.filesDir, "projects/$id").apply { mkdirs() }
 
     /** Projects and memory, and Geeg's persona (`app.geeg.mind`); both switches off by default. */
     val mindLayer by lazy {
         app.geeg.mind.MindLayer(
-            app.geeg.mind.Mind(app.geeg.mind.SqliteProjects(appContext), app.geeg.tools.SqliteNotes(appContext)),
+            app.geeg.mind.Mind(projects, plainNotes, memory = memory, files = { id -> projectFolder(id).list()?.sorted().orEmpty() }),
             assistSettings,
+            lessons = app.geeg.mind.Lessons(memory),
+            memory = memory,
+            intentions = app.geeg.mind.Intentions(memory, atHome = { homeNetwork.onWifi() }),
         )
     }
 
     /** The chat's way in: project requests first (when switched on), then the tools, then the router. */
     suspend fun chatSend(conversation: List<app.geeg.providers.ChatMessage>, pick: Provider?): app.geeg.router.RouteResult {
         if (pick == null || pick == Provider.ON_PHONE) {
+            app.geeg.providers.step(app.geeg.providers.Steps.MEMORY)
             mindLayer.answer(conversation)?.let {
                 return app.geeg.router.RouteResult.Answered(it, Provider.ON_PHONE, "Geeg memory (on phone)", emptyList())
             }

@@ -64,8 +64,11 @@ class LlamaEngine(
 
     private suspend fun withModel(model: File, block: (LlamaModel) -> String): String =
         lock.withLock {
+            val loading = loaded?.first != model
+            if (loading) app.geeg.providers.step(app.geeg.providers.Steps.LOADING_MODEL)
             withContext(dispatcher) {
                 val llama = modelFor(model)
+                if (loading) app.geeg.providers.step(app.geeg.providers.Steps.READING)
                 // A blocking native call cannot see coroutine cancellation, so a watcher passes it on.
                 val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
                     try {

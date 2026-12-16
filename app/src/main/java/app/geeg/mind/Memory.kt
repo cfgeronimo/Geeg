@@ -1,0 +1,229 @@
+package app.geeg.mind
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import app.geeg.tools.Note
+import app.geeg.tools.NotesStore
+
+/** The kinds of things Geeg keeps (MIND_SPEC M3). Projects, tasks and decisions live in [ProjectStore]. */
+enum class MemoryCategory(val spoken: String) {
+    SELF("about me"), FACT("fact"), PREFERENCE("preference"), PERSON("person"), SCRIPT("script"), DOC("doc"), EVENT("event"), NOTE("note"), LESSON("lesson"), PLAN("plan");
+
+    companion object {
+        fun named(word: String): MemoryCategory? {
+            val w = word.lowercase().trimEnd('s')
+            return entries.firstOrNull { it.spoken == w } ?: if (w == "people") PERSON else null
+        }
+    }
+}
+
+data class MemoryItem(val id: Long, val category: MemoryCategory, val text: String, val at: Long, val uses: Int = 0) {
+    /** Higher for things about cfg (Generative Agents' "importance"); used in ranking and for core memory. */
+    val importance: Int get() = MemoryText.importance(category)
+}
+
+/** Sorted memory on the phone. Nothing here leaves the phone. */
+interface MemoryStore {
+    fun add(category: MemoryCategory, text: String, at: Long, noteId: Long? = null): Long
+    fun all(): List<MemoryItem>
+    fun used(ids: Collection<Long>)
+    fun forgetNote(noteId: Long)
+    /** Removes one item. Only Geeg's own lessons are removed without asking (by [Reflection]). */
+    fun forget(id: Long)
+    /** cfg edits an item from the Memory screen. */
+    fun update(id: Long, category: MemoryCategory, text: String)
+
+    fun list(category: MemoryCategory, limit: Int = 5): List<MemoryItem> =
+        all().filter { it.category == category }.sortedByDescending { it.at }.take(limit)
+
+    /** Keyword match ranked by overlap, then category, then how often it was used and how recent it is. */
+    fun search(query: String, limit: Int = 3, categories: Set<MemoryCategory>? = null): List<MemoryItem> {
+        val words = MemoryText.words(query)
+        if (words.isEmpty()) return emptyList()
+        return all()
+            .filter { categories == null || it.category in categories }
+            .map { it to MemoryText.words(it.text).count { w -> w in words } }
+            .filter { it.second > 0 }
+            .sortedWith(
+                compareByDescending<Pair<MemoryItem, Int>> { it.second }
+                    .thenByDescending { it.first.importance }
+                    .thenByDescending { it.first.uses }
+                    .thenByDescending { it.first.at },
+            )
+            .take(limit)
+            .map { it.first }
+    }
+
+    /** Core memory (Letta's idea): the few things about cfg that always go to the model. */
+    fun core(limit: Int = 3): List<MemoryItem> =
+        all().filter { it.category in CORE }
+            .sortedWith(compareByDescending<MemoryItem> { it.importance }.thenByDescending { it.uses }.thenByDescending { it.at })
+            .take(limit)
+
+    private companion object {
+        val CORE = setOf(MemoryCategory.FACT, MemoryCategory.PERSON, MemoryCategory.PREFERENCE)
+    }
+}
+
+object MemoryText {
+    fun importance(category: MemoryCategory): Int = when (category) {
+        MemoryCategory.FACT, MemoryCategory.PERSON -> 3
+        MemoryCategory.PREFERENCE, MemoryCategory.EVENT, MemoryCategory.LESSON -> 2
+        else -> 1
+    }
+
+    private val stop = setOf("what", "when", "where", "which", "about", "that", "this", "with", "have", "your", "from", "there", "they", "tell", "know", "does", "will", "would", "could", "should")
+
+    fun words(s: String): Set<String> =
+        s.lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), " ").split(' ')
+            .filter { it.length > 3 && it !in stop }.map { it.removeSuffix("s") }.toSet()
+
+    /** Rules first (MIND_SPEC M3); NOTE when nothing fits. */
+    fun categorize(text: String): MemoryCategory {
+        val t = text.trim().lowercase()
+        return when {
+            Regex("""(^#!|\btermux\b|\bscript\b|\bbash\b|\bpython\b|\badb\b)""").containsMatchIn(t) -> MemoryCategory.SCRIPT
+            Regex("""^(how to|steps (to|for)|to \w+ you\b)|\bguide\b|\bdocs?\b""").containsMatchIn(t) -> MemoryCategory.DOC
+            Regex("""\b(i|we) (like|love|hate|prefer|don'?t like|can'?t stand|enjoy)\b|\bmy favou?rite\b""").containsMatchIn(t) -> MemoryCategory.PREFERENCE
+            Regex("""\b(birthday|anniversary|appointment|on (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|on (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*)\b""").containsMatchIn(t) -> MemoryCategory.EVENT
+            Regex("""\bis my (brother|sister|mom|mum|dad|mother|father|wife|husband|girlfriend|boyfriend|partner|friend|boss|son|daughter|cousin|aunt|uncle|grandma|grandpa|coworker|roommate)\b|^my (brother|sister|mom|mum|dad|mother|father|wife|husband|girlfriend|boyfriend|partner|friend|boss|son|daughter|cousin)('s name)? is\b""").containsMatchIn(t) -> MemoryCategory.PERSON
+            Regex("""^(my|i am|i'm|i have|i live|i work)\b""").containsMatchIn(t) -> MemoryCategory.FACT
+            else -> MemoryCategory.NOTE
+        }
+    }
+}
+
+/** For tests. */
+class MemoryItems : MemoryStore {
+    private val items = mutableListOf<Pair<MemoryItem, Long?>>()
+    private var next = 1L
+    override fun add(category: MemoryCategory, text: String, at: Long, noteId: Long?) =
+        next++.also { items += MemoryItem(it, category, text, at) to noteId }
+    override fun all() = items.map { it.first }
+    override fun used(ids: Collection<Long>) {
+        items.replaceAll { (m, n) -> (if (m.id in ids) m.copy(uses = m.uses + 1) else m) to n }
+    }
+    override fun forgetNote(noteId: Long) {
+        items.removeAll { it.second == noteId }
+    }
+    override fun forget(id: Long) {
+        items.removeAll { it.first.id == id }
+    }
+    override fun update(id: Long, category: MemoryCategory, text: String) {
+        items.replaceAll { (m, n) -> (if (m.id == id) m.copy(category = category, text = text) else m) to n }
+    }
+}
+
+/**
+ * The notes the phone tools keep, also filed in sorted memory: every new note gets a category, and
+ * a forgotten note leaves memory too. The notes themselves stay where they were.
+ */
+class FiledNotes(private val notes: NotesStore, private val memory: MemoryStore) : NotesStore {
+    override fun add(text: String, at: Long): Long =
+        notes.add(text, at).also { id -> runCatching { memory.add(MemoryText.categorize(text), text, at, id) } }
+    override fun search(query: String, limit: Int) = notes.search(query, limit)
+    override fun recent(limit: Int) = notes.recent(limit)
+    override fun delete(id: Long): Boolean = notes.delete(id).also { if (it) runCatching { memory.forgetNote(id) } }
+}
+
+/** Geeg's starter memory (docs/BASE_MEMORY.md): `CATEGORY<TAB>text` lines, `#` for comments. */
+object Seed {
+    fun parse(text: String): List<Pair<MemoryCategory, String>> = text.lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("#") }
+        .mapNotNull { line ->
+            val parts = line.split('\t', limit = 2)
+            val category = parts.getOrNull(0)?.let { runCatching { MemoryCategory.valueOf(it) }.getOrNull() }
+            val body = parts.getOrNull(1)?.trim()
+            if (category == null || body.isNullOrEmpty()) null else category to body
+        }
+        .toList()
+
+    /** Pack [version] (1, 2, …) from `assets/mind/seed_v<version>.tsv`. */
+    fun load(context: Context, version: Int): List<Pair<MemoryCategory, String>> =
+        runCatching { context.assets.open("mind/seed_v$version.tsv").bufferedReader().use { parse(it.readText()) } }.getOrDefault(emptyList())
+}
+
+/**
+ * SQLite on the phone (`geeg_memory.db`). On first open it files a copy of every existing note
+ * (notes are never deleted) and the starter pack, marked "seed".
+ */
+class SqliteMemory(
+    context: Context,
+    private val existing: NotesStore?,
+    /** The starter pack by version; each database version adds one pack. */
+    private val seed: (Int) -> List<Pair<MemoryCategory, String>> = { Seed.load(context, it) },
+) : SQLiteOpenHelper(context, "geeg_memory.db", null, 3), MemoryStore {
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE memory (id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL, text TEXT NOT NULL, " +
+                "at INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, note_id INTEGER, source TEXT NOT NULL DEFAULT 'cfg')",
+        )
+        runCatching { existing?.recent(Int.MAX_VALUE) }.getOrNull().orEmpty().forEach { note: Note ->
+            db.insert("memory", null, row(MemoryText.categorize(note.text), note.text, note.savedAt, note.id))
+        }
+        addSeed(db, 1)
+        addSeed(db, 2)
+    }
+
+    /** Keeps every row: v2 added the source column and pack 1, v3 adds pack 2. */
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE memory ADD COLUMN source TEXT NOT NULL DEFAULT 'cfg'")
+            addSeed(db, 1)
+        }
+        if (oldVersion < 3) addSeed(db, 2)
+    }
+
+    private fun addSeed(db: SQLiteDatabase, version: Int) {
+        val at = System.currentTimeMillis()
+        runCatching { seed(version) }.getOrDefault(emptyList()).forEach { (category, text) ->
+            db.insert("memory", null, row(category, text, at, null).apply { put("source", "seed") })
+        }
+    }
+
+    private fun row(category: MemoryCategory, text: String, at: Long, noteId: Long?) = ContentValues().apply {
+        put("category", category.name)
+        put("text", text)
+        put("at", at)
+        if (noteId != null) put("note_id", noteId)
+    }
+
+    override fun add(category: MemoryCategory, text: String, at: Long, noteId: Long?): Long =
+        writableDatabase.insert("memory", null, row(category, text, at, noteId))
+
+    override fun all(): List<MemoryItem> =
+        readableDatabase.rawQuery("SELECT id, category, text, at, uses FROM memory", null).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val category = runCatching { MemoryCategory.valueOf(c.getString(1)) }.getOrDefault(MemoryCategory.NOTE)
+                    add(MemoryItem(c.getLong(0), category, c.getString(2), c.getLong(3), c.getInt(4)))
+                }
+            }
+        }
+
+    override fun used(ids: Collection<Long>) {
+        if (ids.isEmpty()) return
+        writableDatabase.execSQL("UPDATE memory SET uses = uses + 1 WHERE id IN (${ids.joinToString(",")})")
+    }
+
+    override fun forgetNote(noteId: Long) {
+        writableDatabase.delete("memory", "note_id = ?", arrayOf(noteId.toString()))
+    }
+
+    override fun forget(id: Long) {
+        writableDatabase.delete("memory", "id = ?", arrayOf(id.toString()))
+    }
+
+    override fun update(id: Long, category: MemoryCategory, text: String) {
+        writableDatabase.update(
+            "memory",
+            ContentValues().apply { put("category", category.name); put("text", text) },
+            "id = ?",
+            arrayOf(id.toString()),
+        )
+    }
+}

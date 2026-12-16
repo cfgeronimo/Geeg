@@ -31,6 +31,9 @@ class MainActivity : ComponentActivity() {
                 settingsViewModelFactory = SettingsViewModel.factory(container),
                 callViewModelFactory = CallViewModel.factory(this, container),
                 assistPresses = assistPresses.intValue,
+                memoryViewModelFactory = app.geeg.ui.mind.MemoryViewModel.factory(container),
+                projectsViewModelFactory = app.geeg.ui.mind.ProjectsViewModel.factory(container),
+                projectFile = { id, name -> java.io.File(container.projectFolder(id), name) },
             )
         }
     }

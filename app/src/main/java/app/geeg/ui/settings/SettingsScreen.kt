@@ -80,6 +80,9 @@ fun SettingsRoute(viewModel: SettingsViewModel, onBack: () -> Unit) {
         onSmartConversation = viewModel::setSmartConversation,
         onProjectsMemory = viewModel::setProjectsMemory,
         wakeWord = wakeWordSwitch(),
+        onLaptopHandoff = viewModel::setLaptopHandoff,
+        onSaveLaptopLink = viewModel::saveLaptopLink,
+        onUnlinkLaptop = viewModel::unlinkLaptop,
     )
 }
 
@@ -144,6 +147,9 @@ fun SettingsScreen(
     onProjectsMemory: (Boolean) -> Unit = {},
     /** The wake word's state and switch; no card when null (tests, previews). */
     wakeWord: Pair<Boolean, (Boolean) -> Unit>? = null,
+    onLaptopHandoff: (Boolean) -> Unit = {},
+    onSaveLaptopLink: (String, String) -> Unit = { _, _ -> },
+    onUnlinkLaptop: () -> Unit = {},
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -180,6 +186,8 @@ fun SettingsScreen(
             wakeWord?.let { (on, onChange) ->
                 SwitchCard(R.string.wake_title, R.string.wake_detail, on, onChange)
             }
+            SwitchCard(R.string.laptop_handoff_title, R.string.laptop_handoff_detail, state.laptopHandoff, onLaptopHandoff)
+            LaptopLinkCard(state.laptopUrl, state.laptopState, onSaveLaptopLink, onUnlinkLaptop)
             state.cards.forEach { card ->
                 ProviderCardView(
                     card = card,
@@ -321,6 +329,62 @@ private fun SwitchCard(@androidx.annotation.StringRes title: Int, @androidx.anno
                 )
             }
             Switch(checked = on, onCheckedChange = null, modifier = Modifier.padding(start = 12.dp))
+        }
+    }
+}
+
+@Composable
+private fun LaptopLinkCard(linkedUrl: String?, link: app.geeg.laptop.LinkState, onSave: (String, String) -> Unit, onUnlink: () -> Unit) {
+    var url by remember { mutableStateOf(linkedUrl ?: app.geeg.laptop.LaptopLink.DEFAULT_URL) }
+    var token by remember { mutableStateOf("") }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.laptop_link_title), style = MaterialTheme.typography.titleMedium)
+            Text(
+                if (linkedUrl != null) stringResource(R.string.laptop_link_linked, linkedUrl) else stringResource(R.string.laptop_link_none),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (linkedUrl != null) {
+                Text(
+                    stringResource(
+                        when (link) {
+                            app.geeg.laptop.LinkState.OFF -> R.string.laptop_state_off
+                            app.geeg.laptop.LinkState.WIFI -> R.string.laptop_state_wifi
+                            app.geeg.laptop.LinkState.USB -> R.string.laptop_state_usb
+                            app.geeg.laptop.LinkState.RECONNECTING -> R.string.laptop_state_reconnecting
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            OutlinedTextField(
+                value = url,
+                onValueChange = { url = it },
+                label = { Text(stringResource(R.string.laptop_link_url)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = token,
+                onValueChange = { token = it },
+                label = { Text(stringResource(R.string.laptop_link_token)) },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { onSave(url, token); token = "" }, enabled = token.isNotBlank()) {
+                    Text(stringResource(R.string.laptop_link_save))
+                }
+                if (linkedUrl != null) {
+                    OutlinedButton(onClick = onUnlink) { Text(stringResource(R.string.laptop_link_unlink)) }
+                }
+            }
         }
     }
 }

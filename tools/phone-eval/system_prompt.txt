@@ -17,5 +17,7 @@ Examples: "play Hey Jude by the Beatles" -> CMD spotify.play Hey Jude The Beatle
 "pause the movie" -> CMD movie.pause
 "put on Blinding Lights" -> CMD spotify.play Blinding Lights
 "keep playing the film" -> CMD movie.resume
+"skip ahead" -> CMD movie.skip
+"go back a bit" -> CMD movie.back
 "put on" a song or artist is music; it is a film only when the user says film, movie, show or episode, or names a well-known film.
 For anything else, answer normally and briefly.

@@ -417,13 +417,31 @@ class StatusGet(private val status: PhoneStatus) : Tool {
  * Named lists of tool calls ("goodnight" = Do Not Disturb on, brightness 10, alarm 7:00). Each step
  * goes through [ToolRunner.runCall], so a risky step still asks. Built-ins can be changed later.
  */
-class Routines(private val steps: Map<String, List<ToolCall>> = DEFAULTS) {
+class Routines(
+    private val steps: Map<String, List<ToolCall>> = DEFAULTS,
+    /** Where cfg's own routines are kept (base memory "D": reusable workflows). */
+    private val store: RoutineStore = RoutineStore.InMemory(),
+) {
+    private val saved: MutableMap<String, List<ToolCall>> = runCatching { store.load() }.getOrDefault(emptyMap()).toMutableMap()
+
     fun find(name: String): List<ToolCall>? {
-        val n = AppMatcher.norm(name).replace(" ", "")
-        return steps.entries.firstOrNull { AppMatcher.norm(it.key).replace(" ", "") == n }?.value
+        val n = key(name)
+        return synchronized(saved) { saved.entries.firstOrNull { key(it.key) == n }?.value }
+            ?: steps.entries.firstOrNull { key(it.key) == n }?.value
     }
 
-    val names: Set<String> get() = steps.keys
+    val names: Set<String> get() = steps.keys + synchronized(saved) { saved.keys }
+
+    /** Saves [calls] as cfg's routine [name] (replacing one with that name). */
+    fun save(name: String, calls: List<ToolCall>) {
+        synchronized(saved) {
+            saved.keys.filter { key(it) == key(name) }.forEach(saved::remove)
+            saved[name] = calls
+            runCatching { store.save(saved.toMap()) }
+        }
+    }
+
+    private fun key(name: String) = AppMatcher.norm(name).replace(" ", "")
 
     /** Set by the container once the runner exists (the routine tool runs other tools). */
     var runner: ToolRunner? = null
@@ -443,6 +461,44 @@ class Routines(private val steps: Map<String, List<ToolCall>> = DEFAULTS) {
                 ToolCall("pogo.events"),
             ),
         )
+    }
+}
+
+/** Keeps cfg's own routines: one line per step, `name<TAB>tool<TAB>k=v&k=v` (URL-encoded). */
+interface RoutineStore {
+    fun load(): Map<String, List<ToolCall>>
+    fun save(routines: Map<String, List<ToolCall>>)
+
+    class InMemory : RoutineStore {
+        private var lines = emptyList<String>()
+        override fun load() = decode(lines)
+        override fun save(routines: Map<String, List<ToolCall>>) { lines = encode(routines) }
+    }
+
+    class InFile(private val file: java.io.File) : RoutineStore {
+        override fun load() = if (file.exists()) decode(file.readLines()) else emptyMap()
+        override fun save(routines: Map<String, List<ToolCall>>) = file.writeText(encode(routines).joinToString("\n"))
+    }
+
+    companion object {
+        private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+        private fun dec(s: String) = java.net.URLDecoder.decode(s, "UTF-8")
+
+        fun encode(routines: Map<String, List<ToolCall>>): List<String> = routines.flatMap { (name, calls) ->
+            calls.map { c -> listOf(enc(name), enc(c.tool), c.args.entries.joinToString("&") { "${enc(it.key)}=${enc(it.value)}" }).joinToString("\t") }
+        }
+
+        fun decode(lines: List<String>): Map<String, List<ToolCall>> {
+            val out = LinkedHashMap<String, MutableList<ToolCall>>()
+            for (line in lines) {
+                val parts = line.split('\t')
+                if (parts.size < 2) continue
+                val args = parts.getOrNull(2).orEmpty().split('&').filter { it.contains('=') }
+                    .associate { dec(it.substringBefore('=')) to dec(it.substringAfter('=')) }
+                out.getOrPut(dec(parts[0])) { mutableListOf() } += ToolCall(dec(parts[1]), args)
+            }
+            return out
+        }
     }
 }
 

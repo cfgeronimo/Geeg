@@ -12,6 +12,12 @@
     <string name="greeting">How can I help?</string>
     <string name="composer_hint">Message Geeg</string>
     <string name="thinking">Geeg is thinking</string>
+    <string name="thinking_short">Thinking</string>
+    <string name="stuck_title">This is taking longer than usual. You can retry or stop it.</string>
+    <string name="answer_stopped">Stopped part-way</string>
+    <string name="ask_again">Try again</string>
+    <string name="continue_answer">Continue</string>
+    <string name="problem_stopped_partial">Stopped. Continue picks it up where it left off; Retry starts over.</string>
 
     <string name="model_auto">Auto</string>
     <string name="model_chip_description">Model: %1$s. Change model</string>
@@ -61,6 +67,19 @@
     <string name="phone_tools_title">Phone tools</string>
     <string name="screen_reader_description">Lets Geeg read your screen, and tap, type or scroll only when you ask. Taps that send, pay, delete or call always ask first.</string>
     <string name="phone_tools_detail">Timers, alarms, maths, apps, Wi-Fi, brightness, volume, media, clipboard, battery, routines, Spotify, web search, weather, calendar, calls, texts, notifications, notes, files, photo text, screen reading, maps, Termux scripts and translation, run on the phone. Calls, texts, deletes and payments always ask first.</string>
+    <string name="laptop_handoff_title">Laptop hand-off</string>
+    <string name="laptop_handoff_detail">Quick things stay on the phone. Planning, writing, code and long reading go to the Geeg Laptop app at home, which can split work across the worker phones. Falls back to the phone when the laptop can\'t be reached. The laptop app picks the model, and every answer names the one that gave it.</string>
+    <string name="laptop_link_title">Geeg Laptop link</string>
+    <string name="laptop_link_linked">Linked to %1$s</string>
+    <string name="laptop_link_none">Not linked. Paste the phone token from the laptop\'s C:\\Geeg\\laptop.json.</string>
+    <string name="laptop_state_off">Hand-off is off</string>
+    <string name="laptop_state_wifi">Connected over Wi-Fi</string>
+    <string name="laptop_state_usb">Connected over USB</string>
+    <string name="laptop_state_reconnecting">Reconnecting… (the phone answers meanwhile)</string>
+    <string name="laptop_link_url">Laptop app address</string>
+    <string name="laptop_link_token">Phone token</string>
+    <string name="laptop_link_save">Save link</string>
+    <string name="laptop_link_unlink">Unlink</string>
     <string name="smart_conversation_title">Smart conversation</string>
     <string name="smart_conversation_detail">Geeg\'s personality and conversation rules, plus a short reminder of your notes, current project and earlier requests, given to the phone model.</string>
     <string name="projects_memory_title">Projects and memory</string>
@@ -73,6 +92,10 @@
     <string name="call_starting">Starting the call…</string>
     <string name="call_listening">Listening</string>
     <string name="call_thinking">Thinking</string>
+    <string name="call_paused">Paused. Geeg isn\'t listening.</string>
+    <string name="call_pause">Pause</string>
+    <string name="call_resume">Resume</string>
+    <string name="call_try_again">Try again</string>
     <string name="call_speaking">Speaking. Talk to interrupt.</string>
     <string name="call_end">End call</string>
     <string name="resume_title">Where were we: you last asked</string>

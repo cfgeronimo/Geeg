@@ -30,6 +30,7 @@ class OnPhoneClient(
         val prompt = system(messages).map { "system" to it } + recent(messages).map { roleOf(it) to it.text }
         val answer = try {
             val stream = coroutineContext[AnswerStream]
+            step(Steps.READING)
             if (stream == null) {
                 engine.chat(file, prompt, MAX_ANSWER_TOKENS)
             } else {
@@ -46,11 +47,21 @@ class OnPhoneClient(
         return ProviderResult.Success(text, inputTokens, LocalText.approxTokens(text), phoneModel.id)
     }
 
-    /** The newest messages that fit the phone's context, always including the latest one. */
-    private fun recent(messages: List<ChatMessage>): List<ChatMessage> {
+    /**
+     * The newest messages that fit the phone's context, always including the latest one. The start
+     * moves in steps of [WINDOW_STEP] messages, not one message per turn, so the beginning of the
+     * prompt stays the same for several turns and the engine's prompt cache is not thrown away on
+     * every message of a long chat (a cold read of the whole window takes the phone most of a minute).
+     */
+    internal fun recent(messages: List<ChatMessage>): List<ChatMessage> {
+        var start = 0
+        while (start < messages.lastIndex && messages.subList(start, messages.size).sumOf { it.text.length } > MAX_PROMPT_CHARS) {
+            start = minOf(start + WINDOW_STEP, messages.lastIndex)
+        }
+        // Still too big inside the last step (very long messages): keep the newest that fit.
         val kept = ArrayDeque<ChatMessage>()
         var chars = 0
-        for (message in messages.asReversed()) {
+        for (message in messages.subList(start, messages.size).asReversed()) {
             if (kept.isNotEmpty() && chars + message.text.length > MAX_PROMPT_CHARS) break
             kept.addFirst(message)
             chars += message.text.length
@@ -71,7 +82,13 @@ class OnPhoneClient(
         private const val NAME = "The on-phone model"
         const val MAX_ANSWER_TOKENS = 512
 
-        /** About 3,000 tokens of conversation, leaving room in a 4,096-token context. */
-        const val MAX_PROMPT_CHARS = 9_000
+        /**
+         * About 1,500 tokens of conversation (was 3,000): a cold read is about 30 s on the N30, not
+         * 60 s. Older turns are covered by the memory reminder in the second system message.
+         */
+        const val MAX_PROMPT_CHARS = 6_000
+
+        /** The window's start moves this many messages at a time (three exchanges). */
+        const val WINDOW_STEP = 6
     }
 }

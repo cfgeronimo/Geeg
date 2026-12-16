@@ -40,6 +40,15 @@ class CallViewModel(
 
     private var job: Job? = null
     private var mouth: SherpaMouth? = null
+    private var session: CallSession? = null
+
+    /** Pause: Geeg stops talking and stops listening until [resume]. */
+    fun pause() { session?.pause() }
+
+    fun resume() { session?.resume() }
+
+    /** Try again: asks the last thing cfg said once more, after a turn failed. */
+    fun retry() { session?.retry() }
     private val audio = context.getSystemService(AudioManager::class.java)
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -102,7 +111,12 @@ class CallViewModel(
                     scope = this,
                     seed = container.conversation.current.value.map { it.message },
                     onRemember = { container.conversation.add(it, app.geeg.conversation.Channel.CALL) },
+                    greeting = GREETINGS.random(),
+                    fillerAfterMillis = FILLER_AFTER_MILLIS,
+                    onHangUp = { end() },
                 )
+                this@CallViewModel.session = session
+                CallService.start(context)
                 update { copy(active = true, problem = null) }
                 launch { session.state.collectLatest { call -> update { copy(active = true, call = call) } } }
                 session.start().join()
@@ -111,6 +125,7 @@ class CallViewModel(
                 CallLog.problem("call failed", e)
                 update { copy(active = false, problem = "The call could not start: ${e.message}") }
             } finally {
+                session = null
                 endAudio()
             }
         }
@@ -124,6 +139,7 @@ class CallViewModel(
 
     private fun endAudio() {
         app.geeg.wakeword.WakeWord.callActive.value = false
+        CallService.stop(context)
         mouth?.release()
         mouth = null
         audio?.isSpeakerphoneOn = false
@@ -138,6 +154,8 @@ class CallViewModel(
         private const val PREFS = "geeg_call"
         private const val KEY_KOKORO = "kokoro_voice"
         private const val KEY_SONIQO = "soniqo_hearing"
+        private const val FILLER_AFTER_MILLIS = 1_300L
+        private val GREETINGS = listOf("Hey los.", "Hey, what's up?", "Hey boss, I'm here.", "Yo, what's going on?")
 
         fun factory(context: Context, container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer { CallViewModel(context.applicationContext, container) }
