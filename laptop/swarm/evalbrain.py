@@ -307,6 +307,7 @@ def score(root: Path, run: str) -> dict:
     s["tokens"] = tokens(root, run, cases)
     s["first_word"] = first_word(root, run, cases)
     s["persona_ab"] = persona_ab(root, run, cases, seen)
+    s["devices"] = devices(root, run, cases, seen)
     prev = sorted(p.parent.name for p in (root / "runs").glob("*/summary.json") if p.parent.name < run)
     if prev:
         old = json.loads((root / "runs" / prev[-1] / "summary.json").read_text(encoding="utf-8")).get("tokens") or {}
@@ -382,6 +383,56 @@ def persona_ab(root: Path, run: str, cases: dict, seen: dict) -> dict:
         half[on][1] += 1
         half[on][0] += ok
     return {"persona_on": half[True], "persona_off": half[False]}
+
+
+def devices(root: Path, run: str, cases: dict, seen: dict) -> dict:
+    """Per phone, for the device files (docs/devices/): pass rate and mean score per area and per area/level, the
+    first-try pass rate (each case's lowest trial on that phone), median seconds, the phone.log counts the runner
+    put in run.json ("phone_log": {phone: {...}}), and the bake-off pick so far (picks.json)."""
+    rub = rubrics(root)
+    acc = defaultdict(lambda: {"area": defaultdict(lambda: [0, 0, 0]), "level": defaultdict(lambda: [0, 0, 0]),
+                               "first": {}, "ms": []})
+    for r in lines(root / "runs" / run / "results.jsonl"):
+        c = cases.get(r.get("case"))
+        if not c or r.get("persona") is False:
+            continue
+        if r.get("error"):
+            sc = 0
+        elif r.get("fixed") == "open":
+            v = seen.get(key(c["id"], c["rubric"], rub[c["rubric"]]["v"], r.get("answer", "")))
+            if v is None:
+                continue
+            sc = v.get("score") or 0
+        else:
+            sc = PASS_SCORE if r.get("fixed") == "pass" else 0
+        d = acc[r.get("phone") or "?"]
+        ok = sc >= PASS_SCORE
+        for cell in (d["area"][c["area"]], d["level"][f"{c['area']}/{c['level']}"]):
+            cell[0] += ok
+            cell[1] += 1
+            cell[2] += sc
+        t = r.get("trial", 0)
+        if c["id"] not in d["first"] or t < d["first"][c["id"]][0]:
+            d["first"][c["id"]] = (t, ok)
+        if r.get("ms"):
+            d["ms"].append(r["ms"])
+    meta_p = root / "runs" / run / "run.json"
+    plog = (json.loads(meta_p.read_text(encoding="utf-8")).get("phone_log") or {}) if meta_p.exists() else {}
+    pk_p = root / "picks.json"
+    picks_ = json.loads(pk_p.read_text(encoding="utf-8")) if pk_p.exists() else {}
+    fmt = lambda cell: {"pass": round(cell[0] / cell[1], 3), "mean": round(cell[2] / cell[1], 2), "n": cell[1]}
+    out = {}
+    for ph, d in sorted(acc.items()):
+        ms = sorted(d["ms"])
+        firsts = [ok for _, ok in d["first"].values()]
+        dev = next((r.get("device") for r in lines(root / "runs" / run / "results.jsonl") if r.get("phone") == ph), ph)
+        out[ph] = {"area": {a: fmt(v) for a, v in sorted(d["area"].items())},
+                   "level": {k: fmt(v) for k, v in sorted(d["level"].items())},
+                   "first_try_pass": round(sum(firsts) / len(firsts), 3) if firsts else None,
+                   "median_s": round(ms[len(ms) // 2] / 1000, 1) if ms else None,
+                   "phone_log": plog.get(ph, "not in run.json"),
+                   "picks": {a: v.get("pick") for a, v in (picks_.get(dev) or picks_.get(ph) or {}).items()}}
+    return out
 
 
 QUICK_FIRST_WORD_MS = 3000          # step 8c: a quick answer's first word in 3 s or less

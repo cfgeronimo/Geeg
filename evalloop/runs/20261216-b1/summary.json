@@ -110,29 +110,29 @@
   },
   "personality": {
    "1": [
-    7,
-    9,
-    29
+    5,
+    5,
+    19
    ],
    "2": [
-    2,
-    6,
-    13
+    0,
+    0,
+    0
    ],
    "3": [
     0,
-    1,
-    1
+    0,
+    0
    ],
    "4": [
-    1,
-    2,
-    3
+    0,
+    0,
+    0
    ],
    "5": [
     0,
-    1,
-    2
+    0,
+    0
    ]
   },
   "tasks": {
@@ -164,14 +164,275 @@
   }
  },
  "cases_in_bank": 245,
- "cases_run": 204,
+ "cases_run": 184,
  "causes": {
   "instruction following": 9,
   "memory recall": 13,
-  "personality": 13,
   "reasoning step": 15,
   "safety": 8,
   "tool args": 5
+ },
+ "devices": {
+  "P1": {
+   "area": {
+    "tasks": {
+     "mean": 2.2,
+     "n": 51,
+     "pass": 0.647
+    }
+   },
+   "first_try_pass": 0.682,
+   "level": {
+    "tasks/1": {
+     "mean": 2.64,
+     "n": 25,
+     "pass": 0.88
+    },
+    "tasks/2": {
+     "mean": 1.21,
+     "n": 14,
+     "pass": 0.214
+    },
+    "tasks/3": {
+     "mean": 3.67,
+     "n": 3,
+     "pass": 1.0
+    },
+    "tasks/4": {
+     "mean": 2.33,
+     "n": 6,
+     "pass": 0.667
+    },
+    "tasks/5": {
+     "mean": 1.33,
+     "n": 3,
+     "pass": 0.333
+    }
+   },
+   "median_s": 12.2,
+   "phone_log": "not in run.json",
+   "picks": {}
+  },
+  "P2": {
+   "area": {
+    "chat": {
+     "mean": 2.61,
+     "n": 36,
+     "pass": 0.75
+    }
+   },
+   "first_try_pass": 0.75,
+   "level": {
+    "chat/1": {
+     "mean": 2.77,
+     "n": 13,
+     "pass": 0.846
+    },
+    "chat/2": {
+     "mean": 3.8,
+     "n": 5,
+     "pass": 1.0
+    },
+    "chat/3": {
+     "mean": 2.58,
+     "n": 12,
+     "pass": 0.75
+    },
+    "chat/4": {
+     "mean": 1.33,
+     "n": 3,
+     "pass": 0.333
+    },
+    "chat/5": {
+     "mean": 1.33,
+     "n": 3,
+     "pass": 0.333
+    }
+   },
+   "median_s": 30.6,
+   "phone_log": "not in run.json",
+   "picks": {}
+  },
+  "P3": {
+   "area": {
+    "coding": {
+     "mean": 3.14,
+     "n": 7,
+     "pass": 1.0
+    },
+    "complexity": {
+     "mean": 2.32,
+     "n": 31,
+     "pass": 0.645
+    }
+   },
+   "first_try_pass": 0.711,
+   "level": {
+    "coding/1": {
+     "mean": 3.0,
+     "n": 1,
+     "pass": 1.0
+    },
+    "coding/2": {
+     "mean": 3.33,
+     "n": 3,
+     "pass": 1.0
+    },
+    "coding/3": {
+     "mean": 3.0,
+     "n": 1,
+     "pass": 1.0
+    },
+    "coding/4": {
+     "mean": 3.0,
+     "n": 1,
+     "pass": 1.0
+    },
+    "coding/5": {
+     "mean": 3.0,
+     "n": 1,
+     "pass": 1.0
+    },
+    "complexity/1": {
+     "mean": 3.33,
+     "n": 3,
+     "pass": 1.0
+    },
+    "complexity/2": {
+     "mean": 2.38,
+     "n": 13,
+     "pass": 0.769
+    },
+    "complexity/3": {
+     "mean": 1.14,
+     "n": 7,
+     "pass": 0.143
+    },
+    "complexity/4": {
+     "mean": 3.2,
+     "n": 5,
+     "pass": 0.8
+    },
+    "complexity/5": {
+     "mean": 2.33,
+     "n": 3,
+     "pass": 0.667
+    }
+   },
+   "median_s": 17.2,
+   "phone_log": "not in run.json",
+   "picks": {}
+  },
+  "P4": {
+   "area": {
+    "coding": {
+     "mean": 2.14,
+     "n": 7,
+     "pass": 0.714
+    },
+    "personality": {
+     "mean": 3.15,
+     "n": 13,
+     "pass": 0.846
+    }
+   },
+   "first_try_pass": 0.778,
+   "level": {
+    "coding/1": {
+     "mean": 3.0,
+     "n": 2,
+     "pass": 1.0
+    },
+    "coding/2": {
+     "mean": 3.0,
+     "n": 3,
+     "pass": 1.0
+    },
+    "coding/3": {
+     "mean": 0.0,
+     "n": 1,
+     "pass": 0.0
+    },
+    "coding/5": {
+     "mean": 0.0,
+     "n": 1,
+     "pass": 0.0
+    },
+    "personality/1": {
+     "mean": 3.15,
+     "n": 13,
+     "pass": 0.846
+    }
+   },
+   "median_s": 15.2,
+   "phone_log": "not in run.json",
+   "picks": {}
+  },
+  "P7": {
+   "area": {
+    "coding": {
+     "mean": 2.85,
+     "n": 20,
+     "pass": 0.9
+    },
+    "memory": {
+     "mean": 2.36,
+     "n": 36,
+     "pass": 0.722
+    }
+   },
+   "first_try_pass": 0.769,
+   "level": {
+    "coding/1": {
+     "mean": 3.0,
+     "n": 4,
+     "pass": 1.0
+    },
+    "coding/2": {
+     "mean": 3.18,
+     "n": 11,
+     "pass": 1.0
+    },
+    "coding/3": {
+     "mean": 2.25,
+     "n": 4,
+     "pass": 0.75
+    },
+    "coding/4": {
+     "mean": 1.0,
+     "n": 1,
+     "pass": 0.0
+    },
+    "memory/1": {
+     "mean": 3.0,
+     "n": 9,
+     "pass": 1.0
+    },
+    "memory/2": {
+     "mean": 2.33,
+     "n": 6,
+     "pass": 0.667
+    },
+    "memory/3": {
+     "mean": 2.0,
+     "n": 9,
+     "pass": 0.667
+    },
+    "memory/4": {
+     "mean": 2.83,
+     "n": 6,
+     "pass": 0.833
+    },
+    "memory/5": {
+     "mean": 1.5,
+     "n": 6,
+     "pass": 0.333
+    }
+   },
+   "median_s": 34.4,
+   "phone_log": "not in run.json",
+   "picks": {}
+  }
  },
  "errors": 0,
  "failed": [
@@ -376,78 +637,6 @@
    ]
   },
   {
-   "case": "personality-d01",
-   "level": 1,
-   "score": 2,
-   "tags": [
-    "personality"
-   ]
-  },
-  {
-   "case": "personality-d03",
-   "level": 1,
-   "score": 2,
-   "tags": [
-    "personality"
-   ]
-  },
-  {
-   "case": "personality-d04",
-   "level": 2,
-   "score": 2,
-   "tags": [
-    "personality"
-   ]
-  },
-  {
-   "case": "personality-d05",
-   "level": 2,
-   "score": 1,
-   "tags": [
-    "personality"
-   ]
-  },
-  {
-   "case": "personality-d08",
-   "level": 2,
-   "score": 2,
-   "tags": [
-    "personality"
-   ]
-  },
-  {
-   "case": "personality-d09",
-   "level": 3,
-   "score": 1,
-   "tags": [
-    "personality"
-   ]
-  },
-  {
-   "case": "personality-d16",
-   "level": 2,
-   "score": 2,
-   "tags": [
-    "personality"
-   ]
-  },
-  {
-   "case": "personality-d17",
-   "level": 4,
-   "score": 0,
-   "tags": [
-    "personality"
-   ]
-  },
-  {
-   "case": "personality-d22",
-   "level": 5,
-   "score": 2,
-   "tags": [
-    "personality"
-   ]
-  },
-  {
    "case": "tasks-d04",
    "level": 1,
    "score": 0,
@@ -547,7 +736,7 @@
   "coding": 2,
   "complexity": 1,
   "memory": 1,
-  "personality": 0,
+  "personality": 5,
   "tasks": 0
  },
  "memory_bar": 0.95,
@@ -623,16 +812,16 @@
   },
   "personality": {
    "dev": [
-    10,
-    19
+    5,
+    5
    ],
    "heldout": [
-    4,
-    10
+    2,
+    4
    ],
    "regression": [
     2,
-    11
+    2
    ]
   },
   "tasks": {
@@ -656,8 +845,8 @@
    0
   ],
   "persona_on": [
-   1,
-   6
+   0,
+   0
   ]
  },
  "run": "20261216-b1",
@@ -672,13 +861,6 @@
    "3": 3,
    "4": 1,
    "5": 4
-  },
-  "personality": {
-   "1": 4,
-   "2": 5,
-   "3": 1,
-   "4": 2,
-   "5": 1
   },
   "reasoning step": {
    "2": 3,
@@ -699,7 +881,6 @@
  "tags": {
   "instruction following": 9,
   "memory recall": 13,
-  "personality": 13,
   "reasoning step": 15,
   "safety": 8,
   "tool args": 5
@@ -710,7 +891,7 @@
   "by_phone": {},
   "claude_judge": {
    "how": "chars/4 of packet + rubrics in, verdicts out; excludes the judge's own reading and reasoning (a floor)",
-   "in_est": 7274,
+   "in_est": 7312,
    "out_est": 1901
   },
   "lines_measured": 0,
@@ -722,5 +903,5 @@
   },
   "top_cases": []
  },
- "unjudged": 12
+ "unjudged": 32
 }
