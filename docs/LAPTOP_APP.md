@@ -269,3 +269,17 @@ Task-logic brief, item 4, in `learner.py`:
   which is better (`jobs.judge_task`, `base_verdict`). Counts are in `learn_baseline` and on the Learning page.
   After 20 comparisons (`baseline_min`), a kind where L1 wins more often is no longer sent to the swarm by triage.
 Not built from item 4: trust-weighted votes (there is one checker per part, so there is no vote to weight yet).
+
+## Chat polish (2026-12-16)
+
+Task-logic brief, item 7 (part):
+- Picker: Auto, Claude, Fast (laptop model), Swarm, then single phones, free cloud models and paid ones.
+- While answering: one "Working…" line with the steps and seconds (click to open), "Thought for N s" folded
+  once the answer starts. Both are kept with the answer (`meta.steps`, `meta.think_s`).
+- A swarm job runs inside the chat turn (`model: "swarm"`, or Auto when Claude is off and triage says swarm):
+  SSE event `job` carries the parts with live state, shown as a card with Cancel; kept as `meta.job`.
+- Regenerate on the last answer (`regenerate: true`, uses whoever is picked), Edit on any of your messages
+  (`edit_of: <message id>` drops that message and what followed), Copy on code blocks.
+- Sidebar search (`GET /chat/conversations?q=`, titles and message text), double-click the title to rename.
+- Keys: Enter sends, Shift+Enter new line, Esc stops or cancels an edit, Ctrl+K searches chats.
+Not built yet: the right-side panel for long code and documents, moving system pages under Settings, a light theme.

@@ -439,7 +439,8 @@ class ChatEngine:
                     emit("step", {"text": "Putting the parts together"})
                 elif view["state"] == "running" and view["parts"]:
                     done = sum(1 for p in view["parts"] if p["state"] in ("checked", "done", "failed"))
-                    emit("step", {"text": f"Working on {len(view['parts'])} parts ({done} done)"})
+                    n = len(view["parts"])
+                    emit("step", {"text": f"Working on {n} part{'' if n == 1 else 's'} ({done} done)"})
             if view["state"] in ("done", "failed", "cancelled"):
                 break
             if stop.is_set() or time.time() - t0 > timeout:

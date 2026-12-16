@@ -84,6 +84,17 @@
   details.think { margin:0 0 10px; color:var(--mute); font-size:14px; }
   details.think summary { cursor:pointer; }
   details.think div { white-space:pre-wrap; border-left:2px solid var(--line); padding-left:10px; margin-top:6px; max-height:300px; overflow:auto; }
+  details.work { margin:0 0 8px; color:var(--mute); font-size:13px; }
+  details.work summary { cursor:pointer; list-style:none; display:inline-flex; align-items:center; gap:8px; background:var(--raised); border-radius:999px; padding:3px 12px; }
+  details.work summary::-webkit-details-marker { display:none; }
+  details.work ol { margin:6px 0 0; padding-left:26px; } details.work li span { color:var(--mute); opacity:.7; margin-left:6px; }
+  .jobcard { border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:0 0 10px; font-size:14px; background:var(--surface); }
+  .jobcard .jh { display:flex; align-items:center; gap:10px; margin-bottom:6px; } .jobcard .jh strong { flex:1; }
+  .jobcard .jp { display:flex; gap:10px; padding:3px 0; color:var(--mute); } .jobcard .jp .jt { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg); }
+  .jobcard .jp .js { flex:none; } .jobcard .jp .js.checked, .jobcard .jp .js.done { color:var(--ok); } .jobcard .jp .js.failed { color:var(--bad); } .jobcard .jp .js.running { color:var(--clay); }
+  .bubble pre { position:relative; } .bubble pre .cpy { position:absolute; top:6px; right:6px; font-size:12px; padding:2px 8px; opacity:.75; }
+  .msg.user { display:flex; flex-direction:column; align-items:flex-end; } .msg.user { margin-bottom:6px; } .msg.user .tools { opacity:0; margin-top:2px; } .msg.user:hover .tools, .msg.user:focus-within .tools { opacity:1; }
+  .editnote { font-size:13px; color:var(--warn); padding:0 6px 4px; }
   .msg .tools { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:6px; color:var(--mute); font-size:12px; }
   .composer { border-top:1px solid var(--line); padding:12px 20px 16px; }
   .composer .inner { max-width:780px; margin:0 auto; background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:8px 10px; }
@@ -119,23 +130,24 @@
   <section id="chat">
     <div class="convs">
       <button class="btn primary" id="newchat" style="width:100%;margin-bottom:10px">New chat</button>
+      <input id="cfind" type="search" placeholder="Search chats (Ctrl+K)" aria-label="Search chats" style="margin-bottom:10px">
       <div id="convlist"></div>
     </div>
     <div class="thread">
       <div class="thread-head">
-        <strong id="ctitle" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">New chat</strong>
+        <strong id="ctitle" title="Double-click to rename" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">New chat</strong>
         <label for="cproj" class="mute" style="margin:0">Project</label>
         <select id="cproj"><option value="">None</option></select>
         <button class="btn small ghost" id="cdel" title="Delete this chat">Delete</button>
       </div>
       <div class="msgs" id="msgs"><div class="inner" id="msginner"></div></div>
       <div class="composer"><div class="inner">
+        <div class="editnote" id="editnote" hidden>Editing an earlier message. Sending replaces it and what came after. Esc cancels.</div>
         <textarea id="input" aria-label="Message Geeg" placeholder="Message Geeg…  (Enter to send, Shift+Enter for a new line)"></textarea>
         <div class="bar">
           <select id="cmodel" aria-label="Who answers"><option value="auto">Best available</option></select>
           <select id="cthink" aria-label="Thinking"><option value="auto">Thinking: auto</option><option value="on">Thinking: on</option><option value="off">Thinking: off</option></select>
           <button class="btn small toggle" id="cweb" aria-pressed="false" title="Search the web for this message">Web</button>
-          <span id="pill" class="pill" hidden><span class="dot"></span><span id="pilltext">Thinking</span></span>
           <span style="flex:1"></span>
           <button class="btn small" id="stop" hidden>Stop</button>
           <button class="btn primary" id="send">Send</button>
@@ -334,7 +346,7 @@ $("kind").value = "LONG_RESEARCH"; $("akind").value = "chat"; $("ctkind").value 
 function md(src) {
   const blocks = String(src ?? "").split(/```/);
   return blocks.map((b, i) => {
-    if (i % 2) return `<pre><code>${esc(b.replace(/^\w*\n/, ""))}</code></pre>`;
+    if (i % 2) return `<pre><button class="btn small cpy" data-code>Copy</button><code>${esc(b.replace(/^\w*\n/, ""))}</code></pre>`;
     let h = esc(b);
     h = h.replace(/\[([^\]]+)\]\((geeg:\/\/(memory|file|project)\/(\d+))\)/g, (m, t, u, kind, id) =>
       `<a class="chip" href="#" data-geeg="${kind}:${id}">${kind === "file" ? "📄" : kind === "project" ? "📁" : "🧠"} ${t}</a>`);
@@ -343,6 +355,10 @@ function md(src) {
     return h.split(/\n{2,}/).map(p => p.trim() ? `<p>${p.replace(/\n/g, "<br>")}</p>` : "").join("");
   }).join("");
 }
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-code]"); if (!b) return;
+  navigator.clipboard.writeText(b.parentElement.querySelector("code").textContent); toast("Copied.");
+});
 document.addEventListener("click", async e => {
   const a = e.target.closest("[data-geeg]"); if (!a) return;
   e.preventDefault();
@@ -376,15 +392,21 @@ async function refresh() {
 
 /* ---------- chat ---------- */
 async function loadChatSide() {
-  const [cs, ms, ps] = await Promise.all([api("/chat/conversations"), api("/models"), api("/mind/projects")]);
-  $("convlist").innerHTML = cs.filter(c => !c.title.startsWith("Direct: ")).map(c => `<button class="item" data-c="${c.id}" aria-current="${CONV === c.id}">${esc(c.title)}</button>`).join("") || '<p class="mute" style="padding:8px">No chats yet.</p>';
+  const find = $("cfind").value.trim();
+  const [cs, ms, ps] = await Promise.all([api("/chat/conversations" + (find ? "?q=" + encodeURIComponent(find) : "")), api("/models"), api("/mind/projects")]);
+  $("convlist").innerHTML = cs.filter(c => !c.title.startsWith("Direct: ")).map(c => `<button class="item" data-c="${c.id}" aria-current="${CONV === c.id}">${esc(c.title)}</button>`).join("") || `<p class="mute" style="padding:8px">${find ? "No chat matches." : "No chats yet."}</p>`;
   for (const b of $("convlist").querySelectorAll("[data-c]")) b.onclick = () => openConv(+b.dataset.c);
   const keep = $("cmodel").value;
   HELM = ms.helm;
-  $("cmodel").innerHTML = `<option value="auto">Best available${HELM?.ready ? " (Claude at the helm)" : ""}</option>` +
+  const l1 = ms.workers.find(w => w.id === "L1"), rest = ms.workers.filter(w => w.id !== "L1");
+  const opt = w => `<option value="${esc(w.id)}" ${w.up ? "" : "disabled"}>${esc(w.id)} · ${esc(w.model)}${w.up ? "" : " (down)"}</option>`;
+  $("cmodel").innerHTML = `<option value="auto">Auto${HELM?.ready ? " · Claude first" : ""}</option>` +
     (HELM ? `<option value="helm" ${HELM.installed && HELM.on ? "" : "disabled"}>Claude · ${esc(HELM.model)}${HELM.installed ? (HELM.on ? "" : " (off)") : " (not installed)"}</option>` : "") +
-    ms.workers.map(w => `<option value="${esc(w.id)}" ${w.up ? "" : "disabled"}>${esc(w.id)} · ${esc(w.model)}${w.up ? "" : " (down)"}</option>`).join("") +
-    ms.paid.map(p => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("");
+    (l1 ? `<option value="L1" ${l1.up ? "" : "disabled"}>Fast · laptop model${l1.up ? "" : " (stopped)"}</option>` : "") +
+    `<option value="swarm">Swarm · split across the phones</option>` +
+    (rest.filter(w => w.id[0] !== "C").length ? `<optgroup label="One phone">${rest.filter(w => w.id[0] !== "C").map(opt).join("")}</optgroup>` : "") +
+    (rest.filter(w => w.id[0] === "C").length ? `<optgroup label="Free cloud models">${rest.filter(w => w.id[0] === "C").map(opt).join("")}</optgroup>` : "") +
+    (ms.paid.length ? `<optgroup label="Paid">${ms.paid.map(p => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("")}</optgroup>` : "");
   $("cmodel").value = [...$("cmodel").options].some(o => o.value === keep && !o.disabled) ? keep : "auto";
   const pk = $("cproj").value;
   $("cproj").innerHTML = '<option value="">None</option>' + ps.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
@@ -393,17 +415,32 @@ async function loadChatSide() {
 }
 function renderMsg(m) {
   const meta = m.meta || {};
-  if (m.role === "user") return `<div class="msg user"><div class="bubble">${esc(m.content)}</div></div>`;
-  const think = meta.reasoning ? `<details class="think"><summary>Thought for a while</summary><div>${esc(meta.reasoning)}</div></details>` : "";
+  if (m.role === "user") return `<div class="msg user"><div class="bubble">${esc(m.content)}</div>${m.id > 0 ? `<div class="tools"><button class="btn small ghost" data-edit="${m.id}" title="Edit and send again">Edit</button></div>` : ""}</div>`;
+  const think = meta.reasoning ? `<details class="think"><summary>${meta.think_s ? `Thought for ${Math.max(1, Math.round(meta.think_s))} s` : "Thought for a while"}</summary><div>${esc(meta.reasoning)}</div></details>` : "";
+  const work = meta.steps?.length ? workHtml(meta.steps, `Worked for ${meta.seconds ?? "?"} s`, false) : "";
+  const job = meta.job ? jobHtml(meta.job, false) : "";
+  const last = m.id === lastAssistantId();
   const fb = meta.feedback ? `<span class="${meta.feedback === "good" ? "ok" : "bad"}">${meta.feedback === "good" ? "Marked good" : "Marked bad"}</span>` :
     `<button class="btn small ghost" data-fb="1" data-m="${m.id}" title="Good answer">👍</button><button class="btn small ghost" data-fb="0" data-m="${m.id}" title="Bad answer">👎</button>`;
   const who = meta.worker ? `${esc(meta.worker)} · ${esc(meta.model || "")}${meta.seconds ? " · " + meta.seconds + " s" : ""}${meta.tg_tps ? " · " + meta.tg_tps.toFixed(1) + " t/s" : ""}` : "";
   const used = (meta.memories?.length ? ` · ${meta.memories.length} memories` : "") + (meta.files?.length ? ` · ${meta.files.length} files` : "") + (meta.web?.length ? ` · ${meta.web.length} web` : "");
-  return `<div class="msg assistant">${think}<div class="bubble">${md(m.content)}</div>
-    <div class="tools">${fb}<button class="btn small ghost" data-rem="${m.id}" title="Save this answer to memory">Remember</button>
-    <button class="btn small ghost" data-copy="${m.id}">Copy</button><span>${who}${used}</span></div></div>`;
+  return `<div class="msg assistant">${work}${think}${job}<div class="bubble">${md(m.content)}</div>
+    <div class="tools">${fb}<button class="btn small ghost" data-copy="${m.id}">Copy</button>${last ? `<button class="btn small ghost" data-regen="1" title="Answer again, with whoever is picked below">Regenerate</button>` : ""}
+    <button class="btn small ghost" data-rem="${m.id}" title="Save this answer to memory">Remember</button><span>${who}${used}</span></div></div>`;
 }
-let MSGS = [];
+let MSGS = [], EDIT_OF = null;
+const lastAssistantId = () => { for (let i = MSGS.length - 1; i >= 0; i--) if (MSGS[i].role === "assistant") return MSGS[i].id; return null; };
+function workHtml(steps, title, open) {
+  return `<details class="work" ${open ? "open" : ""}><summary>${open ? '<span class="dot"></span>' : ""}<span class="wt">${esc(title)}</span></summary><ol>` +
+    steps.map(s => `<li>${esc(s.text)}${s.worker ? ` · ${esc(s.worker)}` : ""}<span>${s.t ?? ""} s</span></li>`).join("") + "</ol></details>";
+}
+function jobHtml(v, live) {
+  const done = v.parts.filter(p => ["checked", "done", "failed"].includes(p.state)).length;
+  const head = v.state === "planning" ? "Planning the parts" : v.state === "merging" ? "Putting the parts together" : v.state === "done" ? `Swarm job: ${v.parts.length} part${v.parts.length === 1 ? "" : "s"}` :
+    v.state === "running" ? `Swarm job: ${done} of ${v.parts.length} part${v.parts.length === 1 ? "" : "s"} done` : `Swarm job ${v.state}`;
+  return `<div class="jobcard"><div class="jh"><strong>${esc(head)}</strong>${live && !["done", "failed", "cancelled"].includes(v.state) ? `<button class="btn small" data-jcancel="${v.id}">Cancel</button>` : ""}</div>` +
+    v.parts.map(p => `<div class="jp"><span>${p.n}</span><span class="jt" title="${esc(p.text)}">${esc(p.text)}</span><span class="js ${esc(p.state.split(" ")[0])}">${esc(p.state)}${p.worker && p.state !== "queued" ? " · " + esc(p.worker) : ""}${p.note ? " · " + esc(cut(p.note, 40)) : ""}</span></div>`).join("") + "</div>";
+}
 function renderThread(conv) {
   MSGS = conv ? conv.messages : [];
   $("ctitle").textContent = conv ? conv.title : "New chat";
@@ -425,34 +462,56 @@ function wireMsgTools() {
     const m = MSGS.find(x => x.id === +b.dataset.rem); const t = prompt("Save to memory:", cut(m.content, 400)); if (!t) return;
     await api("/mind/memory", { text: t }); toast("Saved to memory.");
   };
+  for (const b of $("msginner").querySelectorAll("[data-regen]")) b.onclick = () => sendMsg({ regenerate: true });
+  for (const b of $("msginner").querySelectorAll("[data-edit]")) b.onclick = () => {
+    const m = MSGS.find(x => x.id === +b.dataset.edit); EDIT_OF = m.id; $("input").value = m.content; $("editnote").hidden = false; $("input").focus(); $("input").dispatchEvent(new Event("input"));
+  };
   for (const b of $("msginner").querySelectorAll("[data-copy]")) b.onclick = () => { navigator.clipboard.writeText(MSGS.find(x => x.id === +b.dataset.copy).content); toast("Copied."); };
 }
 async function openConv(id) { CONV = id; renderThread(await api(`/chat/conversations/${id}`)); for (const b of $("convlist").querySelectorAll("[data-c]")) b.setAttribute("aria-current", +b.dataset.c === id); }
-$("newchat").onclick = () => { CONV = null; renderThread(null); $("input").focus(); loadChatSide(); };
+const cancelEdit = () => { if (EDIT_OF === null) return; EDIT_OF = null; $("editnote").hidden = true; $("input").value = ""; };
+$("cfind").oninput = () => { clearTimeout($("cfind")._t); $("cfind")._t = setTimeout(loadChatSide, 200); };
+$("ctitle").ondblclick = async () => { if (!CONV) return; const t = prompt("Name this chat:", $("ctitle").textContent); if (!t || !t.trim()) return; await api(`/chat/conversations/${CONV}`, { title: t.trim() }); $("ctitle").textContent = t.trim(); loadChatSide(); };
+document.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); show("chat"); $("cfind").focus(); $("cfind").select(); }
+  else if (e.key === "Escape" && page === "chat") { if (BUSY) BUSY.abort(); else cancelEdit(); }
+});
+document.addEventListener("click", async e => { const b = e.target.closest("[data-jcancel]"); if (!b) return; b.disabled = true; try { await api(`/handoff/j${b.dataset.jcancel}/cancel`, {}); toast("Cancelling the job."); } catch (err) { toast(err.message); } });
+$("newchat").onclick = () => { cancelEdit(); CONV = null; renderThread(null); $("input").focus(); loadChatSide(); };
 $("cdel").onclick = async () => { if (!CONV || !confirm("Delete this chat? A copy stays in saved chats on the drive.")) return; await api(`/chat/conversations/${CONV}/delete`, {}); CONV = null; renderThread(null); loadChatSide(); };
 $("cproj").onchange = async () => { if (CONV) { await api(`/chat/conversations/${CONV}`, { project: $("cproj").value ? +$("cproj").value : null }); toast("Project linked."); } };
 $("cweb").onclick = () => $("cweb").setAttribute("aria-pressed", $("cweb").getAttribute("aria-pressed") !== "true");
 $("input").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMsg(); } });
 $("input").addEventListener("input", () => { $("input").style.height = "auto"; $("input").style.height = Math.min(220, $("input").scrollHeight) + "px"; });
-$("send").onclick = sendMsg;
+$("send").onclick = () => sendMsg();
 $("stop").onclick = () => BUSY?.abort();
 
-async function sendMsg() {
-  const text = $("input").value.trim(); if (!text || BUSY) return;
+async function sendMsg(o = {}) {
+  const regen = !!o.regenerate, text = regen ? "" : $("input").value.trim(); if ((!text && !regen) || BUSY) return;
+  if (regen && !CONV) return;
   if (!CONV) { const c = await api("/chat/conversations", { project: $("cproj").value ? +$("cproj").value : null }); CONV = c.id; }
-  $("input").value = ""; $("input").style.height = "auto";
-  if (!MSGS.length) $("msginner").innerHTML = "";
-  MSGS.push({ id: -1, role: "user", content: text });
-  $("msginner").insertAdjacentHTML("beforeend", renderMsg(MSGS[MSGS.length - 1]));
-  $("msginner").insertAdjacentHTML("beforeend", `<div class="msg assistant" id="live"><details class="think" id="livethink" hidden><summary>Thinking…</summary><div></div></details><div class="bubble"></div><div class="tools" id="livesrc"></div></div>`);
+  const editOf = regen ? null : EDIT_OF;
+  if (!regen) { $("input").value = ""; $("input").style.height = "auto"; EDIT_OF = null; $("editnote").hidden = true; }
+  if (regen) { const k = MSGS.map(m => m.role).lastIndexOf("user"); MSGS = MSGS.slice(0, k + 1); }
+  else { if (editOf !== null) MSGS = MSGS.slice(0, MSGS.findIndex(m => m.id === editOf)); MSGS.push({ id: -1, role: "user", content: text }); }
+  $("msginner").innerHTML = MSGS.map(renderMsg).join("");
+  $("msginner").insertAdjacentHTML("beforeend", `<div class="msg assistant" id="live"><div id="livework"></div><details class="think" id="livethink" hidden><summary>Thinking…</summary><div></div></details><div id="livejob"></div><div class="bubble"></div><div class="tools" id="livesrc"></div></div>`);
   const live = $("live"), bubble = live.querySelector(".bubble"), thinkBox = $("livethink"), thinkText = thinkBox.querySelector("div");
-  let answer = "", reasoning = "";
-  $("pill").hidden = false; $("pilltext").textContent = "Thinking"; $("stop").hidden = false; $("send").disabled = true;
+  let answer = "", reasoning = "", steps = [], t0 = Date.now(), thinkAt = null, thinkEnd = null, workOpen = false;
+  const secs = () => Math.round((Date.now() - t0) / 100) / 10;
+  const drawWork = () => { const cur = steps[steps.length - 1]; const d = $("livework").querySelector("details"); if (d) workOpen = d.open;
+    $("livework").innerHTML = workHtml(steps, `${cur ? cur.text + (cur.worker ? " · " + cur.worker : "") : "Working"}… ${Math.round(secs())} s`, true);
+    $("livework").querySelector("details").open = workOpen; };
+  steps.push({ t: 0, text: "Starting" }); drawWork();
+  const tick = setInterval(() => { const w = $("livework")?.querySelector(".wt"); const cur = steps[steps.length - 1]; if (w) w.textContent = `${cur.text + (cur.worker ? " · " + cur.worker : "")}… ${Math.round(secs())} s`;
+    if (thinkAt && !thinkEnd) thinkBox.querySelector("summary").textContent = `Thinking… ${Math.round((Date.now() - thinkAt) / 1000)} s`; }, 1000);
+  $("stop").hidden = false; $("send").disabled = true;
   BUSY = new AbortController();
   const t = $("cthink").value;
   try {
     const r = await fetch(`/chat/conversations/${CONV}/send`, { method: "POST", headers: H(), signal: BUSY.signal,
-      body: JSON.stringify({ text, model: $("cmodel").value, thinking: t === "auto" ? "auto" : t === "on", web: $("cweb").getAttribute("aria-pressed") === "true" }) });
+      body: JSON.stringify({ text, model: $("cmodel").value, thinking: t === "auto" ? "auto" : t === "on", web: $("cweb").getAttribute("aria-pressed") === "true",
+        regenerate: regen || undefined, edit_of: editOf ?? undefined }) });
     const reader = r.body.getReader(), dec = new TextDecoder(); let buf = "";
     while (true) {
       const { value, done } = await reader.read(); if (done) break;
@@ -460,16 +519,19 @@ async function sendMsg() {
       let i; while ((i = buf.indexOf("\n\n")) >= 0) {
         const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
         const ev = (chunk.match(/^event: (.*)$/m) || [])[1], data = JSON.parse((chunk.match(/^data: (.*)$/m) || [, "{}"])[1]);
-        if (ev === "step") $("pilltext").textContent = data.text + (data.worker ? ` · ${data.worker}` : "");
-        else if (ev === "reasoning") { reasoning += data.text; thinkBox.hidden = false; thinkText.textContent = reasoning; }
-        else if (ev === "token") { answer += data.text; bubble.innerHTML = md(answer); }
+        if (ev === "step") { steps.push({ t: secs(), text: data.text, worker: data.worker }); drawWork(); }
+        else if (ev === "reasoning") { thinkAt ??= Date.now(); reasoning += data.text; thinkBox.hidden = false; thinkText.textContent = reasoning; }
+        else if (ev === "token") { if (thinkAt && !thinkEnd) { thinkEnd = Date.now(); thinkBox.querySelector("summary").textContent = `Thought for ${Math.max(1, Math.round((thinkEnd - thinkAt) / 1000))} s`; thinkBox.open = false; }
+          answer += data.text; bubble.innerHTML = md(answer); }
+        else if (ev === "job") $("livejob").innerHTML = jobHtml(data, true);
         else if (ev === "sources") $("livesrc").innerHTML = data.web.map(w => `<a class="chip" href="${esc(w.url)}" target="_blank" rel="noopener">🔎 ${esc(cut(w.title, 40))}</a>`).join("");
         else if (ev === "error") bubble.innerHTML += `<p class="bad">${esc(data.message)}</p>`;
         $("msgs").scrollTop = $("msgs").scrollHeight;
       }
     }
   } catch (e) { if (e.name !== "AbortError") bubble.innerHTML += `<p class="bad">Couldn't reach the laptop service: ${esc(e.message)}</p>`; }
-  BUSY = null; $("pill").hidden = true; $("stop").hidden = true; $("send").disabled = false;
+  clearInterval(tick);
+  BUSY = null; $("stop").hidden = true; $("send").disabled = false;
   await openConv(CONV); loadChatSide();
 }
 
