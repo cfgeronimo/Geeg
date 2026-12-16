@@ -78,7 +78,10 @@ MAX_TRIES = 2                           # a case that was started this often wit
 START_GRACE_S = 90.0      # a loop copy younger than this is starting up, never killed
 STALE_HEARTBEAT_S = 180                 # the watchdog restarts a playing loop whose heartbeat is older
 STALL_S = 1800                          # the heartbeat thread stops beating when the main loop made no progress
-YES_KINDS = ("model_swap", "locked_target", "merge_main", "download", "bank_add", "prompt_change", "other")
+# design step 1: library_add (a model or tool into the library), fine_tune (a training run), device_root (anything
+# needing root on a phone) are cfg's to decide too
+YES_KINDS = ("model_swap", "locked_target", "merge_main", "download", "bank_add", "prompt_change", "library_add",
+             "fine_tune", "device_root", "other")
 # cfg Dec 16 19:56Z: "Slow cheap runs, real limits later": one batch an hour during the bake-off (settings.json overrides).
 SETTINGS = {"cases_per_batch": 4, "arms": "ABCD", "sleep_s": 3600.0, "idle_s": 5.0, "budget_s": 300.0, "rpm": 9.0,
             "with_devices": False, "device_profile": "local_live_api_plan", "dry": False, "max_new_cases": 3,
@@ -587,7 +590,8 @@ Rules:
   data, no contact details.
 - subject_models: model ids from the subject list only, best first.
 - prompt_changes: proposals only (target file, the change, why); nothing is applied without cfg's yes.
-- needs_yes: anything only cfg may decide (kind one of model_swap, locked_target, merge_main, download, other).
+- needs_yes: anything only cfg may decide (kind one of model_swap, locked_target, merge_main, download,
+  library_add, fine_tune, device_root, other).
   Never ask to add cases to the bank: the loop asks that itself, with the real counts from the files.
 - notes: one short plain sentence.
 Reply with the JSON object only."""

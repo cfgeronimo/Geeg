@@ -3,6 +3,10 @@ shared lesson pool (work memory), plus prompt tips the scorecard tries like any 
 
 The phones never call the teacher or Claude: they only read lessons from the pool, so what they learn stays when the
 teacher is off. Only work packets reach the teacher (task, the phone's attempt, errors, test output: no personal data).
+Guards (design 3.8, guard 1): waiting() and packet() refuse any held-out or select job (the hub's own record and the
+bank's ids files decide, never a result body), and a packet holding a 30-character run of a held-out prompt is refused.
+The privacy gate (privacy.gate) runs on every message list before it leaves for Claude or the laptop model; a job it
+refuses is marked done with no lessons and never sent.
 
   TEACHER=claude  (default) Claude through the laptop app's /helm/complete route on cfg's plan, at most
                   TEACHER_DAILY_CAP calls a day; when Claude is off, resting or capped it falls back to the local
@@ -68,16 +72,41 @@ class Unavailable(Exception):
     pass
 
 
+class Refused(ValueError):
+    """This job must never reach the teacher (held-out, select, or personal)."""
+
+
 class Teacher:
     """Pluggable: `backends` is tried in order; claude falls back to local."""
 
     def __init__(self, db, lock, mode: str = MODE, post=None, cap: int = DAILY_CAP, fallback: str = FALLBACK,
-                 get=None, wait_s: float = LOCAL_WAIT_S, clock=time.time):
+                 get=None, wait_s: float = LOCAL_WAIT_S, clock=time.time, guard=None):
         self.db, self.lock, self.mode, self.cap, self.fallback = db, lock, mode, cap, fallback
+        self._guard = guard
         self.post, self.get = post or _post, get or _get
         self.wait_s, self.clock = wait_s, clock
         with self.lock:
             self.db.executescript(SCHEMA)
+
+    @property
+    def guard(self):
+        if self._guard is None:
+            import agent_hub
+            from split import heldout
+            self._guard = heldout.Guard(agent_hub.BANK)
+        return self._guard
+
+    def split_of(self, t: dict) -> str:
+        """The hub's own record: the stored split and the task's extra (case id, marks) against the ids files."""
+        try:
+            ex = json.loads(t.get("extra") or "{}") if isinstance(t.get("extra"), str) else (t.get("extra") or {})
+        except ValueError:
+            ex = {}
+        now = self.guard.split(ex if isinstance(ex, dict) else {})
+        for sp in ("heldout", "select"):
+            if sp in (now, t.get("split")):
+                return sp
+        return "train"
 
     # ---- backends ----
     def calls_today(self) -> int:
@@ -96,6 +125,11 @@ class Teacher:
         tok = _helm_token()
         if not tok:
             raise Unavailable("no laptop app token")
+        import privacy
+        try:  # the last check before text leaves for Claude
+            privacy.gate(messages, "teacher/claude", "teacher")
+        except privacy.Refused as e:
+            raise Unavailable("privacy gate") from e
         code, body = self.post(HELM_URL, {"caller": "teacher", "messages": messages, "max_tokens": 600,
                                           "effort": "low", "daily_cap": self.cap}, tok)
         if code != 200:
@@ -149,14 +183,18 @@ class Teacher:
     def waiting(self, limit: int = PER_PASS) -> list[dict]:
         """Finished jobs not yet taught that failed, weren't verified, or were slow."""
         with self.lock:
+            cols = {r[1] for r in self.db.execute("PRAGMA table_info(agent_tasks)")}
             rows = self.db.execute(
                 "SELECT t.id, t.type, t.prompt, t.template, t.worker, t.model, t.result, t.extra, t.verified, "
+                + ("t.split, " if "split" in cols else "NULL AS split, ") +
                 "(SELECT MAX(seconds) FROM agent_logs l WHERE l.task=t.id) AS seconds FROM agent_tasks t "
                 "WHERE t.state IN ('done','failed') AND t.id NOT IN (SELECT task FROM teacher_done) "
                 "AND t.type IN ('coding','research','multistep','reasoning') ORDER BY t.id DESC LIMIT 200").fetchall()
         out = []
         for r in rows:
             d = dict(r)
+            if self.split_of(d) != "train":  # guard 1: held-out and select jobs never reach the teacher
+                continue
             res = d.get("result") or ""
             if "agent error" in res and ("Connection refused" in res or "HTTPError 400" in res):
                 continue  # the phone's server was down or overloaded: nothing about the task to learn
@@ -167,7 +205,9 @@ class Teacher:
         return out
 
     def packet(self, t: dict) -> str:
-        """Work only: the task, the phone's attempt and what the tests said."""
+        """Work only: the task, the phone's attempt and what the tests said. Refuses held-out and select jobs."""
+        if self.split_of(t) != "train":
+            raise Refused(f"task {t.get('id')}: {self.split_of(t)} job, never sent to the teacher")
         res = json.loads(t["result"] or "{}") if (t["result"] or "").startswith("{") else {"text": t["result"] or ""}
         code = next((f.get("text", "") for f in res.get("files") or [] if f.get("name") == "main.py"), "")
         hidden = (json.loads(t["extra"] or "{}") or {}).get("hidden_tests", "")
@@ -179,11 +219,24 @@ class Teacher:
         parts.append(f"Output / errors:\n{str(res.get('text', ''))[-2000:]}")
         if hidden:
             parts.append(f"Hidden tests it had to pass:\n{hidden[:800]}")
-        return "\n\n".join(parts)
+        out = "\n\n".join(parts)
+        if self.guard.leaks(out):
+            raise Refused(f"task {t.get('id')}: holds a run of a held-out or select prompt")
+        return out
 
     def teach(self, t: dict, wm) -> dict:
         import agent_hub
-        msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": self.packet(t)}]
+        import privacy
+        try:
+            msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": self.packet(t)}]
+            why = privacy.screen(msgs)
+            if why:
+                raise Refused(f"privacy gate ({why})")
+        except Refused as e:  # never sent; marked done so it is not tried again
+            with self.lock:
+                self.db.execute("INSERT OR REPLACE INTO teacher_done VALUES (?,?,?,?,?)",
+                                (t["id"], time.time(), "refused", 0, str(e)[:300]))
+            return {"task": t["id"], "refused": str(e)[:200]}
         text, model = self.ask(msgs)
         m = re.search(r"\{.*\}", text, re.S)
         try:
@@ -204,6 +257,9 @@ class Teacher:
                                 "template_hints WHERE ttype=? ORDER BY id DESC LIMIT ?)", (t["type"], t["type"], MAX_HINTS))
             self.db.execute("INSERT OR REPLACE INTO teacher_done VALUES (?,?,?,?,?)",
                             (t["id"], time.time(), model, n, (hint or "")[:300]))
+        if hint and t["type"] in agent_hub.TEMPLATES:  # a new template set: archived so rollback can undo it (3.9)
+            import scorecard2
+            scorecard2.archive_change(self.db, self.lock, f"teacher hint (task {t['id']})", split_of=self.split_of)
         return {"task": t["id"], "model": model, "lessons": n, "hint": bool(hint)}
 
     def run_once(self, wm, limit: int = PER_PASS) -> list[dict]:

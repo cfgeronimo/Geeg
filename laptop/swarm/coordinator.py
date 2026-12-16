@@ -541,15 +541,41 @@ def build_chat_request(req: dict) -> dict:
     return body
 
 
+GATE_HOLDER = "dispatcher"  # the /tasks chat path's holder name in the shared gate
+
+
 class Dispatcher:
     """Moves queued tasks onto free healthy workers, one task per worker at a time."""
 
     def __init__(self, store: Store, fetch=http_json, backoff_s: float = 15, max_busy: int | None = None,
-                 other_busy=lambda: set()):
+                 other_busy=lambda: set(), gate=None):
         self.store, self.fetch, self.backoff_s = store, fetch, backoff_s
-        # at most max_busy phones work at once, counting the agent jobs (other_busy) too
-        self.max_busy = max_busy if max_busy is not None else int(os.environ.get("GEEG_MAX_BUSY", "5"))
+        # at most max_busy phones work at once, counting the agent jobs (other_busy) too; never above the shared
+        # gate's cap (waves.MAX_LEASES, 3), whatever GEEG_MAX_BUSY says
+        import waves
+        mb = max_busy if max_busy is not None else int(os.environ.get("GEEG_MAX_BUSY", "3"))
+        self.max_busy = min(mb, waves.MAX_LEASES)
         self.other_busy = other_busy
+        # waves.SharedGate (main() passes the hub's): a chat job goes out only with a lease, never waiting for it,
+        # so leases held by other processes (workerbake, testfarm, evalfarm, the split scheduler) count here too
+        self.gate = gate
+
+    def _lease(self, wid: str, tid) -> bool:
+        if self.gate is None:
+            return True
+        try:
+            lease, _why = self.gate.try_acquire(wid, GATE_HOLDER, f"task-{tid}")
+        except (OSError, TimeoutError):
+            return False
+        return lease is not None
+
+    def _release(self, wid: str, tid) -> None:
+        if self.gate is None:
+            return
+        try:
+            self.gate.release(wid, GATE_HOLDER, f"task-{tid}")
+        except (OSError, TimeoutError):
+            pass
 
     def tick(self, now: float | None = None) -> list[threading.Thread]:
         now = now or time.time()
@@ -564,9 +590,12 @@ class Dispatcher:
             if not free:
                 continue
             # coolest first (unknown counts as warm), then the most RAM
-            w = min(free, key=lambda w: (w.get("cpu_c") if w.get("cpu_c") is not None else 70.0,
-                                         -(w["ram_gb"] or 0))) if not t["want_worker"] else free[0]
+            free.sort(key=lambda w: (w.get("cpu_c") if w.get("cpu_c") is not None else 70.0, -(w["ram_gb"] or 0)))
+            w = next((x for x in free if self._lease(x["id"], t["id"])), None)  # the shared gate's lease first
+            if w is None:
+                continue
             if not self.store.transition(t["id"], "assigned", w["id"], expect={"queued"}, worker=w["id"]):
+                self._release(w["id"], t["id"])
                 continue
             busy.add(w["id"])
             th = threading.Thread(target=self.run, args=(t, w), daemon=True)
@@ -575,6 +604,22 @@ class Dispatcher:
         return started
 
     def run(self, t: dict, w: dict):
+        stop = threading.Event()
+        if self.gate is not None:  # keep the lease while the phone answers (renewed 4 times per lease)
+            def beat():
+                while not stop.wait(self.gate.ttl / 4):
+                    try:
+                        self.gate.renew(w["id"], GATE_HOLDER, f"task-{t['id']}")
+                    except (OSError, TimeoutError):
+                        pass
+            threading.Thread(target=beat, daemon=True).start()
+        try:
+            self._run(t, w)
+        finally:
+            stop.set()
+            self._release(w["id"], t["id"])
+
+    def _run(self, t: dict, w: dict):
         tid = t["id"]
         if not self.store.transition(tid, "running", expect={"assigned"}, attempts=t["attempts"] + 1):
             return  # paused or cancelled meanwhile
@@ -624,8 +669,24 @@ def app_tokens(token: str, root: Path = GEEG_ROOT) -> list[str]:
     return out
 
 
-def make_handler(store: Store, token: str, hub: AgentHub | None = None):
-    tokens = app_tokens(token)
+ADMIN_TOKEN_FILE = "admin.token"
+
+
+def admin_tokens(token: str = "", root: Path = GEEG_ROOT) -> list[str]:
+    """Who may change /agent/settings (design 3.4, section 7): only the laptop-side admin token in
+    C:\\Geeg\\admin.token (24+ characters), which never goes to a phone and is not the swarm token every laptop
+    client holds. No file, no admin: every settings change is refused (403) until cfg writes one. `token` (the
+    coordinator's own) is never an admin token."""
+    try:
+        t = (Path(root) / ADMIN_TOKEN_FILE).read_text(encoding="utf-8-sig").strip()
+    except OSError:
+        return []
+    return [t] if len(t) >= 24 and t != token else []
+
+
+def make_handler(store: Store, token: str, hub: AgentHub | None = None, root: Path | None = None):
+    admins = admin_tokens(token, root or GEEG_ROOT)
+    tokens = app_tokens(token, root or GEEG_ROOT) + admins  # the admin token may also read
 
     class H(BaseHTTPRequestHandler):
         server_version = "geeg-swarm"
@@ -648,6 +709,24 @@ def make_handler(store: Store, token: str, hub: AgentHub | None = None):
             self.send(401, {"error": "unauthorized"})
             return False
 
+        def worker_token(self) -> bool:
+            """The Authorization header is some worker phone's own token (not a laptop client's)."""
+            got = self.headers.get("Authorization", "")
+            if hub is None or any(hmac.compare_digest(got.encode(), f"Bearer {t}".encode()) for t in admins):
+                return False
+            return any(w.get("token") and hmac.compare_digest(got.encode(), f"Bearer {w['token']}".encode())
+                       for w in hub.workers())
+
+        def admin(self) -> bool:
+            got = self.headers.get("Authorization", "").encode()
+            if any(hmac.compare_digest(got, f"Bearer {t}".encode()) for t in admins):
+                return True
+            if self.worker_token() or any(hmac.compare_digest(got, f"Bearer {t}".encode()) for t in tokens):
+                self.send(403, {"error": "admin token only"})
+            else:
+                self.send(401, {"error": "unauthorized"})
+            return False
+
         def path_parts(self):
             p, _, q = self.path.partition("?")
             return [x for x in p.split("/") if x], dict(kv.partition("=")[::2] for kv in q.split("&") if kv)
@@ -656,6 +735,8 @@ def make_handler(store: Store, token: str, hub: AgentHub | None = None):
             parts, q = self.path_parts()
             if parts == ["health"]:
                 return self.send(200, {"service": "geeg-swarm"})
+            if hub and parts == ["agent", "settings"] and self.worker_token():
+                return self.send(403, {"error": "not for worker tokens"})
             if not self.authed():
                 return
             if hub and parts[:1] == ["agent"]:
@@ -693,7 +774,10 @@ def make_handler(store: Store, token: str, hub: AgentHub | None = None):
             parts, _ = self.path_parts()
             phone = hub is not None and parts in (["agent", "next"], ["agent", "result"], ["agent", "memory"],
                                                   ["agent", "still"])
-            if not phone and not self.authed():
+            if hub and parts == ["agent", "settings"]:  # switches: the admin token only (design section 7)
+                if not self.admin():
+                    return
+            elif not phone and not self.authed():
                 return
             n = int(self.headers.get("Content-Length") or 0)
             if n > MAX_BODY:
@@ -842,7 +926,12 @@ def main() -> int:
     print(f"recovered {store.recover()} in-flight task(s)")
     stop = threading.Event()
     hub_ref = {}
-    disp = Dispatcher(store, other_busy=lambda: hub_ref["hub"].busy() if "hub" in hub_ref else set())
+    import waves  # the shared power gate (design 3.12): one SharedGate for the hub and the chat dispatcher
+    # heavy.lock held by anyone (this process too: teacher2's reference runs) stops new phone starts (3.13); charge
+    # and heat from the coordinator's own workers table
+    phone_state = waves.PhoneState(os.environ.get("GEEG_SWARM_DB") or GEEG_ROOT / "swarm.db")
+    gate = waves.SharedGate(heavy=waves.heavy_any, charge=phone_state.charge, heat=phone_state.heat)
+    disp = Dispatcher(store, other_busy=lambda: hub_ref["hub"].busy() if "hub" in hub_ref else set(), gate=gate)
     threading.Thread(target=loop, args=(lambda: heartbeat_once(store), HEARTBEAT_S, stop), daemon=True).start()
     threading.Thread(target=loop, args=(lambda: vitals_once(store), VITALS_EVERY_S, stop), daemon=True).start()
     threading.Thread(target=loop, args=(lambda: battery_once(store), BATTERY_EVERY_S, stop), daemon=True).start()
@@ -859,8 +948,9 @@ def main() -> int:
         threading.Thread(target=loop, args=(lambda: charging.once(
             {w["id"]: w for w in load_worker_files() if w.get("serial")}, _adb, watch,
             log=lambda m: print(time.strftime("%FT%T"), m, flush=True)), 60, stop), daemon=True).start()
+    # a phone gets an agent job only with a lease (design 3.12)
     hub = AgentHub(store.db, store.lock, lambda: store.workers(with_token=True), other_busy=store.busy_workers,
-                   workmem_path=os.environ.get("GEEG_SWARM_DB") or GEEG_ROOT / "swarm.db")
+                   workmem_path=os.environ.get("GEEG_SWARM_DB") or GEEG_ROOT / "swarm.db", gate=gate)
     hub_ref["hub"] = hub
     threading.Thread(target=loop, args=(hub.backup_memory, 86400, stop), daemon=True).start()  # pool -> D:\Geeg\archive
     suite_file = Path(__file__).resolve().parent / "suite" / "suite.json"
@@ -869,7 +959,10 @@ def main() -> int:
                                         60, stop), daemon=True).start()  # practice while the queue is empty
     import teacher  # failed/slow jobs -> lessons in the pool (TEACHER=claude|local|off)
     teach = teacher.Teacher(store.db, store.lock)
-    threading.Thread(target=loop, args=(lambda: teach.run_once(hub.wm), 120, stop), daemon=True).start()
+    import teacher2  # teacher_diag on: teacher v2 (clustered packets to Opus through the helm) instead, never local
+    teach2 = teacher2.Teacher2(store.db, store.lock, leases=gate.leases)  # reference runs wait for no lease
+    threading.Thread(target=loop, args=(lambda: teach2.run_once() if teach2.on() else teach.run_once(hub.wm), 120,
+                                        stop), daemon=True).start()
     srv = ThreadingHTTPServer((HOST, PORT), make_handler(store, token, hub))
     if HOST != "127.0.0.1":  # phones reach the coordinator over USB: adb reverse -> laptop 127.0.0.1
         lo = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(store, token, hub))

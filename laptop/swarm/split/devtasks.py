@@ -44,6 +44,7 @@ import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from . import heldout
 from . import intake
 from . import models
 
@@ -831,6 +832,11 @@ def diagnose_failures(ctx: Ctx, results=None, run=None, verdicts=None, bank=None
     cause_of = {(x.get("case"), x.get("arm")): v.get("cause") for v in vrows for x in v.get("rows") or []}
     failed = [r for r in rows if r.get("pass") is False or (r.get("case"), r.get("arm")) in judged_fail]
     cases = load_bank(bank or ev / "bank")
+    # guard 2 (design 3.8): held-out and select rows never reach a Claude model; the ids files and the bank's own
+    # case decide, a row's own "split" only adds protection
+    guard = heldout.Guard(bank or ev / "bank")
+    failed = [r for r in failed if guard.split(cases.get(r.get("case")) or {"id": r.get("case")}) == "train"
+              and guard.split(r) == "train"]
     tags = fail_tags()
     clusters = defaultdict(list)
     for r in failed:
@@ -967,9 +973,10 @@ def placeholders(text: str) -> set[str]:
 
 
 def slices(cases: list[dict], train_n: int, held_n: int) -> tuple[list[dict], list[dict]]:
-    """A fixed split by id hash: the bank's held-out cases and 1 in 5 others are the held-out slice."""
-    order = sorted(cases, key=lambda c: h8(str(c.get("id"))))
-    held = [c for c in order if c.get("set") == "heldout" or h8(str(c.get("id"))) % 5 == 0]
+    """A fixed split by id hash over train cases only: 1 in 5 is the check slice (still train data). The bank's
+    held-out and select cases are dropped first: they never reach the prompt tuner's Claude runs (guard 6)."""
+    order = sorted(heldout.Guard(held=(), select=(), texts=()).train(cases), key=lambda c: h8(str(c.get("id"))))
+    held = [c for c in order if h8(str(c.get("id"))) % 5 == 0]
     train = [c for c in order if c not in held]
     return train[:train_n], held[:held_n]
 
@@ -1036,7 +1043,8 @@ def tune_plan_prompt(ctx: Ctx, k: int = 3, evaluate=None, profile: str | None = 
     current = tpath.read_text(encoding="utf-8")
     need = placeholders(current)
     system, user_t = prompt_parts("tune_plan_prompt")
-    note_txt = ctx.clean_lines(notes or "")
+    tguard = heldout.Guard(bank or EVALLOOP / "bank")
+    note_txt = ctx.clean_lines(tguard.scrub_lines(notes or ""))   # guard 6: no held-out or select text to the tuner
     tuner = ctx.role("prompt_tuner")
     req = {"custom_id": "tune-plan", "model": tuner["model"], "effort": tuner["effort"],
            "max_tokens": 2500 * int(k) + 2000,
@@ -1060,6 +1068,7 @@ def tune_plan_prompt(ctx: Ctx, k: int = 3, evaluate=None, profile: str | None = 
     if cases is None:
         from . import splitarms
         cases = splitarms.load_cases(bank or EVALLOOP / "bank", levels=(4, 5))
+    cases = tguard.train(list(cases))                                       # guard 6: train cases only
     train, held = slices(list(cases), train_n, held_n)
     scores = {"current": {"train": None, "held": None}}
     for v in variants:
@@ -1138,10 +1147,12 @@ def triage_logs(ctx: Ctx, devices=None, root=None, tail_lines: int = 200, max_ch
     devs = device_ids([devices] if isinstance(devices, str) else devices or devices_in(root))
     system, user_t = prompt_parts("triage_logs")
     triage = ctx.role("log_triage")
+    guard = heldout.Guard(EVALLOOP / "bank")       # guard 6: log lines naming a held-out or select case are dropped
     reqs = []
     for d in devs:
         prompt = fill(user_t, device=d,
-                      phone_log=ctx.clean_lines(tail(root / "workers" / d / "phone.log", tail_lines, max_chars)),
+                      phone_log=ctx.clean_lines(guard.scrub_lines(tail(root / "workers" / d / "phone.log", tail_lines,
+                                                                       max_chars))),
                       crash=ctx.clean_lines(csv_rows_for(root / "crash_trace.csv", d, 50, max_chars // 3)),
                       heavy=ctx.clean_lines(csv_rows_for(root / "heavy_log.csv", d, 50, max_chars // 3)))
         reqs.append({"custom_id": re.sub(r"[^A-Za-z0-9_-]", "_", d)[:64], "_dev": d, "prompt": prompt,
@@ -1266,6 +1277,7 @@ def device_notes(ctx: Ctx, devices=None, root=None, evalloop=None, docs=None, la
     devs = device_ids([devices] if isinstance(devices, str) else list(devices or devices_in(root)))
     system, user_t = prompt_parts("device_notes")
     notes_role = ctx.role("log_triage")
+    guard = heldout.Guard(ev / "bank")             # guard 6: log lines naming a held-out or select case are dropped
     reqs, stats = [], {}
     for d in devs:
         page = docs_dir / f"{d}.md"
@@ -1276,8 +1288,8 @@ def device_notes(ctx: Ctx, devices=None, root=None, evalloop=None, docs=None, la
                      "max_tokens": 2000, "json_schema": NOTES_SCHEMA, "system": system,
                      "prompt": fill(user_t, device=d, current=ctx.clean_lines(current),
                                     stats=json.dumps(stats[d], indent=1, sort_keys=True) if stats[d] else "(no rows)",
-                                    phone_log=ctx.clean_lines(tail(root / "workers" / d / "phone.log", tail_lines,
-                                                                   max_chars)))})
+                                    phone_log=ctx.clean_lines(guard.scrub_lines(
+                                        tail(root / "workers" / d / "phone.log", tail_lines, max_chars))))})
     res = ctx.ask([{k: v for k, v in r.items() if not k.startswith("_")} for r in reqs]) if reqs else {}
     index = [f"# device_notes {ctx.stem}", "",
              f"**Verdict:** drafts for {len(reqs)} device page(s), for the manager to review; docs/devices is unchanged.", ""]
