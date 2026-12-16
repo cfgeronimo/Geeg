@@ -25,8 +25,9 @@ def lines(s: dict) -> list[str]:
     out.append("fail tags: " + (", ".join(f"{t} {k}" for t, k in sorted(tags.items(), key=lambda x: -x[1])) or "none"))
     if s.get("must_failed"):
         out.append("must cases failed: " + ", ".join(s["must_failed"]))
-    out.append(f"cases run {s.get('cases_run')} of {s.get('cases_in_bank')}; errors {len(s.get('errors') or [])}, "
-               f"unjudged {len(s.get('unjudged') or [])}")
+    n = lambda v: len(v) if isinstance(v, (list, dict)) else int(v or 0)  # noqa: E731
+    out.append(f"cases run {s.get('cases_run')} of {s.get('cases_in_bank')}; errors {n(s.get('errors'))}, "
+               f"unjudged {n(s.get('unjudged'))}")
     return out
 
 
