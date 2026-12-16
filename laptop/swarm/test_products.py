@@ -119,5 +119,22 @@ class Products(unittest.TestCase):
         self.assertNotIn("GEEG_TOKEN", seen)
 
 
+
+class RedoKeepsTests(unittest.TestCase):
+    def test_a_redo_that_drops_the_tests_keeps_the_old_ones(self):
+        import tempfile
+        first = "slug.py\n```python\ndef slug(s):\n    return s.upper()\n```\ntest_slug.py\n```python\nimport unittest\nfrom slug import slug\n\nclass T(unittest.TestCase):\n    def test_it(self):\n        self.assertEqual(slug('A b'), 'a-b')\n```\n"
+        second = "slug.py\n```python\ndef slug(s):\n    return s.lower().replace(' ', '-')\n```\n"
+        gave, seen = [first, second], []
+
+        def ask(msgs, max_tokens):
+            seen.append(msgs)
+            return gave[len(seen) - 1]
+        with tempfile.TemporaryDirectory() as d:
+            r = products.make("code", "write slug(s)", [("L1", ask)], d)
+        self.assertTrue(r["ok"], r["problems"])
+        self.assertEqual(r["files"], ["slug.py", "test_slug.py"])
+        self.assertIn("the test file too", seen[1][-1]["content"])
+
 if __name__ == "__main__":
     unittest.main()

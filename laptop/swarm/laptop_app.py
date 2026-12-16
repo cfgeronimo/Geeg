@@ -67,6 +67,8 @@ import products
 import l1ctl
 from imagegen import Images
 from memsync import Sync
+import ladder as ladder_mod
+from ladder import Ladder
 import media as media_mod
 from media import Media
 from chat import ChatEngine
@@ -728,6 +730,24 @@ def with_cue(msgs: list[dict], g) -> list[dict]:
     return out
 
 
+def with_memory(msgs: list[dict], mind, text: str) -> list[dict]:
+    """For a hand-off answered by Claude or the laptop model: the few synced memory items this turn needs, added
+    inside the newest user message (as with_cue). Never used for a worker phone or a hosted model."""
+    if mind is None or not text:
+        return msgs
+    hits = [m for m in mind.search(text, limit=4) if m.get("score", 0) >= 0.45]
+    i = max((k for k, m in enumerate(msgs) if isinstance(m, dict) and m.get("role") == "user"), default=None)
+    if not hits or i is None or not isinstance(msgs[i].get("content"), str):
+        return msgs
+    have = " ".join(str(m.get("content", "")) for m in msgs if isinstance(m, dict)).lower()
+    lines = [f"- {m['text']}" for m in hits if m["text"].lower()[:60] not in have]      # the phone may have sent it already
+    if not lines:
+        return msgs
+    out = list(msgs)
+    out[i] = {**msgs[i], "content": msgs[i]["content"] + "\n\n(What Geeg remembers that may help, use only if it fits:\n" + "\n".join(lines) + ")"}
+    return out
+
+
 def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, phone_token: str = "",
                      vault: Vault | None = None, exps: Experiments | None = None, tests: TestRunner | None = None,
                      mind: Mind | None = None, engine: ChatEngine | None = None, triage: Triage | None = None,
@@ -1083,10 +1103,30 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                     if i is not None and isinstance(msgs[i].get("content"), str):
                         msgs = list(msgs)
                         msgs[i] = {**msgs[i], "content": msgs[i]["content"] + "\n\n(Tool result, exact, use it as it is: " + extra + ")"}
+            g = b.get("geeg") if isinstance(b.get("geeg"), dict) else {}
+            if (v is None and model == "geeg-auto" and hub and engine is not None and getattr(engine, "ladder", None) is not None
+                    and d["route"] == "direct" and d["product"] == "answer" and d["tool"] in (None, "calculator", "clock")):
+                # smallest first for the N30's hand-offs too: the laptop model answers, another device checks, Claude only
+                # when that fails. No worker phone here: the phone's own messages can carry cfg's memory.
+                diff = g["difficulty"] if isinstance(g.get("difficulty"), int) and 0 <= g["difficulty"] <= 3 else \
+                    ladder_mod.difficulty(text, d["kind"], d.get("est_parts") or 1)
+                lkind = g["kind"] if g.get("kind") in MIN_MODEL_B else kind
+                if diff >= 1:
+                    try:
+                        lr = engine.climb(text, lkind, with_persona(with_memory(with_cue(msgs, g), mind, text), vault), None, diff, None,
+                                          lambda ev, dd: None, threading.Event(), 20 if g.get("call") else 60, mt)
+                    except Exception as e:
+                        print("ladder:", str(e)[:200], flush=True)
+                        lr = None
+                    if lr and lr["climbs"]:
+                        hub.finish(hid, note=ladder_mod.say(lr["climbs"]))
+                    if lr and lr["text"]:
+                        v = {"id": "l0", "state": "completed", "progress": "completed", "worker": lr["by"], "text": lr["text"], "error": None,
+                             "final": True, "checked_by": lr.get("checked_by") or None}
             if v is None and model == "geeg-auto" and helm is not None and helm.ready():
                 # Claude at the helm (cfg, 2026-12-16): the N30's hand-offs go to it first, local models are the fallback
                 try:
-                    r = helm.complete(with_persona(with_cue(msgs, b.get("geeg")), vault), max(mt, 1024))
+                    r = helm.complete(with_persona(with_memory(with_cue(msgs, b.get("geeg")), mind, text), vault), max(mt, 1024))
                     v = {"id": "h0", "state": "completed", "progress": "completed", "worker": "Claude",
                          "text": r["text"], "error": None, "final": True, "helm_model": r["model"]}
                 except Exception as e:
@@ -1099,7 +1139,8 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                 v = handoff_view(store, jobs, public_id("j", jobs.add(text, None, "research", True, mt, "v1")))
             else:
                 l1 = next((w for w in store.workers() if w["id"] == LAPTOP_ID and c.is_available(w, time.time())), None)
-                cued = with_cue(msgs, b.get("geeg")) if l1 else msgs      # the cue goes to the laptop model only
+                # the cue and cfg's memory go to the laptop model only, never to a worker phone
+                cued = with_memory(with_cue(msgs, b.get("geeg")), mind, text) if l1 and model == "geeg-auto" else msgs
                 req = {"messages": with_persona(cued, vault), "kind": kind, "max_tokens": mt}
                 for k in ("temperature", "top_p", "stop"):
                     if k in b:
@@ -1138,7 +1179,9 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                 return
             return self.send(200, {"id": v["id"], "object": "chat.completion", "created": int(time.time()), "model": label,
                                    "choices": [{"index": 0, "finish_reason": "stop",
-                                                "message": {"role": "assistant", "content": v["text"]}}]})
+                                                "message": {"role": "assistant", "content": v["text"]}}],
+                                   "geeg": {"by": v.get("worker") or label, **({"checked_by": v["checked_by"]} if v.get("checked_by") else {}),
+                                            "pending": False}})
 
     return H
 
@@ -1317,6 +1360,7 @@ def main() -> int:
     threading.Thread(target=c.loop, args=(lambda: hub.settle(lambda ref: handoff_view(store, jobs, ref)), 3, stop), daemon=True).start()
     hub.media_parse = media_mod.parse      # films, music and HomeHub commands are a tool, not a question for a model
     engine.jobs, engine.triage, engine.hub = jobs, triage, hub
+    engine.ladder = Ladder(learner)
     disp.helm = helm
     handler = make_app_handler(store, learner, jobs, token, phone_token, vault, exps, tests,
                                                                  mind, engine, triage, hub)

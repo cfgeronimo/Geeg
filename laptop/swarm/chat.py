@@ -26,7 +26,9 @@ from pathlib import Path
 
 import cloud
 import coordinator as c
+import ladder as ladder_mod
 import media as media_mod
+import prompts
 import products
 from learner import model_key
 
@@ -186,6 +188,7 @@ class ChatEngine:
         self.helm = helm
         self.jobs = self.triage = self.hub = None      # laptop_app sets these: swarm jobs from chat, and who decides
         self.sleep = time.sleep
+        self.ladder = None             # ladder.Ladder: smallest first, checked, then escalate
         self.media = None              # media.Media: films, music and HomeHub by voice
         self.sync = None               # memsync.Sync once set: with a phone linked the laptop only suggests
         self.images = None             # imagegen.Images when a local image model is installed
@@ -226,6 +229,7 @@ class ChatEngine:
         core = self.mind.core()
         steps("Searching memory")
         recall = self.mind.search(text + " " + " ".join(m["content"] for m in conv["messages"][-2:] if m["role"] == "user"))
+        used["recalled"] = sum(1 for m in recall if m.get("score", 0) >= 0.5)      # a strong hit: the answer leans on cfg's memory
         seen = set()
         lines = []
         for m in core + recall:
@@ -344,17 +348,17 @@ class ChatEngine:
                 emit("step", {"text": "Using the " + route["tool"]})
             elif route["tool"] == "web":
                 opts = {**opts, "web": True}
-            if route["route"] == "worker" and want == "auto" and not self.brain_busy():
-                # a phone took 50 s live for what the brain does in 4: someone waiting in a chat gets the brain when it is free
-                route = dict(route, why=route["why"] + "; the brain was free, so it answered itself")
-            elif route["route"] == "worker" and want == "auto":
-                phones = {d["id"] for d in self.hub.usable(route["kind"])}
-                ws = [w for w in self.store.workers(with_token=True) if w["id"] in phones]
-                w = next((w for w in ws if w["id"] == route["target"]), None) or (
-                    self.learner.pick({"request": {"kind": route["kind"], "prompt": text}}, ws) if ws else None)
-                if w:
-                    want = w["id"]
-                    emit("step", {"text": "A small job: sending it to one phone", "worker": w["id"]})
+            if route["route"] == "worker" and want == "auto" and self.ladder is None:      # without the ladder: one phone, when the brain is busy
+                if self.brain_busy():
+                    phones = {d["id"] for d in self.hub.usable(route["kind"])}
+                    ws = [w for w in self.store.workers(with_token=True) if w["id"] in phones]
+                    w = next((w for w in ws if w["id"] == route["target"]), None) or (
+                        self.learner.pick({"request": {"kind": route["kind"], "prompt": text}}, ws) if ws else None)
+                    if w:
+                        want = w["id"]
+                        emit("step", {"text": "A small job: sending it to one phone", "worker": w["id"]})
+                else:
+                    route = dict(route, why=route["why"] + "; the brain was free, so it answered itself")
         if opts.get("web"):
             emit("step", {"text": "Searching the web"})
             web = self.search(text)
@@ -368,6 +372,7 @@ class ChatEngine:
                 keep = (keep + "\n\n" if keep else "Keep in mind:\n\n") + "Tool result, exact, use it as it is: " + helper
             msgs = self.messages(conv, keep)
         reasoning, answer = [], []
+        recalled = used.pop("recalled", 0)
         meta = {"kind": kind, "thinking": think, **used}
         if route:
             meta["route"] = {k: route[k] for k in ("route", "tool", "product", "why")}
@@ -399,6 +404,28 @@ class ChatEngine:
             # merges, the phones and the laptop model do the parts (cfg, 2026-12-16: delegate whichever model is chosen)
             auto_swarm = want == "auto" and not raw and route is not None and route["route"] == "swarm" and self.jobs is not None
             pictured = bool(answer)
+            # smallest first: a plain answer starts on the smallest model that has earned it, is checked by another
+            # device, and climbs only when the check fails. The top level on hand streams as before.
+            if (self.ladder is not None and want == "auto" and not raw and not pictured and route is not None and not web
+                    and route["route"] in ("direct", "worker") and route["product"] == "answer"
+                    and route["tool"] in (None, "calculator", "clock")):
+                diff = ladder_mod.difficulty(text, route["kind"], route.get("est_parts") or 1)
+                personal = bool(used["files"]) or bool(conv.get("project")) or bool(recalled)
+                bare = None
+                if route["route"] == "worker" or (diff <= 1 and not personal):
+                    bare = self.messages(conv, "Keep in mind:\n\nTool result, exact, use it as it is: " + helper if helper else "")
+                if diff >= 1:
+                    lr = self.climb(text, route["kind"] if route["route"] == "worker" else kind, msgs, bare, diff, helper, emit, stop,
+                                    float(opts.get("budget_s") or ladder_mod.BUDGET_S), int(opts.get("max_tokens") or 700))
+                    if lr is not None:
+                        meta["ladder"] = {"difficulty": diff, "climbs": lr["climbs"]}
+                        if lr["text"]:
+                            answer.append(lr["text"])
+                            emit("token", {"text": lr["text"]})
+                            meta.update(model=lr["model"], worker=lr["by"], checked_by=lr.get("checked_by") or None)
+                            pictured = True
+                        elif lr["climbs"]:
+                            emit("step", {"text": "Moving up to " + lr["top_label"]})
             product_turn = (not raw and route is not None and route["product"] in products.KINDS
                             and self.products_root is not None and want != "swarm" and not auto_swarm)
             if want in ("auto", "helm") and not raw and not auto_swarm and not product_turn and not pictured and self.helm is not None and self.helm.ready():
@@ -492,6 +519,8 @@ class ChatEngine:
         meta["seconds"] = round(time.time() - t0, 1)
         meta["stopped"] = stop.is_set()
         if hid:
+            if meta.get("ladder", {}).get("climbs") and not meta.get("error"):
+                self.hub.finish(hid, note=ladder_mod.say(meta["ladder"]["climbs"]))
             self.hub.finish(hid, worker=meta.get("worker"), model=meta.get("model"), seconds=meta["seconds"],
                             ok=bool(answer) and not meta.get("error") and (meta.get("product") or {}).get("ok", True) and not meta.get("media_failed"), **({"note": meta["error"][:200]} if meta.get("error") else {}))
         if steps:
@@ -510,26 +539,71 @@ class ChatEngine:
             threading.Thread(target=self.maybe_summarize, args=(cid,), daemon=True).start()
         return meta
 
+    def worker_ask(self, w: dict, stop: threading.Event):
+        """ask(messages, max_tokens, response_format=None) -> text, from one local worker, thinking off, not streamed."""
+        def ask(msgs, max_tokens, fmt=None):
+            n_ctx = self.ctx_for(w)
+            out = min(max_tokens, max(256, n_ctx // 2)) if max_tokens > 256 else max_tokens
+            fitted, _ = fit_messages(msgs, n_ctx - out - 96)
+            got = []
+            self.learner.reserve(w["id"])
+            try:
+                self.streamer(c.worker_url(w), w.get("token"), {"messages": fitted, "max_tokens": out,
+                              "chat_template_kwargs": {"enable_thinking": False}, **({"response_format": fmt} if fmt else {})},
+                              lambda s: None, got.append, stop)
+            finally:
+                self.learner.release(w["id"])
+            if stop.is_set():
+                raise RuntimeError("stopped")
+            return "".join(got)
+        return ask
+
+    # ----- smallest first, checked, then escalate (ladder.py) -----
+    def climb(self, question: str, kind: str, full: list[dict], bare: list[dict] | None, diff: int, exact: str | None, emit,
+              stop: threading.Event, budget: float, max_tokens: int = 700) -> dict | None:
+        """Runs the levels below the top. None: nothing below the top to try. bare: the messages without anything
+        personal, for a worker phone; None keeps phones out (the request needs cfg's memory or files)."""
+        now = time.time()
+        ws = {w["id"]: w for w in self.store.workers(with_token=True)}
+        l1 = ws.get("L1") if "L1" in ws and c.is_available(ws["L1"], now) and "L1" not in self.learner.held and not self.learner.too_hot(ws["L1"]) else None
+        helm = self.helm if self.helm is not None and self.helm.ready() else None
+        est = {"prompt": question, "max_tokens": min(max_tokens, 300)}
+        helm_judge = (lambda msgs, mt, fmt=None: helm.complete(msgs, mt, where="job", effort="low")["text"]) if helm else None
+        rungs = []
+        if bare is not None and self.hub is not None:
+            ids = [d["id"] for d in self.hub.usable(kind)]
+            phones = sorted((ws[i] for i in ids if i in ws and self.learner.expected_seconds(ws[i], est) <= budget / 2),
+                            key=lambda w: self.learner.expected_seconds(w, est))
+            check = self.worker_ask(l1, stop) if l1 else helm_judge
+            if phones and check:      # an unchecked phone answer is not worth the wait
+                a = phones[0]
+                b = phones[1] if len(phones) > 1 else None
+                rungs.append({"level": "phone", "model": model_key(a.get("model")), "label": a["id"], "expect_s": self.learner.expected_seconds(a, est),
+                              "ask": lambda q, w=a: self.worker_ask(w, stop)(bare, max_tokens),
+                              "retry": (lambda q, w=b: self.worker_ask(w, stop)(bare, max_tokens)) if b else None, "retry_label": b["id"] if b else None,
+                              "check": check, "check_label": "L1" if l1 else "Claude"})
+        if l1:
+            other = None
+            if not helm and self.hub is not None:      # no Claude: a phone of another model family gives the second opinion
+                fam = prompts.family(l1.get("model"))
+                other = next((ws[d["id"]] for d in self.hub.usable("check") if d["id"] in ws and prompts.family(ws[d["id"]].get("model")) != fam), None)
+            rungs.append({"level": "L1", "model": model_key(l1.get("model")), "label": "L1", "expect_s": self.learner.expected_seconds(l1, est),
+                          "ask": lambda q: self.worker_ask(l1, stop)(full, max_tokens), "retry": None,
+                          "check": helm_judge or (self.worker_ask(other, stop) if other else None),
+                          "check_label": "Claude" if helm else other["id"] if other else None})
+        if helm:
+            rungs.append({"level": "helm", "model": "claude", "label": "Claude"})
+        if len(rungs) < 2:
+            return None
+        r = self.ladder.climb(question, kind, diff, rungs, exact, budget, lambda t, w=None: emit("step", {"text": t, **({"worker": w} if w else {})}))
+        r["top_label"] = rungs[-1]["label"]
+        return r
+
     # ----- a product: document, spreadsheet or code project -----
     def product_ladder(self, want: str, stop: threading.Event) -> list:
         """[(label, ask)] weakest first. Auto: the laptop model, then Claude. A picked model does it alone.
         Phones are left out: a whole document or project does not fit their 2,048-token window."""
-        def worker_ask(w):
-            def ask(msgs, max_tokens):
-                n_ctx = self.ctx_for(w)
-                out = min(max_tokens, max(256, n_ctx // 2))
-                fitted, _ = fit_messages(msgs, n_ctx - out - 96)
-                got = []
-                self.learner.reserve(w["id"])
-                try:
-                    self.streamer(c.worker_url(w), w.get("token"), {"messages": fitted, "max_tokens": out,
-                                  "chat_template_kwargs": {"enable_thinking": False}}, lambda s: None, got.append, stop)
-                finally:
-                    self.learner.release(w["id"])
-                if stop.is_set():
-                    raise RuntimeError("stopped")
-                return "".join(got)
-            return ask
+        worker_ask = lambda w: self.worker_ask(w, stop)      # noqa: E731
 
         def helm_ask(msgs, max_tokens):
             return self.helm.complete(msgs, max_tokens, where="job", effort="medium")["text"]

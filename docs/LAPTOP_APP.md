@@ -406,3 +406,25 @@ through `C:\Tools\spotify-play\play.py`, each as a fixed argument list with a ti
 `hub.home` as GETs to HomeHub on 127.0.0.1:8080. Only play controls and reads exist. `GET /media/suggest` gives one
 line the phone may offer ("You're 40 min into Alien"); the same line is handed to the brain when cfg talks about
 what to watch. Settings has the two switches (`media.on`, `media.suggest`).
+
+## Smallest first, checked, then escalate (`ladder.py`)
+
+Every request that is not a plain command gets a difficulty from 0 to 3 (`ladder.difficulty`). The ladder is
+phone, then the laptop model, then Claude. A request starts on the lowest level whose recorded pass rate for that
+kind of work is 85% or better over at least 8 tries, and never lower than its difficulty allows.
+
+1. The chosen level answers.
+2. Cheap checks run first (empty, cut off, refusal, "as an AI", wrong number for an exact sum).
+3. A second device or a model of another family judges the answer and replies in JSON (`pass`, `why`).
+4. A fail is redone once on the same level by another device, then the request goes one level up.
+5. Every attempt is written to the learner, so the start level moves with what really works.
+6. Each climb is one line in the hub log, and the chat shows who answered and who checked.
+
+Time budget: 60 s in chat, 20 s in a call. The top level is never skipped for lack of time. Phones and free cloud
+models get no memory, project files or cue lines, so a request that needs them starts on the laptop model.
+
+Hand-offs on `/v1` (`geeg-auto`) follow the same ladder. The phone may send `"geeg": {"kind", "difficulty", "call",
+"cue", "traits"}`; the answer carries `"geeg": {"by", "checked_by", "pending": false}`. Hand-offs answered by Claude
+or the laptop model also get up to four strong matches from the laptop's memory (`with_memory`).
+
+A code product that is redone keeps the earlier try's files when the redo leaves one out, so the tests are not lost.

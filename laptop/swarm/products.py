@@ -96,7 +96,9 @@ def messages(kind: str, request: str, feedback: str = "", previous: str = "") ->
     if feedback:
         msgs += [{"role": "assistant", "content": previous[:6000]},
                  {"role": "user", "content": "That is not done yet. Problems found by the check:\n" + feedback[:2500] +
-                  "\n\nFix every one and give the complete result again, in the same format."}]
+                  "\n\nFix every one and give the complete result again, in the same format." +
+                  (" Give every file again in full, the test file too. Keep comments to one short line each: no notes to yourself,"
+                   " no working-out in the code." if kind == "code" else "")}]
     return msgs
 
 
@@ -291,7 +293,8 @@ def run_tests(folder: Path, run=subprocess.run, timeout: float = TEST_TIMEOUT_S)
     return False, out[-1800:] or f"The tests failed with exit code {r.returncode}."
 
 
-def write_code(text: str, folder: Path) -> tuple[list[str], list[str]]:
+def write_code(text: str, folder: Path, keep: dict | None = None) -> tuple[list[str], list[str]]:
+    """`keep` = the files of the try before: one the redo left out (often the tests) is carried over, not lost."""
     files, problems = {}, []
     for name, lang, body in fenced(text):
         name = safe_name(name) if name else None
@@ -299,6 +302,9 @@ def write_code(text: str, folder: Path) -> tuple[list[str], list[str]]:
             name = "test_main.py" if re.search(r"\bunittest\b|\bdef test_", body) and "test_main.py" not in files else "main.py" if "main.py" not in files else None
         if name:
             files[name] = body if body.endswith("\n") else body + "\n"
+    if files:
+        for n, body in (keep or {}).items():
+            files.setdefault(n, body)
     if files and not any(Path(n).name.startswith("test_") and n.endswith(".py") for n in files):
         both = next((n for n, b in files.items() if n.endswith(".py") and re.search(r"unittest\.TestCase|\bdef test_\w+\(self", b)), None)
         if both:      # code and tests in one file: unittest only finds test_*.py, so it is kept under that name too
@@ -317,7 +323,8 @@ def write_code(text: str, folder: Path) -> tuple[list[str], list[str]]:
     return sorted(files), problems
 
 
-def write(kind: str, text: str, request: str, folder: Path, run=subprocess.run, step=lambda s: None) -> tuple[list[str], str, list[str]]:
+def write(kind: str, text: str, request: str, folder: Path, run=subprocess.run, step=lambda s: None,
+          keep: dict | None = None) -> tuple[list[str], str, list[str]]:
     """Save what the model gave as files in `folder` and check it. -> (files, summary, problems)."""
     folder.mkdir(parents=True, exist_ok=True)
     files, summary, problems = [], "", []
@@ -340,7 +347,7 @@ def write(kind: str, text: str, request: str, folder: Path, run=subprocess.run, 
             (folder / f"{base}.xlsx").write_bytes(_xlsx(rows))
             files, summary = [f"{base}.csv", f"{base}.xlsx"], f"{len(rows) - 1} rows, {len(rows[0])} columns"
     else:
-        files, problems = write_code(text, folder)
+        files, problems = write_code(text, folder, keep)
         if files and not problems:
             step("Running its tests")
             ok, out = run_tests(folder, run)
@@ -380,11 +387,17 @@ def make(kind: str, request: str, ladder: list, root: str | Path, redo: int = 1,
             except Exception as e:
                 problems = [f"{label} could not answer: {str(e)[:160]}"]
                 break
+            keep = {}
             if folder.exists():
                 for f in sorted(folder.rglob("*"), reverse=True):
+                    if f.is_file() and kind == "code" and feedback and f.suffix == ".py" and "__pycache__" not in f.parts:
+                        try:
+                            keep[f.relative_to(folder).as_posix()] = f.read_text(encoding="utf-8")
+                        except (OSError, UnicodeDecodeError):
+                            pass
                     f.unlink() if f.is_file() else f.rmdir()
             step(f"Checking the {kind}")
-            files, summary, problems = write(kind, text, request, folder, run, step)
+            files, summary, problems = write(kind, text, request, folder, run, step, keep)
             if not problems:
                 return {"ok": True, "kind": kind, "dir": str(folder), "files": files, "summary": summary, "tries": tries, "by": label,
                         "problems": [], "text": text}
