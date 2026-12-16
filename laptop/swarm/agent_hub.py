@@ -63,6 +63,8 @@ CREATE TABLE IF NOT EXISTS agent_logs (
   template TEXT, tools TEXT, prompt_tokens INTEGER, gen_tokens INTEGER, gen_tps REAL, seconds REAL,
   cpu_c REAL, battery_c REAL, ok INTEGER, verified INTEGER, result TEXT, at REAL, raw TEXT);
 CREATE INDEX IF NOT EXISTS agent_tasks_state ON agent_tasks(state);
+CREATE TABLE IF NOT EXISTS agent_steer (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, task INTEGER, at REAL, kind TEXT, text TEXT, taken REAL);
 """
 
 
@@ -71,7 +73,8 @@ CREATE INDEX IF NOT EXISTS agent_tasks_state ON agent_tasks(state);
 # kinds a phone may add to the pool: evidence, never rules ("lesson" is the teacher's or the rule book's)
 PHONE_KINDS = ("fix", "pattern", "failed", "source", "finding", "question", "note")
 # (extra "expect" stays on the laptop: the phone never sees the answer)
-PACKET_EXTRA = ("hidden_tests", "template", "suite", "playbook", "files", "memory", "memory_off", "hint", "check", "context", "max_tokens")
+PACKET_EXTRA = ("hidden_tests", "template", "suite", "playbook", "files", "memory", "memory_off", "hint", "check", "context", "max_tokens",
+                "notes")
 MEMORY_KINDS = {"coding": ("fix", "pattern", "failed", "lesson", "note"),
                 "research": ("source", "finding", "question", "lesson"),
                 "multistep": ("source", "finding", "fix", "pattern", "lesson"),
@@ -156,6 +159,8 @@ def build_packet(task: dict, extra: dict) -> dict:
             v = bool(v)
         elif k == "hint":
             v = str(v)[:workmem.MAX_TEXT]
+        elif k == "notes":  # cfg's changes said before the phone took the job (screened when they came in)
+            v = [str(n)[:2000] for n in v if not is_personal(str(n))][:10]
         elif k == "playbook":
             if is_personal(v):
                 continue
@@ -328,10 +333,57 @@ class AgentHub:
                 "overnight_hours": self.setting("overnight_hours", OVERNIGHT_HOURS)}
 
     def still(self, w: dict, tid) -> dict:
-        """Asked by a phone between steps of a practice job: keep going, or stop (a real job needs the slot)."""
+        """Asked by a phone before each step and every few seconds while its model writes: keep going (the task is
+        still running here), and cfg's notes it has not seen yet (each note is handed over once)."""
+        tid = int(tid or 0)
         with self.lock:
-            r = self.db.execute("SELECT state FROM agent_tasks WHERE id=? AND worker=?", (int(tid or 0), w["id"])).fetchone()
-        return {"go": bool(r) and r[0] == "running"}
+            r = self.db.execute("SELECT state FROM agent_tasks WHERE id=? AND worker=?", (tid, w["id"])).fetchone()
+            go = bool(r) and r[0] == "running"
+            notes = []
+            if go:
+                rows = self.db.execute("SELECT id, text FROM agent_steer WHERE task=? AND kind='note' AND taken IS NULL "
+                                       "ORDER BY id", (tid,)).fetchall()
+                notes = [x[1] for x in rows]
+                if rows:
+                    self.db.execute(f"UPDATE agent_steer SET taken=? WHERE id IN ({','.join('?' * len(rows))})",
+                                    (time.time(), *[x[0] for x in rows]))
+        return {"go": go, "note": notes}
+
+    def steer(self, body: dict) -> dict:
+        """POST /agent/steer (laptop token): {"task": id, "notes": ["..."]} or {"task": id, "cancel": true}.
+        A pending task gets its notes before it starts (or is cancelled); a running one gets them at its next step
+        or mid-answer (the phone rewrites the answer with the change); a cancel stops it at once."""
+        import privacy
+        tid = int(body.get("task") or 0)
+        notes = [str(n).strip()[:2000] for n in (body.get("notes") or []) if str(n).strip()]
+        if body.get("note"):
+            notes.append(str(body["note"]).strip()[:2000])
+        for n in notes:
+            if privacy.screen(n) or looks_personal(n):
+                raise ValueError("personal text refused")
+        now = time.time()
+        with self.lock:
+            r = self.db.execute("SELECT state, extra FROM agent_tasks WHERE id=?", (tid,)).fetchone()
+            if not r:
+                raise LookupError("no such task")
+            state = r[0]
+            if state not in ("pending", "running"):
+                return {"task": tid, "state": state, "taken": False}
+            if body.get("cancel"):
+                self.db.execute("UPDATE agent_tasks SET state='cancelled', updated=? WHERE id=? AND state IN "
+                                "('pending','running')", (now, tid))
+                self.db.execute("INSERT INTO agent_steer (task, at, kind, text) VALUES (?,?,?,?)",
+                                (tid, now, "cancel", None))
+                return {"task": tid, "state": "cancelled", "was": state, "taken": True}
+            if state == "pending":
+                ex = json.loads(r[1] or "{}")
+                ex["notes"] = list(ex.get("notes") or []) + notes
+                self.db.execute("UPDATE agent_tasks SET extra=? WHERE id=?", (json.dumps(ex), tid))
+            else:
+                for n in notes:
+                    self.db.execute("INSERT INTO agent_steer (task, at, kind, text) VALUES (?,?,?,?)",
+                                    (tid, now, "note", n))
+        return {"task": tid, "state": state, "notes": len(notes), "taken": True}
 
     def practice_once(self, workers: list[dict], suite: dict, now: float | None = None, available=None) -> list[int]:
         """Queue one suite task for each idle, cool, charged phone while nothing real is waiting (max 5 busy)."""
@@ -479,7 +531,8 @@ class AgentHub:
                  int(bool(f("ok"))), int(bool(f("verified"))), str(f("result", ""))[:50000], now,
                  json.dumps(body)[:200000], r["lane"] if "lane" in r.keys() else None))
             self.db.execute("UPDATE agent_tasks SET state=?, result=?, verified=?, updated=? WHERE id=?",
-                            ("preempted" if r["state"] == "preempted" or f("preempted") else "done" if f("ok") else "failed", json.dumps({"text": str(f("result", ""))[:50000],
+                            ("cancelled" if r["state"] == "cancelled" or f("cancelled") else
+                             "preempted" if r["state"] == "preempted" or f("preempted") else "done" if f("ok") else "failed", json.dumps({"text": str(f("result", ""))[:50000],
                              "sources": f("sources", []), "files": f("files", [])}),
                              int(bool(f("verified"))), now, tid))
         if self.ctx and "ctx_held" in body:
@@ -546,7 +599,10 @@ class AgentHub:
                 return {"job": tid, "id": tid, "job_id": tid, "state": t["state"], "answer": (t.get("result") or {}).get("text", ""),
                         "worker": t["worker"], "model": t["model"], **self.ctx.stats(tid)}
             time.sleep(poll)
-        return {"job": tid, "id": tid, "job_id": tid, "state": "pending"}
+        with self.lock:  # its own time is up: the phone is told to stop at its next look, not left working
+            self.db.execute("UPDATE agent_tasks SET state='cancelled', updated=? WHERE id=? AND state IN "
+                            "('pending','running')", (time.time(), tid))
+        return {"job": tid, "id": tid, "job_id": tid, "state": "cancelled", "why": f"no answer in {timeout:.0f} s"}
 
     def job_outcome(self, tid: int, passed: bool) -> dict:
         """POST /jobs/<id>/outcome: the caller says whether the part's answer was good; the pool items it carried

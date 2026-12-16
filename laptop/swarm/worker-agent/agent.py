@@ -190,13 +190,103 @@ class Preempted(Exception):
     pass
 
 
-def still(task: dict) -> bool:
-    """Practice jobs stop at once when the coordinator wants the phone for real work."""
+class Steer(Exception):
+    """cfg changed the job while the model was writing: notes to add, or stop."""
+
+    def __init__(self, stop: bool = False, notes: list | None = None, why: str = ""):
+        super().__init__(why or ("stop" if stop else "note"))
+        self.stop, self.notes = stop, notes or []
+
+
+def still(task: dict) -> dict:
+    """Asked before every model call and tool step, and every few seconds while the model writes:
+    {"go": keep going?, "note": [changes from cfg not seen yet]}. Like Claude's steering: a note waits for the next
+    step (or restarts the answer being written), a stop ends the job at once."""
     try:
-        return bool(post(CONF["coordinator"] + "/agent/still", {"id": CONF["id"], "task": task["task"]},
-                         CONF["token"], timeout=10).get("go", True))
+        r = post(CONF["coordinator"] + "/agent/still", {"id": CONF["id"], "task": task["task"]},
+                 CONF["token"], timeout=10)
+        return {"go": bool(r.get("go", True)), "note": [str(n) for n in (r.get("note") or []) if str(n).strip()]}
     except Exception:
-        return True  # laptop unreachable: finish the practice job
+        return {"go": True, "note": []}  # laptop unreachable: carry on
+
+
+def note_turn(notes: list, writing: bool) -> dict:
+    said = " ".join(n.strip() for n in notes)
+    if writing:
+        return {"role": "user", "content": f"A change from cfg while you were writing: {said}. "
+                                           "Write the complete answer again with this change."}
+    return {"role": "user", "content": f"A change from cfg: {said}. Take it into account from here on."}
+
+
+def llm_stream(body: dict, poll, every: float = 3.0, timeout: float = 900, wait_s: float = 600) -> dict:
+    """The model call, streamed so cfg can steer it: every `every` s poll() -> None, "stop" or [notes]; on a stop or
+    a note the stream is closed (llama-server frees the slot when the client goes away) and Steer is raised.
+    Returns the same shape as a plain call: choices[0].message.content and timings."""
+    body = dict(body, stream=True, sse_ping_interval=1)
+    end = time.time() + wait_s
+    while True:
+        req = urllib.request.Request(CONF["llm"] + "/v1/chat/completions", data=json.dumps(body).encode(),
+                                     method="POST", headers={"Content-Type": "application/json",
+                                                             "Authorization": f"Bearer {CONF['token']}"})
+        try:
+            r = urllib.request.urlopen(req, timeout=timeout)
+        except urllib.error.URLError as e:
+            if isinstance(e, urllib.error.HTTPError) and e.code == 400 and shrink(body):
+                continue
+            if (isinstance(e, urllib.error.HTTPError) and e.code != 503) or time.time() > end:
+                raise
+            time.sleep(20)
+            continue
+        text, timings, last = [], {}, time.time()
+        try:
+            for raw in r:
+                line = raw.decode(errors="replace").strip()
+                if line.startswith("data:") and not line.endswith("[DONE]"):
+                    try:
+                        d = json.loads(line[5:])
+                    except ValueError:
+                        d = {}
+                    delta = ((d.get("choices") or [{}])[0] or {}).get("delta") or {}
+                    text.append(delta.get("content") or "")
+                    timings = d.get("timings") or timings
+                if time.time() - last >= every:
+                    last = time.time()
+                    s = poll()
+                    if s == "stop":
+                        raise Steer(stop=True)
+                    if s:
+                        raise Steer(notes=s)
+        finally:
+            r.close()
+        return {"choices": [{"message": {"content": "".join(text)}}], "timings": timings}
+
+
+_REAL_LLM_POST = llm_post
+
+
+def steered(run, body: dict, tries: int = 4) -> dict:
+    """One model call that cfg can steer: notes waiting before the call go in as one more user turn; a note while
+    the model writes closes the stream and asks for the whole answer again with the change (after the fixed prefix,
+    so the prompt cache holds); a stop raises Preempted. Each call's cache_n and prompt_n go in run.calls."""
+    msgs = list(body.get("messages") or [])
+    for i in range(tries):
+        notes = run.check()
+        if notes:
+            msgs.append(note_turn(notes, writing=False))
+        b = dict(body, messages=msgs)
+        try:
+            r = llm_stream(b, run.poll) if llm_post is _REAL_LLM_POST and CONF.get("coordinator") else llm_post(b)
+        except Steer as s:
+            if s.stop:
+                raise Preempted("stopped by cfg")
+            msgs.append(note_turn(s.notes, writing=True))
+            run.notes += s.notes
+            continue
+        t = r.get("timings") or {}
+        run.calls.append({"cache_n": int(t.get("cache_n", 0)), "prompt_n": int(t.get("prompt_n", 0)),
+                          "notes": len(run.notes)})
+        return r
+    return llm_post(dict(body, messages=msgs))
 
 
 class Run:
@@ -204,17 +294,35 @@ class Run:
 
     def __init__(self):
         self.tools, self.prompt_tokens, self.gen_tokens, self.gen_time = [], 0, 0, 0.0
-
-    def tool(self, name: str, detail: str = ""):
-        self.tools.append({"tool": name, "detail": detail[:300], "at": round(time.time(), 1)})
+        self.calls, self.notes, self.pending = [], [], []
 
     task: dict = {}
 
+    def poll(self):
+        """None, "stop" or [notes]: what cfg said since the last look (no laptop, no task: carry on)."""
+        if not self.task.get("task") or not CONF.get("coordinator"):
+            return None
+        s = still(self.task)
+        if not s["go"]:
+            return "stop"
+        return s["note"] or None
+
+    def check(self) -> list:
+        """Before a step: stop at once, or the notes waiting for this step."""
+        s = self.poll()
+        if s == "stop":
+            raise Preempted("a real job needs this phone" if self.task.get("lane") == "practice" else "stopped by cfg")
+        notes, self.pending = self.pending + (s or []), []
+        self.notes += s or []
+        return notes
+
+    def tool(self, name: str, detail: str = ""):
+        self.pending += self.check()  # a stop ends the job before the tool runs; notes wait for the next model call
+        self.tools.append({"tool": name, "detail": detail[:300], "at": round(time.time(), 1)})
+
     def llm(self, messages: list[dict], max_tokens: int = 700, temperature: float = 0.3) -> str:
-        if self.task.get("lane") == "practice" and not still(self.task):
-            raise Preempted("a real job needs this phone")
-        r = llm_post({"messages": messages, "max_tokens": max_tokens, "temperature": temperature,
-                      "chat_template_kwargs": {"enable_thinking": False}})
+        r = steered(self, {"messages": messages, "max_tokens": max_tokens, "temperature": temperature,
+                           "chat_template_kwargs": {"enable_thinking": False}})
         t = r.get("timings", {})
         self.prompt_tokens += int(t.get("prompt_n", 0))
         self.gen_tokens += int(t.get("predicted_n", 0))
@@ -625,8 +733,10 @@ def part(run: Run, task: dict) -> dict:
         return {"ok": False, "verified": False, "result": f"missing {len(missing)} context blocks",
                 "ctx_missing": missing, "ctx_held": held}
     msgs = ctxjobs.build_prompt(ctxjobs.SYSTEM[task["type"]], texts, task["prompt"])
-    r = llm_post({"messages": msgs, "max_tokens": int(x.get("max_tokens") or 600), "temperature": 0.2,
-                  "cache_prompt": True, "chat_template_kwargs": {"enable_thinking": False}})
+    for n in x.get("notes") or []:  # notes said before the phone took the part
+        msgs.append(note_turn([n], writing=False))
+    r = steered(run, {"messages": msgs, "max_tokens": int(x.get("max_tokens") or 600), "temperature": 0.2,
+                      "cache_prompt": True, "chat_template_kwargs": {"enable_thinking": False}})
     t = r.get("timings", {})
     run.prompt_tokens += int(t.get("prompt_n", 0)); run.gen_tokens += int(t.get("predicted_n", 0))
     run.gen_time += float(t.get("predicted_ms", 0)) / 1000
@@ -733,10 +843,13 @@ def work(task: dict) -> dict:
             out = shell_task(run, task, cwd)
     except Preempted as e:
         out = {"ok": False, "verified": False, "preempted": True, "result": f"stopped: {e}"}
+        if "cfg" in str(e):
+            out["cancelled"] = True
     except Exception as e:  # report, never die
         out = {"ok": False, "verified": False, "result": f"agent error: {e!r}"[:2000]}
     cpu, bat = temps()
-    out.update({"task": task["task"], "used": task.get("_used", []), "tools": run.tools, "prompt_tokens": run.prompt_tokens,
+    out.update({"task": task["task"], "used": task.get("_used", []), "tools": run.tools, "calls": run.calls,
+                "notes_taken": len(run.notes), "prompt_tokens": run.prompt_tokens,
                 "gen_tokens": run.gen_tokens, "gen_tps": round(run.gen_tokens / run.gen_time, 2) if run.gen_time else None,
                 "seconds": round(time.time() - t0, 1), "cpu_c": cpu, "battery_c": bat})
     db = log_db()  # the log row keeps no job text: no prompt, no result, tool names only (H4)

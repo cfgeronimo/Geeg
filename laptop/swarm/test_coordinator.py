@@ -1019,7 +1019,7 @@ class LanesTest(unittest.TestCase):
         self.assertEqual((p["lane"], p["task"]), ("practice", ids[0]))
         self.hub.max_busy = 2
         self.hub.submit({"type": "shell", "prompt": "urgent"})       # all slots busy: the practice job stops
-        self.assertEqual(self.hub.still(self.ws[1], ids[0]), {"go": False})
+        self.assertEqual(self.hub.still(self.ws[1], ids[0]), {"go": False, "note": []})
         self.hub.settings({"practice": "off"})
         self.assertEqual(self.hub.practice_once(self.ws, suite, available=ok), [])
         with self.assertRaises(ValueError):

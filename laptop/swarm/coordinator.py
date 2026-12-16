@@ -744,6 +744,16 @@ def make_handler(store: Store, token: str, hub: AgentHub | None = None):
                     return self.send(200, hub.settings(body if isinstance(body, dict) else {}))
                 except ValueError as e:
                     return self.send(400, {"error": str(e)})
+            if hub and parts in (["agent", "steer"], ["agent", "note"], ["agent", "cancel"]):  # cfg steers a task
+                b = dict(body) if isinstance(body, dict) else {}
+                if parts[1] == "cancel":
+                    b["cancel"] = True
+                try:
+                    return self.send(200, hub.steer(b))
+                except LookupError as e:
+                    return self.send(404, {"error": str(e)})
+                except ValueError as e:
+                    return self.send(422 if "personal" in str(e) else 400, {"error": str(e)})
             if hub and parts == ["agent", "submit"]:
                 try:
                     return self.send(200, hub.submit(body if isinstance(body, dict) else {}))

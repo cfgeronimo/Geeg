@@ -512,6 +512,11 @@ class Phones:
         """The CPU has the dot-product instructions the fast app build needs ("asimddp" in Features)."""
         return "asimddp" in str(self.p.adb(ph["serial"], "shell", "grep -m1 Features /proc/cpuinfo", check=False))
 
+    def stop_tests(self, ph: dict) -> None:
+        """End a running instrument run: force-stop the test packages (am instrument -w then returns)."""
+        for pkg in (TEST_PKG if "TEST_PKG" in globals() else APP_PKG + ".test", APP_PKG):
+            self.p.adb(ph["serial"], "shell", "am", "force-stop", pkg, check=False)
+
     def sigill(self, ph: dict) -> bool:
         """The test app died on an illegal instruction (crash buffer)."""
         out = str(self.p.adb(ph["serial"], "logcat", "-d", "-b", "crash", "-t", "200", check=False))
@@ -722,6 +727,7 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
     if apk_fast:
         apkh["app_fast"] = sha256(apk_fast)
     arm: dict[str, str] = {}
+    stopped_by_cfg: set = set()
     allowed: list = []
     shards: list[Shard] = []
     adev, listed, tarball, left_out = [], None, None, []
@@ -780,7 +786,23 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
             import phonelog
             phonelog.event(ph["id"], "run_start", run=f"farm-{commit[:12]}", tests=len(tests))
             t0 = time.time()
-            out = phones_api.run_android(ph, tests, token, shard_timeout)
+            done_ev = threading.Event()
+
+            def watch():  # cfg's stop from the device thread ends this shard's instrument run at once
+                while not done_ev.wait(5):
+                    if feed.ask(ph["id"]).get("stop"):
+                        stopped_by_cfg.add(ph["id"])
+                        if hasattr(phones_api, "stop_tests"):
+                            phones_api.stop_tests(ph)
+                        return
+            threading.Thread(target=watch, daemon=True).start()
+            try:
+                out = phones_api.run_android(ph, tests, token, shard_timeout)
+            finally:
+                done_ev.set()
+            if ph["id"] in stopped_by_cfg:
+                sh.reason = "stopped by cfg"
+                feed.line(ph["id"], "error", text="stopped by cfg")
             sh.arm = sh.arm or arm.get(ph["id"])
             if arm.get(ph["id"]) == "fast" and started_names(out) and hasattr(phones_api, "sigill") \
                     and phones_api.sigill(ph):   # the fast build died on this CPU: once more on the plain build
