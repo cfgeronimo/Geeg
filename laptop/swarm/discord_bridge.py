@@ -711,7 +711,7 @@ class Discord:
     def __init__(self, token: str, send=_urlopen, sleep=time.sleep):
         self.token, self.send, self.sleep = token, send, sleep
 
-    def call(self, method: str, path: str, body=None, tries: int = 5):
+    def call(self, method: str, path: str, body=None, tries: int = 5, wait: bool = True):
         data = json.dumps(body).encode() if body is not None else None
         headers = {"Authorization": f"Bot {self.token}", "User-Agent": UA}
         if data is not None:
@@ -726,6 +726,8 @@ class Discord:
                 out = json.loads(raw) if raw else None
             except ValueError:
                 out = None
+            if status == 429 and not wait:      # the caller would rather try again later than hold its loop
+                raise HttpError(429, out)
             if status == 429:
                 self.sleep(float((out or {}).get("retry_after") or 1) + 0.1)
                 continue
@@ -954,18 +956,22 @@ class Bridge:
             self.state["models"] = {d["id"]: d.get("model") for d in devices if d.get("id")}
         titles = self.state.setdefault("thread_titles", {})
         out = []
+        if time.time() < float(self.state.get("retitle_after") or 0):
+            return out
         for key, tid in (self.state.get("threads") or {}).items():
             want = self.title(key.split(":", 1)[1])
             if titles.get(tid) != want:
                 try:
-                    self.dc.call("PATCH", f"/channels/{tid}", {"name": want})
+                    self.dc.call("PATCH", f"/channels/{tid}", {"name": want}, wait=False)
                     self.dc.edit(tid, tid, None, [{"title": want, "color": BLUE, "description":
                                  f"Log of {key.split(':', 1)[1]}: task changes, test-farm and eval lines. "
                                  "Format: time LEVEL source event key=value."}])
                     titles[tid] = want
                     out.append(want)
-                except HttpError:
-                    pass
+                except HttpError as e:
+                    if e.status == 429:      # Discord's 2 renames per 10 min: skip, the logs keep flowing, try later
+                        self.state["retitle_after"] = time.time() + float((e.body or {}).get("retry_after") or 600)
+                        break
         self.save()
         return out
 

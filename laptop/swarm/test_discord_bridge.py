@@ -496,6 +496,15 @@ class BridgeTest(unittest.TestCase):
         self.b.retitle([{"id": "P1", "model": "Huihui-Qwen3.5-2B-abliterated.Q8_0"}])
         self.assertEqual(len([c for c in self.dc.calls if c[0] == "PATCH"]), n)      # no rename when nothing changed
 
+    def test_rename_limit_never_holds_the_logs(self):
+        self.dc.limited = True      # the next call answers 429
+        slept = []
+        self.b.dc.sleep = slept.append
+        self.assertEqual(self.b.retitle([{"id": "P1", "model": "Huihui-Qwen3.5-2B-abliterated.Q8_0"}]), [])
+        self.assertEqual(slept, [])
+        self.assertGreater(self.b.state["retitle_after"], time.time())
+        self.assertEqual(self.b.retitle([{"id": "P1", "model": "x"}]), [])      # waits its turn without calling
+
     def test_rate_limit_is_waited_out(self):
         self.dc.limited = True
         self.b.dc.post(self.b.ch("geeg-dev"), "hello")
