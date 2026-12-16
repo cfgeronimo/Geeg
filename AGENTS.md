@@ -96,6 +96,8 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
      - **Phones:** ran, dropped, why ("n/a" for laptop-only runs).
      - **Problems:** crashes, power cuts, failing areas, per-phone log signs.
      - **Changes I'd make.**
+     - **Devices** (cfg, Dec 16, 6:36 AM PT): one line per device (P1–P8, N30, laptop) on what changed
+       since the last batch: state, tasking, gains in knowledge and intuition. Built from docs/devices/.
      - **Tokens** (cfg, 3:50 AM PT): totals per source, meaning Opus (the laptop helm), Claude grading
        and judging, and the local models on the N30, the laptop and each worker phone (P1–P8). Then
        tokens per case and per area and level, the change from the last batch, and the biggest
@@ -120,7 +122,9 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
      - personality traits (M2 on the N30);
      - the synced mind memory (N30 master, laptop copy);
      - the workers' work memory and lesson pool;
-     - these rules.
+     - these rules;
+     - the device files in docs/devices/ (one per device), updated after every batch, bake-off and
+       install.
    - **Changes to the bank:** add or remove information, rules or personality traits when batch
      results show it helps. Log every change in `docs/MIND_CHANGES.md` with the batch, what changed,
      where, why (the result that showed it) and how to undo it. List the batch's changes in its
