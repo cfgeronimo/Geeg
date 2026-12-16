@@ -236,10 +236,10 @@ class FarmTest(unittest.TestCase):
 
     def test_gate_needs_android_tests_and_the_app_hash(self):
         r = tf.report("d" * 40, [tf.Shard(0, "python", green=True, tests=3)], 0, {"app": "x", "test": "y"}, None)
-        tf.write_report(r, self.farm)
+        tf.finish(r, self.farm)
         self.assertEqual(tf.gate("d" * 40, farm=self.farm), (False, "no android tests ran"))
         r = tf.report("e" * 40, [tf.Shard(0, "android", green=True, tests=3)], 0, {"app": None, "test": "y"}, None)
-        tf.write_report(r, self.farm)
+        tf.finish(r, self.farm)
         self.assertEqual(tf.gate("e" * 40, farm=self.farm), (False, "report has no app APK hash"))
 
     def test_pulled_case_results_that_name_the_owner_are_dropped(self):
@@ -542,10 +542,34 @@ class SecondReviewTest(unittest.TestCase):
         return tf.run("e" * 40, self.tree, fake, str(self.apk), str(self.tapk), shard_timeout=60, pause=0,
                       farm=self.farm, **kw)
 
-    def test_2_the_report_file_carries_the_final_verdict(self):
-        src = Path(tf.__file__).read_text(encoding="utf-8")
-        i = src.index('rep["green"] = rep["green"] and not rs["failed"]')
-        self.assertIn("write_report(rep)", src[i:i + 300])
+    def test_2_only_the_final_write_opens_the_gate_and_missing_replay_rows_are_red(self):
+        rep = self.go(FakePhones([phone(1)]), write=False)
+        self.assertTrue(rep["green"])
+        self.assertFalse((self.farm / "reports" / ("e" * 40 + ".json")).exists())   # nothing on disk mid-run
+        tf.write_report(rep, self.farm)                                             # a non-final file
+        self.assertEqual(tf.gate("e" * 40, farm=self.farm)[1], "report not final (run still going, or cut off)")
+        cases = Path(self.tmp.name) / "reg"
+        cases.mkdir()
+        (cases / "r.jsonl").write_text("".join(json.dumps({"id": f"r{i}", "say": "x"}) + "\n" for i in range(4)))
+
+        class R:
+            def __init__(s, rows):
+                s.rows = rows
+        old = tf.replay
+        try:
+            tf.replay = lambda cs, api, run_id=None: {"cases": 4, "passed": 2, "failed": [], "hard": [],
+                                                      "not_run": ["r3"], "missing": ["r2", "r3"],
+                                                      "answered": ["r0", "r1"], "complete": False}
+            out = tf.with_regression(dict(rep), None, cases)
+            self.assertFalse(out["green"])
+            tf.replay = lambda cs, api, run_id=None: {"cases": 4, "passed": 4, "failed": [], "hard": [],
+                                                      "not_run": [], "missing": [], "answered": ["r0", "r1", "r2", "r3"],
+                                                      "complete": True}
+            self.assertTrue(tf.with_regression(dict(rep), None, cases)["green"])
+        finally:
+            tf.replay = old
+        tf.finish(rep, self.farm)
+        self.assertEqual(tf.gate("e" * 40, farm=self.farm), (True, "green"))
 
     def test_3_python_closing_line_tests_field_and_pinned_list(self):
         out = "\n".join([json.dumps({"file": "a.py", "ok": True, "tests": 4}),
@@ -589,9 +613,11 @@ class SecondReviewTest(unittest.TestCase):
             def install(s, ph, apk, test_apk):
                 s.calls.append(("install", ph["id"]))
                 return ph["id"] != "P2"
-        rep = self.go(Bad([phone(1), phone(2)]))
-        self.assertFalse(rep["green"])
-        self.assertIn("install failed on P2", rep["error"])
+        fake = Bad([phone(1), phone(2)])
+        rep = self.go(fake)
+        self.assertEqual(rep["left_out"], [{"phone": "P2", "why": "install failed"}])
+        self.assertTrue(all(r["device"] == "P1" for r in rep["shards"]))
+        self.assertEqual(rep["listed"], rep["run"] + rep["skipped"])                 # every test still ran, on P1
 
         class Sw(FakePhones):
             def sweep(s, ph):
@@ -626,6 +652,81 @@ class SecondReviewTest(unittest.TestCase):
             for i, s in ((1, 12.6), (2, 12.3), (4, 14.0), (5, 6.0), (6, 5.9), (7, 7.8))]}))
         phones = [phone(i) for i in (1, 2, 4, 5, 6, 7)] + [phone(8, batt=10)]
         self.assertEqual(tf.fastest(phones, 3, self.farm), ["P6", "P5", "P7"])
+
+
+class GateVerdictTest(unittest.TestCase):
+    """Crashed tests and the install gate (install_ok), and the gating phone pick (one of each kind)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.farm = Path(self.tmp.name) / "farm"
+        self.farm.mkdir()
+
+    def rep(self, commit, crashed=(), second=None, green=True, started=1.0):
+        return {"commit": commit, "green": green, "crashed": list(crashed), "second_phone": second or {},
+                "started": started, "shards": [{"kind": "android", "device": "P1", "green": True, "tests": 3}],
+                "apk_sha256": {"app": "x", "test": "y"}}
+
+    def test_crash_counts_only_with_a_second_phone_or_a_previous_green_run(self):
+        r = self.rep("a" * 40, ["A#t"], {"A#t": True})
+        self.assertTrue(tf.install_ok(r, self.farm))
+        r = self.rep("a" * 40, ["A#t"], {"A#t": None})                    # no second phone, no earlier run
+        self.assertFalse(tf.install_ok(r, self.farm))
+        tf.finish(self.rep("b" * 40, started=0.5), self.farm)            # a previous final green run
+        self.assertTrue(tf.install_ok(self.rep("c" * 40, ["A#t"], {"A#t": None}), self.farm))
+
+    def test_the_same_test_crashing_twice_in_a_row_blocks_the_install(self):
+        tf.finish(self.rep("b" * 40, ["A#t"], {"A#t": True}, started=0.5), self.farm)
+        r = self.rep("c" * 40, ["A#t"], {"A#t": True})
+        tf.finish(r, self.farm)
+        self.assertFalse(r["install_ok"])
+        ok, why = tf.gate("c" * 40, farm=self.farm)
+        self.assertFalse(ok)
+        self.assertIn("A#t", why)
+
+    def test_a_crash_then_pass_is_rerun_on_a_second_phone(self):
+        class P(FakePhones):
+            n = 0
+
+            def run_android(s, ph, tests, token, timeout):
+                s.calls.append(("android", ph["id"], tuple(tests)))
+                t = s.TESTS[0]
+                if t in tests and len(tests) > 1 and not P.n:   # dies once, the first time it shares a run
+                    P.n = 1
+                    s.first = ph["id"]
+                    c, m = t.split("#")
+                    return (f"INSTRUMENTATION_STATUS: class={c}\nINSTRUMENTATION_STATUS: test={m}\n"
+                            "INSTRUMENTATION_STATUS_CODE: 1\nProcess crashed.\n")
+                return raw(tests, skip=s.skip)
+        fake = P([phone(1), phone(2)])
+        fake.TESTS = [t for t in FakePhones.TESTS if "seeded" not in t]
+        d = Path(self.tmp.name)
+        mkapk(d / "a.apk", {"x": "y"})
+        mkapk(d / "t.apk", {"x": "y"})
+        (d / "tree").mkdir()
+        rep = tf.run("f" * 40, d / "tree", fake, str(d / "a.apk"), str(d / "t.apk"), shard_timeout=60, pause=0,
+                     farm=self.farm)
+        t = fake.TESTS[0]
+        self.assertEqual(rep["crashed"], [t])
+        other = "P2" if fake.first == "P1" else "P1"
+        self.assertIn(("android", other, (t,)), fake.calls)
+        self.assertTrue(rep["second_phone"][t])
+        self.assertTrue(rep["install_ok"])
+        self.assertTrue(rep["final"])
+
+    def test_one_phone_of_each_kind_with_rotation_and_left_out(self):
+        models = {"P1": "ONEPLUS A5010", "P2": "ONEPLUS A5010", "P3": "ONEPLUS A5010", "P4": "ONEPLUS A5000",
+                  "P5": "moto g 5G - 2024", "P6": "moto g 5G - 2024", "P7": "Pixel 4", "P8": "Pixel 4a"}
+        phones = [phone(i) for i in range(1, 8)] + [phone(8, batt_level=5)]
+        picked, left = tf.one_of_each_kind(phones, models, self.farm)
+        self.assertEqual(len(picked), 4)
+        self.assertIn("P4", picked)
+        self.assertIn("P7", picked)
+        self.assertTrue(left and left[0].startswith("pixel4a"))
+        (self.farm / "latest.json").write_text(json.dumps({"shards": [{"device": p} for p in picked]}))
+        again, _ = tf.one_of_each_kind(phones, models, self.farm)
+        self.assertNotEqual(sorted(set(again) - {"P4", "P7"}), sorted(set(picked) - {"P4", "P7"}))  # rotated
 
 
 if __name__ == "__main__":

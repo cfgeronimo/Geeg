@@ -202,38 +202,73 @@ def prepare(ph, apk, test_apk, model: Path, api, tfp) -> str | None:
     return None
 
 
-def play(ph, items, api, tfp, run_id, log) -> dict:
-    """The phone's share of cases in chunks; stops the phone on no answers or an answer over 180 s."""
-    st = {"phone": ph["id"], "rows": [], "stopped": None}
-    name = f"cases-{run_id}-{ph['id']}.jsonl"
+def play(ph, items, api, tfp, run_id, log, feed=None, model: str | None = None) -> dict:
+    """The phone's share of cases in chunks; stops the phone on no answers or an answer over 180 s. Lines go to the
+    laptop app's device thread; between chunks cfg may stop the phone or skip a case there."""
+    import evalbrain
+    from feed import NoFeed
+    feed = feed or NoFeed()
+    pid = ph["id"]
+    st = {"phone": pid, "rows": [], "stopped": None, "partial": False}
+    name = f"cases-{run_id}-{pid}.jsonl"
     cases_file = Path(tempfile.gettempdir()) / name
+    todo, n = list(items), 0
+    feed.line(pid, "start", of=len(items), model=model)
     try:
         tfp.wake(ph)
-        for i in range(0, len(items), CHUNK):
-            part = items[i:i + CHUNK]
+        while todo:
+            steer = feed.ask(pid)
+            if steer.get("stop"):
+                st["stopped"], st["partial"] = "stopped by cfg", True
+                break
+            if steer.get("skip"):
+                for it in [i for i in todo if i["id"] == steer["skip"] or i.get("_case") == steer["skip"]]:
+                    todo.remove(it)
+                    st["rows"].append({"id": it["id"], "got": "", "error": "skipped by cfg"})
+                    n += 1
+                    feed.line(pid, "answer", case=it["id"], ok=False, n=n, of=len(items), text="skipped by cfg")
+            part, todo = todo[:CHUNK], todo[CHUNK:]
+            if not part:
+                continue
+            for it in part:
+                feed.line(pid, "case", case=it["id"], text=it.get("say") or "\n---\n".join(it.get("turns") or []))
             cases_file.write_text("".join(json.dumps(c) + "\n" for c in phone_cases(part)), encoding="utf-8")
             api.push_file(ph, cases_file, FILES, name)
             api.run_cases(ph, name, timeout=CASE_LIMIT_MS / 1000 * len(part) + 120)
             got = api.results(ph)
             st["rows"] += got
+            byid = {i["id"]: i for i in part}
+            for r in got:
+                n += 1
+                it = byid.get(r.get("id")) or {}
+                fixed = None if it.get("tests") or not it else evalbrain.fixed(it, r.get("got") or "")[0]
+                feed.line(pid, "answer", case=r.get("id"), text=r.get("got") or "", ms=r.get("ms"), n=n,
+                          of=len(items), ok={"pass": True, "fail": False}.get(fixed))
             if not got:
                 st["stopped"] = "the app gave no answers (model not loaded?)"
+                feed.line(pid, "error", text=st["stopped"])
                 if hasattr(api, "crash_log"):
                     api.crash_log(ph)
                 break
             if any((r.get("ms") or 0) > CASE_LIMIT_MS for r in got):
                 st["stopped"] = "an answer took over 180 s"
+                feed.line(pid, "error", text=st["stopped"])
                 break
-        log(f"{ph['id']}: {len(st['rows'])} answers")
+        log(f"{pid}: {len(st['rows'])} answers")
         return st
+    except Exception as e:  # noqa: BLE001
+        feed.line(pid, "error", text=f"{type(e).__name__}")
+        raise
     finally:
+        feed.done(pid, n=n, of=len(items))
         cases_file.unlink(missing_ok=True)
 
 
 def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, phones=MODEL_PHONES,
         root: Path = ef.ROOT, sh=ef._sh, push: bool = True, farm: Path = tf.FARM, log=print,
         sets: tuple[str, ...] = ("dev", "regression", "heldout"), meta: dict | None = None,
-        limit: int | None = None, case_files: list[Path] | None = None, only_ids: list[str] | None = None) -> dict:
+        limit: int | None = None, case_files: list[Path] | None = None, only_ids: list[str] | None = None,
+        feed=None) -> dict:
     allowed: list = []
     bad = tf.scan_apk(apk, allowed) + tf.scan_apk(test_apk, allowed)
     if bad:
@@ -264,7 +299,7 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
                 ready.append(pid)
 
         def one(pid):
-            states[pid] = play(byid[pid], shares[pid], api, tfp, run_id, log)
+            states[pid] = play(byid[pid], shares[pid], api, tfp, run_id, log, feed, model.name)
         threads = [threading.Thread(target=one, args=(pid,), daemon=True) for pid in ready]
         for th in threads:
             th.start()
@@ -291,7 +326,7 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
                 continue
             case = cases[item["_case"]]
             got = r.get("got") or ""
-            err = None if got else "no answer"
+            err = r.get("error") or (None if got else "no answer")
             try:
                 privacy.gate(got, "evalloop results")
             except privacy.Refused:
@@ -326,7 +361,7 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
             "errors": sum(1 for r in rows if r["error"]),
             "pass": sum(r["fixed"] == "pass" for r in rows), "fail": sum(r["fixed"] == "fail" for r in rows),
             "open": sum(r["fixed"] == "open" for r in rows), "seconds": round(time.time() - t0, 1),
-            "allowed_files": allowed}
+            "allowed_files": allowed, "partial": any(st.get("partial") for st in states.values())}
 
 
 def main(argv: list[str]) -> int:

@@ -324,6 +324,38 @@ def report(commit: str, shards: list[Shard], started: float, apk: dict, laptop_a
             "shards": [s.row() for s in shards], "laptop_alone_seconds": laptop_alone}
 
 
+KINDS = (("oneplus5", "a5000"), ("oneplus5t", "a5010"), ("motog", "moto g"), ("pixel4a", "pixel 4a"),
+         ("pixel4", "pixel 4"))
+
+
+def kind_of(model: str) -> str:
+    m = (model or "").lower()
+    return next((k for k, mark in KINDS if mark in m), m or "unknown")
+
+
+def one_of_each_kind(phones: list[dict], models: dict[str, str], farm: Path = FARM) -> tuple[list[str], list[str]]:
+    """Gating default: one free healthy phone of each kind (the Android 9 OnePlus 5 always among them); unknown or
+    equal phones of a kind take turns run after run. -> (picked ids, kinds left out because none was healthy)."""
+    last = set()
+    try:
+        last = {r.get("first_device") or r.get("device")
+                for r in json.loads((farm / "latest.json").read_text(encoding="utf-8")).get("shards", [])}
+    except (OSError, ValueError):
+        pass
+    by: dict[str, list[dict]] = {}
+    for p in phones:
+        by.setdefault(kind_of(models.get(p["id"], "")), []).append(p)
+    picked, left = [], []
+    for kind in sorted(by):
+        ok = [p for p in by[kind] if eligible(p) is None]
+        if not ok:
+            left.append(f"{kind} ({', '.join(p['id'] for p in by[kind])}: not healthy)")
+            continue
+        ok.sort(key=lambda p: (p["id"] in last, p["id"]))  # rotation: the one used last time goes to the back
+        picked.append(ok[0]["id"])
+    return picked, left
+
+
 def fastest(phones: list[dict], n: int = 3, farm: Path = FARM) -> list[str]:
     """The n healthy phones with the fewest seconds per test in the last report (unknown ones last)."""
     speed = {}
@@ -335,6 +367,36 @@ def fastest(phones: list[dict], n: int = 3, farm: Path = FARM) -> list[str]:
         pass
     ok = [p["id"] for p in phones if eligible(p) is None]
     return sorted(ok, key=lambda i: speed.get(i, 1e9))[:n]
+
+
+def install_ok(rep: dict, farm: Path = FARM) -> bool:
+    """The N30 install gate's field: green, every crashed test also passed on a second phone in this run or in
+    the previous green run, and no test crashed in two runs in a row."""
+    crashed = rep.get("crashed") or []
+    if not rep.get("green"):
+        return False
+    prev = {}
+    try:
+        prev = json.loads((farm / "latest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    if prev.get("commit") == rep.get("commit") and prev.get("started") == rep.get("started"):
+        prev = {}
+    prev_crashed = set(prev.get("crashed") or [])
+    prev_green = bool(prev.get("green")) and bool(prev.get("final"))
+    for t in crashed:
+        if t in prev_crashed:
+            return False
+        if not (rep.get("second_phone") or {}).get(t) and not prev_green:
+            return False
+    return True
+
+
+def finish(rep: dict, farm: Path = FARM) -> Path:
+    """The one write of a run's report, at the very end: install_ok and final set here and nowhere else."""
+    rep["install_ok"] = install_ok(rep, farm)
+    rep["final"] = True
+    return write_report(rep, farm)
 
 
 def write_report(rep: dict, farm: Path = FARM) -> Path:
@@ -354,6 +416,10 @@ def gate(commit: str, apk: str | None = None, test_apk: str | None = None, farm:
     if not p.exists():
         return False, f"no farm report for {commit}"
     rep = json.loads(p.read_text(encoding="utf-8"))
+    if not rep.get("final"):
+        return False, "report not final (run still going, or cut off)"
+    if rep.get("green") and not rep.get("install_ok"):
+        return False, "red: crashed test(s) not confirmed on a second phone: " + ", ".join(rep.get("crashed") or [])
     if not rep.get("green"):
         bad = [s for s in rep.get("shards", []) if not s.get("green")]
         why = [f"{len(bad)} shard(s) failed"]
@@ -627,14 +693,15 @@ def make_tarball(tree: Path, commit: str, run_id: str, files: list[str] | None =
 def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: str | None = None,
         only: list[str] | None = None, shard_timeout: float = 900, laptop_rerun=run_python_on_laptop,
         python_files: list[str] | None = None, token: str = "", laptop_alone: float | None = None,
-        farm: Path = FARM, pause: float = 10.0, python: bool = False, tar_maker=make_tarball) -> dict:
+        farm: Path = FARM, pause: float = 10.0, python: bool = False, tar_maker=make_tarball,
+        write: bool = True) -> dict:
     """One farm run. Python shards only with python=True (their tarball goes through the same content scan as
     the APKs). Whatever happens, the test apps are uninstalled, the phones released and a report written."""
     started = time.time()
     apkh = {"app": sha256(apk), "test": sha256(test_apk)}
     allowed: list = []
     shards: list[Shard] = []
-    adev, listed, tarball = [], None, None
+    adev, listed, tarball, left_out = [], None, None, []
     rep = None
     try:
         if apk and test_apk:  # nothing personal may reach a worker phone: refuse the whole run before any install
@@ -656,14 +723,18 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
             for p in adev:  # leftovers of an earlier run go first
                 if hasattr(phones_api, "sweep"):
                     phones_api.sweep(p)
-            failed_installs = []
-            for p in adev:  # one phone at a time, with a pause: no burst of parallel installs on the hub
-                if phones_api.install(p, apk, test_apk) is False:
-                    failed_installs.append(p["id"])
+            for p in list(adev):  # one phone at a time, with a pause: no burst of parallel installs on the hub
+                if phones_api.install(p, apk, test_apk) is False:  # left out; its share goes to the others
+                    adev.remove(p)
+                    left_out.append({"phone": p["id"], "why": "install failed"})
+                    try:
+                        phones_api.uninstall(p)
+                    except Exception:  # noqa: BLE001
+                        pass
                 if pause:
                     time.sleep(pause)
-            if failed_installs:
-                raise RuntimeError("install failed on " + ", ".join(failed_installs))
+            if not adev:
+                raise RuntimeError("install failed on every phone")
             listed = list(phones_api.list_tests(adev[0])) if adev else []
             for i, part in enumerate(split(listed, len(adev), load_timings(farm / "timings.json"))):
                 shards.append(Shard(i, "android", files=part, device=adev[i]["id"]))
@@ -743,8 +814,21 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
             sh.seconds += time.time() - t0
             if sh.kind == "android":
                 sh.green = not sh.failed and not sh.not_finished and not sh.tripped and bool(sh.done)
+        # a test that killed the process and then passed counts only if it also passes on a second phone
+        second = {}
+        for sh in shards:
+            for t in sh.crashed:
+                if t in sh.done and not any(t in x for x in sh.failed):
+                    other = next((byid[x.device] for x in shards if x.kind == "android" and x.device != sh.device
+                                  and x.green is not False and x.done and not x.failed), None)
+                    if other is None:
+                        second[t] = None
+                        continue
+                    out = phones_api.run_android(other, [t], token, shard_timeout)
+                    second[t] = t in finished_names(out) and parse_raw(out)[0]
         rep = report(commit, shards, started, apkh, laptop_alone)
         rep["allowed_files"] = allowed
+        rep["second_phone"] = second
         if listed is not None:  # every listed test accounted for exactly once: run or a known skip
             andr = [x for x in shards if x.kind == "android"]
             seen = [t for x in andr for t in x.files]
@@ -763,6 +847,7 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
             rep.update(green=False, privacy_tripped=tripped)
         save_timings({f: s.seconds / max(1, len(s.files)) for s in shards if s.green and s.files
                       for f in s.files}, farm / "timings.json")
+        rep["left_out"] = left_out
     except Refused as e:
         rep = report(commit, [], started, apkh, laptop_alone)
         rep.update(green=False, refused=e.args[0], allowed_files=allowed)
@@ -778,7 +863,9 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
         hold([], farm)
         if tarball and Path(tarball).exists():
             Path(tarball).unlink()
-    write_report(rep, farm)
+    rep.setdefault("left_out", left_out)
+    if write:
+        finish(rep, farm)
     return rep
 
 
@@ -845,9 +932,24 @@ def replay(cases: list[dict], phones_api, run_id: str | None = None, only: list[
                "hard": [r["id"] for r in rows if r.get("error") not in (None, "not_run")],
                "not_run": [r["id"] for r in rows if r.get("error") == "not_run"],
                "needs_judge": [r["id"] for r in rows if r.get("needs_judge")],
+               "answered": sorted({r["id"] for r in rows if r.get("error") != "not_run"}),
+               "missing": sorted(set(byid) - {r["id"] for r in rows if r.get("error") != "not_run"}),
                "seconds": round(time.time() - t0, 1), "laptop_alone_seconds": laptop_alone}
+    summary["complete"] = not summary["missing"]
     (d / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     return summary
+
+
+def with_regression(rep: dict, phones_api, cases_dir: Path | None = None) -> dict:
+    """The laptop thread's regression cases ride along with a green run; any trouble makes the run red."""
+    regression = load_cases(cases_dir or REGRESSION)
+    if not (regression and rep.get("green")):
+        return rep
+    rs = replay(regression, phones_api, run_id=f"{rep['commit'][:12]}-regression")
+    ids = {c["id"] for c in regression}
+    rep["regression"] = {k: rs.get(k) for k in ("cases", "passed", "failed", "hard", "not_run", "missing")}
+    rep["green"] = bool(rs.get("complete")) and not rs["failed"] and not rs["hard"] and set(rs.get("answered", [])) >= ids
+    return rep
 
 
 def main(argv: list[str]) -> int:
@@ -924,18 +1026,26 @@ def main(argv: list[str]) -> int:
     from heavylock import heavy
     lock = heavy(f"test farm run {o.commit[:12]}")   # a farm run is a heavy job: the whole run holds the lock
     lock.__enter__()
+    rep = report(o.commit, [], time.time(), {}, alone)
     try:
-        only = o.phones.split(",") if o.phones else None if o.all_phones else fastest(Phones().list(), 3)
+        left = []
+        if o.phones:
+            only = o.phones.split(",")
+        elif o.all_phones:
+            only = None
+        else:
+            import provision
+            only, left = one_of_each_kind(Phones().list(), {k: v.get("model", "")
+                                                           for k, v in provision.load_workers().items()})
         rep = run(o.commit, tree, Phones(), o.apk, o.test_apk, only,
-                  o.shard_timeout, python_files=lst, token=token, laptop_alone=alone, python=o.python)
-        regression = load_cases(REGRESSION)
-        if regression and rep["green"]:  # the laptop thread's regression cases ride along with every farm run
-            rs = replay(regression, Phones(), run_id=f"{o.commit[:12]}-regression")
-            print(json.dumps({"regression": {k: rs[k] for k in ("cases", "passed", "failed", "hard")}}))
-            rep["green"] = rep["green"] and not rs["failed"] and not rs["hard"]
-            rep["regression"] = {k: rs[k] for k in ("cases", "passed", "failed", "hard")}
-            write_report(rep)  # the file both gates read carries the final verdict
+                  o.shard_timeout, python_files=lst, token=token, laptop_alone=alone, python=o.python, write=False)
+        rep["left_out"] = (rep.get("left_out") or []) + [{"phone": k, "why": "no healthy phone of this kind"}
+                                                         for k in left]
+        rep = with_regression(rep, Phones())
+    except Exception as e:  # noqa: BLE001  any error ends in a red report, never a green one
+        rep.update(green=False, error=f"{type(e).__name__}: {str(e)[:200]}")
     finally:
+        finish(rep)  # the only write: final, with install_ok
         if sandbox:
             sandbox.terminate()
         lock.__exit__(None, None, None)
