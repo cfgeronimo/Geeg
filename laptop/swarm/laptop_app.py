@@ -1581,6 +1581,9 @@ def main() -> int:
         h = heavy.holder()
         return h if h and h.get("who") not in (heavy.ME, HANDOFF, "bench") else None
     l1_gate.hold = foreign_heavy
+    l1_gate.heat = crashlog.gpu_c
+    l1_gate.start_c = float(learner.knob("l1_start_c", 70))
+    l1_gate.stop_c = float(learner.knob("l1_stop_c", 77))
     triage = Triage(store.db, store.lock, classify, [k for k in MIN_MODEL_B if k.isupper()], ask_l1(store, gate=l1_gate), _KIND_RULES,
                     lambda kind: kind in (learner.knobs.get("swarm_off") or [])
                     or learner.swarm_loses("research" if kind == "LONG_RESEARCH" else kind))

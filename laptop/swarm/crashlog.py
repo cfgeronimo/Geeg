@@ -187,7 +187,22 @@ def sample(state=None, run=subprocess.run) -> dict:
     except Exception:      # the trace must never stop because the app's own state could not be read
         pass
     d["last"] = _notes.get("last", "")
+    _latest.clear()
+    _latest.update(d, _at=time.time())
     return d
+
+
+_latest: dict = {}
+
+
+def gpu_c(max_age: float = 20.0) -> float | None:
+    """The graphics card's temperature from the newest trace line, or None when there is no fresh reading."""
+    try:
+        if time.time() - _latest.get("_at", 0) > max_age:
+            return None
+        return float(_latest.get("gpu_c") or "")
+    except (TypeError, ValueError):
+        return None
 
 
 def line(d: dict) -> str:

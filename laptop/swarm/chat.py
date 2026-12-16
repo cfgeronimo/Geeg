@@ -221,6 +221,9 @@ class Gate:
     def __init__(self, rest=lambda: 0.0, now=time.time, sleep=time.sleep, label: str = ""):
         self.lock, self.rest, self.now, self.sleep, self.ended, self.label = threading.Lock(), rest, now, sleep, 0.0, label
         self.busy = False
+        # the cuts of Dec 16 came 35 to 60 s into the card at full power, as it reached 81 C: no answer starts on a
+        # hot card, and an answer being written is stopped before the card gets there
+        self.heat, self.start_c, self.stop_c, self.cool_s = None, 70.0, 77.0, 180.0      # heat() -> degrees C or None
         self.hold, self.hold_s = None, 60.0      # hold() -> another program's heavy job (a build, a test run), or None
 
     def acquire(self):
@@ -246,6 +249,12 @@ class Gate:
                 self.lock.release()
                 raise Busy(f"The laptop model is resting while {h.get('who')} runs {h.get('what') or 'a heavy job'}. Try again in a minute.")
             self.sleep(2)
+        t0, c = self.now(), self.heat() if self.heat else None
+        if c is not None and c >= self.start_c and self.label:
+            crashlog.event(f"{self.label} waits for the graphics card to cool ({c:.0f} C)")
+        while c is not None and c >= self.start_c and self.now() - t0 < self.cool_s:
+            self.sleep(5)
+            c = self.heat()
         self.busy = True
         if self.label:
             crashlog.event(self.label + " starts an answer")
@@ -288,9 +297,21 @@ class Counted:
             gate.acquire()
         with self.lock:
             self.live[url] = self.live.get(url, 0) + 1
+        done = threading.Event()
+        stop = next((a for a in list(args) + list(kw.values()) if isinstance(a, threading.Event)), None)
+        if gate is not None and gate.heat is not None and stop is not None:
+            def watch():      # the answer ends early (what is written so far is kept) instead of the laptop cutting out
+                while not done.wait(2):
+                    c = gate.heat()
+                    if c is not None and c >= gate.stop_c:
+                        crashlog.event(f"{gate.label or 'model'} stopped at {c:.0f} C")
+                        stop.set()
+                        return
+            threading.Thread(target=watch, daemon=True).start()
         try:
             return self.inner(url, *args, **kw)
         finally:
+            done.set()
             with self.lock:
                 self.live[url] -= 1
             if gate is not None:
