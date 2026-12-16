@@ -1,5 +1,6 @@
 # Backs up Geeg's data from the OnePlus N30 (serial de55e241) to D:\Geeg\backups\n30\.
-# Run it before every install; the install goes ahead only when this exits 0. It only reads the
+# Run it before every install; the install goes ahead only when this exits 0. It takes a new backup
+# at most once every 12 hours (-MaxAgeHours), unless a database version changes. It only reads the
 # phone, except a temporary tar and file list in /data/local/tmp (deleted after), and after a new
 # checked backup it writes the time to files/last_backup.txt (Geeg's Diagnostics tab reads it).
 # Holds no secrets.
@@ -35,7 +36,9 @@ param(
     # rotating backups, and never in the repo.
     [string]$Voice = "D:\Geeg\voice-samples\n30",
     # Also check the backup a second time from a fresh unpack on the laptop and compare the counts.
-    [switch]$RestoreTest
+    [switch]$RestoreTest,
+    # No new backup while the newest verified one is younger than this (0 = always back up).
+    [double]$MaxAgeHours = 12
 )
 $ErrorActionPreference = "Stop"
 $adb = "C:\Android\sdk\platform-tools\adb.exe"
@@ -88,6 +91,15 @@ function Schema-Lines([string]$rev) {
     return (@($out) | ForEach-Object { ($_ -replace '\s+', ' ').Trim() } | Sort-Object) -join "`n"
 }
 
+# When a backup was verified: the time in its VERIFIED marker, else the marker's file time.
+function Backup-Time([string]$dir) {
+    $v = Join-Path $dir "VERIFIED"
+    if (-not (Test-Path $v)) { return $null }
+    $t = [datetime]::MinValue
+    if ([datetime]::TryParse(((Get-Content $v -TotalCount 1) -replace '^﻿', '').Trim(), [ref]$t)) { return $t }
+    return (Get-Item $v).LastWriteTime
+}
+
 # Which case.
 $newest = Get-ChildItem $Root -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending |
     Where-Object { (Test-Path (Join-Path $_.FullName "VERIFIED")) -and (Test-Path (Join-Path $_.FullName "manifest.tsv")) } |
@@ -101,6 +113,22 @@ else {
     $before = Schema-Lines $Commit; $after = Schema-Lines $Target
     if (-not $before -or -not $after) { $why = "could not read the database versions at $Commit or $Target" }
     elseif ($before -ne $after) { $why = "a database version changes between $Commit and $Target" }
+}
+# At most one backup every 12 hours (cfg, Dec 16 23:30Z: "No backup necessary change that rule to
+# once every 12 hours"): a verified backup younger than -MaxAgeHours covers the install, unless a
+# database version changes (then FULL, whatever its age) or -Full / -SchemaChange is given.
+if (-not $why -and $newest -and $MaxAgeHours -gt 0) {
+    $at = Backup-Time $newest.FullName
+    if ($at) {
+        $age = ((Get-Date) - $at).TotalHours
+        if ($age -lt $MaxAgeHours) {
+            $msg = "SKIP: $($newest.Name) is {0:N1} h old (under $MaxAgeHours h); it covers the install of $Target" -f $age
+            Log-Event $msg; Write-Output $msg
+            Write-Output "Backup: $($newest.FullName)"
+            Write-Output "CHECK OK (within $MaxAgeHours h)"
+            exit 0
+        }
+    }
 }
 $now = Read-Manifest
 $case = "FULL"
