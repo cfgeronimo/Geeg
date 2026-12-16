@@ -1,4 +1,4 @@
-"""The teacher: a stronger model on the laptop reads the phones' failed or slow jobs and writes short lessons into the
+r"""The teacher: a stronger model on the laptop reads the phones' failed or slow jobs and writes short lessons into the
 shared lesson pool (work memory), plus prompt tips the scorecard tries like any other template.
 
 The phones never call the teacher or Claude: they only read lessons from the pool, so what they learn stays when the
