@@ -257,6 +257,20 @@ class Brain(unittest.TestCase):
         self.assertNotIn("big-fast", p["models"])
         self.assertEqual(p["pick"], "big")
 
+    def test_worker_runs_count_only_coding_complexity_and_tasks(self):
+        self.assertTrue(eb.worker_run(self.root, "20261216-bake-P3-Qwen3.5-2B.Q8-0"))
+        self.assertFalse(eb.worker_run(self.root, "20261216-bake-b-gemma"))
+        self.assertFalse(eb.worker_run(self.root, "20261216-b2"))
+        (self.root / "runs" / "w1").mkdir(parents=True, exist_ok=True)
+        (self.root / "runs" / "w1" / "meta.json").write_text('{"kind": "worker"}', encoding="utf-8")
+        self.assertTrue(eb.worker_run(self.root, "w1"))
+        rows = [{"case": c["id"], "trial": 0, "phone": "P1", "answer": "x", "fixed": "pass"} for c in self.cases]
+        eb.dump(self.root / "runs" / "w1" / "results.jsonl", rows)
+        s = eb.score(self.root, "w1")
+        ran = {c["area"] for c in self.cases if c["id"] in {r["case"] for r in rows}}
+        for a in ran - set(eb.WORKER_AREAS):
+            self.assertEqual(sum(v[1] for v in s["per"][a].values()), 0, a)
+
     def test_levels_tags_and_scores(self):
         _, s = self.full("r1", fail={"coding-d3", "coding-d4"})      # levels 4 and 5 of coding fail
         self.assertEqual(s["by_level"]["coding"]["4"][:2], [1, 2])     # coding-d3 failed, coding-d8 passed

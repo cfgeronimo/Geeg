@@ -62,26 +62,6 @@
   }
  },
  "ONEPLUS A5000 6GB": {
-  "chat": {
-   "models": {
-    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
-     "median_s": 1.4,
-     "n": 7,
-     "rate": 0.286
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
-     "median_s": 7.0,
-     "n": 7,
-     "rate": 0.571
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
-     "median_s": 6.5,
-     "n": 7,
-     "rate": 0.429
-    }
-   },
-   "pick": null
-  },
   "coding": {
    "models": {
     "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
@@ -124,20 +104,10 @@
   },
   "memory": {
    "models": {
-    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
-     "median_s": 6.8,
-     "n": 6,
-     "rate": 0.0
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
-     "median_s": 34.7,
-     "n": 6,
-     "rate": 0.0
-    },
     "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
-     "median_s": 30.1,
-     "n": 6,
-     "rate": 0.0
+     "median_s": 37.7,
+     "n": 9,
+     "rate": 0.556
     },
     "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
      "median_s": 27.1,
@@ -146,26 +116,6 @@
     }
    },
    "pick": "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0"
-  },
-  "personality": {
-   "models": {
-    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
-     "median_s": 4.9,
-     "n": 6,
-     "rate": 0.0
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
-     "median_s": 17.3,
-     "n": 6,
-     "rate": 0.0
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
-     "median_s": 10.9,
-     "n": 6,
-     "rate": 0.0
-    }
-   },
-   "pick": null
   },
   "tasks": {
    "models": {
@@ -189,26 +139,6 @@
   }
  },
  "ONEPLUS A5010 6GB": {
-  "chat": {
-   "models": {
-    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
-     "median_s": 1.5,
-     "n": 14,
-     "rate": 0.286
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
-     "median_s": 6.9,
-     "n": 14,
-     "rate": 0.571
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
-     "median_s": 6.3,
-     "n": 14,
-     "rate": 0.429
-    }
-   },
-   "pick": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M"
-  },
   "coding": {
    "models": {
     "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
@@ -247,9 +177,9 @@
      "rate": 0.429
     },
     "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
-     "median_s": 19.2,
-     "n": 14,
-     "rate": 0.714
+     "median_s": 26.0,
+     "n": 26,
+     "rate": 0.615
     },
     "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
      "median_s": 18.3,
@@ -261,45 +191,15 @@
   },
   "memory": {
    "models": {
-    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
-     "median_s": 6.7,
-     "n": 12,
-     "rate": 0.0
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
-     "median_s": 26.5,
-     "n": 14,
-     "rate": 0.0
-    },
     "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
-     "median_s": 29.7,
-     "n": 14,
-     "rate": 0.0
+     "median_s": 24.6,
+     "n": 1,
+     "rate": 1.0
     },
     "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
      "median_s": 12.4,
      "n": 2,
      "rate": 1.0
-    }
-   },
-   "pick": null
-  },
-  "personality": {
-   "models": {
-    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
-     "median_s": 4.6,
-     "n": 12,
-     "rate": 0.0
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
-     "median_s": 18.3,
-     "n": 12,
-     "rate": 0.0
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
-     "median_s": 9.8,
-     "n": 12,
-     "rate": 0.0
     }
    },
    "pick": null
@@ -328,20 +228,10 @@
  "ONEPLUS A5010 8GB": {
   "chat": {
    "models": {
-    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
-     "median_s": 1.4,
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 60.8,
      "n": 7,
      "rate": 0.286
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
-     "median_s": 6.4,
-     "n": 7,
-     "rate": 0.571
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
-     "median_s": 6.6,
-     "n": 7,
-     "rate": 0.429
     },
     "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
      "median_s": 38.5,
@@ -391,46 +281,6 @@
    },
    "pick": null
   },
-  "memory": {
-   "models": {
-    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
-     "median_s": 7.2,
-     "n": 6,
-     "rate": 0.0
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
-     "median_s": 25.7,
-     "n": 7,
-     "rate": 0.0
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
-     "median_s": 30.6,
-     "n": 7,
-     "rate": 0.0
-    }
-   },
-   "pick": null
-  },
-  "personality": {
-   "models": {
-    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
-     "median_s": 4.4,
-     "n": 6,
-     "rate": 0.0
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
-     "median_s": 17.8,
-     "n": 6,
-     "rate": 0.0
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
-     "median_s": 10.6,
-     "n": 6,
-     "rate": 0.0
-    }
-   },
-   "pick": null
-  },
   "tasks": {
    "models": {
     "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
@@ -453,26 +303,6 @@
   }
  },
  "Pixel 4 6GB": {
-  "chat": {
-   "models": {
-    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
-     "median_s": 0.6,
-     "n": 7,
-     "rate": 0.286
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
-     "median_s": 2.5,
-     "n": 7,
-     "rate": 0.571
-    },
-    "Huihui-Qwen3.5-4B-abliterated.Q4_K_M": {
-     "median_s": 4.2,
-     "n": 7,
-     "rate": 0.571
-    }
-   },
-   "pick": null
-  },
   "coding": {
    "models": {
     "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
@@ -482,6 +312,11 @@
     },
     "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
      "median_s": 6.9,
+     "n": 7,
+     "rate": 0.857
+    },
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 11.3,
      "n": 7,
      "rate": 0.857
     },
@@ -505,6 +340,11 @@
      "n": 7,
      "rate": 0.571
     },
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 9.9,
+     "n": 7,
+     "rate": 0.714
+    },
     "Huihui-Qwen3.5-4B-abliterated.Q4_K_M": {
      "median_s": 16.3,
      "n": 7,
@@ -515,19 +355,9 @@
   },
   "memory": {
    "models": {
-    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
-     "median_s": 3.9,
-     "n": 6,
-     "rate": 0.0
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
-     "median_s": 8.8,
-     "n": 7,
-     "rate": 0.0
-    },
-    "Huihui-Qwen3.5-4B-abliterated.Q4_K_M": {
-     "median_s": 10.0,
-     "n": 7,
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 31.0,
+     "n": 1,
      "rate": 0.0
     },
     "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
@@ -540,20 +370,10 @@
   },
   "personality": {
    "models": {
-    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
-     "median_s": 2.5,
-     "n": 6,
-     "rate": 0.0
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
-     "median_s": 7.0,
-     "n": 6,
-     "rate": 0.0
-    },
-    "Huihui-Qwen3.5-4B-abliterated.Q4_K_M": {
-     "median_s": 12.0,
-     "n": 6,
-     "rate": 0.333
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 11.0,
+     "n": 12,
+     "rate": 0.417
     },
     "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
      "median_s": 8.7,
@@ -561,7 +381,7 @@
      "rate": 0.25
     }
    },
-   "pick": "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0"
+   "pick": "Huihui-Qwen3.5-2B-abliterated.Q8_0"
   },
   "tasks": {
    "models": {
@@ -575,6 +395,11 @@
      "n": 6,
      "rate": 0.833
     },
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 6.4,
+     "n": 6,
+     "rate": 0.833
+    },
     "Huihui-Qwen3.5-4B-abliterated.Q4_K_M": {
      "median_s": 8.6,
      "n": 6,
@@ -585,16 +410,6 @@
   }
  },
  "Pixel 4a 6GB": {
-  "chat": {
-   "models": {
-    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
-     "median_s": 3.2,
-     "n": 3,
-     "rate": 0.667
-    }
-   },
-   "pick": null
-  },
   "coding": {
    "models": {
     "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
@@ -615,32 +430,12 @@
    },
    "pick": null
   },
-  "memory": {
-   "models": {
-    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
-     "median_s": 54.7,
-     "n": 2,
-     "rate": 0.0
-    }
-   },
-   "pick": null
-  },
-  "personality": {
-   "models": {
-    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
-     "median_s": 25.8,
-     "n": 2,
-     "rate": 0.0
-    }
-   },
-   "pick": null
-  },
   "tasks": {
    "models": {
     "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
-     "median_s": 17.0,
-     "n": 2,
-     "rate": 1.0
+     "median_s": 29.1,
+     "n": 14,
+     "rate": 0.5
     },
     "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
      "median_s": 17.1,
@@ -652,21 +447,6 @@
   }
  },
  "moto g 5G - 2024 4GB": {
-  "chat": {
-   "models": {
-    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
-     "median_s": 1.1,
-     "n": 14,
-     "rate": 0.286
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
-     "median_s": 3.8,
-     "n": 14,
-     "rate": 0.571
-    }
-   },
-   "pick": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M"
-  },
   "coding": {
    "models": {
     "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
@@ -696,36 +476,6 @@
     }
    },
    "pick": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M"
-  },
-  "memory": {
-   "models": {
-    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
-     "median_s": 6.0,
-     "n": 12,
-     "rate": 0.0
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
-     "median_s": 12.1,
-     "n": 14,
-     "rate": 0.0
-    }
-   },
-   "pick": null
-  },
-  "personality": {
-   "models": {
-    "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
-     "median_s": 3.8,
-     "n": 12,
-     "rate": 0.0
-    },
-    "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
-     "median_s": 9.6,
-     "n": 12,
-     "rate": 0.0
-    }
-   },
-   "pick": null
   },
   "tasks": {
    "models": {
