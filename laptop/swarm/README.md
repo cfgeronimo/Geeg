@@ -207,7 +207,15 @@ trailing whitespace stripped from every line and from the end.
   No ids or timestamps. Sent with `cache_prompt: true`, thinking off; the model server keeps the last prompt's
   cache in its slot, and `--cache-ram` (128 MB on 6–8 GB phones, 0 on 4 GB ones) holds a few more.
 - Reply (`wait: true`): `{"job", "state": "done|failed|pending", "answer", "worker", "model", "bytes_sent",
-  "bytes_referenced"}`; `wait: false` gives `{"job", "state": "pending"}` and the result is at
+  "bytes_referenced", "resent_share", "cached_tokens", "new_prompt_tokens", "cached_share"}`. `bytes_sent` = context
+  bytes that travelled to the phone as text, `bytes_referenced` = context bytes sent as a hash only; they don't overlap,
+  `resent_share = sent / (sent + referenced)` (the same as the laptop app's `ctxsend.resent_share`). `cached_share` =
+  the model server's cached prompt tokens / all prompt tokens for the part (llama-server timings `cache_n`,
+  `prompt_n`).
+- Shared-pool items the part carried count as used when it finishes. `POST /jobs/<job>/outcome {"passed": true}`
+  (once per job) gives them a win, so lessons are scored on real work too.
+- The phone keeps no job text after a job: its log row has no prompt or answer, and tool names only.
+- Reply (`wait: true`) is the above; `wait: false` gives `{"job", "state": "pending"}` and the result is at
   `GET /agent/tasks/<job>`.
 
 ## Always-on coordinator (this laptop)

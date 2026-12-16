@@ -613,7 +613,7 @@ def part(run: Run, task: dict) -> dict:
     run.gen_time += float(t.get("predicted_ms", 0)) / 1000
     ans = r["choices"][0]["message"]["content"] or ""
     return {"ok": bool(ans.strip()), "verified": False, "result": ans, "ctx_held": held,
-            "cached_tokens": int(t.get("cache_n", 0))}
+            "cached_tokens": int(t.get("cache_n", 0)), "new_prompt_tokens": int(t.get("prompt_n", 0))}
 
 
 def reasoning(run: Run, task: dict) -> dict:
@@ -680,6 +680,9 @@ def log_db() -> sqlite3.Connection:
     db.execute("CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY, task INTEGER, type TEXT, model TEXT, "
                "template TEXT, prompt TEXT, tools TEXT, prompt_tokens INTEGER, gen_tokens INTEGER, gen_tps REAL, "
                "seconds REAL, cpu_c REAL, battery_c REAL, ok INTEGER, verified INTEGER, result TEXT, at REAL, sent INTEGER)")
+    # older agents kept every job's prompt and result here: drop that text (H4)
+    db.execute("UPDATE log SET prompt=NULL, result=NULL, tools=NULL WHERE prompt IS NOT NULL OR result IS NOT NULL")
+    db.commit()
     return db
 
 
@@ -717,12 +720,13 @@ def work(task: dict) -> dict:
     out.update({"task": task["task"], "used": task.get("_used", []), "tools": run.tools, "prompt_tokens": run.prompt_tokens,
                 "gen_tokens": run.gen_tokens, "gen_tps": round(run.gen_tokens / run.gen_time, 2) if run.gen_time else None,
                 "seconds": round(time.time() - t0, 1), "cpu_c": cpu, "battery_c": bat})
-    db = log_db()
+    db = log_db()  # the log row keeps no job text: no prompt, no result, tool names only (H4)
     db.execute("INSERT INTO log (task, type, model, template, prompt, tools, prompt_tokens, gen_tokens, gen_tps, seconds, "
                "cpu_c, battery_c, ok, verified, result, at, sent) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
-               (task["task"], task["type"], task.get("model"), task["template"], task["prompt"], json.dumps(run.tools),
+               (task["task"], task["type"], task.get("model"), task["template"], None,
+                json.dumps([t["tool"] for t in run.tools]),
                 out["prompt_tokens"], out["gen_tokens"], out["gen_tps"], out["seconds"], cpu, bat,
-                int(bool(out["ok"])), int(bool(out["verified"])), str(out["result"])[:50000], time.time()))
+                int(bool(out["ok"])), int(bool(out["verified"])), None, time.time()))
     db.commit()
     db.close()
     return out

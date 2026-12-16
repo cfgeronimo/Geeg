@@ -177,6 +177,13 @@ class WorkMemory:
         self.prune()
         self.db.commit()
 
+    def win(self, hids) -> None:
+        """A use already counted turned out to be a win (the caller judged a job part good later)."""
+        for h in dict.fromkeys(str(h) for h in hids or ()):
+            self.db.execute("UPDATE work_memory SET wins=CAST(wins AS INTEGER)+1, ver=? WHERE hid=?",
+                            (self.next_ver(), h))
+        self.db.commit()
+
     # ---- pool sync ----
     def changes(self, since: int = 0, limit: int = 2000) -> dict:
         """Laptop side: everything changed after version `since` (items and pruned ids), in version order."""

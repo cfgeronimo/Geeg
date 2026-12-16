@@ -395,6 +395,13 @@ class GuardsTest(unittest.TestCase):
         self.assertFalse((agent.WORK / "7").exists())
         db = agent.log_db()
         self.assertEqual(db.execute("SELECT COUNT(*) FROM log WHERE task=7").fetchone()[0], 1)  # the log row stays
+        # ...without the job's text (H4): no prompt, no result, tool names only
+        self.assertEqual(db.execute("SELECT prompt, result FROM log WHERE task=7").fetchone(), (None, None))
+        db.execute("INSERT INTO log (task, prompt, result) VALUES (8, 'old text', 'old answer')")
+        db.commit()
+        db.close()
+        db = agent.log_db()  # older rows are cleaned when the agent opens its log
+        self.assertEqual(db.execute("SELECT prompt, result FROM log WHERE task=8").fetchone(), (None, None))
         db.close()
         tmp.cleanup()
 
@@ -979,7 +986,7 @@ class ContextJobTest(unittest.TestCase):
 
         def fake(body, timeout=900, wait_s=600):
             self.prompts.append(body)
-            return {"choices": [{"message": {"content": "done"}}], "timings": {"cache_n": 0}}
+            return {"choices": [{"message": {"content": "done"}}], "timings": {"cache_n": 300, "prompt_n": 100}}
         agent.llm_post = fake
 
     def tearDown(self):
@@ -1011,11 +1018,11 @@ class ContextJobTest(unittest.TestCase):
             sorted(items, key=lambda b: b["h"])
         _, first = self.run_on("P1", {"kind": "code", "text": "part 1: read the files", "context": ctx,
                                        "add_memory": False})
-        self.assertEqual(first[0], first[1])                       # everything sent the first time
+        self.assertEqual(first[1], 0)                              # everything travelled the first time
         again = [{"h": b["h"]} for b in ctx]                       # the sender now sends hashes only
         p, second = self.run_on("P1", {"kind": "code", "text": "part 2: merge rows", "context": again,
                                         "add_memory": False})
-        self.assertLess(second[0], 0.2 * second[1])
+        self.assertLess(second[0], 0.2 * (second[0] + second[1]))  # resent share, same definition as ctxsend
         self.assertTrue(all(set(b) == {"h"} for b in p["extra"]["context"] if b.get("kind", "work_item") == "work_item"
                             and "text" not in b))
         # the prompt is the same prefix both times: blocks in order, the fixed separator, the part text last
@@ -1047,6 +1054,20 @@ class ContextJobTest(unittest.TestCase):
                           "text": "Merging CSV rows: sort by the key column first, then group.", "evidence": "t"}], "P1")
         self.run_on("P2", {"kind": "code", "text": "merge the CSV rows by key", "context": []})
         self.assertIn("sort by the key column first", self.prompts[0]["messages"][1]["content"])
+
+    def test_part_credits_pool_items_and_outcome_wins(self):
+        self.hub.wm.add([{"kind": "fix", "ttype": "coding", "topic": "csv merge",
+                          "text": "Merging CSV rows: sort by the key column first, then group.", "evidence": "t"}], "P1")
+        hid = self.hub.wm.items()[0]["hid"]
+        p, _ = self.run_on("P2", {"kind": "code", "text": "merge the CSV rows by key", "context": []})
+        it = {i["hid"]: i for i in self.hub.wm.items()}[hid]
+        self.assertEqual((int(it["uses"]), int(it["wins"])), (1, 0))   # used on real work (H17)
+        self.assertEqual(self.hub.job_outcome(p["task"], True)["credited"], 1)
+        self.assertEqual(self.hub.job_outcome(p["task"], True)["credited"], 0)  # once only
+        it = {i["hid"]: i for i in self.hub.wm.items()}[hid]
+        self.assertEqual(int(it["wins"]), 1)
+        st = self.hub.ctx.stats(p["task"])
+        self.assertEqual((st["cached_tokens"], st["new_prompt_tokens"], st["cached_share"]), (300, 100, 0.75))
 
     def test_lost_block_is_resent_in_full(self):
         item = self.block("work_item", "[lesson] keep functions small")

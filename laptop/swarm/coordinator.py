@@ -700,6 +700,11 @@ def make_handler(store: Store, token: str, hub: AgentHub | None = None):
                     return self.send(200, hub.next_for(w) if parts[1] == "next" else hub.result(w, body))
                 except ValueError as e:
                     return self.send(400, {"error": str(e)})
+            if hub and len(parts) == 3 and parts[0] == "jobs" and parts[1].isdigit() and parts[2] == "outcome":
+                try:
+                    return self.send(200, hub.job_outcome(int(parts[1]), bool((body or {}).get("passed"))))
+                except ValueError as e:
+                    return self.send(404, {"error": str(e)})
             if hub and parts == ["jobs"]:  # a job part with context by fingerprint (README "Job parts")
                 import ctxjobs
                 try:

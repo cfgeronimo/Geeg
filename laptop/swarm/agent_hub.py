@@ -451,6 +451,11 @@ class AgentHub:
                     ex["ctx_retry"] = True
                     self.db.execute("UPDATE agent_tasks SET state='pending', worker=NULL, extra=? WHERE id=?",
                                     (json.dumps(ex), tid))
+        exr = json.loads(r["extra"] or "{}")
+        if exr.get("ctx_mem"):  # a job part: the pool items it carried were in its prompt, so they were used (H17)
+            body = dict(body, used=list(dict.fromkeys(list(body.get("used") or []) + list(exr["ctx_mem"].values()))))
+        if self.ctx and ("cached_tokens" in body or "new_prompt_tokens" in body):
+            self.ctx.record_tokens(tid, int(body.get("cached_tokens") or 0), int(body.get("new_prompt_tokens") or 0))
         if self.wm:  # into the shared pool (scrubbed again here: the deny list is laptop-only), then credit
             mem = [dict(m, ttype=r["type"]) for m in (body.get("memory") or []) if isinstance(m, dict)]
             with self.lock:
@@ -476,24 +481,41 @@ class AgentHub:
             with self.lock:
                 items = self.wm.search(body["text"], MEMORY_KINDS.get(mk, ("lesson",)), limit=3)
             blocks = self.ctx.with_memory(blocks, items)
+            mem_map = {self.ctx.item_hash(it): it["hid"] for it in items if it.get("hid")}
+        else:
+            mem_map = {}
         # extra carries hashes in order only; the texts live in ctx_blocks
         tid = self.submit({"type": kind, "prompt": body["text"], "worker": body.get("worker"),
                            "lane": body.get("lane") or "real",
-                           "extra": {"ctx": [b["h"] for b in blocks], "max_tokens": int(body.get("max_tokens", 600))}})["id"]
+                           "extra": {"ctx": [b["h"] for b in blocks], "max_tokens": int(body.get("max_tokens", 600)),
+                                     "ctx_mem": mem_map}})["id"]
         if not wait:
             return {"job": tid, "state": "pending"}
         end = time.time() + timeout
         while time.time() < end:
             t = self.task(tid)
             if t and t["state"] in ("done", "failed"):
-                with self.lock:
-                    st = self.db.execute("SELECT bytes_sent, bytes_referenced FROM ctx_stats WHERE task=?",
-                                         (tid,)).fetchone()
                 return {"job": tid, "state": t["state"], "answer": (t.get("result") or {}).get("text", ""),
-                        "worker": t["worker"], "model": t["model"],
-                        "bytes_sent": st[0] if st else None, "bytes_referenced": st[1] if st else None}
+                        "worker": t["worker"], "model": t["model"], **self.ctx.stats(tid)}
             time.sleep(poll)
         return {"job": tid, "state": "pending"}
+
+    def job_outcome(self, tid: int, passed: bool) -> dict:
+        """POST /jobs/<id>/outcome: the caller says whether the part's answer was good; the pool items it carried
+        get a win (their use was counted when the part finished)."""
+        with self.lock:
+            r = self.db.execute("SELECT extra FROM agent_tasks WHERE id=?", (tid,)).fetchone()
+            if not r:
+                raise ValueError("no such job")
+            ex = json.loads(r[0] or "{}")
+            if ex.get("outcome") is not None:
+                return {"job": tid, "outcome": ex["outcome"], "credited": 0}
+            ex["outcome"] = bool(passed)
+            self.db.execute("UPDATE agent_tasks SET extra=? WHERE id=?", (json.dumps(ex), tid))
+            hids = list((ex.get("ctx_mem") or {}).values())
+            if passed and hids and self.wm:
+                self.wm.win(hids)
+        return {"job": tid, "outcome": bool(passed), "credited": len(hids) if passed else 0}
 
     def check(self, body: dict, checker: str, timeout: float = 300, poll: float = 1.0) -> dict:
         """Send a check job to `checker` and wait for its verdict: {pass: true|false|null, checks, checker, model}.

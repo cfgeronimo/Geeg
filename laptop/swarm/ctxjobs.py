@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS ctx_held (worker TEXT, h TEXT, PRIMARY KEY (worker, h
 CREATE TABLE IF NOT EXISTS ctx_stats (task INTEGER PRIMARY KEY, worker TEXT, bytes_sent INTEGER,
   bytes_referenced INTEGER, blocks INTEGER, at REAL);
 """
+# Byte counts (agreed with the laptop app's ctxsend.resent_share): bytes_sent = context bytes that travelled to the
+# phone as text; bytes_referenced = context bytes that went as a hash only (the phone had them). They don't
+# overlap: total = sent + referenced, resent_share = sent / total.
 
 
 def normalise(text: str) -> str:
@@ -68,6 +71,10 @@ class ContextStore:
         self.db, self.lock = db, lock
         with self.lock:
             self.db.executescript(SCHEMA)
+            cols = {r[1] for r in self.db.execute("PRAGMA table_info(ctx_stats)")}
+            for c in ("cached_tokens", "new_prompt_tokens"):
+                if c not in cols:
+                    self.db.execute(f"ALTER TABLE ctx_stats ADD COLUMN {c} INTEGER")
 
     def resolve(self, blocks: list, personal) -> list[dict]:
         """Check every block; learn new texts. Unknown hash -> 409 missing; personal text -> 422."""
@@ -128,9 +135,9 @@ class ContextStore:
         out, sent, ref = [], 0, 0
         for b in blocks:
             size = len(b["text"].encode())
-            ref += size
             if b["kind"] == "work_item" and b["h"] in held:
                 out.append({"h": b["h"]})
+                ref += size
             else:
                 out.append({"h": b["h"], "kind": b["kind"], "text": b["text"]})
                 sent += size
@@ -138,8 +145,31 @@ class ContextStore:
 
     def record(self, task: int, worker: str, sent: int, ref: int, n: int) -> None:
         with self.lock:
-            self.db.execute("INSERT OR REPLACE INTO ctx_stats VALUES (?,?,?,?,?,?)",
+            self.db.execute("INSERT OR REPLACE INTO ctx_stats (task, worker, bytes_sent, bytes_referenced, blocks, at) "
+                            "VALUES (?,?,?,?,?,?)",
                             (task, worker, sent, ref, n, time.time()))
+
+    def record_tokens(self, task: int, cached: int, new: int) -> None:
+        with self.lock:
+            self.db.execute("UPDATE ctx_stats SET cached_tokens=?, new_prompt_tokens=? WHERE task=?", (cached, new, task))
+
+    def stats(self, task: int) -> dict:
+        """Per part: bytes (see above) and the model server's prompt cache: cached_share = cached prompt tokens /
+        all prompt tokens (llama-server timings cache_n and prompt_n)."""
+        with self.lock:
+            r = self.db.execute("SELECT bytes_sent, bytes_referenced, cached_tokens, new_prompt_tokens FROM ctx_stats "
+                                "WHERE task=?", (task,)).fetchone()
+        if not r:
+            return {"bytes_sent": None, "bytes_referenced": None, "resent_share": None, "cached_tokens": None,
+                    "new_prompt_tokens": None, "cached_share": None}
+        tot, toks = (r[0] or 0) + (r[1] or 0), (r[2] or 0) + (r[3] or 0)
+        return {"bytes_sent": r[0], "bytes_referenced": r[1], "resent_share": round(r[0] / tot, 3) if tot else None,
+                "cached_tokens": r[2], "new_prompt_tokens": r[3],
+                "cached_share": round(r[2] / toks, 3) if r[2] is not None and toks else None}
+
+    @staticmethod
+    def item_hash(it: dict) -> str:
+        return fingerprint(f"[{it['kind']}] {it['text']}")
 
     def set_held(self, worker: str, hashes) -> None:
         if not isinstance(hashes, list):
