@@ -71,7 +71,11 @@ class ToolRules {
         rule("""^(how much |what('?s| is) (my |the )?)?(storage|space)( left| free)?\??$""") { ToolCall("status.get", mapOf("what" to "storage")) },
         rule("""^(am i |is the phone )?(online|connected)\??$""") { ToolCall("status.get", mapOf("what" to "network")) },
         // Wave 2: music, info, people, memory
-        rule("""^play (.+?)( on spotify)?$""") { ToolCall("spotify.play", mapOf("query" to it.groupValues[1])) },
+        // "play a movie" / "play the show X" is the media server's job, not Spotify's (unless cfg says "on spotify").
+        rule("""^play (.+?)( on spotify)?$""") {
+            if (it.groupValues[2].isBlank() && VIDEO.containsMatchIn(it.groupValues[1])) null
+            else ToolCall("spotify.play", mapOf("query" to it.groupValues[1]))
+        },
         rule("""^(search( the web)?( for)?|look up|google) (.+)$""") { ToolCall("web.search", mapOf("query" to it.groupValues[4])) },
         rule("""^(what('?s| is) the )?weather( like)?( today| now)?( in (.+?))?\??$""") {
             ToolCall("weather.get", listOfNotNull(it.groupValues[6].takeIf(String::isNotBlank)?.let { p -> "place" to p }).toMap())
@@ -134,6 +138,7 @@ class ToolRules {
     }
 
     companion object {
+        private val VIDEO = Regex("""^(?:a |an |the |some |my )?(?:random |next )?(?:movie|film|show|episode|tv show|series|video)\b|\bon (?:the )?(?:tv|apple tv|jellyfin)$""", RegexOption.IGNORE_CASE)
         private val lead = Regex("""^(hey |ok |okay )?(geeg[,.!]?\s*)?(please |can you |could you |would you )*""", RegexOption.IGNORE_CASE)
         private val tail = Regex("""[\s,]*(please|for me|thanks|thank you)?[\s.!]*$""", RegexOption.IGNORE_CASE)
 

@@ -138,6 +138,35 @@ internal fun answerText(text: String): Pair<String, List<Pair<String, String>>> 
     return shown to links
 }
 
+private val BOLD = Regex("""\*\*(.+?)\*\*|__(.+?)__""")
+private val HEADING = Regex("""^#{1,6}\s+(.+?)\s*#*$""")
+private val BULLET = Regex("""^(\s*)[*-]\s+""")
+
+/**
+ * Light Markdown for answers (bigger models write it): **bold**, "# Heading" lines as bold, and
+ * "* item" / "- item" as "• item". The marks themselves are not shown. Text without any is unchanged.
+ */
+internal fun richText(text: String): androidx.compose.ui.text.AnnotatedString =
+    androidx.compose.ui.text.buildAnnotatedString {
+        val bold = androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+        text.split("\n").forEachIndexed { i, raw ->
+            if (i > 0) append("\n")
+            val heading = HEADING.matchEntire(raw)
+            val line = heading?.groupValues?.get(1) ?: raw.replace(BULLET) { it.groupValues[1] + "• " }
+            val start = length
+            var at = 0
+            for (m in BOLD.findAll(line)) {
+                append(line.substring(at, m.range.first))
+                val from = length
+                append(m.groupValues[1].ifEmpty { m.groupValues[2] })
+                addStyle(bold, from, length)
+                at = m.range.last + 1
+            }
+            append(line.substring(at))
+            if (heading != null) addStyle(bold, start, length)
+        }
+    }
+
 /** Phase 15: "Where was I" when Geeg opens on an older conversation. */
 @Composable
 private fun ResumeCard(topic: String, onCarryOn: () -> Unit, onSomethingElse: () -> Unit) {
@@ -345,7 +374,7 @@ private fun MessageList(
             item(key = "thinking") {
                 Column(Modifier.animateItem(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (streaming.isNotEmpty()) {
-                        SelectionContainer { Text(text = streaming, style = GeegText.Assistant) }
+                        SelectionContainer { Text(text = richText(streaming), style = GeegText.Assistant) }
                     }
                     // Hidden only once the words are coming (a Continue shows its step under the kept text).
                     if (streaming.isEmpty() || state.step != app.geeg.providers.Steps.WRITING || state.stalled) {
@@ -426,7 +455,7 @@ private fun AnswerRow(item: ChatItem.Answer, onAskAgain: (() -> Unit)? = null) {
     val open = LocalOpenLink.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SelectionContainer {
-            Text(text = shown, style = GeegText.Assistant)
+            Text(text = richText(shown), style = GeegText.Assistant)
         }
         if (open != null && links.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

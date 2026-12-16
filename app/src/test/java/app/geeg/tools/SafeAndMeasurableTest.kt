@@ -3,6 +3,7 @@ package app.geeg.tools
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -60,5 +61,38 @@ class SafeAndMeasurableTest {
         assertEquals(ToolRunner.Outcome.NotATool, runner.handle("how was your day"))
         assertEquals(ToolRunner.Outcome.NotATool, runner.handle("hey geeg, how's it going today"))
         assertEquals(0, asked)
+    }
+
+    @Test
+    fun writingAndPlanningRequestsNeverGoToAModelPickedTool() = runTest {
+        var asked = 0
+        val calc = object : Tool {
+            override val name = "calc.eval"
+            override val group = ToolGroup.TIME_MATH
+            override val description = "Maths."
+            override val params = emptyList<Param>()
+            override suspend fun run(args: Map<String, String>) = ToolResult.done("That's 5.")
+        }
+        val runner = ToolRunner(ToolRegistry(listOf(calc)), ToolRules()) { _, _ -> asked++; """{"tool":"calc.eval","args":{}}""" }
+        listOf(
+            "Write a short plan for a beach day",
+            "Can you explain why the sky is blue during the day",
+            "give me a quick plan for this week",
+            "Plan my day tomorrow",
+            "summarize the last hour of work",
+        ).forEach { assertEquals(it, ToolRunner.Outcome.NotATool, runner.handle(it)) }
+        assertEquals(0, asked)
+        // Writing a note, text or reminder is still tool work.
+        listOf("write a note about the day", "draft a text to mom for today", "write me a reminder for this week")
+            .forEach { assertFalse(it, ToolRunner.notATool(it)) }
+    }
+
+    @Test
+    fun playAMovieIsNotSentToSpotify() {
+        val rules = ToolRules()
+        listOf("play a movie", "play the movie Heat", "play the next episode", "play Heat on the tv")
+            .forEach { assertTrue(it, rules.matches(it).none { c -> c.tool == "spotify.play" }) }
+        assertEquals("spotify.play", rules.match("play Hey Jude")?.tool)
+        assertEquals("spotify.play", rules.match("play the movie soundtrack on spotify")?.tool)
     }
 }
