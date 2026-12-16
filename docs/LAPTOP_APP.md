@@ -639,8 +639,8 @@ question, its thought process folded, its answer, time and speed), the task it i
 and its text appearing as they are written, the test farm's and the eval loop's cases and answers on that phone,
 and one box underneath. While the device is writing, the box steers that task: the answer stops, the device gets
 what it wrote so far plus the note, and carries on. The task keeps its number, so a job part or a hand-off from
-the phone never notices. With nothing running the box sends a new task to that device only. The old event log and
-the direct chat sit folded under the thread.
+the phone never notices. With nothing running the box sends a new task to that device only. The panel has three tabs: Thread, Event log (state changes as plain lines) and Direct chat
+(a plain chat with that model, outside its tasks). The page is served with `Cache-Control: no-store`.
 
 How it works (`threads.py`): the dispatcher's model call is streamed (`chat.stream_llama`) into a live entry per
 task, kept in memory; the finished thinking is kept with the task's result as before. At most 4 steers per task.

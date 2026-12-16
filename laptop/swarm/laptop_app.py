@@ -992,6 +992,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             if parts == [] or parts == ["desktop"]:
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")      # the window always shows the build that is running
                 self.send_header("Content-Length", str(len(page)))
                 self.end_headers()
                 return self.wfile.write(page)
