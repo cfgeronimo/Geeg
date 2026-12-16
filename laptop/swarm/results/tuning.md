@@ -13,7 +13,7 @@ Raw rows: `bench-raw.jsonl` (rows with `"tuned": true`). Phones on USB power, ro
 | Boot script `geeg-tune.sh` (service.d) | CPU wake lock (no suspend with screen off), Doze off, swappiness 60 (Motos keep 100), core_ctl keeps the big cluster up, llama-server: nice -10, top-app cpuset/schedtune/uclamp group, re-pinned to the big cores every 30 s, temperatures logged every 5 min to `/data/geeg/tune/temps.log` | `touch /data/geeg/disable-tune`, script removed, values restored |
 | Charge limit | OnePlus: `charging_enabled` off at 80 %, on at 40 %. Pixels: driver `charge_stop_level` 80 / `charge_start_level` 40. Motos: no limit knob found (only a current throttle), left alone | `charging_enabled 1`, Pixel levels back to 100 / 0 |
 | One-off | `pm trim-caches`, `sm fstrim`, drop caches | nothing to undo |
-| Load mode | `mmap+mlock` where more than 1 GB stays free after load (P1–P4, P8); plain mmap on P5–P7 | `serve.conf` `LOADMODE=""` |
+| Load mode | plain mmap on all 8 (mlock was used on P1–P4, P8 until it froze P8 on 2026-12-15; no speed difference) | `serve.conf` `LOADMODE=""` |
 
 Not touched: thermal throttling, battery protection, CPU governors, bootloader, partitions.
 Kept on purpose: Google Play services, Play Store, WebView, location, and every app the owner
@@ -64,10 +64,10 @@ stalled (little cores) and was stopped after 9 min; they stay at 2 threads.
 
 | Phones | Model | Threads / mask | Context | Load |
 |---|---|---|---|---|
-| P1–P4 | 2B Q8_0 | 4 / f0 | 4096 | mmap+mlock |
+| P1–P4 | 2B Q8_0 | 4 / f0 | 4096 | mmap |
 | P5, P6 | 2B Q4_K_M | 2 / c0 | 2048 | mmap |
 | P7 | 4B Q4_K_M | 4 / f0 | 2048 | mmap |
-| P8 | 2B Q8_0 | 2 / c0 | 4096 | mmap+mlock |
+| P8 | 2B Q8_0 | 2 / c0 | 4096 | mmap |
 
 ## Cheapest real speedup: a fan
 

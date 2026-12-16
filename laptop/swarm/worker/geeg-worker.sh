@@ -3,7 +3,9 @@
 # Installed as /data/adb/service.d/geeg-worker.sh (Magisk runs it at late boot).
 # Never blocks boot: all work happens in a detached background loop.
 # Kill switch:  su -c touch /data/geeg/disable   (stops it within 15 s and keeps it off after reboots)
-# Settings:     /data/geeg/serve.conf  (MODEL=..., THREADS=4, CPUMASK=f0, CTX=4096, LOADMODE=mmap+mlock, HOST=0.0.0.0)
+# Settings:     /data/geeg/serve.conf  (MODEL=..., THREADS=4, CPUMASK=f0, CTX=4096, LOADMODE=mmap, HOST=0.0.0.0)
+# mlock is ignored unless ALLOW_MLOCK=1: a locked model starved Android and froze P8 and the N30.
+# Memory guard: MemAvailable under MINFREE_KB (300 MB) for 30 s stops the model server and waits 5 min.
 #               HOST unset: bind the Wi-Fi address only. HOST=0.0.0.0: also reachable over USB through
 #               `adb forward` (the phones stay on USB; ~2x faster than Wi-Fi in the RPC test).
 # Remove:       su -c rm /data/adb/service.d/geeg-worker.sh ; su -c pkill -f /data/geeg/bin/llama-server
@@ -14,6 +16,7 @@ G=/data/geeg
 (
   LOG=$G/worker.log
   echo "$(date) geeg-worker starting" > $LOG
+  LOW=0; HOLD=0
   while true; do
     if [ -f $G/disable ]; then
       pkill -f $G/bin/llama-server
@@ -24,13 +27,24 @@ G=/data/geeg
     HOST=""; [ -f $G/serve.conf ] && HOST=$(sed -n 's/^HOST="*\([0-9.]*\)"*$/\1/p' $G/serve.conf)
     [ -n "$HOST" ] && IP=$HOST   # fixed bind address: no restart when Wi-Fi changes, starts without Wi-Fi
     PID=$(pgrep -f "$G/bin/llama-server" | head -1)
+    MINFREE_KB=300000; [ -f $G/serve.conf ] && M=$(sed -n 's/^MINFREE_KB=\([0-9]*\)$/\1/p' $G/serve.conf) && [ -n "$M" ] && MINFREE_KB=$M
+    AVAIL=$(sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p' /proc/meminfo)
+    if [ -n "$PID" ] && [ -n "$AVAIL" ] && [ "$AVAIL" -lt "$MINFREE_KB" ]; then
+      LOW=$((LOW+1))
+      if [ "$LOW" -ge 2 ]; then
+        echo "$(date) memory guard: MemAvailable ${AVAIL} kB < ${MINFREE_KB} kB for 30 s, stopping model server for 5 min" >> $LOG
+        kill $PID; sleep 3; PID=""; LOW=0; HOLD=20
+      fi
+    else LOW=0; fi
+    if [ "$HOLD" -gt 0 ]; then HOLD=$((HOLD-1)); sleep 15; continue; fi
     if [ -n "$PID" ] && [ -n "$IP" ] && [ "$IP" != "$RUN_IP" ]; then
       echo "$(date) Wi-Fi address changed to $IP, restarting" >> $LOG
       kill $PID; sleep 3; PID=""
     fi
     if [ -z "$PID" ] && [ -n "$IP" ]; then
-      MODEL=""; THREADS=4; CPUMASK=""; CTX=4096; LOADMODE=""; HOST=""
+      MODEL=""; THREADS=4; CPUMASK=""; CTX=4096; LOADMODE=""; HOST=""; ALLOW_MLOCK=""; MINFREE_KB=300000
       [ -f $G/serve.conf ] && . $G/serve.conf
+      case "$LOADMODE" in *mlock*) [ "$ALLOW_MLOCK" = 1 ] || LOADMODE=mmap ;; esac
       TOKEN=$(sed -n 's/.*"token": *"\([^"]*\)".*/\1/p' $G/worker.json)
       if [ -n "$MODEL" ] && [ -f "$G/models/$MODEL" ] && [ -n "$TOKEN" ]; then
         RUN_IP=$IP

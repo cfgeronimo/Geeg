@@ -28,7 +28,7 @@ SWAPPINESS=""; BIGMASK=""; CORECTL_CPU=""; CORECTL_MIN=""; CHARGE=none; CHG_LOW=
     echo "$CHG_HIGH" > $C/charge_stop_level; echo "$CHG_LOW" > $C/charge_start_level
   fi
   echo "$(date) applied: wake_lock, deviceidle off, swappiness=$SWAPPINESS, core_ctl cpu$CORECTL_CPU min=$CORECTL_MIN, charge=$CHARGE" >> $LOG
-  N=0
+  N=0; W=0
   while true; do
     [ -f $G/disable-tune ] && { echo geeg > /sys/power/wake_unlock; echo "$(date) disabled" >> $LOG; exit 0; }
     # llama-server: higher priority, top-app scheduling group, fast cores only
@@ -55,6 +55,11 @@ SWAPPINESS=""; BIGMASK=""; CORECTL_CPU=""; CORECTL_MIN=""; CHARGE=none; CHG_LOW=
       if [ "$L" -ge "$CHG_HIGH" ] && [ "$(cat $E)" = 1 ]; then echo 0 > $E; echo "$(date) battery $L%: charging off" >> $LOG; fi
       if [ "$L" -le "$CHG_LOW" ] && [ "$(cat $E)" = 0 ]; then echo 1 > $E; echo "$(date) battery $L%: charging on" >> $LOG; fi
     fi
+    # Wi-Fi watchdog: some phones (OnePlus seen) drop Wi-Fi and do not come back on their own;
+    # after 3 checks (90 s) with no address, switch Wi-Fi off and on again
+    if [ "$(settings get global wifi_on)" = 1 ] && ! ip -4 addr show wlan0 2>/dev/null | grep -q inet; then
+      W=$((W+1)); if [ "$W" -ge 3 ]; then svc wifi disable; sleep 3; svc wifi enable; W=0; echo "$(date) no Wi-Fi address for 90 s: Wi-Fi restarted" >> $LOG; fi
+    else W=0; fi
     # temperatures every 5 min: hottest zone (m°C or d°C as the kernel gives it) and battery (d°C)
     N=$((N+1))
     if [ $((N % 10)) = 1 ]; then

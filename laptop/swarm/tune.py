@@ -119,7 +119,11 @@ def apply(wid: str, w: dict) -> dict:
     p.sh(s, "svc bluetooth disable 2>/dev/null || cmd bluetooth_manager disable", check=False)
     p.sh(s, "svc nfc disable", check=False)
     p.sh(s, "pm trim-caches 999G", check=False)
-    p.su(s, "sm fstrim 2>/dev/null; sync; echo 3 > /proc/sys/vm/drop_caches", check=False, timeout=600)
+    # dropping caches evicts a running model's mmapped pages and can starve Android: only when the
+    # model server is stopped and more than 1 GB is free
+    p.su(s, "sm fstrim 2>/dev/null; A=$(sed -n 's/^MemAvailable: *\\([0-9]*\\).*/\\1/p' /proc/meminfo); "
+            "if ! pidof llama-server >/dev/null && [ \"$A\" -gt 1000000 ]; then sync; echo 3 > /proc/sys/vm/drop_caches; fi",
+         check=False, timeout=600)
 
     cc_cpu, cc_min = CORECTL[mask]
     if not p.su(s, f"cat /sys/devices/system/cpu/cpu{cc_cpu}/core_ctl/min_cpus 2>/dev/null", check=False).strip():

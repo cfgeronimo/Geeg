@@ -66,7 +66,7 @@ py tune.py undo P3       # then reboot the phone
 What it changes and the numbers: `results/tuning.md`. Off switch for the boot part:
 `su -c touch /data/geeg/disable-tune`. Undo file: `/data/geeg/tune/undo.sh` on the phone and
 `C:\Geeg\workers\<ID>\undo.sh`. Served picks now: P1–P4 2B Q8_0 (mlock), P5–P6 2B Q4_K_M,
-P7 4B Q4_K_M, P8 2B Q8_0 (mlock). `serve` takes an optional load mode: `serve P1 F 4 f0 4096 mmap+mlock`.
+P7 4B Q4_K_M, P8 2B Q8_0. `serve` takes an optional load mode (`mmap` or `none`): `serve P1 F 4 f0 4096 mmap`. Locked memory (mlock) is off: on 2026-12-15 a locked model starved Android on P8 and froze it on the boot animation. The worker script ignores mlock unless `ALLOW_MLOCK=1` is in serve.conf, and its memory guard stops the model server for 5 min when MemAvailable stays under 300 MB (`MINFREE_KB`) for 30 s. Speed without mlock is the same (P3: 5.7 tok/s).
 P1 also keeps 9B Q4_K_M on disk (1.5 t/s; experiments only).
 
 ## USB link (2026-12-15)

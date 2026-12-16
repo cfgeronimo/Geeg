@@ -8,7 +8,7 @@
   py provision.py push-model P1 F     C:\\Models\\library\\F -> /data/geeg/models/F (sha256 checked)
   py provision.py usb      P1|all     serve on 0.0.0.0 too and link laptop port 1809N -> phone 8092 over USB
   py provision.py serve P1 F T M C [L] install worker/geeg-worker.sh as a Magisk service.d script with
-                                      model F, T threads, taskset mask M ("-" for none), context C; start it (L: load mode, e.g. mmap+mlock)
+                                      model F, T threads, taskset mask M ("-" for none), context C; start it (L: load mode, mmap or none; mlock is refused)
 
 The OnePlus N30 (serial de55e241) is never touched: every command refuses it.
 """
@@ -362,7 +362,7 @@ def cmd_serve(wid: str, w: dict, model: str, threads: str, mask: str, ctx: str, 
     """Install the boot service with these settings and start it now (no reboot needed)."""
     s = w["serial"]
     if not re.fullmatch(r"[\w.\-]+\.gguf", model) or not threads.isdigit() or not ctx.isdigit() \
-            or not re.fullmatch(r"[0-9a-f]*", mask) or load not in ("", "mmap", "none", "mlock", "mmap+mlock"):
+            or not re.fullmatch(r"[0-9a-f]*", mask) or load not in ("", "mmap", "none"):
         raise ValueError("bad serve settings")
     conf = f'MODEL="{model}"\nTHREADS={threads}\nCPUMASK="{mask}"\nCTX={ctx}\nLOADMODE="{load}"\n'
     old = GEEG_ROOT / "workers" / wid / "serve.json"
@@ -401,7 +401,8 @@ def cmd_usb(wid: str, w: dict) -> dict:
     adb(s, "push", str(HERE / "worker" / "geeg-worker.sh"), "/data/local/tmp/geeg-worker.sh")
     su(s, "mv /data/local/tmp/geeg-worker.sh /data/adb/service.d/geeg-worker.sh && "
           "chmod 755 /data/adb/service.d/geeg-worker.sh && chown 0:0 /data/adb/service.d/geeg-worker.sh && "
-          "sed -i /^HOST=/d /data/geeg/serve.conf && echo HOST=0.0.0.0 >> /data/geeg/serve.conf")
+          "sed -i -e /^HOST=/d -e 's/^LOADMODE=.*mlock.*/LOADMODE=\"mmap\"/' /data/geeg/serve.conf && "
+          "echo HOST=0.0.0.0 >> /data/geeg/serve.conf")
     su(s, "pkill -f [g]eeg-worker.sh; pkill -f [/]data/geeg/bin/llama-server; sleep 1", check=False)
     su(s, "setsid sh /data/adb/service.d/geeg-worker.sh </dev/null >/dev/null 2>&1", check=False, timeout=60)
     port = usb_port(wid)

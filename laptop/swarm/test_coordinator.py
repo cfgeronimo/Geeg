@@ -223,6 +223,40 @@ class ApiTest(Base):
 
 
 
+class AgentHubTest(unittest.TestCase):
+    def setUp(self):
+        import sqlite3
+        import agent_hub as ah
+        self.ah = ah
+        db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        self.w = {"id": "P2", "token": "tok", "model": "m"}
+        self.hub = ah.AgentHub(db, threading.RLock(), lambda: [self.w], archive=None, rng=lambda: 0.99)
+
+    def test_auth_submit_claim_result_and_scorecard(self):
+        self.assertIsNone(self.hub.worker_for("P2", "Bearer nope"))
+        self.assertEqual(self.hub.worker_for("P2", "Bearer tok")["id"], "P2")
+        tid = self.hub.submit({"type": "coding", "prompt": "add two numbers"})["id"]
+        t = self.hub.next_for(self.w)
+        self.assertEqual((t["task"], t["template"]), (tid, "write-test-fix"))  # untried first
+        self.assertEqual(self.hub.next_for(self.w), {})
+        self.hub.result(self.w, {"task": tid, "ok": True, "verified": True, "seconds": 9, "result": "done"})
+        self.assertEqual(self.hub.task(tid)["state"], "done")
+        self.assertEqual(self.hub.scorecard()[0]["verified_rate"], 1.0)
+        with self.assertRaises(ValueError):
+            self.hub.submit({"type": "nope", "prompt": "x"})
+
+    def test_prefers_verified_then_explores(self):
+        for tpl, v in (("write-test-fix", 0), ("write-run", 1)):
+            tid = self.hub.submit({"type": "coding", "prompt": "x"})["id"]
+            self.hub.db.execute("UPDATE agent_tasks SET state='running', worker='P2', model='m', template=? "
+                                "WHERE id=?", (tpl, tid))
+            self.hub.result(self.w, {"task": tid, "ok": True, "verified": v, "seconds": 5})
+        self.assertEqual(self.hub.choose_template("P2", "coding", "m"), "write-run")
+        self.hub.rng = lambda: 0.05  # the 1-in-10 try
+        self.assertEqual(self.hub.choose_template("P2", "coding", "m"), "write-test-fix")
+
+
 class ForwardTest(unittest.TestCase):
     def test_relinks_only_missing_usb_workers(self):
         calls = []
@@ -237,8 +271,10 @@ class ForwardTest(unittest.TestCase):
               {"id": "P2", "serial": "BBB", "ip": "127.0.0.1", "port": 18092},
               {"id": "P3", "serial": "CCC", "ip": "192.168.1.9", "port": 8092}]
         self.assertEqual(c.ensure_forwards(ws, run=run), ["P2"])
-        self.assertEqual(calls[-1][1:], ["-s", "BBB", "forward", "tcp:18092", "tcp:8092"])
-        self.assertEqual(len(calls), 2)
+        fwd = [a for a in calls if "forward" in a and "--list" not in a]
+        self.assertEqual(fwd, [[c.ADB, "-s", "BBB", "forward", "tcp:18092", "tcp:8092"]])
+        rev = [a for a in calls if a[3:4] == ["reverse"] and "--list" not in a]
+        self.assertEqual(len(rev), 2)  # both USB phones get the phone -> coordinator link
 
     def test_no_usb_workers_runs_nothing(self):
         self.assertEqual(c.ensure_forwards([{"id": "P3", "ip": "10.0.0.2", "port": 8092}],

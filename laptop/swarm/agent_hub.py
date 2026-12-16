@@ -1,0 +1,177 @@
+"""Agent tasks, worker logs and the per-phone scorecard (coordinator side). Standard library only.
+
+Phones run worker-agent/agent.py in Termux. Over USB (`adb reverse tcp:8770`) each one:
+  POST /agent/next    {"id": "P2"}            -> a task with the template chosen for it, or {} when idle
+  POST /agent/result  {"task": 5, ...log...}   stores the log, closes the task
+both authenticated with that phone's own worker token (header `Authorization: Bearer <token>`).
+The laptop side (swarm token) uses:
+  POST /agent/submit  {"type": "research"|"coding"|"shell", "prompt": "...", "worker": "P2"?, "root": false}
+  GET  /agent/tasks[/<id>]   GET /agent/scorecard
+
+Learning rule (per worker x task type x model): use the template with the best verified success rate,
+then the fastest; 1 time in 10 try another one. Logs are also appended to the 5 TB drive's
+\\Geeg\\archive (GEEG_ARCHIVE, default D:\\Geeg\\archive) when that drive is mounted; nothing else is
+written there.
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import hmac
+import json
+import os
+import random
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+TEMPLATES = {
+    "research": ["search-read-cite", "snippets-cite"],
+    "coding": ["write-test-fix", "write-run"],
+    "shell": ["direct"],
+}
+EXPLORE = 0.1
+ARCHIVE = Path(os.environ.get("GEEG_ARCHIVE", r"D:\Geeg\archive"))
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS agent_tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, updated REAL, type TEXT, prompt TEXT,
+  want_worker TEXT, root INTEGER DEFAULT 0, state TEXT, worker TEXT, model TEXT, template TEXT,
+  result TEXT, verified INTEGER);
+CREATE TABLE IF NOT EXISTS agent_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, task INTEGER, worker TEXT, type TEXT, model TEXT,
+  template TEXT, tools TEXT, prompt_tokens INTEGER, gen_tokens INTEGER, gen_tps REAL, seconds REAL,
+  cpu_c REAL, battery_c REAL, ok INTEGER, verified INTEGER, result TEXT, at REAL, raw TEXT);
+CREATE INDEX IF NOT EXISTS agent_tasks_state ON agent_tasks(state);
+"""
+
+
+class AgentHub:
+    def __init__(self, db: sqlite3.Connection, lock: threading.RLock, workers=lambda: [],
+                 archive: Path | None = ARCHIVE, rng=random.random):
+        self.db, self.lock, self.workers, self.archive, self.rng = db, lock, workers, archive, rng
+        with self.lock:
+            self.db.executescript(SCHEMA)
+
+    # ---- auth ----
+    def worker_for(self, wid: str, auth_header: str) -> dict | None:
+        for w in self.workers():
+            if w["id"] == wid and w.get("token") and \
+                    hmac.compare_digest(auth_header.encode(), f"Bearer {w['token']}".encode()):
+                return w
+        return None
+
+    # ---- laptop side ----
+    def submit(self, body: dict) -> dict:
+        t = body.get("type")
+        if t not in TEMPLATES or not isinstance(body.get("prompt"), str) or not body["prompt"].strip():
+            raise ValueError("need type research|coding|shell and a prompt")
+        now = time.time()
+        with self.lock:
+            cur = self.db.execute(
+                "INSERT INTO agent_tasks (created, updated, type, prompt, want_worker, root, state) "
+                "VALUES (?,?,?,?,?,?, 'pending')",
+                (now, now, t, body["prompt"][:20000], body.get("worker"), int(bool(body.get("root")))))
+        return {"id": cur.lastrowid}
+
+    def task(self, tid: int) -> dict | None:
+        with self.lock:
+            r = self.db.execute("SELECT * FROM agent_tasks WHERE id=?", (tid,)).fetchone()
+            logs = [dict(x) for x in self.db.execute(
+                "SELECT * FROM agent_logs WHERE task=? ORDER BY id", (tid,))] if r else []
+        if not r:
+            return None
+        d = dict(r)
+        d["result"] = json.loads(d["result"]) if d["result"] else None
+        for lg in logs:
+            lg.pop("raw", None)
+        d["logs"] = logs
+        return d
+
+    def tasks(self, limit: int = 50) -> list[dict]:
+        with self.lock:
+            return [dict(r) for r in self.db.execute(
+                "SELECT id, created, type, state, worker, model, template, verified, substr(prompt,1,80) AS prompt "
+                "FROM agent_tasks ORDER BY id DESC LIMIT ?", (limit,))]
+
+    def scorecard(self) -> list[dict]:
+        with self.lock:
+            return [dict(r) for r in self.db.execute(
+                "SELECT worker, type, model, template, COUNT(*) AS runs, "
+                "ROUND(AVG(verified), 3) AS verified_rate, ROUND(AVG(ok), 3) AS ok_rate, "
+                "ROUND(AVG(gen_tps), 2) AS gen_tps, ROUND(AVG(seconds), 1) AS seconds, "
+                "ROUND(MAX(cpu_c), 1) AS max_cpu_c FROM agent_logs "
+                "GROUP BY worker, type, model, template ORDER BY worker, type, verified_rate DESC")]
+
+    # ---- learning ----
+    def choose_template(self, worker: str, ttype: str, model: str | None) -> str:
+        options = TEMPLATES[ttype]
+        if len(options) == 1:
+            return options[0]
+        with self.lock:
+            rows = {r["template"]: r for r in self.db.execute(
+                "SELECT template, AVG(verified) AS v, AVG(seconds) AS s, COUNT(*) AS n FROM agent_logs "
+                "WHERE worker=? AND type=? AND IFNULL(model,'')=IFNULL(?, '') GROUP BY template",
+                (worker, ttype, model))}
+        untried = [t for t in options if t not in rows]
+        if untried:
+            return untried[0]
+        best = sorted(options, key=lambda t: (-(rows[t]["v"] or 0), rows[t]["s"] or 1e9))[0]
+        if self.rng() < EXPLORE:
+            others = [t for t in options if t != best]
+            return others[int(self.rng() * len(others)) % len(others)]
+        return best
+
+    # ---- phone side ----
+    def next_for(self, w: dict) -> dict:
+        now = time.time()
+        with self.lock:
+            r = self.db.execute(
+                "SELECT * FROM agent_tasks WHERE state='pending' AND (want_worker IS NULL OR want_worker=?) "
+                "ORDER BY (want_worker IS NULL), id LIMIT 1", (w["id"],)).fetchone()
+            if not r:
+                # a task claimed more than 15 min ago and never answered goes back to the queue
+                self.db.execute("UPDATE agent_tasks SET state='pending', worker=NULL WHERE state='running' "
+                                "AND updated < ?", (now - 900,))
+                return {}
+            tpl = self.choose_template(w["id"], r["type"], w.get("model"))
+            self.db.execute("UPDATE agent_tasks SET state='running', worker=?, model=?, template=?, updated=? "
+                            "WHERE id=?", (w["id"], w.get("model"), tpl, now, r["id"]))
+        return {"task": r["id"], "type": r["type"], "prompt": r["prompt"], "template": tpl,
+                "root": bool(r["root"]), "model": w.get("model")}
+
+    def result(self, w: dict, body: dict) -> dict:
+        tid = int(body.get("task") or 0)
+        now = time.time()
+        with self.lock:
+            r = self.db.execute("SELECT * FROM agent_tasks WHERE id=? AND worker=?", (tid, w["id"])).fetchone()
+            if not r:
+                raise ValueError("not your task")
+            f = lambda k, d=None: body.get(k, d)  # noqa: E731
+            self.db.execute(
+                "INSERT INTO agent_logs (task, worker, type, model, template, tools, prompt_tokens, gen_tokens, "
+                "gen_tps, seconds, cpu_c, battery_c, ok, verified, result, at, raw) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (tid, w["id"], r["type"], r["model"], r["template"], json.dumps(f("tools", [])),
+                 f("prompt_tokens"), f("gen_tokens"), f("gen_tps"), f("seconds"), f("cpu_c"), f("battery_c"),
+                 int(bool(f("ok"))), int(bool(f("verified"))), str(f("result", ""))[:50000], now,
+                 json.dumps(body)[:200000]))
+            self.db.execute("UPDATE agent_tasks SET state=?, result=?, verified=?, updated=? WHERE id=?",
+                            ("done" if f("ok") else "failed", json.dumps({"text": str(f("result", ""))[:50000],
+                             "sources": f("sources", []), "files": f("files", [])}),
+                             int(bool(f("verified"))), now, tid))
+        self._archive({"task": tid, "worker": w["id"], "type": r["type"], "model": r["model"],
+                       "template": r["template"], **{k: v for k, v in body.items() if k != "task"}})
+        return {"stored": tid}
+
+    def _archive(self, row: dict) -> None:
+        a = self.archive
+        if not a or not Path(a.anchor or "/").exists():  # drive not mounted: skip quietly
+            return
+        try:
+            a.mkdir(parents=True, exist_ok=True)
+            day = _dt.date.today().isoformat()
+            with open(a / f"agent-logs-{day}.jsonl", "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except OSError:
+            pass

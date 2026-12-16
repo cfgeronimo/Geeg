@@ -35,6 +35,8 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from agent_hub import AgentHub
+
 HOST = os.environ.get("GEEG_SWARM_HOST", "192.168.1.7")
 PORT = int(os.environ.get("GEEG_SWARM_PORT", "8770"))
 GEEG_ROOT = Path(os.environ.get("GEEG_ROOT", r"C:\Geeg"))
@@ -251,6 +253,14 @@ def ensure_forwards(workers: list[dict], run=subprocess.run) -> list[str]:
         return []
     fixed = []
     for w in usb:
+        try:  # phone -> laptop coordinator, for the Termux agent
+            rev = run([ADB, "-s", w["serial"], "reverse", "--list"], capture_output=True, text=True,
+                      timeout=10, creationflags=NO_WINDOW).stdout
+            if f"tcp:{PORT} tcp:{PORT}" not in (rev or ""):
+                run([ADB, "-s", w["serial"], "reverse", f"tcp:{PORT}", f"tcp:{PORT}"],
+                    capture_output=True, timeout=10, creationflags=NO_WINDOW)
+        except (OSError, subprocess.SubprocessError):
+            pass
         if f"{w['serial']} tcp:{w['port']} tcp:{WORKER_PORT}" not in have:
             try:
                 run([ADB, "-s", w["serial"], "forward", f"tcp:{w['port']}", f"tcp:{WORKER_PORT}"],
@@ -341,7 +351,7 @@ class Dispatcher:
 
 # ---------- HTTP API ----------
 
-def make_handler(store: Store, token: str):
+def make_handler(store: Store, token: str, hub: AgentHub | None = None):
     class H(BaseHTTPRequestHandler):
         server_version = "geeg-swarm"
 
@@ -373,6 +383,14 @@ def make_handler(store: Store, token: str):
                 return self.send(200, {"service": "geeg-swarm"})
             if not self.authed():
                 return
+            if hub and parts[:1] == ["agent"]:
+                if parts == ["agent", "tasks"]:
+                    return self.send(200, hub.tasks())
+                if len(parts) == 3 and parts[1] == "tasks" and parts[2].isdigit():
+                    t = hub.task(int(parts[2]))
+                    return self.send(200, t) if t else self.send(404, {"error": "no such task"})
+                if parts == ["agent", "scorecard"]:
+                    return self.send(200, hub.scorecard())
             if parts == ["workers"]:
                 now = time.time()
                 return self.send(200, [dict(w, available=is_available(w, now)) for w in store.workers()])
@@ -388,7 +406,8 @@ def make_handler(store: Store, token: str):
 
         def do_POST(self):
             parts, _ = self.path_parts()
-            if not self.authed():
+            phone = hub is not None and parts in (["agent", "next"], ["agent", "result"])
+            if not phone and not self.authed():
                 return
             n = int(self.headers.get("Content-Length") or 0)
             if n > MAX_BODY:
@@ -397,6 +416,20 @@ def make_handler(store: Store, token: str):
                 body = json.loads(self.rfile.read(n) or b"{}")
             except ValueError:
                 return self.send(400, {"error": "bad json"})
+            if phone:  # a phone's agent, authenticated with its own worker token
+                w = hub.worker_for(str(body.get("id", "")), self.headers.get("Authorization", "")) \
+                    if isinstance(body, dict) else None
+                if not w:
+                    return self.send(401, {"error": "unauthorized"})
+                try:
+                    return self.send(200, hub.next_for(w) if parts[1] == "next" else hub.result(w, body))
+                except ValueError as e:
+                    return self.send(400, {"error": str(e)})
+            if hub and parts == ["agent", "submit"]:
+                try:
+                    return self.send(200, hub.submit(body if isinstance(body, dict) else {}))
+                except ValueError as e:
+                    return self.send(400, {"error": str(e)})
             if parts == ["tasks"]:
                 if not isinstance(body, dict) or not (isinstance(body.get("prompt"), str)
                                                       or isinstance(body.get("messages"), list)):
@@ -440,7 +473,7 @@ def main() -> int:
     if HOST in ("0.0.0.0", "::", ""):
         print("refusing to listen on every interface; set GEEG_SWARM_HOST to the LAN address", file=sys.stderr)
         return 2
-    store = Store(GEEG_ROOT / "swarm.db")
+    store = Store(os.environ.get("GEEG_SWARM_DB") or GEEG_ROOT / "swarm.db")
     for w in load_worker_files():
         store.upsert_worker(w)
     print(f"recovered {store.recover()} in-flight task(s)")
@@ -448,7 +481,11 @@ def main() -> int:
     disp = Dispatcher(store)
     threading.Thread(target=loop, args=(lambda: heartbeat_once(store), HEARTBEAT_S, stop), daemon=True).start()
     threading.Thread(target=loop, args=(disp.tick, 1, stop), daemon=True).start()
-    srv = ThreadingHTTPServer((HOST, PORT), make_handler(store, token))
+    hub = AgentHub(store.db, store.lock, lambda: store.workers(with_token=True))
+    srv = ThreadingHTTPServer((HOST, PORT), make_handler(store, token, hub))
+    if HOST != "127.0.0.1":  # phones reach the coordinator over USB: adb reverse -> laptop 127.0.0.1
+        lo = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(store, token, hub))
+        threading.Thread(target=lo.serve_forever, daemon=True).start()
     print(f"geeg-swarm on http://{HOST}:{PORT}  workers: {[w['id'] for w in store.workers()]}")
     try:
         srv.serve_forever()

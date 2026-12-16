@@ -1,0 +1,266 @@
+"""Geeg worker agent. Runs in Termux on each worker phone (started by Termux:Boot).
+
+Pulls tasks from the laptop coordinator (over USB, adb reverse -> 127.0.0.1:8770), works them with the
+phone's own llama-server (127.0.0.1:8092) and a few tools, logs every task to ~/geeg/log.db and sends
+the log back. Standard library only; uses ddgs / trafilatura when they are installed.
+
+Tools: web_search, read_page, run_python / shell in ~/work/<task>, git (through shell), and `root`
+(su -c, logged with the command) for device-level tests.
+Task types and their templates (the coordinator picks the template and learns which works best):
+  research: search-read-cite | snippets-cite     coding: write-test-fix | write-run     shell: direct
+"""
+from __future__ import annotations
+
+import html
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HOME = Path.home()
+CONF = json.loads((HOME / "geeg" / "agent.json").read_text())
+WORK = HOME / "work"
+DB = HOME / "geeg" / "log.db"
+UA = "Mozilla/5.0 (Linux; Android 10) geeg-worker"
+
+
+# ---------- plumbing ----------
+def post(url: str, body: dict, token: str | None = None, timeout: float = 30) -> dict:
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read() or b"{}")
+
+
+class Run:
+    """One task: collects tools used, tokens and timings for the log."""
+
+    def __init__(self):
+        self.tools, self.prompt_tokens, self.gen_tokens, self.gen_time = [], 0, 0, 0.0
+
+    def tool(self, name: str, detail: str = ""):
+        self.tools.append({"tool": name, "detail": detail[:300], "at": round(time.time(), 1)})
+
+    def llm(self, messages: list[dict], max_tokens: int = 700, temperature: float = 0.3) -> str:
+        r = post(CONF["llm"] + "/v1/chat/completions",
+                 {"messages": messages, "max_tokens": max_tokens, "temperature": temperature,
+                  "chat_template_kwargs": {"enable_thinking": False}}, CONF["token"], timeout=900)
+        t = r.get("timings", {})
+        self.prompt_tokens += int(t.get("prompt_n", 0))
+        self.gen_tokens += int(t.get("predicted_n", 0))
+        self.gen_time += float(t.get("predicted_ms", 0)) / 1000
+        return r["choices"][0]["message"]["content"] or ""
+
+
+def fetch(url: str, timeout: float = 20) -> str:
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read(2_000_000).decode(r.headers.get_content_charset() or "utf-8", errors="replace")
+
+
+def strip_html(s: str) -> str:
+    s = re.sub(r"(?is)<(script|style|noscript|svg|nav|footer|header).*?</\1>", " ", s)
+    s = re.sub(r"(?s)<[^>]+>", " ", s)
+    return re.sub(r"\s+", " ", html.unescape(s)).strip()
+
+
+# ---------- tools ----------
+def web_search(run: Run, q: str, n: int = 5) -> list[dict]:
+    run.tool("web_search", q)
+    try:
+        from ddgs import DDGS  # type: ignore
+        return [{"title": r.get("title", ""), "url": r.get("href", ""), "snippet": r.get("body", "")}
+                for r in DDGS().text(q, max_results=n)]
+    except Exception:
+        pass
+    page = fetch("https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": q}))
+    out = []
+    for m in re.finditer(r'(?s)class="result__a" href="([^"]+)"[^>]*>(.*?)</a>.*?class="result__snippet"[^>]*>(.*?)</a>', page):
+        url = m.group(1)
+        if "uddg=" in url:
+            url = urllib.parse.unquote(url.split("uddg=")[1].split("&")[0])
+        out.append({"title": strip_html(m.group(2)), "url": url, "snippet": strip_html(m.group(3))})
+        if len(out) >= n:
+            break
+    return out
+
+
+def read_page(run: Run, url: str, limit: int = 1800) -> str:
+    run.tool("read_page", url)
+    try:
+        import trafilatura  # type: ignore
+        txt = trafilatura.extract(trafilatura.fetch_url(url) or "") or ""
+        if txt:
+            return txt[:limit]
+    except Exception:
+        pass
+    return strip_html(fetch(url))[:limit]
+
+
+def shell(run: Run, cmd: str, cwd: Path, timeout: int = 120, root: bool = False) -> tuple[int, str]:
+    run.tool("root" if root else "shell", cmd)
+    argv = ["su", "-c", cmd] if root else ["bash", "-lc", cmd]
+    try:
+        p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, (p.stdout + p.stderr)[-4000:]
+    except subprocess.TimeoutExpired:
+        return 124, f"timeout after {timeout}s"
+
+
+def run_python(run: Run, code: str, cwd: Path, timeout: int = 60) -> tuple[int, str]:
+    (cwd / "main.py").write_text(code)
+    run.tool("run_python", f"{len(code)} chars")
+    try:
+        p = subprocess.run([sys.executable, "main.py"], cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, (p.stdout + p.stderr)[-4000:]
+    except subprocess.TimeoutExpired:
+        return 124, f"timeout after {timeout}s"
+
+
+# ---------- templates ----------
+def research(run: Run, task: dict) -> dict:
+    q = task["prompt"]
+    query = run.llm([{"role": "user", "content": f"Write one short web search query (max 8 words) for: {q}\nOnly the query."}],
+                    max_tokens=24).strip().strip('"').splitlines()[0][:120] or q[:120]
+    hits = web_search(run, query, 6)
+    sources = []
+    if task["template"] == "search-read-cite":
+        for h in hits:
+            if len(sources) >= 3:
+                break
+            try:
+                txt = read_page(run, h["url"])
+                if len(txt) > 200:
+                    sources.append({"title": h["title"], "url": h["url"], "text": txt})
+            except Exception as e:
+                run.tool("read_page_failed", f"{h['url']} {e}"[:200])
+    if not sources:  # snippets-cite, or every page failed
+        sources = [{"title": h["title"], "url": h["url"], "text": h["snippet"]} for h in hits[:5] if h["snippet"]]
+    ctx = "\n\n".join(f"[{i}] {s['title']} ({s['url']})\n{s['text']}" for i, s in enumerate(sources, 1))
+    ans = run.llm([{"role": "system", "content": "You answer from the given sources only. Cite them inline as [1], [2]. "
+                    "Be concise: 5-10 sentences. End with a 'Sources:' list of the numbers and URLs you used."},
+                   {"role": "user", "content": f"Task: {q}\n\nSources:\n{ctx}"}], max_tokens=600)
+    cited = {int(n) for n in re.findall(r"\[(\d+)\]", ans) if 0 < int(n) <= len(sources)}
+    return {"ok": bool(ans.strip()), "verified": len(cited) >= 2, "result": ans,
+            "sources": [{"n": i, "title": s["title"], "url": s["url"]} for i, s in enumerate(sources, 1)],
+            "check": f"{len(cited)} of {len(sources)} sources cited"}
+
+
+CODE_RE = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.S)
+
+
+def coding(run: Run, task: dict, cwd: Path) -> dict:
+    sys_msg = ("You write one complete Python 3 script. It must include tests: plain `assert` statements "
+               "that run when the script runs, and print 'ALL TESTS PASSED' at the end. Standard library only. "
+               "Keep it short: under 50 lines, at most 6 asserts, no long docstrings. "
+               "Reply with one ```python code block and nothing else.")
+    msgs = [{"role": "system", "content": sys_msg}, {"role": "user", "content": task["prompt"]}]
+    tries = 3 if task["template"] == "write-test-fix" else 1
+    code, rc, out = "", 1, ""
+    for i in range(tries):
+        reply = run.llm(msgs, max_tokens=800, temperature=0.2)
+        m = CODE_RE.search(reply)
+        code = (m.group(1) if m else re.sub(r"^\s*```(?:python|py)?\s*\n?|```\s*$", "", reply)).strip()
+        rc, out = run_python(run, code, cwd)
+        if rc == 0 and "ALL TESTS PASSED" in out:
+            break
+        msgs += [{"role": "assistant", "content": reply},
+                 {"role": "user", "content": f"It failed (exit {rc}). Output:\n{out[-1500:]}\nFix it. Same rules."}]
+    passed = rc == 0 and "ALL TESTS PASSED" in out and "assert" in code
+    return {"ok": rc == 0, "verified": passed, "result": f"exit {rc}\n{out[-2000:]}",
+            "files": [{"name": "main.py", "text": code[:20000]}], "check": "tests ran and passed" if passed else "tests failed"}
+
+
+def shell_task(run: Run, task: dict, cwd: Path) -> dict:
+    rc, out = shell(run, task["prompt"], cwd, timeout=300, root=task.get("root", False))
+    return {"ok": rc == 0, "verified": rc == 0, "result": f"exit {rc}\n{out}"}
+
+
+# ---------- device facts ----------
+def temps() -> tuple[float | None, float | None]:
+    cpu = None
+    for z in Path("/sys/class/thermal").glob("thermal_zone*/temp"):
+        try:
+            v = int(z.read_text().strip())
+            v = v / 1000 if v > 1000 else v / 10 if v > 150 else v
+            if 0 < v < 130:
+                cpu = max(cpu or 0, v)
+        except (OSError, ValueError):
+            pass
+    try:
+        bat = int(Path("/sys/class/power_supply/battery/temp").read_text()) / 10
+    except (OSError, ValueError):
+        bat = None
+    return cpu, bat
+
+
+def log_db() -> sqlite3.Connection:
+    db = sqlite3.connect(DB)
+    db.execute("CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY, task INTEGER, type TEXT, model TEXT, "
+               "template TEXT, prompt TEXT, tools TEXT, prompt_tokens INTEGER, gen_tokens INTEGER, gen_tps REAL, "
+               "seconds REAL, cpu_c REAL, battery_c REAL, ok INTEGER, verified INTEGER, result TEXT, at REAL, sent INTEGER)")
+    return db
+
+
+def work(task: dict) -> dict:
+    run = Run()
+    cwd = WORK / str(task["task"])
+    cwd.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    try:
+        if task["type"] == "research":
+            out = research(run, task)
+        elif task["type"] == "coding":
+            out = coding(run, task, cwd)
+        else:
+            out = shell_task(run, task, cwd)
+    except Exception as e:  # report, never die
+        out = {"ok": False, "verified": False, "result": f"agent error: {e!r}"[:2000]}
+    cpu, bat = temps()
+    out.update({"task": task["task"], "tools": run.tools, "prompt_tokens": run.prompt_tokens,
+                "gen_tokens": run.gen_tokens, "gen_tps": round(run.gen_tokens / run.gen_time, 2) if run.gen_time else None,
+                "seconds": round(time.time() - t0, 1), "cpu_c": cpu, "battery_c": bat})
+    db = log_db()
+    db.execute("INSERT INTO log (task, type, model, template, prompt, tools, prompt_tokens, gen_tokens, gen_tps, seconds, "
+               "cpu_c, battery_c, ok, verified, result, at, sent) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
+               (task["task"], task["type"], task.get("model"), task["template"], task["prompt"], json.dumps(run.tools),
+                out["prompt_tokens"], out["gen_tokens"], out["gen_tps"], out["seconds"], cpu, bat,
+                int(bool(out["ok"])), int(bool(out["verified"])), str(out["result"])[:50000], time.time()))
+    db.commit()
+    return out
+
+
+def main() -> None:
+    url, me = CONF["coordinator"], {"id": CONF["id"]}
+    idle = 5
+    while not (HOME / "geeg" / "agent.disable").exists():
+        try:
+            task = post(url + "/agent/next", me, CONF["token"])
+        except Exception:
+            time.sleep(15)  # laptop off or USB link not up yet
+            continue
+        if not task:
+            time.sleep(idle)
+            continue
+        out = work(task)
+        for _ in range(20):  # keep the result until the coordinator has it
+            try:
+                post(url + "/agent/result", {**me, **out}, CONF["token"])
+                db = log_db()
+                db.execute("UPDATE log SET sent=1 WHERE task=?", (task["task"],))
+                db.commit()
+                break
+            except Exception:
+                time.sleep(15)
+
+
+if __name__ == "__main__":
+    main()
