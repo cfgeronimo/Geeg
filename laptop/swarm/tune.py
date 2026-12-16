@@ -58,7 +58,7 @@ GLOBAL = {"window_animation_scale": "0", "transition_animation_scale": "0", "ani
 SYSTEM = {"screen_off_timeout": "15000", "screen_brightness_mode": "0", "screen_brightness": "1"}
 
 # per phone type: big-core mask, swappiness, charge-limit method
-TYPE = {"ONEPLUS": ("f0", "60", "oneplus"), "moto": ("c0", "", "none"),
+TYPE = {"ONEPLUS": ("f0", "60", "oneplus"), "moto": ("c0", "", "moto"),
         "Pixel 4a": ("c0", "60", "pixel"), "Pixel 4": ("f0", "60", "pixel")}
 CORECTL = {"f0": ("4", "4"), "c0": ("6", "2")}  # big-cluster first cpu, cores to keep up
 TUNE_DIR = "/data/geeg/tune"
@@ -103,6 +103,10 @@ def apply(wid: str, w: dict) -> dict:
             undo.append(f"echo {p.su(s, f'cat {c}/charge_stop_level').strip()} > {c}/charge_stop_level; "
                         f"echo {p.su(s, f'cat {c}/charge_start_level').strip()} > {c}/charge_start_level")
         undo.append("touch /data/geeg/disable-tune; rm -f /data/adb/service.d/geeg-tune.sh; pkill -f [g]eeg-tune.sh")
+    if charge == "moto" and "qpnp_adaptive_charge" not in old_undo:  # added after the first apply
+        m = "/sys/module/qpnp_adaptive_charge/parameters"
+        undo.append(f"echo {p.su(s, f'cat {m}/upper_limit').strip()} > {m}/upper_limit; "
+                    f"echo {p.su(s, f'cat {m}/lower_limit').strip()} > {m}/lower_limit")
 
     enabled = set(p.sh(s, "pm list packages -e").replace("package:", "").split())
     disabled = []
@@ -130,7 +134,8 @@ def apply(wid: str, w: dict) -> dict:
         cc_cpu = cc_min = ""
     conf = f'SWAPPINESS="{swap}"\nBIGMASK="{mask}"\nCORECTL_CPU="{cc_cpu}"\nCORECTL_MIN="{cc_min}"\nCHARGE={charge}\nCHG_LOW=40\nCHG_HIGH=80\nNICE=-10\n'
     body = "#!/system/bin/sh\n# geeg-tune undo: run as root, then reboot. Newest change first.\n" + \
-        "\n".join(reversed(undo)) + "\n" + "\n".join(l for l in old_undo.splitlines()[2:] if l.strip()) + "\n"
+        "\n".join(reversed(undo)) + "\n" + "\n".join(l for l in old_undo.splitlines()
+                  if l.strip() and not l.startswith("#!") and "geeg-tune undo:" not in l) + "\n"
     tmp = p.HERE / f".tune-{wid}"
     tmp.mkdir(exist_ok=True)
     (tmp / "tune.conf").write_text(conf, newline="\n")

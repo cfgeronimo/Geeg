@@ -289,11 +289,13 @@ class HeatTest(Base):
         self.assertEqual(c.parse_vitals(""), {})
 
     def test_cooling_has_hysteresis(self):
-        self.assertTrue(c.is_cooling({"cpu_c": 86}, False))
+        self.assertTrue(c.is_cooling({"cpu_c": 85}, False))
         self.assertFalse(c.is_cooling({"cpu_c": 80}, False))
-        self.assertTrue(c.is_cooling({"cpu_c": 80}, True))     # must drop ~10 degrees first
-        self.assertFalse(c.is_cooling({"cpu_c": 74}, True))
-        self.assertTrue(c.is_cooling({"batt_c": 43}, False))
+        self.assertTrue(c.is_cooling({"cpu_c": 80}, True))      # stays cooling until under 70
+        self.assertFalse(c.is_cooling({"cpu_c": 69, "batt_c": 39}, True))
+        self.assertTrue(c.is_cooling({"cpu_c": 60, "batt_c": 41}, True))   # battery must be under 40
+        self.assertTrue(c.is_cooling({"batt_c": 45}, False))
+        self.assertFalse(c.is_cooling({"batt_c": 44}, False))
         self.assertTrue(c.is_cooling({"cpu_c": 40, "mem_mb": 300}, False))
 
     def test_dispatch_skips_hot_and_prefers_coolest(self):
@@ -316,6 +318,112 @@ class HeatTest(Base):
         tid3 = self.store.add_task({"prompt": "z"})
         d.tick(now)
         self.assertEqual(self.store.get(tid3)["state"], "queued")
+
+
+class GuardsTest(unittest.TestCase):
+    """Busy cap, cool-down, task-only packets, and the worker deleting a job's files."""
+
+    def setUp(self):
+        import sqlite3
+        import agent_hub as ah
+        self.ah = ah
+        self.db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.ws = [{"id": f"P{i}", "token": "t", "model": "m"} for i in range(1, 9)]
+        self.hub = ah.AgentHub(self.db, threading.RLock(), lambda: self.ws, archive=None, rng=lambda: 0.99,
+                               max_busy=5, rest_s=60)
+
+    def test_at_most_five_busy_and_rotation(self):
+        for _ in range(8):
+            self.hub.submit({"type": "shell", "prompt": "true"})
+        got = [w["id"] for w in self.ws if self.hub.next_for(w)]
+        self.assertEqual(got, ["P1", "P2", "P3", "P4", "P5"])      # P6-P8 wait
+        self.hub.result(self.ws[0], {"task": 1, "ok": True, "verified": True})
+        self.assertEqual(self.hub.next_for(self.ws[0]), {})        # P1 just finished: rests
+        self.assertTrue(self.hub.next_for(self.ws[5]))             # P6 gets the free slot
+
+    def test_cooling_worker_gets_nothing(self):
+        self.hub.submit({"type": "shell", "prompt": "true"})
+        self.assertEqual(self.hub.next_for(dict(self.ws[0], cooling=1)), {})
+        self.assertTrue(self.hub.next_for(self.ws[0]))
+
+    def test_packet_has_no_personal_items(self):
+        self.hub.submit({"type": "coding", "prompt": "sum a list", "extra": {
+            "hidden_tests": "assert 1",
+            "memory": [{"text": "cfg's mother's number", "tags": ["personal"]}],
+            "contacts": ["someone"], "n30_key": "abc",
+            "files": [{"name": "data.csv", "text": "1,2"}, {"name": "notes", "text": "diary", "tags": ["personal"]}],
+            "playbook": {"text": "private plan", "tags": ["personal"]}}})
+        p = self.hub.next_for(self.ws[0])
+        dump = json.dumps(p)
+        for bad in ("mother", "someone", "abc", "diary", "private plan", "memory", "contacts", "n30_key"):
+            self.assertNotIn(bad, dump)
+        self.assertEqual(p["extra"]["files"], [{"name": "data.csv", "text": "1,2"}])
+        with self.assertRaises(ValueError):
+            self.hub.submit({"type": "research", "prompt": "x", "tags": ["personal"]})
+
+    def test_dispatcher_respects_cap(self):
+        tmp = tempfile.TemporaryDirectory()
+        store = c.Store(Path(tmp.name) / "s.db")
+        now = time.time()
+        for i in range(1, 9):
+            store.upsert_worker({"id": f"P{i}", "serial": f"P{i}", "ip": "127.0.0.1", "token": "t", "ram_gb": 6})
+            store.mark_seen(f"P{i}", True, now=now)
+        d = c.Dispatcher(store, max_busy=5, other_busy=lambda: {"P1", "P2", "P3"})
+        d.run = lambda t, w: None
+        ids = [store.add_task({"prompt": str(i)}) for i in range(4)]
+        d.tick(now)
+        states = [store.get(i)["state"] for i in ids]
+        self.assertEqual(states.count("assigned"), 2)   # 3 busy with agent jobs + 2 = 5
+        store.db.close()
+        tmp.cleanup()
+
+    def test_worker_deletes_job_files(self):
+        import os, sys
+        sys.path.insert(0, str(Path(__file__).parent / "worker-agent"))
+        import agent
+        tmp = tempfile.TemporaryDirectory()
+        agent.WORK, agent.DB = Path(tmp.name) / "work", Path(tmp.name) / "log.db"
+        agent.shell_task = lambda run, task, cwd: {"ok": True, "verified": True, "result": os.listdir(cwd)}
+        task = {"task": 7, "type": "shell", "prompt": "ls", "template": "direct",
+                "extra": {"files": [{"name": "in.txt", "text": "x"}]}}
+        out = agent.work(task)
+        self.assertIn("packet.json", out["result"])
+        self.assertIn("in.txt", out["result"])
+        agent.finish(task, agent.WORK / "7")
+        self.assertFalse((agent.WORK / "7").exists())
+        db = agent.log_db()
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM log WHERE task=7").fetchone()[0], 1)  # the log row stays
+        db.close()
+        tmp.cleanup()
+
+
+class BatteryTest(Base):
+    MOTO = "  status: 5\n  health: 2\n  level: 100\n  voltage: 4441\n  temperature: 275\n  Charge counter: 5008858\n  cycle count: 1\n"
+
+    def test_parse_and_problems(self):
+        b = c.parse_battery(self.MOTO)
+        self.assertEqual((b["health"], b["temp_c"], b["voltage_mv"], b["cycles"]), ("GOOD", 27.5, 4441, 1))
+        self.assertIsNone(c.battery_problem(b))
+        self.assertEqual(c.battery_problem(dict(b, health="OVERHEAT")), "health OVERHEAT")
+        self.assertEqual(c.battery_problem(dict(b, temp_c=50.0)), "battery 50.0 C")
+        self.assertEqual(c.battery_problem(dict(b, voltage_mv=3100)), "voltage 3100 mV")
+
+    def test_failing_battery_stops_and_flags_worker(self):
+        now = time.time()
+        for wid in ("P1", "P2"):
+            self.store.upsert_worker({"id": wid, "serial": wid, "ip": "127.0.0.1", "token": "t", "ram_gb": 6})
+            self.store.mark_seen(wid, True, now=now)
+        stopped = []
+        bad = self.MOTO.replace("health: 2", "health: 3")
+        got = c.battery_once(self.store, read=lambda s: c.parse_battery(bad if s == "P2" else self.MOTO),
+                             stop=stopped.append, now=now)
+        self.assertEqual(got, {"P2": "health OVERHEAT"})
+        self.assertEqual(stopped, ["P2"])
+        w = {x["id"]: x for x in self.store.workers()}
+        self.assertTrue(c.is_available(w["P1"], now))
+        self.assertFalse(c.is_available(w["P2"], now))
+        self.assertEqual(len(c.battery_report(self.store)), 2)
 
 
 if __name__ == "__main__":

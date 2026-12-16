@@ -5,6 +5,8 @@
 # Kill switch:  su -c touch /data/geeg/disable   (stops it within 15 s and keeps it off after reboots)
 # Settings:     /data/geeg/serve.conf  (MODEL=..., THREADS=4, CPUMASK=f0, CTX=4096, LOADMODE=mmap, HOST=0.0.0.0)
 # mlock is ignored unless ALLOW_MLOCK=1: a locked model starved Android and froze P8 and the N30.
+# Heat guard: CPU >= 85 C or battery >= 45 C pauses the model server (SIGSTOP, so the running job waits) and
+# writes $G/cooling; below 70 C CPU and 40 C battery it resumes. Works without the laptop.
 # Memory guard: MemAvailable under MINFREE_KB (300 MB) for 30 s stops the model server and waits 5 min.
 #               HOST unset: bind the Wi-Fi address only. HOST=0.0.0.0: also reachable over USB through
 #               `adb forward` (the phones stay on USB; ~2x faster than Wi-Fi in the RPC test).
@@ -27,6 +29,20 @@ G=/data/geeg
     HOST=""; [ -f $G/serve.conf ] && HOST=$(sed -n 's/^HOST="*\([0-9.]*\)"*$/\1/p' $G/serve.conf)
     [ -n "$HOST" ] && IP=$HOST   # fixed bind address: no restart when Wi-Fi changes, starts without Wi-Fi
     PID=$(pgrep -f "$G/bin/llama-server" | head -1)
+    # heat guard (CPU in m°C; zones may report d°C or °C)
+    # hottest real sensor; lmh-dcvs and *limit* zones hold a limit, not a temperature
+    C=0; for z in /sys/class/thermal/thermal_zone*; do case "$(cat $z/type 2>/dev/null)" in *lmh*|*limit*|*ibat*|*vbat*|*soc*|battery) continue ;; esac
+      v=$(cat $z/temp 2>/dev/null); [ -n "$v" ] && [ "$v" -gt "$C" ] 2>/dev/null && C=$v; done
+    [ "$C" -le 150 ] && C=$((C*1000)); [ "$C" -le 1500 ] && C=$((C*100))
+    B=$(cat /sys/class/power_supply/battery/temp 2>/dev/null); B=${B:-0}
+    if [ ! -f $G/cooling ] && { [ "$C" -ge 85000 ] || [ "$B" -ge 450 ]; }; then
+      touch $G/cooling; chmod 644 $G/cooling; [ -n "$PID" ] && kill -STOP $PID
+      echo "$(date) heat guard: cpu ${C} m°C battery ${B} d°C, model server paused" >> $LOG
+    elif [ -f $G/cooling ] && [ "$C" -lt 70000 ] && [ "$B" -lt 400 ]; then
+      rm -f $G/cooling; [ -n "$PID" ] && kill -CONT $PID
+      echo "$(date) heat guard: cpu ${C} m°C battery ${B} d°C, resumed" >> $LOG
+    fi
+    if [ -f $G/cooling ]; then sleep 15; continue; fi
     MINFREE_KB=300000; [ -f $G/serve.conf ] && M=$(sed -n 's/^MINFREE_KB=\([0-9]*\)$/\1/p' $G/serve.conf) && [ -n "$M" ] && MINFREE_KB=$M
     AVAIL=$(sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p' /proc/meminfo)
     if [ -n "$PID" ] && [ -n "$AVAIL" ] && [ "$AVAIL" -lt "$MINFREE_KB" ]; then

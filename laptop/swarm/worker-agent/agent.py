@@ -19,12 +19,15 @@ import sqlite3
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
 HOME = Path.home()
-CONF = json.loads((HOME / "geeg" / "agent.json").read_text())
+_CF = HOME / "geeg" / "agent.json"
+CONF = json.loads(_CF.read_text()) if _CF.exists() else {}  # empty only in tests
+COOLING_FLAG = Path("/data/geeg/cooling")  # set by the phone's watchdog (geeg-worker.sh) when it is too hot
 WORK = HOME / "work"
 DB = HOME / "geeg" / "log.db"
 UA = "Mozilla/5.0 (Linux; Android 10) geeg-worker"
@@ -40,6 +43,19 @@ def post(url: str, body: dict, token: str | None = None, timeout: float = 30) ->
         return json.loads(r.read() or b"{}")
 
 
+def llm_post(body: dict, timeout: float = 900, wait_s: float = 600) -> dict:
+    """Ask the phone's model server; if it is down for a while (memory guard, cooling), wait for it to come back
+    instead of failing the job."""
+    end = time.time() + wait_s
+    while True:
+        try:
+            return post(CONF["llm"] + "/v1/chat/completions", body, CONF["token"], timeout=timeout)
+        except urllib.error.URLError as e:
+            if isinstance(e, urllib.error.HTTPError) or time.time() > end:
+                raise
+            time.sleep(20)
+
+
 class Run:
     """One task: collects tools used, tokens and timings for the log."""
 
@@ -50,9 +66,8 @@ class Run:
         self.tools.append({"tool": name, "detail": detail[:300], "at": round(time.time(), 1)})
 
     def llm(self, messages: list[dict], max_tokens: int = 700, temperature: float = 0.3) -> str:
-        r = post(CONF["llm"] + "/v1/chat/completions",
-                 {"messages": messages, "max_tokens": max_tokens, "temperature": temperature,
-                  "chat_template_kwargs": {"enable_thinking": False}}, CONF["token"], timeout=900)
+        r = llm_post({"messages": messages, "max_tokens": max_tokens, "temperature": temperature,
+                      "chat_template_kwargs": {"enable_thinking": False}})
         t = r.get("timings", {})
         self.prompt_tokens += int(t.get("prompt_n", 0))
         self.gen_tokens += int(t.get("predicted_n", 0))
@@ -252,9 +267,8 @@ def reasoning(run: Run, task: dict) -> dict:
     think = task["template"] == "think"
     msgs = [{"role": "system", "content": "Solve the problem. Be careful and check your work. "
              "End with one line: 'ANSWER: <answer>'."}, {"role": "user", "content": task["prompt"]}]
-    r = post(CONF["llm"] + "/v1/chat/completions",
-             {"messages": msgs, "max_tokens": 2500 if think else 700, "temperature": 0.2,
-              "chat_template_kwargs": {"enable_thinking": think}}, CONF["token"], timeout=1500)
+    r = llm_post({"messages": msgs, "max_tokens": 2500 if think else 700, "temperature": 0.2,
+                  "chat_template_kwargs": {"enable_thinking": think}}, timeout=1500)
     t = r.get("timings", {})
     run.prompt_tokens += int(t.get("prompt_n", 0)); run.gen_tokens += int(t.get("predicted_n", 0))
     run.gen_time += float(t.get("predicted_ms", 0)) / 1000
@@ -314,6 +328,10 @@ def work(task: dict) -> dict:
     run = Run()
     cwd = WORK / str(task["task"])
     cwd.mkdir(parents=True, exist_ok=True)
+    (cwd / "packet.json").write_text(json.dumps(task))  # what this job was given; removed by finish()
+    for fl in (task.get("extra") or {}).get("files") or []:  # task files from the packet
+        name = re.sub(r"[^A-Za-z0-9._-]", "_", str(fl.get("name", "")))[:100].lstrip(".") or "file"
+        (cwd / name).write_text(str(fl.get("text", "")))
     t0 = time.time()
     try:
         if task["type"] == "research":
@@ -339,13 +357,38 @@ def work(task: dict) -> dict:
                 out["prompt_tokens"], out["gen_tokens"], out["gen_tps"], out["seconds"], cpu, bat,
                 int(bool(out["ok"])), int(bool(out["verified"])), str(out["result"])[:50000], time.time()))
     db.commit()
+    db.close()
     return out
+
+
+def llm_up() -> bool:
+    try:
+        req = urllib.request.Request(CONF["llm"] + "/health", headers={"Authorization": f"Bearer {CONF['token']}"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return json.loads(r.read()).get("status") == "ok"
+    except Exception:
+        return False
+
+
+def ready() -> bool:
+    """Take work only when the model server answers (the memory guard may have stopped it) and the phone
+    isn't cooling down."""
+    return llm_up() and not COOLING_FLAG.exists()
+
+
+def finish(task: dict, cwd: Path) -> None:
+    """A job's packet and inputs don't outlive it: only the log row and the result are kept."""
+    import shutil
+    shutil.rmtree(cwd, ignore_errors=True)
 
 
 def main() -> None:
     url, me = CONF["coordinator"], {"id": CONF["id"]}
     idle = 5
     while not (HOME / "geeg" / "agent.disable").exists():
+        if not ready():
+            time.sleep(20)
+            continue
         try:
             task = post(url + "/agent/next", me, CONF["token"])
         except Exception:
@@ -355,12 +398,14 @@ def main() -> None:
             time.sleep(idle)
             continue
         out = work(task)
+        finish(task, WORK / str(task["task"]))
         for _ in range(20):  # keep the result until the coordinator has it
             try:
                 post(url + "/agent/result", {**me, **out}, CONF["token"])
                 db = log_db()
                 db.execute("UPDATE log SET sent=1 WHERE task=?", (task["task"],))
                 db.commit()
+                db.close()
                 break
             except Exception:
                 time.sleep(15)

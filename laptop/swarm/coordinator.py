@@ -86,6 +86,9 @@ CREATE TABLE IF NOT EXISTS tasks (
 CREATE TABLE IF NOT EXISTS task_events (
   task_id INTEGER, at REAL, from_state TEXT, to_state TEXT, note TEXT);
 CREATE INDEX IF NOT EXISTS tasks_state ON tasks(state);
+CREATE TABLE IF NOT EXISTS battery_log (
+  worker TEXT, at REAL, health TEXT, status INTEGER, level INTEGER, temp_c REAL, voltage_mv INTEGER,
+  charge_counter INTEGER, cycles INTEGER, flagged INTEGER, why TEXT);
 """
 
 
@@ -101,7 +104,7 @@ class Store:
             self.db.executescript(SCHEMA)
             have = {r[1] for r in self.db.execute("PRAGMA table_info(workers)")}
             for col, typ in (("cpu_c", "REAL"), ("batt_c", "REAL"), ("mem_mb", "INTEGER"),
-                             ("cooling", "INTEGER DEFAULT 0"), ("vitals_at", "REAL")):
+                             ("cooling", "INTEGER DEFAULT 0"), ("vitals_at", "REAL"), ("battery_flag", "TEXT")):
                 if col not in have:  # databases made before heat-aware routing
                     self.db.execute(f"ALTER TABLE workers ADD COLUMN {col} {typ}")
 
@@ -300,14 +303,15 @@ def heartbeat_once(store: Store, fetch=http_json, forward=ensure_forwards):
             store.mark_seen(w["id"], False, str(e)[:200])
 
 
-# Heat and memory limits for handing out work. A phone over a limit is "cooling": it gets no new task until
-# it is COOL_DROP_C under the CPU limit and BATT_DROP_C under the battery limit again (and has the free RAM back),
-# so it doesn't flap. The battery drop is small: a phone at rest sits at 30-35 C.
-HOT_CPU_C, HOT_BATT_C, MIN_FREE_MB, COOL_DROP_C, BATT_DROP_C = 85.0, 42.0, 400, 10.0, 3.0
+# Heat and memory limits for handing out work, the same as the phone's own heat guard (geeg-worker.sh): a phone at
+# 85 C CPU or 45 C battery, or under 400 MB free, is "cooling" and gets no new task until it is under 70 C CPU and
+# 40 C battery again (and has the RAM back), so it doesn't flap.
+HOT_CPU_C, HOT_BATT_C, COOL_CPU_C, COOL_BATT_C, MIN_FREE_MB = 85.0, 45.0, 70.0, 40.0, 400
 VITALS_EVERY_S = 30
 # run as root (all workers are rooted): some phones hide thermal zones or the battery from the shell user.
 # Labelled, so a value that can't be read doesn't shift the others.
-VITALS_CMD = ("su -c 'M=0; for z in /sys/class/thermal/thermal_zone*/temp; do v=$(cat $z 2>/dev/null); "
+VITALS_CMD = ("su -c 'M=0; for z in /sys/class/thermal/thermal_zone*; do case $(cat $z/type 2>/dev/null) in "
+              "*lmh*|*limit*|*ibat*|*vbat*|*soc*|battery) continue ;; esac; v=$(cat $z/temp 2>/dev/null); "
               "[ -n \"$v\" ] && [ \"$v\" -gt \"$M\" ] 2>/dev/null && M=$v; done; "
               "echo c=$M b=$(cat /sys/class/power_supply/battery/temp 2>/dev/null) "
               "m=$(sed -n \"s/^MemAvailable: *\\([0-9]*\\).*/\\1/p\" /proc/meminfo)'")
@@ -315,8 +319,8 @@ VITALS_CMD = ("su -c 'M=0; for z in /sys/class/thermal/thermal_zone*/temp; do v=
 
 def is_cooling(v: dict, was_cooling: bool) -> bool:
     cpu, batt, mem = v.get("cpu_c"), v.get("batt_c"), v.get("mem_mb")
-    cd, bd = (COOL_DROP_C, BATT_DROP_C) if was_cooling else (0.0, 0.0)
-    hot = (cpu is not None and cpu > HOT_CPU_C - cd) or (batt is not None and batt > HOT_BATT_C - bd)
+    cpu_lim, batt_lim = (COOL_CPU_C, COOL_BATT_C) if was_cooling else (HOT_CPU_C, HOT_BATT_C)
+    hot = (cpu is not None and cpu >= cpu_lim) or (batt is not None and batt >= batt_lim)
     return hot or (mem is not None and mem < MIN_FREE_MB)
 
 
@@ -356,9 +360,85 @@ def vitals_once(store, read=read_vitals) -> dict:
     return out
 
 
+# ---- battery health, hourly ----
+BATTERY_EVERY_S = 3600
+HEALTH = {"1": "UNKNOWN", "2": "GOOD", "3": "OVERHEAT", "4": "DEAD", "5": "OVER_VOLTAGE", "6": "FAILURE", "7": "COLD"}
+BATT_STOP_C, VOLT_MIN_MV, VOLT_MAX_MV = 50.0, 3300, 4550
+
+
+def parse_battery(out: str) -> dict:
+    """`dumpsys battery` -> the fields we keep. Cycle count only where the phone exposes it."""
+    def field(name):
+        m = re.search(rf"^\s*{name}:\s*(-?\d+)", out or "", re.M | re.I)
+        return int(m.group(1)) if m else None
+    h = field("health")
+    b = {"health": HEALTH.get(str(h), str(h)) if h is not None else None, "status": field("status"),
+         "level": field("level"), "voltage_mv": field("voltage"), "charge_counter": field("Charge counter"),
+         "cycles": field("cycle count")}
+    t = field("temperature")
+    b["temp_c"] = t / 10 if t is not None else None
+    return b
+
+
+def battery_problem(b: dict) -> str | None:
+    if b.get("health") and b["health"] != "GOOD":
+        return f"health {b['health']}"
+    if b.get("temp_c") is not None and b["temp_c"] >= BATT_STOP_C:
+        return f"battery {b['temp_c']} C"
+    v = b.get("voltage_mv")
+    if v and not VOLT_MIN_MV <= v <= VOLT_MAX_MV:
+        return f"voltage {v} mV"
+    return None
+
+
+def read_battery(serial: str, run=subprocess.run) -> dict:
+    r = run([ADB, "-s", serial, "shell", "dumpsys battery"], capture_output=True, text=True, timeout=15,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return parse_battery(r.stdout) if r.returncode == 0 else {}
+
+
+def stop_worker(serial: str, run=subprocess.run):
+    """Same kill switch as by hand: the worker script stops the model server and stays off across reboots."""
+    run([ADB, "-s", serial, "shell", "su -c 'touch /data/geeg/disable'"], capture_output=True, timeout=15,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def battery_once(store, read=read_battery, stop=stop_worker, now: float | None = None) -> dict:
+    """Log each phone's battery; a phone whose battery looks failing is stopped and flagged for cfg."""
+    now = now or time.time()
+    flagged = {}
+    for w in store.workers():
+        if not w.get("serial"):
+            continue
+        try:
+            b = read(w["serial"])
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if not b:
+            continue
+        why = battery_problem(b)
+        with store.lock:
+            store.db.execute("INSERT INTO battery_log VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                             (w["id"], now, b["health"], b["status"], b["level"], b["temp_c"], b["voltage_mv"],
+                              b["charge_counter"], b["cycles"], int(bool(why)), why))
+            if why:
+                store.db.execute("UPDATE workers SET battery_flag=? WHERE id=?", (why, w["id"]))
+        if why:
+            stop(w["serial"])
+            flagged[w["id"]] = why
+    return flagged
+
+
+def battery_report(store) -> list[dict]:
+    with store.lock:
+        return [dict(r) for r in store.db.execute(
+            "SELECT b.* FROM battery_log b JOIN (SELECT worker, MAX(at) at FROM battery_log GROUP BY worker) l "
+            "ON b.worker=l.worker AND b.at=l.at ORDER BY b.worker")]
+
+
 def is_available(w: dict, now: float) -> bool:
     return (bool(w["healthy"]) and w["last_seen"] is not None and now - w["last_seen"] < STALE_S
-            and not w.get("cooling"))
+            and not w.get("cooling") and not w.get("battery_flag"))
 
 
 def build_chat_request(req: dict) -> dict:
@@ -375,15 +455,21 @@ def build_chat_request(req: dict) -> dict:
 class Dispatcher:
     """Moves queued tasks onto free healthy workers, one task per worker at a time."""
 
-    def __init__(self, store: Store, fetch=http_json, backoff_s: float = 15):
+    def __init__(self, store: Store, fetch=http_json, backoff_s: float = 15, max_busy: int | None = None,
+                 other_busy=lambda: set()):
         self.store, self.fetch, self.backoff_s = store, fetch, backoff_s
+        # at most max_busy phones work at once, counting the agent jobs (other_busy) too
+        self.max_busy = max_busy if max_busy is not None else int(os.environ.get("GEEG_MAX_BUSY", "5"))
+        self.other_busy = other_busy
 
     def tick(self, now: float | None = None) -> list[threading.Thread]:
         now = now or time.time()
         workers = {w["id"]: w for w in self.store.workers(with_token=True)}
-        busy = self.store.busy_workers()
+        busy = self.store.busy_workers() | set(self.other_busy())
         started = []
         for t in self.store.next_queued(now):
+            if len(busy & {wid for wid in workers if not wid[:1] in "LC"}) >= self.max_busy:
+                break
             free = [w for wid, w in workers.items() if wid not in busy and is_available(w, now)
                     and (not t["want_worker"] or wid == t["want_worker"])]
             if not free:
@@ -466,6 +552,8 @@ def make_handler(store: Store, token: str, hub: AgentHub | None = None):
                     return self.send(200, t) if t else self.send(404, {"error": "no such task"})
                 if parts == ["agent", "scorecard"]:
                     return self.send(200, hub.scorecard())
+                if parts == ["agent", "battery"]:
+                    return self.send(200, battery_report(store))
             if parts == ["workers"]:
                 now = time.time()
                 return self.send(200, [dict(w, available=is_available(w, now)) for w in store.workers()])
@@ -553,11 +641,14 @@ def main() -> int:
         store.upsert_worker(w)
     print(f"recovered {store.recover()} in-flight task(s)")
     stop = threading.Event()
-    disp = Dispatcher(store)
+    hub_ref = {}
+    disp = Dispatcher(store, other_busy=lambda: hub_ref["hub"].busy() if "hub" in hub_ref else set())
     threading.Thread(target=loop, args=(lambda: heartbeat_once(store), HEARTBEAT_S, stop), daemon=True).start()
     threading.Thread(target=loop, args=(lambda: vitals_once(store), VITALS_EVERY_S, stop), daemon=True).start()
+    threading.Thread(target=loop, args=(lambda: battery_once(store), BATTERY_EVERY_S, stop), daemon=True).start()
     threading.Thread(target=loop, args=(disp.tick, 1, stop), daemon=True).start()
-    hub = AgentHub(store.db, store.lock, lambda: store.workers(with_token=True))
+    hub = AgentHub(store.db, store.lock, lambda: store.workers(with_token=True), other_busy=store.busy_workers)
+    hub_ref["hub"] = hub
     srv = ThreadingHTTPServer((HOST, PORT), make_handler(store, token, hub))
     if HOST != "127.0.0.1":  # phones reach the coordinator over USB: adb reverse -> laptop 127.0.0.1
         lo = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(store, token, hub))

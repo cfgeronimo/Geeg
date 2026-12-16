@@ -22,6 +22,11 @@ SWAPPINESS=""; BIGMASK=""; CORECTL_CPU=""; CORECTL_MIN=""; CHARGE=none; CHG_LOW=
   # Qualcomm core_ctl parks big cores when idle; a parked core is dropped from llama-server's
   # affinity mask and never given back (seen on P3: mask f0 became 30). Keep the big cluster up.
   [ -n "$CORECTL_CPU" ] && echo "$CORECTL_MIN" > /sys/devices/system/cpu/cpu$CORECTL_CPU/core_ctl/min_cpus
+  # Motorola: the adaptive-charge module holds the battery between these levels (it starts again under the low one)
+  if [ "$CHARGE" = moto ]; then
+    M=/sys/module/qpnp_adaptive_charge/parameters
+    echo "$CHG_HIGH" > $M/upper_limit; echo "$((CHG_HIGH-5))" > $M/lower_limit
+  fi
   # Pixels: the charger driver holds the battery between these levels itself
   if [ "$CHARGE" = pixel ]; then
     C=/sys/devices/platform/soc/soc:google,charger
@@ -51,9 +56,13 @@ SWAPPINESS=""; BIGMASK=""; CORECTL_CPU=""; CORECTL_MIN=""; CHARGE=none; CHG_LOW=
     done
     # OnePlus: no native limit, so switch charging off at CHG_HIGH and back on at CHG_LOW
     if [ "$CHARGE" = oneplus ]; then
-      L=$(cat /sys/class/power_supply/battery/capacity); E=/sys/class/power_supply/battery/charging_enabled
-      if [ "$L" -ge "$CHG_HIGH" ] && [ "$(cat $E)" = 1 ]; then echo 0 > $E; echo "$(date) battery $L%: charging off" >> $LOG; fi
-      if [ "$L" -le "$CHG_LOW" ] && [ "$(cat $E)" = 0 ]; then echo 1 > $E; echo "$(date) battery $L%: charging on" >> $LOG; fi
+      # The gauge can stick at 100% while the battery drains (seen on P1: "100%" at 3.3 V), so the voltage
+      # decides too: charging goes off only at CHG_HIGH% and 4.0 V or more, and back on at CHG_LOW% or under 3.75 V.
+      B=/sys/class/power_supply/battery; L=$(cat $B/capacity); E=$B/charging_enabled
+      V=$(cat $B/voltage_now); V=$((V/1000))
+      if [ "$L" -ge "$CHG_HIGH" ] && [ "$V" -ge 4000 ] && [ "$(cat $E)" = 1 ]; then echo 0 > $E; echo "$(date) battery $L% $V mV: charging off" >> $LOG; fi
+      if { [ "$L" -le "$CHG_LOW" ] || [ "$V" -lt 3750 ]; } && [ "$(cat $E)" = 0 ]; then
+        echo 1 > $E; [ -f $B/input_suspend ] && echo 0 > $B/input_suspend; echo "$(date) battery $L% $V mV: charging on" >> $LOG; fi
     fi
     # Wi-Fi watchdog: some phones (OnePlus seen) drop Wi-Fi and do not come back on their own;
     # after 3 checks (90 s) with no address, switch Wi-Fi off and on again

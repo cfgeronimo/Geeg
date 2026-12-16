@@ -33,6 +33,10 @@ TEMPLATES = {
     "multistep": ["search-code-cite"],
 }
 EXPLORE = 0.1
+# Never run every phone flat out: at most MAX_BUSY phones work at once (agent jobs and chat jobs together), and
+# while the cap is reached a phone that just finished rests REST_S before its next job, so the work rotates.
+MAX_BUSY = int(os.environ.get("GEEG_MAX_BUSY", "5"))
+REST_S = float(os.environ.get("GEEG_REST_S", "60"))
 ARCHIVE = Path(os.environ.get("GEEG_ARCHIVE", r"D:\Geeg\archive"))
 
 SCHEMA = """
@@ -48,10 +52,44 @@ CREATE INDEX IF NOT EXISTS agent_tasks_state ON agent_tasks(state);
 """
 
 
+# A job reaches a worker phone as a task-scoped packet: the task, one playbook section and task files. Nothing
+# personal (memory items, contacts, mail, N30 keys) ever goes to a worker; only these fields pass.
+PACKET_EXTRA = ("hidden_tests", "template", "suite", "playbook", "files")
+PERSONAL_TAGS = {"personal", "private", "contact", "contacts", "mail", "email", "memory", "key", "secret", "n30"}
+
+
+def is_personal(item) -> bool:
+    tags = item.get("tags") if isinstance(item, dict) else None
+    return bool(tags) and bool({str(t).lower() for t in tags} & PERSONAL_TAGS)
+
+
+def build_packet(task: dict, extra: dict) -> dict:
+    """The only way a job is shaped for a worker: an allow-list of fields, personal-tagged items dropped."""
+    x = {}
+    for k in PACKET_EXTRA:
+        if k not in extra:
+            continue
+        v = extra[k]
+        if k == "files":
+            v = [f for f in v if isinstance(f, dict) and not is_personal(f)
+                 and set(f) <= {"name", "text", "tags"}]
+            v = [{"name": str(f.get("name", ""))[:200], "text": str(f.get("text", ""))[:100000]} for f in v]
+        elif k == "playbook":
+            if is_personal(v):
+                continue
+            v = str(v.get("text", "") if isinstance(v, dict) else v)[:20000]
+        x[k] = v
+    return {"task": task["id"], "type": task["type"], "prompt": task["prompt"], "template": task["template"],
+            "root": bool(task["root"]), "model": task.get("model"), "extra": x}
+
+
 class AgentHub:
     def __init__(self, db: sqlite3.Connection, lock: threading.RLock, workers=lambda: [],
-                 archive: Path | None = ARCHIVE, rng=random.random):
+                 archive: Path | None = ARCHIVE, rng=random.random, other_busy=lambda: set(),
+                 max_busy: int = MAX_BUSY, rest_s: float = REST_S):
         self.db, self.lock, self.workers, self.archive, self.rng = db, lock, workers, archive, rng
+        self.other_busy, self.max_busy, self.rest_s = other_busy, max_busy, rest_s
+        self.last_done: dict[str, float] = {}
         with self.lock:
             self.db.executescript(SCHEMA)
             if "extra" not in {r[1] for r in self.db.execute("PRAGMA table_info(agent_tasks)")}:
@@ -71,6 +109,8 @@ class AgentHub:
         if t not in TEMPLATES or not isinstance(body.get("prompt"), str) or not body["prompt"].strip():
             raise ValueError("need type " + "|".join(TEMPLATES) + " and a prompt")
         extra = body.get("extra") or {}
+        if is_personal(body) or (isinstance(extra, dict) and is_personal(extra)):
+            raise ValueError("personal-tagged work is not sent to worker phones")
         if not isinstance(extra, dict) or (extra.get("template") and extra["template"] not in TEMPLATES[t]):
             raise ValueError("extra must be an object; extra.template one of " + ",".join(TEMPLATES[t]))
         now = time.time()
@@ -130,9 +170,25 @@ class AgentHub:
             return others[int(self.rng() * len(others)) % len(others)]
         return best
 
+    def busy(self) -> set:
+        """Phones working right now: running agent jobs plus whatever the coordinator's chat dispatcher runs."""
+        with self.lock:
+            mine = {r[0] for r in self.db.execute("SELECT worker FROM agent_tasks WHERE state='running'")}
+        return mine | set(self.other_busy())
+
+    def may_start(self, wid: str, now: float) -> bool:
+        busy = self.busy() - {wid}
+        if len(busy) >= self.max_busy:
+            return False
+        if len(busy) >= self.max_busy - 1 and now - self.last_done.get(wid, 0) < self.rest_s:
+            return False  # last free slot: let a rested phone have it
+        return True
+
     # ---- phone side ----
     def next_for(self, w: dict) -> dict:
         now = time.time()
+        if w.get("cooling") or w.get("battery_flag") or not self.may_start(w["id"], now):
+            return {}
         with self.lock:
             r = self.db.execute(
                 "SELECT * FROM agent_tasks WHERE state='pending' AND (want_worker IS NULL OR want_worker=?) "
@@ -146,12 +202,13 @@ class AgentHub:
             tpl = extra.get("template") or self.choose_template(w["id"], r["type"], w.get("model"))
             self.db.execute("UPDATE agent_tasks SET state='running', worker=?, model=?, template=?, updated=? "
                             "WHERE id=?", (w["id"], w.get("model"), tpl, now, r["id"]))
-        return {"task": r["id"], "type": r["type"], "prompt": r["prompt"], "template": tpl,
-                "root": bool(r["root"]), "model": w.get("model"), "extra": extra}
+        return build_packet({"id": r["id"], "type": r["type"], "prompt": r["prompt"], "template": tpl,
+                             "root": r["root"], "model": w.get("model")}, extra)
 
     def result(self, w: dict, body: dict) -> dict:
         tid = int(body.get("task") or 0)
         now = time.time()
+        self.last_done[w["id"]] = now
         with self.lock:
             r = self.db.execute("SELECT * FROM agent_tasks WHERE id=? AND worker=?", (tid, w["id"])).fetchone()
             if not r:
