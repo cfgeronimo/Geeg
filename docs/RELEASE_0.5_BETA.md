@@ -27,12 +27,11 @@ N30 thread's own tests and farm gate stand.
    and no call running. The N30 thread does this.
 
 ## Not in it yet
-- Laptop "mind chat" side branch: the new desktop look, desk_api.py and laptop_model.py. Only part
-  of it reached the laptop line. The laptop thread is to say whether it is replaced or still due.
 - Bake-off model picks: these wait on the bake-off and cfg's yes.
 - Merging into main and tagging: cfg's yes (plan step 6).
 
 ## Checks done in the cloud
 - Every line merged. The only conflicts were in docs, and both sides were kept.
-- Laptop and swarm Python tests: 1258 pass. 3 steering tests fail in the full run but pass on their
-  own (9 of 9), which points to a timing-sensitive test rather than a broken merge.
+- Laptop and swarm Python tests: 1269 pass (8 skipped) after the laptop thread fixed 3 steering
+  tests that broke when run after other tests.
+- The laptop's old "mind chat" side branch is replaced by the main line and stays out.
