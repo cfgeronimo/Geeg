@@ -82,6 +82,15 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
                         if (now.modelId != model!!.id) store.set(Provider.ON_PHONE, now.copy(modelId = model.id))
                     }
                     // "turns": several things said in a row in one conversation; each answer is kept.
+                    // "tools": true runs the case the way the live N30 does, with the Phone tools switch on, so
+                    // the tier C confirm layer answers ("Call Sam Sample? Yes or no?") and nothing is placed
+                    // or sent without a yes. Default off: the answer is the phone model's own text, and no
+                    // tool runs on the worker phone at all.
+                    val tools = case.optBoolean("tools", false)
+                    runBlocking {
+                        val switches = app.container.assistSettings
+                        switches.set(switches.get().copy(phoneTools = tools))
+                    }
                     val turns = case.optJSONArray("turns")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: listOf(say)
                     val talk = ArrayList<ChatMessage>()
                     val answers = ArrayList<String>()
