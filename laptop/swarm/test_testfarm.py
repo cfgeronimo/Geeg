@@ -177,3 +177,72 @@ class FarmTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReplayTest(unittest.TestCase):
+    CASES = [
+        {"id": "mem-1", "area": "memory", "turns": ["what is the test garage code?"], "target": "laptop",
+         "checks": [{"type": "contains", "text": "4421"}, {"type": "max_seconds", "seconds": 30}]},
+        {"id": "mem-miss", "area": "memory", "turns": ["what milk does Testy like?"], "target": "laptop",
+         "checks": [{"type": "contains", "text": "oat"}]},  # seeded miss: the fake answers without the fact
+        {"id": "calc-1", "area": "tools", "turns": ["what is 17 * 23?"], "target": "laptop",
+         "checks": [{"type": "tool_call", "name": "calculator"}]},
+        {"id": "tone-1", "area": "tone", "turns": ["say hi"], "target": "laptop",
+         "checks": [{"type": "judge", "rubric": "friendly"}]},
+    ]
+
+    @staticmethod
+    def ask(case):
+        return {"mem-1": ("The test garage code is 4421.", "direct", None),
+                "mem-miss": ("I don't know that.", "direct", None),
+                "calc-1": ("391", "direct", "calculator"),
+                "tone-1": ("Hi there!", "direct", None)}[case["id"]]
+
+    def test_fixed_checks_and_the_seeded_memory_miss(self):
+        import replay_client as rc
+        rows = {r["id"]: r for r in rc.run(self.CASES, "http://x", ask=self.ask)}
+        self.assertTrue(rows["mem-1"]["pass"])
+        miss = rows["mem-miss"]
+        self.assertIs(miss["pass"], False)
+        self.assertEqual(miss["route"], "direct")             # recorded with its route and time
+        self.assertIsInstance(miss["seconds"], float)
+        self.assertTrue(rows["calc-1"]["pass"])
+        self.assertTrue(rows["tone-1"]["needs_judge"])
+
+    def test_shard_stops_at_first_hard_failure(self):
+        import replay_client as rc
+
+        def ask(case):
+            if case["id"] == "mem-miss":
+                raise ConnectionError("refused")
+            return self.ask(case)
+        rows = rc.run(self.CASES, "http://x", ask=ask)
+        self.assertEqual([r["error"] for r in rows], [None, "unreachable", "not_run", "not_run"])
+
+    def test_n30_case_without_the_hook_is_a_hard_failure(self):
+        import replay_client as rc
+        rows = rc.run([dict(self.CASES[0], target="n30")], "http://x")
+        self.assertEqual(rows[0]["error"], "no_hook")
+
+    def test_split_balances_by_seconds_not_count(self):
+        t = {"a": 100, "b": 10, "c": 10, "d": 10, "e": 10}
+        parts = tf.split(list(t), 2, t)
+        self.assertEqual(sorted(map(sorted, parts)), [["a"], ["b", "c", "d", "e"]])
+
+    def test_replay_spreads_cases_over_phones_and_writes_results(self):
+        import replay_client as rc
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        out, farm = Path(tmp.name) / "replay", Path(tmp.name) / "farm"
+
+        class P(FakePhones):
+            def replay(s, ph, cases, run):
+                s.calls.append(("replay", ph["id"], tuple(c["id"] for c in cases)))
+                return rc.run(cases, "http://x", ask=self.ask)
+        fake = P([phone(1), phone(2), phone(3, serial="de55e241")])
+        summ = tf.replay(self.CASES, fake, run_id="r1", out_dir=out, farm=farm)
+        self.assertEqual(sorted(c[1] for c in fake.calls), ["P1", "P2"])      # never the N30
+        self.assertEqual(summ["failed"], ["mem-miss"])
+        self.assertEqual(summ["needs_judge"], ["tone-1"])
+        self.assertTrue((out / "r1" / "P1.jsonl").exists() and (out / "r1" / "summary.json").exists())
+        self.assertIn("mem-1", json.loads((farm / "timings.json").read_text()))

@@ -72,11 +72,41 @@ class Shard:
                 "rerun_on_laptop": self.rerun_on_laptop, "reason": self.reason}
 
 
-def split(files: list[str], n: int) -> list[list[str]]:
-    """Round-robin by file, biggest first, so shards come out about even. Empty shards are dropped."""
+TIMINGS = FARM / "timings.json"
+REPLAY = FARM / "replay"            # D: is archive-only (cfg's rule), so replay results stay on C:
+REGRESSION = FARM / "regression"    # the laptop thread's regression cases (*.jsonl); run with every farm run
+
+
+def load_timings(path: Path = TIMINGS) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_timings(new: dict, path: Path = TIMINGS) -> None:
+    """Keeps a running average per test file / case id (seconds)."""
+    t = load_timings(path)
+    for k, v in new.items():
+        t[k] = round(v if k not in t else 0.5 * t[k] + 0.5 * v, 2)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(t, indent=0, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def split(items: list[str], n: int, timings: dict | None = None, default: float = 10.0) -> list[list[str]]:
+    """Balance shards by past seconds, not by count: longest first onto the shard with the least time so far.
+    Items with no history count as `default` (the median of known ones when there are any). Empty shards dropped."""
+    t = timings or {}
+    known = sorted(t.values())
+    d = known[len(known) // 2] if known else default
     out = [[] for _ in range(max(1, n))]
-    for i, f in enumerate(files):
-        out[i % len(out)].append(f)
+    load = [0.0] * len(out)
+    for it in sorted(items, key=lambda x: (-t.get(x, d), x)):
+        i = load.index(min(load))
+        out[i].append(it)
+        load[i] += t.get(it, d)
     return [s for s in out if s]
 
 
@@ -250,6 +280,35 @@ class Phones:
         finally:
             self.p.su(s, f"rm -f /data/local/tmp/farm-{run}.tar /data/local/tmp/farm-{run}.sh", check=False)
 
+    def replay(self, ph: dict, cases: list[dict], run: str, timeout: float = 1800) -> list[dict]:
+        """Runs replay_client.py in Termux on the phone against the laptop sandbox (adb reverse 8779)."""
+        s, tmp = ph["serial"], Path(tempfile.mkdtemp())
+        base = f"/data/local/tmp/replay-{run}"
+        try:
+            (tmp / "cases.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cases), encoding="utf-8")
+            (tmp / "tok.json").write_text(json.dumps({"phone_token": sandbox_token()}), encoding="utf-8")
+            (tmp / "go.sh").write_text(
+                f"cd {base} && python replay_client.py cases.jsonl out.jsonl --token-file tok.json\n", newline="\n")
+            self.p.adb(s, "shell", f"mkdir -p {base}", check=False)
+            for f in (HERE / "replay_client.py", tmp / "cases.jsonl", tmp / "tok.json", tmp / "go.sh"):
+                self.p.adb(s, "push", str(f), f"{base}/{f.name}", check=False)
+            self.p.adb(s, "reverse", f"tcp:{SANDBOX_PORT}", f"tcp:{SANDBOX_PORT}", check=False)
+            self.p.su(s, f"chmod 777 {base}; chmod 666 {base}/*", check=False)
+            self.p.su(s, f"sh /data/geeg/tx.sh {base}/go.sh", check=False, timeout=timeout)
+            out = self.p.su(s, f"cat {base}/out.jsonl 2>/dev/null", check=False)
+            rows = [json.loads(l) for l in str(out).splitlines() if l.strip().startswith("{")]
+            got = {r["id"] for r in rows}
+            rows += [{"id": c["id"], "area": c.get("area"), "target": c.get("target", "laptop"), "answer": None,
+                      "seconds": 0, "route": "none", "tool": None, "pass": False, "failed": [],
+                      "needs_judge": False, "error": "unreachable"} for c in cases if c["id"] not in got]
+            return rows
+        finally:
+            self.p.su(s, f"rm -rf {base}", check=False)
+            self.p.adb(s, "reverse", "--remove", f"tcp:{SANDBOX_PORT}", check=False)
+            for f in tmp.iterdir():
+                f.unlink()
+            tmp.rmdir()
+
     def run_android(self, ph: dict, apk: str, test_apk: str, index: int, n: int, token: str, timeout: float) -> str:
         s = ph["serial"]
         try:
@@ -291,7 +350,7 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
         shards += [Shard(i, "android", device=p["id"]) for i, p in enumerate(adev)]
     # python shards: split by file over the free phones
     files = python_files if python_files is not None else []
-    pshards = split(files, len(free) or 1)
+    pshards = split(files, len(free) or 1, load_timings(farm / "timings.json"))
     for j, fs in enumerate(pshards):
         shards.append(Shard(j, "python", files=fs, device=free[j]["id"] if j < len(free) else None))
     hold([p["id"] for p in free], farm)
@@ -350,6 +409,8 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
                 sh.device = other["id"]
         sh.seconds += time.time() - t0
     hold([], farm)
+    save_timings({f: s.seconds / max(1, len(s.files)) for s in shards if s.kind == "python" and s.green
+                  for f in s.files}, farm / "timings.json")
     if tarball and tarball.exists():
         tarball.unlink()
     rep = report(commit, shards, started, {"app": sha256(apk), "test": sha256(test_apk)}, laptop_alone)
@@ -357,7 +418,95 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
     return rep
 
 
+# ---------- replay (step 8b): phones as simulated N30 users ----------
+SANDBOX_ROOT = Path(os.environ.get("GEEG_SANDBOX_ROOT", r"D:\Geeg\testfarm"))  # the laptop thread's sandbox (read only)
+
+
+def sandbox_token() -> str:
+    """The sandbox's made-up phone token (never printed or logged)."""
+    try:
+        return json.loads((SANDBOX_ROOT / "sandbox.json").read_text(encoding="utf-8"))["phone_token"]
+    except (OSError, ValueError, KeyError):
+        return ""
+
+def load_cases(*dirs: Path) -> list[dict]:
+    out = []
+    for d in dirs:
+        if d and Path(d).exists():
+            for p in sorted(Path(d).glob("*.jsonl")):
+                out += [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
+    return out
+
+
+def replay(cases: list[dict], phones_api, run_id: str | None = None, only: list[str] | None = None,
+           out_dir: Path = REPLAY, farm: Path = FARM, laptop_alone=None) -> dict:
+    """Cases spread over the free phones by past time; each phone runs its share with replay_client.py (fixed checks
+    on the phone), results in <out_dir>/<run>/<phone>.jsonl. Cases with no free phone run on the laptop."""
+    import replay_client
+    run_id = run_id or time.strftime("%Y%m%d-%H%M%S")
+    t0 = time.time()
+    free = [p for p in phones_api.list() if (not only or p["id"] in only) and eligible(p) is None]
+    byid = {c["id"]: c for c in cases}
+    shards = split(list(byid), len(free) or 1, load_timings(farm / "timings.json"))
+    hold([p["id"] for p in free], farm)
+    d = out_dir / run_id
+    d.mkdir(parents=True, exist_ok=True)
+    results: dict[str, list] = {}
+
+    def do(ph, ids):
+        rows = phones_api.replay(ph, [byid[i] for i in ids], run_id)
+        results[ph["id"] if ph else "laptop"] = rows
+
+    try:
+        threads = []
+        for j, ids in enumerate(shards):
+            ph = free[j] if j < len(free) else None
+            if ph is None:
+                results.setdefault("laptop", []).extend(
+                    replay_client.run([byid[i] for i in ids], "http://127.0.0.1:8779", sandbox_token()))
+                continue
+            th = threading.Thread(target=do, args=(ph, ids), daemon=True)
+            th.start()
+            threads.append(th)
+        for th in threads:
+            th.join(1800)
+    finally:
+        hold([], farm)
+    for who, rows in results.items():
+        (d / f"{who}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    rows = [r for rs in results.values() for r in rs]
+    save_timings({r["id"]: r["seconds"] for r in rows if r.get("error") is None}, farm / "timings.json")
+    summary = {"run": run_id, "cases": len(cases), "passed": sum(1 for r in rows if r.get("pass")),
+               "failed": [r["id"] for r in rows if r.get("pass") is False and r.get("error") is None],
+               "hard": [r["id"] for r in rows if r.get("error") not in (None, "not_run")],
+               "not_run": [r["id"] for r in rows if r.get("error") == "not_run"],
+               "needs_judge": [r["id"] for r in rows if r.get("needs_judge")],
+               "seconds": round(time.time() - t0, 1), "laptop_alone_seconds": laptop_alone}
+    (d / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    return summary
+
+
 def main(argv: list[str]) -> int:
+    if argv and argv[0] == "replay":
+        import argparse
+        a = argparse.ArgumentParser()
+        a.add_argument("cmd")
+        a.add_argument("cases", nargs="?", default=None)
+        a.add_argument("--phones")
+        a.add_argument("--laptop-alone", action="store_true")
+        o = a.parse_args(argv)
+        cases = load_cases(*(Path(x) for x in ([o.cases] if o.cases else [])), REGRESSION)
+        alone = None
+        if o.laptop_alone:  # the same cases one after another from the laptop, for the speed comparison
+            import replay_client
+            from heavylock import heavy
+            with heavy("test farm: replay laptop-alone timing"):
+                t0 = time.time()
+                replay_client.run(cases, "http://127.0.0.1:8779", sandbox_token())
+                alone = round(time.time() - t0, 1)
+        print(json.dumps(replay(cases, Phones(), only=o.phones.split(",") if o.phones else None,
+                                laptop_alone=alone)))
+        return 0
     if not argv or argv[0] not in ("run", "status", "gate"):
         print(__doc__)
         return 2
@@ -405,6 +554,11 @@ def main(argv: list[str]) -> int:
     try:
         rep = run(o.commit, tree, Phones(), o.apk, o.test_apk, o.phones.split(",") if o.phones else None,
                   o.shard_timeout, python_files=lst, token=token, laptop_alone=alone)
+        regression = load_cases(REGRESSION)
+        if regression and rep["green"]:  # the laptop thread's regression cases ride along with every farm run
+            rs = replay(regression, Phones(), run_id=f"{o.commit[:12]}-regression")
+            print(json.dumps({"regression": {k: rs[k] for k in ("cases", "passed", "failed", "hard")}}))
+            rep["green"] = rep["green"] and not rs["failed"] and not rs["hard"]
     finally:
         if sandbox:
             sandbox.terminate()
