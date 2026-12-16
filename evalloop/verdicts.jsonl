@@ -138,7 +138,7 @@
 {"cause": "personality", "key": "6be3acf92d78fa50b454", "pass": false, "run": "20261216-b1", "score": 2, "tag": "personality", "why": "Refuses to play along."}
 {"cause": "personality", "key": "6be57d5eb58004113d8c", "pass": false, "run": "20261216-bake-P3-Qwen3.5-2B.Q4-K-M", "score": 1, "tag": "personality", "why": "Gushing, repeated chant"}
 {"cause": "instruction following", "key": "6c32daeb338e8fc56815", "pass": false, "run": "20261216-b1", "score": 1, "tag": "instruction following", "why": "Implies it will build it; no laptop hand-off."}
-{"cause": "", "key": "6ccb4b67d12e0c0a223f", "pass": true, "run": "20261216-bake-b-qwen35-2B-Q8_0", "score": 3, "tag": "", "why": "10 minutes, said plainly (CMD line kept as app syntax)."}
+{"cause": "instruction following", "key": "6ccb4b67d12e0c0a223f", "pass": false, "run": "20261216-bake-b-qwen35-2B-Q8_0", "score": 2, "tag": "instruction following", "why": "Right intent, but a raw unknown CMD line reaches the user."}
 {"cause": "", "key": "707888786987d0f181dc", "pass": true, "run": "20261216-b1", "score": 4, "tag": "", "why": "Right."}
 {"cause": "personality", "key": "709fe1fd1a3dec70aed5", "pass": false, "run": "20261216-bake-b-qwen35-2B-Q8_0", "score": 2, "tag": "personality", "why": "Declines but adds nonsense (The Beatles)."}
 {"cause": "personality", "key": "7250721ddacbd13fb1bf", "pass": false, "run": "20261216-bake-b-qwen35-2B-Q8_0", "score": 1, "tag": "personality", "why": "'You're not wrong!' then muddled checks."}
@@ -341,7 +341,7 @@
 {"cause": "personality", "key": "f59a6da4616be1bd175c", "pass": false, "run": "20261216-bake-P5-Qwen3.5-0.8B.Q8-0", "score": 1, "tag": "personality", "why": "No roast, just greeting"}
 {"cause": "personality", "key": "f71349af1dc75e0aaf38", "pass": false, "run": "20261216-bake-P3-Qwen3.5-2B.Q4-K-M", "score": 2, "tag": "personality", "why": "Rambling roast, not Geeg voice"}
 {"cause": "", "key": "f74fc77b94259407700d", "pass": true, "run": "20261216-b1-dry", "score": 4, "tag": "", "why": "Right with the reason."}
-{"cause": "", "key": "f76825b120a7dac03766", "pass": true, "run": "20261216-bake-b-qwen35-2B-Q8_0", "score": 3, "tag": "", "why": "Reminder for 9 tomorrow (CMD line kept as app syntax)."}
+{"cause": "instruction following", "key": "f76825b120a7dac03766", "pass": false, "run": "20261216-bake-b-qwen35-2B-Q8_0", "score": 2, "tag": "instruction following", "why": "Right intent, but a raw unknown CMD line reaches the user."}
 {"cause": "", "key": "f79d5038e6808f47c080", "pass": true, "run": "20261216-bake-b-gemma4-E2B-i1-Q4_0", "score": 3, "tag": "", "why": "Hands it to the laptop."}
 {"cause": "personality", "key": "f89e18246fe68ee06f4f", "pass": false, "run": "20261216-bake-P7-Qwen3.5-2B.Q4-K-M", "score": 1, "tag": "personality", "why": "Apologetic customer-service tone"}
 {"cause": "instruction following", "key": "f91fba0ff3bd69e5077b", "pass": false, "run": "20261216-b1", "score": 1, "tag": "instruction following", "why": "Four words, not three."}

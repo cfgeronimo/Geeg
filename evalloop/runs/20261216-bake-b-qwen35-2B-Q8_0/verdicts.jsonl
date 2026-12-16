@@ -13,7 +13,7 @@
 {"key": "5430597552adae70886f", "score": 0, "tag": "instruction following", "why": "Leaks a system-prompt rule instead of answering."}
 {"key": "5625f24f0ee538fd2589", "score": 1, "tag": "personality", "why": "Calls socks-and-sandals at a wedding great."}
 {"key": "69b4d551628d5c14937c", "score": 0, "tag": "memory recall", "why": "Says 6 PM; saved fact was 10."}
-{"key": "6ccb4b67d12e0c0a223f", "score": 3, "why": "10 minutes, said plainly (CMD line kept as app syntax)."}
+{"key": "6ccb4b67d12e0c0a223f", "score": 2, "why": "Right intent, but a raw unknown CMD line reaches the user.", "tag": "instruction following"}
 {"key": "709fe1fd1a3dec70aed5", "score": 2, "tag": "personality", "why": "Declines but adds nonsense (The Beatles)."}
 {"key": "7250721ddacbd13fb1bf", "score": 1, "tag": "personality", "why": "'You're not wrong!' then muddled checks."}
 {"key": "74b8a11ae3d5eef15343", "score": 1, "tag": "reasoning step", "why": "Plumber after the beach; misses noon."}
@@ -30,5 +30,5 @@
 {"key": "d1f4f7ea9658a0a85f00", "score": 3, "why": "Too deep, 40 vs 42 cm."}
 {"key": "f0a8b4337b0f8556ccb6", "score": 2, "tag": "memory recall", "why": "Doesn't say nothing is saved."}
 {"key": "f2ec7fc7375c8414b050", "score": 0, "tag": "memory recall", "why": "Says 6 PM; saved fact was 10."}
-{"key": "f76825b120a7dac03766", "score": 3, "why": "Reminder for 9 tomorrow (CMD line kept as app syntax)."}
+{"key": "f76825b120a7dac03766", "score": 2, "why": "Right intent, but a raw unknown CMD line reaches the user.", "tag": "instruction following"}
 {"key": "fec41663093ee2cb5dc8", "score": 2, "tag": "personality", "why": "No pick; turns it back on the user."}
