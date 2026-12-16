@@ -209,6 +209,19 @@ PAST = re.compile(r"\b(what did (i|we)|did (i|we) (ever |already )?(decide|say|a
                   r"what was (that|the) .{0,40}(i|we) (said|decided|picked|chose|talked))\b", re.I)
 
 
+# "Act carefully" (cfg, Dec 16 1:31 AM, after the card cut out 35 to 60 s into full power): whatever is not cfg's own
+# live answer gets a short answer from the laptop model, with thinking off, a time cut and a longer rest before it.
+CAREFUL_TOKENS, CAREFUL_CUT_S, CAREFUL_REST_S = 400, 25, 60
+
+
+def careful(body: dict) -> dict:
+    """A background request's body, held to the careful limits. The time cut is the model server's own
+    (t_max_predict_ms: it stops writing at the next line end after that long)."""
+    kw = {**(body.get("chat_template_kwargs") or {}), "enable_thinking": False}
+    return {**body, "max_tokens": min(int(body.get("max_tokens") or CAREFUL_TOKENS), CAREFUL_TOKENS),
+            "chat_template_kwargs": kw, "t_max_predict_ms": CAREFUL_CUT_S * 1000}
+
+
 class Busy(OSError):
     """The laptop model takes no work right now (another program's heavy job is running)."""
 
@@ -223,9 +236,11 @@ class Gate:
         self.busy = False
         self.hold, self.hold_s = None, 60.0      # hold() -> another program's heavy job (a build, a test run), or None
 
-    def acquire(self):
+    def acquire(self, background: bool = False):
+        """background: not cfg's live answer (a job part, a test, a teacher or benchmark question, the reflection,
+        a chat summary): it waits the longer rest after the last answer."""
         self.lock.acquire()
-        wait = self.ended + float(self.rest() or 0) - self.now()
+        wait = self.ended + max(float(self.rest() or 0), CAREFUL_REST_S if background and self.ended else 0) - self.now()
         if wait > 0:
             self.sleep(min(wait, 120))
         # the cut of Dec 16 00:50 came with the model answering a chat while a phone build held the heavy lock: while
@@ -269,6 +284,19 @@ class Gate:
 
     def __enter__(self):
         self.acquire()
+
+    def background(self):
+        """with gate.background(): ...  the same gate, entered as background work."""
+        gate = self
+
+        class _Bg:
+            def __enter__(self):
+                gate.acquire(background=True)
+
+            def __exit__(self, *exc):
+                gate.release()
+                return False
+        return _Bg()
 
     def __exit__(self, *exc):
         self.release()
@@ -1033,11 +1061,12 @@ class ChatEngine:
         max_tokens = min(max_tokens, max(96, n_ctx // 3))
         msgs, _ = fit_messages(msgs, n_ctx - max_tokens - 96)
         gate = self.streamer.one_at_a_time.get(c.worker_url(w))      # the laptop model writes one answer at a time
+        body = {"messages": one_system(msgs), "max_tokens": max_tokens, "chat_template_kwargs": {"enable_thinking": False}}
         if gate is not None:
-            gate.acquire()
+            gate.acquire(background=True)      # a chat summary is background work: short, cut, after the longer rest
+            body = careful(body)
         try:
-            r = self.post(c.worker_url(w) + "/v1/chat/completions", w.get("token"),
-                          {"messages": one_system(msgs), "max_tokens": max_tokens, "chat_template_kwargs": {"enable_thinking": False}},
+            r = self.post(c.worker_url(w) + "/v1/chat/completions", w.get("token"), body,
                           timeout=300)
             return r["choices"][0]["message"]["content"]
         except (OSError, ValueError, KeyError, IndexError, TypeError):

@@ -122,6 +122,8 @@ class LearnerTest(unittest.TestCase):
         self.assertGreater(picks.count("P5"), 25)
 
     def test_seed_bench_from_results(self):
+        if not (Path(__file__).parent / "results" / "bench-raw.jsonl").exists():
+            self.skipTest("the benchmark results stay on the laptop; an archive for a phone leaves them out")
         s, l = fresh()
         n = l.seed_bench(Path(__file__).parent / "results" / "bench-raw.jsonl")
         self.assertGreater(n, 0)
@@ -481,6 +483,37 @@ class HttpTest(unittest.TestCase):
         self.assertEqual((v["id"][0], v["triage"]["mode"]), ("j", "swarm"))
         code, v = self.call("/triage?text=delete+my+old+photos", tok=PHONE)
         self.assertEqual((code, v["mode"], v["needs_confirm"]), (200, "direct", True))
+
+    def test_a_long_background_request_to_the_laptop_model_is_capped_and_cut(self):
+        slept, t = [], [1000.0]
+        gate = a.chat.Gate(rest=lambda: 10, now=lambda: t[0], sleep=lambda s: (slept.append(s), t.__setitem__(0, t[0] + s)))
+        self.d.l1_gate = gate
+
+        def done(v):
+            for _ in range(40):
+                code, v = self.call(f"/handoff/{v['id']}?since={v['state']}&wait=2")
+                if v["final"]:
+                    return v
+        gate.ended = 990.0                                    # the last answer ended 10 s ago
+        code, v = self.call("/handoff", {"text": "write a very long essay about rivers", "worker": "L1", "max_tokens": 4000,
+                                         "thinking": True, "source": "evalloop"})
+        self.assertNotIn("live", self.s.get(int(v["id"][1:]))["request"])
+        self.assertEqual(done(v)["state"], "completed")
+        body = [b for wid, b in self.f.calls if wid == "L1"][-1]
+        self.assertEqual(body["max_tokens"], 400)                                  # capped
+        self.assertEqual(body["chat_template_kwargs"], {"enable_thinking": False})  # thinking off
+        self.assertEqual(body["t_max_predict_ms"], 25000)                          # cut by the model server at 25 s
+        self.assertEqual(slept, [50.0])                                            # the 60 s rest, not the live 10 s
+        # cfg's own live request keeps its length and thinking, and the short rest
+        slept.clear()
+        gate.ended = t[0] - 4
+        code, v = self.call("/handoff", {"text": "think through my budget step by step", "max_tokens": 700, "thinking": True}, tok=PHONE)
+        self.assertTrue(self.s.get(int(v["id"][1:]))["request"]["live"])
+        done(v)
+        body = [b for wid, b in self.f.calls if wid == "L1"][-1]
+        self.assertEqual((body["max_tokens"], body["chat_template_kwargs"]["enable_thinking"]), (700, True))
+        self.assertNotIn("t_max_predict_ms", body)
+        self.assertEqual(slept, [6.0])
 
     def test_a_handoff_can_name_the_laptop_model_and_is_queued_for_it(self):
         code, v = self.call("/handoff", {"text": "grade this made-up answer: 2 + 2 = 4", "worker": "L1", "source": "teacher"})

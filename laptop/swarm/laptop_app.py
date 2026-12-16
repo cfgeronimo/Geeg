@@ -268,11 +268,11 @@ def reflect_l1(store: c.Store, fetch=c.http_json, gate=None):
         w = next((w for w in store.workers(with_token=True) if w["id"] == "L1"), None)
         if not w or not c.is_available(w, time.time()):
             return None
-        with gate or NO_GATE:
-            r = fetch(c.worker_url(w) + "/v1/chat/completions", w.get("token"),
-                      {"messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens, "temperature": 0.2,
-                       "chat_template_kwargs": {"enable_thinking": False},
-                       "response_format": {"type": "json_schema", "json_schema": {"name": "reflection", "strict": True, "schema": schema}}},
+        body = {"messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens, "temperature": 0.2,
+                "chat_template_kwargs": {"enable_thinking": False},
+                "response_format": {"type": "json_schema", "json_schema": {"name": "reflection", "strict": True, "schema": schema}}}
+        with gate.background() if gate is not None else NO_GATE:      # the reflection is background work
+            r = fetch(c.worker_url(w) + "/v1/chat/completions", w.get("token"), chat.careful(body) if gate is not None else body,
                       timeout=180)
         return json.loads(r["choices"][0]["message"]["content"])
     return ask
@@ -442,8 +442,15 @@ class LearningDispatcher(c.Dispatcher):
         t = {**t, "request": chat.fit_request(req, n_ctx)}
         self._tl.extra = {k: t["request"][k] for k in ("response_format",) if k in t["request"]}
         gate = self.l1_gate if w["id"] == LAPTOP_ID else None      # the laptop model writes one answer at a time
+        # everything that is not cfg's own live answer (job parts, tests, the teacher, a bake-off, practice) is held to
+        # the careful limits here, in code: a short answer, thinking off, the server's time cut, the longer rest
+        background = gate is not None and not t["request"].get("live")
+        if background:
+            held = chat.careful({"max_tokens": t["request"].get("max_tokens", 256)})
+            t = {**t, "request": {**t["request"], "max_tokens": held["max_tokens"], "thinking": False}}
+            self._tl.extra = {**self._tl.extra, "t_max_predict_ms": held["t_max_predict_ms"]}
         if gate is not None:
-            gate.acquire()
+            gate.acquire(background=background)
         try:
             super().run(t, w)
         finally:
@@ -857,6 +864,9 @@ def with_cue(msgs: list[dict], g) -> list[dict]:
     return out
 
 
+LIVE_SOURCES = ("n30", "phone", "desktop", "v1", "call")
+
+
 PROCESS_NOTE = re.compile(r"^\W*(after|before|during|upon)\b[^.:\n]{0,30}\b(task|answer|reply|response|conversation|session)s?\b"
                           r"|task completion|core learning|\b(always|never) (start|end|begin|finish) (your|each|every|the) (answer|reply|response)", re.I)
 
@@ -1191,6 +1201,10 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                     hub.finish(hid, ref=public_id("j", jid))
                 return {**handoff_view(store, jobs, public_id("j", jid)), "triage": how}
             req = {"kind": kind, "max_tokens": mt, "thinking": bool(b.get("thinking", kind in ("BIG_THINKING", "LONG_RESEARCH")))}
+            # cfg's own request from the phone or the Desktop is live; a named source (teacher, evalloop, bench, farm) or
+            # a request that names the laptop model is background work and gets the careful limits in the gate
+            if str(b.get("source") or source) in LIVE_SOURCES and b.get("worker") != LAPTOP_ID:
+                req["live"] = True
             req["messages"] = with_persona(b["messages"] if isinstance(b.get("messages"), list)
                                            else [{"role": "user", "content": text}], vault)
             if b.get("phones_first"):      # a small given-text job: keep the laptop model free for the brain's work
@@ -1356,7 +1370,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                 # the cue and cfg's memory go to the laptop model only, never to a worker phone
                 mine = bool(l1 and model == "geeg-auto")
                 cued = with_memory(with_cue(msgs, b.get("geeg")), mind, text, getattr(engine, "recall", None)) if mine else msgs
-                req = {"messages": with_persona(cued, vault), "kind": kind, "max_tokens": mt}
+                req = {"messages": with_persona(cued, vault), "kind": kind, "max_tokens": mt, "live": True}      # cfg's own hand-off
                 for k in ("temperature", "top_p", "stop"):
                     if k in b:
                         req[k] = b[k]

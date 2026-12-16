@@ -51,6 +51,8 @@ class RunnerTest(unittest.TestCase):
 class ArchiveTest(unittest.TestCase):
     def test_an_archive_for_a_phone_leaves_out_cfgs_starter_memory_and_the_results(self):
         repo = Path(__file__).resolve().parents[2]
+        if not (repo / ".gitattributes").exists():
+            self.skipTest("an archive on a phone: the rule has already been applied")
         rules = (repo / ".gitattributes").read_text()
         for path in ("laptop/swarm/mind-seed/**", "laptop/swarm/results/**", "laptop/swarm/workers.json"):
             self.assertIn(path + " export-ignore", rules)
@@ -62,7 +64,9 @@ class ArchiveTest(unittest.TestCase):
         import tarfile
         names = tarfile.open(fileobj=io.BytesIO(r.stdout)).getnames()
         self.assertTrue(any(n.endswith("laptop/swarm/sandbox.py") for n in names))
-        self.assertFalse([n for n in names if "mind-seed/" in n or "/results/" in n or n.endswith("workers.json")])
+        left = [n for n in names if "mind-seed/" in n or n.endswith("workers.json") or ("/results/" in n and not n.endswith(("benchmark30.json", "/results/")))]
+        self.assertFalse([n for n in left if not n.endswith("/")])
+        self.assertTrue(any(n.endswith("results/benchmark30.json") for n in names))      # the 30 made-up tasks the tests read
 
 
 if __name__ == "__main__":

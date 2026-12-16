@@ -30,11 +30,19 @@ class MindTest(unittest.TestCase):
         self.m = Mind(tempfile.mkdtemp())
 
     def test_seed_from_phone_files_once(self):
-        if not (HERE / "mind-seed" / "seed_v1.tsv").exists():
-            self.skipTest("the starter memory is cfg's own and is never copied to a test phone")
-        n = self.m.seed(HERE / "mind-seed")
+        # a made-up starter memory in the phone's file format: cfg's own (mind-seed/) is never needed by a test, so
+        # this file runs the same on a worker phone, where that folder is never copied
+        seed = Path(tempfile.mkdtemp())
+        lines = ["# made-up starter memory for tests", "SELF\tI'm Geeg, a test assistant on a test phone.", "not a line"]
+        lines += [f"FACT\tMade-up fact number {i}: the test garden has {i} rows." for i in range(24)]
+        lines += [f"PREFERENCE\tMade-up preference {i}: likes test tea number {i}." for i in range(6)]
+        lines += ["BOGUS\tA category that does not exist is skipped."]
+        (seed / "seed_v1.tsv").write_text("\n".join(lines), encoding="utf-8")
+        (seed / "seed_v2.tsv").write_text("DOC\tMade-up note: the test manual lives on shelf two.\n", encoding="utf-8")
+        n = self.m.seed(seed)
+        self.assertEqual(n, 32)
         self.assertGreater(n, 30)
-        self.assertEqual(self.m.seed(HERE / "mind-seed"), 0)
+        self.assertEqual(self.m.seed(seed), 0)
         self.assertTrue(self.m.list("SELF"))
 
     def test_categorize_matches_phone_rules(self):

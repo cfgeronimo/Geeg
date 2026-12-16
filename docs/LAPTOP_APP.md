@@ -589,7 +589,7 @@ calls the live service, the laptop's models, Claude, a hosted model, adb or the 
 
 ## DeepSeek as an option (Dec 16)
 
-cfg: "I just want it built but it doesn't need to be the main thing right now." DeepSeek is one of the paid models (`"cloud": "deepseek"` on `/handoff`, model `cloud-deepseek` on `/v1`): it answers only when picked, nothing routes to it by itself, and routing is unchanged. Model `deepseek-flash` (override with `GEEG_DEEPSEEK_MODEL`), thinking off unless `GEEG_DEEPSEEK_THINK=1`, endpoint `https://api.deepseek.com/chat/completions`. The key is pasted in Settings under Paid models (`POST /cloud {"provider", "key", "test"}`, full token only); it is kept in `C:\Geeg\paid_keys.json`, never shown again and never in the repository. A request that carries cfg's personal text (an address, a phone number, a name from the name list) is refused before it leaves, the same rule as for worker phones, until cfg says DeepSeek may see those.
+cfg: "I just want it built but it doesn't need to be the main thing right now." DeepSeek is a paid model (its API bills per token on cfg's own DeepSeek account; there is no free tier in use here). It is one of the paid models (`"cloud": "deepseek"` on `/handoff`, model `cloud-deepseek` on `/v1`): it answers only when picked, nothing routes to it by itself, and routing is unchanged. Model `deepseek-flash` (override with `GEEG_DEEPSEEK_MODEL`), thinking off unless `GEEG_DEEPSEEK_THINK=1`, endpoint `https://api.deepseek.com/chat/completions`. The key is pasted in Settings under Paid models (`POST /cloud {"provider", "key", "test"}`, full token only); it is kept in `C:\Geeg\paid_keys.json`, never shown again and never in the repository. A request that carries cfg's personal text (an address, a phone number, a name from the name list) is refused before it leaves, the same rule as for worker phones, until cfg says DeepSeek may see those.
 
 ## Eval loop, the code half (finish plan step 8b, Dec 16)
 
@@ -605,3 +605,20 @@ cfg, 1:37 AM: Claude is the brain of testing, not the laptop's local model. The 
 - **Sandbox test lines** (`sandbox.py tests`): each file's line carries `"tests"` and `"skipped"` as whole numbers beside unittest's own `"ran"` line; a file that ran nothing is not green; the last line is `{"done": true, "files", "failed"}`, so a cut-off run can be told from a finished one.
 - **What never goes to a phone in an archive:** `.gitattributes` marks `laptop/swarm/mind-seed/**` (cfg's starter memory), `laptop/swarm/results/**` and `laptop/swarm/workers.json` as `export-ignore`, so `git archive` leaves them out. The one test that reads the starter memory skips where the folder is absent. A plain `tar` needs its own exclude.
 - **Hand-off notes hold facts, not instructions:** memory items that say how to work (LESSON, SCRIPT, "After Task: ...") are left out of the notes added to a hand-off, because the laptop model acted them out.
+
+## The careful limits on the laptop model, in code (Dec 16)
+
+cfg, 1:31 AM, after the graphics card cut out 35 to 60 s into full power: no power cap, no heat guard, "just act carefully". The limits live in the one gate every request to the laptop model passes (`chat.Gate`, `chat.careful`):
+
+- **Every request:** one answer at a time; the heavy lock is checked right before it (another program's job: wait up to 60 s, then "resting"); a rest after the last answer (knob `l1_rest_s`, 10 s).
+- **Everything that is not cfg's own live answer** (job parts, test runs, practice, the teacher, a bake-off, the nightly reflection, chat summaries): at most 400 tokens, thinking off, the model server's own time cut at 25 s (`t_max_predict_ms`), and a 60 s rest after the last answer.
+- **Live** means a request cfg made from the phone or the Desktop: `/v1/chat/completions` hand-offs, the Desktop chat, and `/handoff` without a named source. A `/handoff` that names a source such as `teacher`, `evalloop`, `bench` or `farm`, or that names the laptop model, is background work.
+- Nothing talks to port 8091 directly. Other programs use the route below.
+
+## Asking the laptop model by name (teacher, bake-off)
+
+`POST /handoff` with the full token: `{"text": "..." or "messages": [...], "worker": "L1", "max_tokens": 300, "kind": "QUICK_ANSWER", "source": "evalloop"}`. Reply `201 {"id": "t<n>", "state", "final": false}`. Then `GET /handoff/t<n>?since=<state>&wait=25` until `"final"` is true; read `"text"` or `"error"`. The request is queued for the laptop model and gets the careful limits above. Made-up or non-personal text only.
+
+## Tests that run on a worker phone
+
+A Python shard is the `laptop/` tree from `git archive` (never a plain copy): cfg's starter memory, the benchmark results and the worker list are left out by `.gitattributes`; the 30 made-up benchmark tasks go along. All test files pass from such an archive; the tests that need a left-out file skip, and the starter-memory test uses a made-up seed it writes itself.
