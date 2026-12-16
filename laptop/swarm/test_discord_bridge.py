@@ -583,5 +583,36 @@ class Config(unittest.TestCase):
         self.assertTrue(patch[0][2]["avatar"].startswith("data:image/png;base64,"))
 
 
+
+class AlwaysOn(unittest.TestCase):
+    def test_run_waits_for_the_app_instead_of_quitting(self):
+        os.environ["GEEG_DISCORD_LOCK_PORT"] = "18779"
+        try:
+            calls, slept = [], []
+
+            def make_bridge():
+                calls.append(1)
+                raise SystemExit("laptop app not up")
+            self.assertEqual(d.run_forever(make_bridge, slept.append, tries=3), 1)
+            self.assertEqual((len(calls), slept), (3, [15, 30]))
+        finally:
+            os.environ.pop("GEEG_DISCORD_LOCK_PORT", None)
+
+    def test_install_makes_two_tasks(self):
+        got = []
+        out = d.install(lambda cmd: (got.append(cmd), type("R", (), {"returncode": 0, "stderr": ""})())[1])
+        self.assertEqual(out, ["Geeg Discord bridge: ok", "Geeg Discord bridge at logon: ok"])
+        self.assertIn("MINUTE", got[0])
+        self.assertIn("ONLOGON", got[1])
+        self.assertTrue(got[0][got[0].index("/TR") + 1].endswith('discord_bridge.py" run'))
+
+    def test_log_file_is_kept_small(self):
+        p = Path(tempfile.mkdtemp()) / "logs" / "b.log"
+        t = d._Tee(p, keep=1000)
+        for _ in range(100):
+            t.write("x" * 50 + "\n")
+        self.assertLess(p.stat().st_size, 1200)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1508,19 +1508,100 @@ def make(root: Path | None = None) -> Bridge:
     return Bridge(full, dc, App(APP_URL, token), root / "discord_state.json")
 
 
+TASK = "Geeg Discord bridge"
+
+
+class _Tee:
+    """The bridge's own log, however it was started (Startup shortcut, scheduled task, by hand): C:\\Geeg\\logs\\
+    discord_bridge.log, cut to the newest half once it passes 2 MB, so a stop can always be traced."""
+
+    def __init__(self, path: Path, keep: int = 2 * 2 ** 20):
+        self.path, self.keep = path, keep
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+    def write(self, s: str):
+        try:
+            if self.path.exists() and self.path.stat().st_size > self.keep:
+                data = self.path.read_bytes()[-self.keep // 2:]
+                self.path.write_bytes(data)
+            with self.path.open("a", encoding="utf-8") as f:
+                f.write(s.replace("\n", "\n" + time.strftime("%Y-%m-%d %H:%M:%S ")) if s.strip() else s)
+        except OSError:
+            pass
+        return len(s)
+
+    def flush(self):
+        pass
+
+
+def run_forever(make_bridge=None, sleep=time.sleep, tries: int | None = None) -> int:
+    """`run`: one bridge at a time (127.0.0.1:8779), then it waits for the network, Discord and the laptop app instead of
+    giving up, so a start at boot or right after a power cut always ends up running."""
+    import socket
+    one = socket.socket()
+    try:
+        one.bind(("127.0.0.1", int(os.environ.get("GEEG_DISCORD_LOCK_PORT") or 8779)))
+    except OSError:
+        print("a Discord bridge is already running", flush=True)
+        return 0
+    wait, n = 15, 0
+    while True:
+        n += 1
+        try:
+            b = (make_bridge or make)()
+            if not b.state.get("channels"):
+                b.setup([d["id"] for d in b.app.call("GET", "/devices") or []])
+            break
+        except (SystemExit, HttpError, OSError, ValueError, KeyError) as e:
+            print(f"not ready yet ({clean(str(e), 200)}); trying again in {wait} s", flush=True)
+            if tries is not None and n >= tries:
+                return 1
+            sleep(wait)
+            wait = min(wait * 2, 300)
+    print("Geeg Discord bridge running", flush=True)
+    b.loop()
+    return 0
+
+
+def install(run=None) -> list[str]:
+    """Windows: a scheduled task that starts the bridge at logon and checks every 5 minutes (a second start just leaves,
+    so this only ever brings a stopped bridge back). Survives reboots, power cuts and crashes; no window shows."""
+    import subprocess
+    run = run or (lambda cmd: subprocess.run(cmd, capture_output=True, text=True, creationflags=0x08000000 if os.name == "nt" else 0))
+    exe = Path(sys.executable)
+    pyw = exe.with_name("pythonw.exe") if exe.with_name("pythonw.exe").exists() else exe
+    action = f'"{pyw}" "{HERE / "discord_bridge.py"}" run'
+    out = []
+    for name, sched in ((TASK, ["/SC", "MINUTE", "/MO", "5"]), (TASK + " at logon", ["/SC", "ONLOGON"])):
+        r = run(["schtasks", "/Create", "/F", "/TN", name, "/TR", action, *sched, "/RL", "LIMITED"])
+        out.append(f"{name}: {'ok' if getattr(r, 'returncode', 1) == 0 else (getattr(r, 'stderr', '') or 'failed').strip()[:200]}")
+    return out
+
+
 def main(argv=None) -> int:
     import argparse
     ap = argparse.ArgumentParser(description="Geeg on Discord: live panel, device logs, docs, reports, steering.")
-    ap.add_argument("what", choices=["run", "setup", "docs", "post", "map", "organize", "tidy"])
+    ap.add_argument("what", choices=["run", "setup", "docs", "post", "map", "organize", "tidy", "install", "check"])
     ap.add_argument("file", nargs="?")
     ap.add_argument("channel", nargs="?")
     ap.add_argument("--branch", default=os.environ.get("GEEG_DOCS_BRANCH") or "claude/project-thread-5m2v38",
                     help="where the docs' GitHub links point (main once v1 is merged)")
     a = ap.parse_args(argv)
+    if a.what == "run":
+        if sys.stdout is None or Path(sys.executable).name.lower() == "pythonw.exe":
+            sys.stdout = sys.stderr = _Tee(ROOT / "logs" / "discord_bridge.log")
+        return run_forever()
+    if a.what == "install":
+        print("\n".join(install()))
+        return 0
     b = make()
     if a.what == "setup":
         ids = [d["id"] for d in b.app.call("GET", "/devices") or []]
         print(b.setup(ids))
+    elif a.what == "check":      # one made-up log line per device through the app's own feed, to see each thread post it
+        for d in b.app.call("GET", "/devices") or []:
+            b.app.call("POST", f"/devices/{d['id']}/feed", {"source": "farm", "kind": "log", "text": "discord log check"})
+            print("asked", d["id"])
     elif a.what == "tidy":
         print(b.tidy())
     elif a.what == "map":
@@ -1532,19 +1613,6 @@ def main(argv=None) -> int:
         print(b.docs(HERE.parent.parent / "docs" / "discord", a.branch))
     elif a.what == "post":
         print("posted", b.post_file(Path(a.file), a.channel), "message(s)")
-    else:
-        import socket
-        one = socket.socket()
-        try:      # one bridge at a time: a second start (the service restarting) just leaves
-            one.bind(("127.0.0.1", int(os.environ.get("GEEG_DISCORD_LOCK_PORT") or 8779)))
-        except OSError:
-            print("a Discord bridge is already running", flush=True)
-            return 0
-        if not b.state.get("channels"):
-            ids = [d["id"] for d in b.app.call("GET", "/devices") or []]
-            print(b.setup(ids), flush=True)
-        print("Geeg Discord bridge running", flush=True)
-        b.loop()
     return 0
 
 
