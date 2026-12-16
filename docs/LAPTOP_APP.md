@@ -657,3 +657,14 @@ task, kept in memory; the finished thinking is kept with the task's result as be
 A run shows as "testing" on the device's card from its `start` line until its `done` line, or until it has been
 quiet for 5 minutes.
 
+
+## The heavy lock after a power cut (Dec 16)
+
+A lock whose holder is dead is free at once, not after 45 minutes (`heavy.py`). Two rules: a lock written before
+the laptop last started belongs to a process the cut killed; and a lock that names its process (`"pid"`, and
+`"started"` = that process's start time in epoch seconds) is free when that process is gone or the number now
+belongs to another program. A lock without `pid` still falls under the first rule and the 45 minutes. The app's own
+lock carries both fields. `python heavy.py recover` clears a dead lock, an old `heavy.wait` and a left-over
+`l1.writing`, and writes what it cleared to `crash_events.log`; the app runs it at every start, and it is the step
+to run at logon before anything waits on the lock. `python heavy.py holder` prints the live holder as JSON, or
+nothing with exit code 1 when the lock is free, so a script never has to read the file itself.

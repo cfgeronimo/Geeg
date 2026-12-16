@@ -1595,6 +1595,8 @@ def main() -> int:
     print(f"experiments seeded: {exps.seed(HERE / 'experiments-seed.json')}")
     print(f"storage: {vault.usage()}")
     print(f"recovered {store.recover()} in-flight task(s)")
+    for line in heavy.recover():      # a power cut leaves a lock nobody holds: cleared here, not after 45 minutes
+        print(time.strftime("%H:%M:%S"), "cleared after a restart:", line, flush=True)
     stop = threading.Event()
     disp = LearningDispatcher(store, learner)
     # every worker as a thread: tasks are streamed so the page shows the thinking and the text as they are written
