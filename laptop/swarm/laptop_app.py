@@ -802,8 +802,16 @@ def main() -> int:
         threading.Thread(target=c.loop, args=(phone_link, PHONE_LINK_EVERY_S, stop), daemon=True).start()
     if os.environ.get("GEEG_HEAT", "1") == "1":
         threading.Thread(target=c.loop, args=(lambda: heat_once(store, learner), HEAT_EVERY_S, stop), daemon=True).start()
-    srv = ThreadingHTTPServer((c.HOST, c.PORT), make_app_handler(store, learner, jobs, token, phone_token, vault, exps, tests,
-                                                                 mind, engine))
+    handler = make_app_handler(store, learner, jobs, token, phone_token, vault, exps, tests,
+                                                                 mind, engine)
+    srv = ThreadingHTTPServer((c.HOST, c.PORT), handler)
+    # `adb reverse` delivers the N30's USB route to 127.0.0.1, so listen there too (tokens still apply)
+    if c.HOST not in ("127.0.0.1", "0.0.0.0", "localhost", ""):
+        try:
+            local = ThreadingHTTPServer(("127.0.0.1", c.PORT), handler)
+            threading.Thread(target=local.serve_forever, daemon=True).start()
+        except OSError as e:
+            print("could not also listen on 127.0.0.1:", e, flush=True)
     print(f"Geeg laptop on http://{c.HOST}:{c.PORT}  workers: {[w['id'] for w in store.workers()]}")
     try:
         srv.serve_forever()
