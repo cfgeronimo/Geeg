@@ -271,18 +271,22 @@ def report(batch: int, r: dict) -> str:
     g = lambda k, *ks: (lambda v: v)(r.get(k, {}) if not ks else r.get(k, {}).get(ks[0]))
     lines = [f"**Ran:** laptop app, batch {batch}: " + ", ".join(k for k in ("route", "research", "memory", "firstword", "uptime", "steer") if k in r) + "."]
     res = []
-    if "route" in r:
+    ok = lambda k, *f: k in r and all(x in r[k] for x in f)
+    for k in ("route", "research", "memory", "firstword", "steer"):
+        if k in r and r[k].get("error"):
+            res.append(f"{k} did not run: {r[k]['error']}")
+    if ok("route", "right"):
         res.append(f"routing {r['route']['right']}/{r['route']['of']} (target 95%)")
-    if "research" in r:
+    if ok("research", "seconds"):
         x = r["research"]
         res.append(f"research {x.get('state')} in {x.get('seconds')} s (target 180 s)")
-    if "memory" in r:
+    if ok("memory", "median_s"):
         res.append(f"memory search median {r['memory']['median_s']} s")
-    if "firstword" in r:
+    if ok("firstword", "first_word_median_s"):
         res.append(f"hand-off first word median {r['firstword']['first_word_median_s']} s, max {r['firstword']['first_word_max_s']} s (target 5 s)")
-    if "uptime" in r:
+    if ok("uptime", "checks"):
         res.append(f"uptime {r['uptime']['answered']}/{r['uptime']['checks']} health checks")
-    if "steer" in r:
+    if ok("steer", "passed"):
         res.append(f"steering {r['steer'].get('passed')}/{r['steer'].get('of')} on {r['steer'].get('phone')}")
     lines.append("**Results:** " + "; ".join(res) + ".")
     phones = sorted(set((r.get("research") or {}).get("workers") or []) | ({r["steer"]["phone"]} if r.get("steer", {}).get("phone") else set()))
@@ -301,13 +305,18 @@ def main(argv=None) -> int:
     ap.add_argument("--only", default="route,memory,firstword,research,steer")
     ap.add_argument("--phone")
     a = ap.parse_args(argv)
-    token = os.environ.get("GEEG_SWARM_TOKEN") or json.loads(CFG.read_text(encoding="utf-8")).get("token")
+    keys = json.loads(CFG.read_text(encoding="utf-8")) if CFG.exists() else {}
+    token = os.environ.get("GEEG_SWARM_TOKEN") or keys.get("swarm_token") or keys.get("token")
+    if not token:
+        print("No app token: set GEEG_SWARM_TOKEN or check C:\\Geeg\\laptop.json (swarm_token).", file=sys.stderr)
+        return 2
     app = App(a.url, token)
+    phone = App(a.url, os.environ.get("GEEG_PHONE_TOKEN") or keys.get("phone_token") or token)      # the N30's own route and token
     log = lambda s: print(time.strftime("%H:%M:%S"), s, flush=True)
     up = Uptime(app)
     want, r = a.only.split(","), {}
     steps = {"route": lambda: run_route(app, log), "memory": lambda: run_memory(app, log),
-             "firstword": lambda: run_firstword(app, log), "research": lambda: run_research(app, log),
+             "firstword": lambda: run_firstword(phone, log), "research": lambda: run_research(app, log),
              "steer": lambda: run_steer(app, log, a.phone)}
     for i, k in enumerate(k for k in steps if k in want):
         if i and k in ("firstword", "research"):

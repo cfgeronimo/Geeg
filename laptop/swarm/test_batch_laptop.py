@@ -27,6 +27,10 @@ class BatchTest(unittest.TestCase):
         self.assertLess(text.index("**Ran:**"), text.index("**Decisions for next batch:**"))
         self.assertIn("P6", text)
 
+    def test_a_step_that_failed_is_named_and_the_report_still_comes(self):
+        text = b.report(1, {"route": {"ok": False, "error": "HTTPError 401"}, "uptime": {"checks": 2, "answered": 0}})
+        self.assertIn("route did not run: HTTPError 401", text)
+
     def test_no_made_up_case_looks_personal(self):
         import screen
         for t, _, _ in b.ROUTE_CASES:
