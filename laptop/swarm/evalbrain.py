@@ -235,11 +235,12 @@ def score(root: Path, run: str) -> dict:
     tier, mem_bar = memory_tier(int(meta.get("memory_items", 0)))
     cases = {k: c for k, c in cases.items() if c.get("tier", 1) <= tier}       # a batch runs its tier and the ones below
     verdict_key = {(r["case"], r.get("trial", 0), r.get("phone"), r.get("persona") is not False): k for r, _, _, k in open_rows(root, run)}
-    trials, errors, unjudged = defaultdict(list), 0, 0
+    trials, errors, unjudged, simulated = defaultdict(list), 0, 0, 0
     for r in lines(root / "runs" / run / "results.jsonl"):
         c = cases.get(r["case"])
         if not c:
             continue
+        simulated += bool(r.get("simulated"))   # a Claude stand-in answered for the laptop's 9B (l1.off, cfg 14:57Z)
         if r.get("persona") is False:          # the persona-off half of the A/B slice is scored apart (persona_ab)
             continue
         if r.get("error"):                      # a try with no answer is a failure, never skipped (cfg Dec 16 13:35Z)
@@ -303,7 +304,7 @@ def score(root: Path, run: str) -> dict:
          "memory_zero_scores": sorted(invented), "per": per, "by_level": by_level, "level_reached": reached, "tags": dict(tags),
          "tag_level": {t: dict(v) for t, v in tag_level.items()}, "causes": dict(tags),
          "failed": sorted(failed, key=lambda f: f["case"]), "must_failed": sorted(must_failed),
-         "errors": errors, "unjudged": unjudged, "cases_run": len(trials), "cases_in_bank": len(cases)}
+         "errors": errors, "unjudged": unjudged, "simulated": simulated, "cases_run": len(trials), "cases_in_bank": len(cases)}
     s["tokens"] = tokens(root, run, cases)
     s["first_word"] = first_word(root, run, cases)
     s["persona_ab"] = persona_ab(root, run, cases, seen)
@@ -526,7 +527,9 @@ def report(root: Path, run: str, prev: str | None = None) -> str:
               f"({s['memory_items']} saved items, recall must reach {round(s['memory_bar'] * 100)}%).",
               "- **Pass bar:** each answer scores 0 to 4, and 3 or more passes. Must-pass cases pass every try.",
               f"- **Must-pass failed:** {', '.join(s['must_failed']) or 'none'}.",
-              f"- **No answer:** {s['errors']} tries.", "",
+              f"- **No answer:** {s['errors']} tries.",
+              *([f"- **Simulated laptop:** {s['simulated']} answers came from a Claude stand-in for the laptop's 9B, "
+                 "so they test the flow, not the 9B."] if s.get("simulated") else []), "",
               "## Swarm phones", "**Ran:** (fill in) **Dropped:** (fill in, with the reason)", "",
               "**Results**", "| Area | Score | Goal | | Highest level passed |", "|---|---|---|---|---|", *rows, "",
               "**What got better:** " + ("see the before → after numbers above." if old else "first batch in this layout, so this is the starting line."),
@@ -653,8 +656,8 @@ def picks(root: Path, min_cases: int = 8) -> dict:
     for run_dir in sorted((root / "runs").glob("*/")):
         for r in lines(run_dir / "results.jsonl"):
             c = cases.get(r.get("case"))
-            if not c or r.get("error") or not r.get("model"):
-                continue
+            if not c or r.get("error") or not r.get("model") or r.get("simulated"):
+                continue                     # a simulated answer (Claude standing in for the 9B) says nothing about a model
             if r.get("fixed") == "open":
                 v = seen.get(key(c["id"], c["rubric"], rub[c["rubric"]]["v"], r.get("answer", "")))
                 if v is None:
