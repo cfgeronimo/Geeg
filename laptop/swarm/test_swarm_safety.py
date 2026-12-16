@@ -323,7 +323,7 @@ class SharedGateTest(unittest.TestCase):
         self.t[0] += s
         f = self.tmp / "clock.tmp"
         f.write_text(str(self.t[0]))
-        os.replace(f, self.tmp / "clock")
+        waves.replace_retry(f, self.tmp / "clock")   # a child process may be reading it (Windows)
 
     def gate(self, **kw):
         kw.setdefault("heavy", lambda: False)

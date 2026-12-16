@@ -120,6 +120,19 @@ def _os_unlock(fh) -> None:
         fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
+def replace_retry(src, dst, tries: int = 40, pause: float = 0.025) -> None:
+    """os.replace, retried for about a second: on Windows it fails (WinError 5 or 32) while another process has
+    dst open for a read, which ends within milliseconds. Any other error, or the last try's, is raised."""
+    for i in range(tries):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(pause)
+
+
 def heavy_any() -> bool:
     """heavy.lock is held (fresh, holder alive) by anyone, this process included: the coordinator's rule, where
     nothing that holds heavy.lock (teacher2's reference runs) ever needs phones (design 3.13)."""
@@ -226,7 +239,7 @@ class SharedGate:
     def _write(self, d: dict) -> None:
         tmp = self.path.with_name(f"leases.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
         tmp.write_text(json.dumps(d), encoding="utf-8")
-        os.replace(tmp, self.path)
+        replace_retry(tmp, self.path)
 
     def _expire(self, d: dict, now: float) -> None:
         for ph, l in list(d["leases"].items()):
