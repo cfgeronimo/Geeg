@@ -173,3 +173,18 @@ Storage: `GEEG_STORE` (default `D:\Geeg`).
 - **Fits small phones.** Chat and `/v1` read each worker's context size from llama-server `/props` and trim
   the prompt (oldest turns, then memory lines, then persona) so a 2,048-token phone never refuses it.
 - `/v1/chat/completions` returns `model` as `"<worker> <model>"`, which the N30 shows as who answered.
+
+## Smarter job logic, step 1 (2026-12-16)
+
+From the research brief `LAPTOP_TASK_LOGIC_BRIEF.md` (items 1 and 3; items 2 and 4–7 are next):
+
+- **Structured plan and check.** The planner and the checker are sent a `json_schema` `response_format`
+  (llama-server turns it into a grammar). `parse_plan` still accepts a plain list of strings and never raises.
+- **A kind per part, and an order.** Each planned part carries its own kind (`extract`, `classify`, `summarize`,
+  `research`, `draft`), so light parts go to small phones. A part with `depends_on` starts when those parts are
+  settled and gets their results in its prompt.
+- **Verification cascade.** 1) free hard checks (empty, refusal, loop, cut off); 2) a checker on another worker,
+  at least as big as the producer when one is up. A failed part runs once more on another worker, then on the
+  biggest model that is up, then fails. Every failed try counts against the producer in the learner.
+- **Plan and merge on the biggest model** that is up (`"biggest": true` on the task), waiting for it if busy.
+- **Head start for bigger models** in the router before there is feedback (`size_prior` knob, Memory & teaching page).

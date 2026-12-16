@@ -204,7 +204,81 @@ class DispatchAndJobsTest(unittest.TestCase):
         self.assertEqual(j["parts"][0]["redo"], 1)
         self.assertEqual(sum(r["bad"] for r in l.table()["quality"] if r["kind"] == "draft"), 2.0)
 
+    def test_plan_gives_each_part_a_kind_and_an_order_and_the_merge_goes_to_the_biggest(self):
+        s, l = fresh()
+        seen = []
+        plan = json.dumps([{"instruction": "pull the prices", "kind": "extract", "depends_on": []},
+                           {"instruction": "write the comparison", "kind": "draft", "depends_on": [1]},
+                           {"instruction": 7}, "loose string part"])
+
+        def any_worker(wid):
+            def fn(b):
+                p = b["messages"][-1]["content"]
+                seen.append((wid, p[:40], b.get("response_format", {}).get("json_schema", {}).get("name")))
+                if p.startswith("Split this job"):
+                    return plan
+                if p.startswith("You check"):
+                    return '{"verdict": "pass", "reason": "ok"}'
+                return "MERGED" if p.startswith("Combine") else f"answer from {wid}."
+            return fn
+        d = a.LearningDispatcher(s, l, fetch=FakeFetch({w["id"]: any_worker(w["id"]) for w in WORKERS}))
+        jobs = a.Jobs(s, l)
+        jid = jobs.add("compare batteries", kind="research")
+        drain(d, jobs, 80)
+        j = jobs.get(jid)
+        self.assertEqual((j["state"], j["result"]), ("done", "MERGED"))
+        self.assertEqual([p["kind"] for p in j["parts"]], ["extract", "draft", "research"])   # the bad item is dropped
+        big = max(WORKERS, key=lambda w: a.model_size_b(w["model"]))["id"]
+        self.assertEqual(s.get(j["plan_task"])["worker"], big)
+        self.assertEqual(s.get(j["merge_task"])["worker"], big)
+        # part 2 waited for part 1 and got its result
+        first = s.get(j["parts"][0]["task_id"])
+        second = s.get(j["parts"][1]["task_id"])
+        self.assertGreaterEqual(second["created"], first["updated"] - 1)
+        self.assertIn("Results from earlier parts", second["request"]["prompt"])
+        self.assertIn("plan", [x[2] for x in seen])
+        self.assertIn("check", [x[2] for x in seen])
+
+    def test_failed_part_goes_phone_then_phone_then_biggest(self):
+        s, l = fresh()
+        big = max(WORKERS, key=lambda w: a.model_size_b(w["model"]))["id"]
+
+        def phone(b):
+            p = b["messages"][-1]["content"]
+            return '{"verdict":"fail","reason":"wrong"}' if p.startswith("You check") else "I'm sorry, I can't help with that."
+
+        def strong(b):
+            p = b["messages"][-1]["content"]
+            return '{"verdict":"pass","reason":"ok"}' if p.startswith("You check") else "A proper answer."
+        d = a.LearningDispatcher(s, l, fetch=FakeFetch({w["id"]: (strong if w["id"] == big else phone) for w in WORKERS}))
+        jobs = a.Jobs(s, l)
+        l.knobs = {"size_prior": 0, "time_weight": 2}          # phones are fast, the big model is slow: phones go first
+        for w in WORKERS:
+            l.record_speed(w["id"], w["model"], {"prompt_per_second": 50, "predicted_per_second": 0.3 if w["id"] == big else 80})
+        jid = jobs.add("g", parts=["classify this"], kind="classify")
+        drain(d, jobs, 120)
+        j = jobs.get(jid)
+        self.assertEqual(j["state"], "done")
+        self.assertEqual(j["parts"][0]["redo"], 2)
+        self.assertEqual(j["parts"][0]["note"], f"escalated to {big}")
+        self.assertEqual(j["parts"][0]["verdict"], "unchecked")
+        self.assertEqual(s.get(j["parts"][0]["task_id"])["worker"], big)
+        self.assertGreaterEqual(sum(r["bad"] for r in l.table()["quality"] if r["kind"] == "classify"), 2.0)
+
+    def test_hard_checks_and_verdict_parsing(self):
+        self.assertEqual(a.hard_check("  "), "empty answer")
+        self.assertEqual(a.hard_check("I'm sorry, but I can't help with that."), "refused")
+        self.assertEqual(a.hard_check("\n".join(["the same line"] * 8)), "repeats itself")
+        self.assertEqual(a.hard_check("An answer that stops mid", "length"), "cut off")
+        self.assertIsNone(a.hard_check("Paris is the capital of France."))
+        self.assertEqual(a.parse_verdict('{"verdict": "fail", "reason": "off topic"}'), (False, "off topic"))
+        self.assertTrue(a.parse_verdict("PASS fine")[0])
+        self.assertFalse(a.parse_verdict("garbage")[0])
+
     def test_unparseable_plan_falls_back_to_goal(self):
+        self.assertEqual(a.Jobs.parse_plan('{"not": "a list"}', "goal"), ["goal"])
+        self.assertEqual(a.Jobs.parse_plan('[{"instruction": "x", "kind": "nope", "depends_on": ["a", 1, true]}]', "g"),
+                         [{"instruction": "x", "kind": "nope", "depends_on": [0]}])
         self.assertEqual(a.Jobs.parse_plan("no list here", "goal"), ["goal"])
         self.assertEqual(a.Jobs.parse_plan('["a","b"]', "g"), ["a", "b"])
         self.assertEqual(len(a.Jobs.parse_plan(json.dumps([str(i) for i in range(20)]), "g")), a.MAX_PARTS)

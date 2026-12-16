@@ -57,7 +57,7 @@ import coordinator as c
 import swap
 from testsuite import SUITES, TestRunner
 from experiments import Experiments
-from learner import DEFAULT_KIND, MIN_MODEL_B, Learner, model_key
+from learner import DEFAULT_KIND, MIN_MODEL_B, Learner, model_key, model_size_b
 from vault import Vault
 import web_mind
 import chat
@@ -83,12 +83,56 @@ CREATE TABLE IF NOT EXISTS job_parts (
 JOB_FINAL = {"done", "failed", "cancelled"}
 
 PLAN_PROMPT = (
-    "Split this job into at most {n} independent parts that small models can each do alone "
-    "(research one angle, extract, draft one section). Reply with only a JSON list of strings, "
-    "each a complete instruction. If it cannot be split, reply with a one-item list.\n\nJob: {goal}")
+    "Split this job into at most {n} parts that small models can each do alone "
+    "(research one angle, extract, draft one section). Reply with only JSON: a list of objects "
+    '{{"instruction": a complete instruction, "kind": one of {kinds}, "depends_on": [numbers of earlier parts '
+    "whose results this part needs, counted from 1]}}. Use the lightest kind that fits. "
+    "If it cannot be split, reply with a one-item list.\n\nJob: {goal}")
 CHECK_PROMPT = (
     "You check another model's work. Instruction:\n{task}\n\nAnswer:\n{answer}\n\n"
-    "Does the answer follow the instruction and avoid obvious errors? Reply PASS or FAIL, then one short reason.")
+    "Does the answer follow the instruction and avoid obvious errors? "
+    'Reply with only JSON: {{"verdict": "pass" or "fail", "reason": one short reason}}.')
+PART_KINDS = ["extract", "classify", "summarize", "research", "draft"]
+PLAN_FORMAT = {"type": "json_schema", "json_schema": {"name": "plan", "strict": True, "schema": {
+    "type": "array", "minItems": 1, "maxItems": MAX_PARTS, "items": {
+        "type": "object", "required": ["instruction", "kind", "depends_on"], "additionalProperties": False,
+        "properties": {"instruction": {"type": "string"}, "kind": {"type": "string", "enum": PART_KINDS},
+                       "depends_on": {"type": "array", "items": {"type": "integer"}}}}}}}
+CHECK_FORMAT = {"type": "json_schema", "json_schema": {"name": "check", "strict": True, "schema": {
+    "type": "object", "required": ["verdict", "reason"], "additionalProperties": False,
+    "properties": {"verdict": {"type": "string", "enum": ["pass", "fail"]}, "reason": {"type": "string"}}}}}
+_REFUSAL = re.compile(r"^\W*(i('m| am) (sorry|unable)|i can(no|')t (help|assist|do)|as an ai\b|sorry, (but )?i)", re.I)
+
+
+def hard_check(text: str, finish: str | None = None) -> str | None:
+    """Free checks before any model is asked: returns why the answer is unusable, or None."""
+    t = (text or "").strip()
+    if len(t) < 2:
+        return "empty answer"
+    if _REFUSAL.search(t) and len(t) < 400:
+        return "refused"
+    lines = [x.strip() for x in t.splitlines() if x.strip()]
+    if len(lines) >= 6 and max(lines.count(x) for x in set(lines)) >= max(4, len(lines) // 2):
+        return "repeats itself"
+    words = t.split()
+    if len(words) >= 60 and len(set(words[-40:])) <= 5:
+        return "repeats itself"
+    if finish == "length" and not t.endswith((".", "!", "?", "```", ")", "]", "}", '"')):
+        return "cut off"
+    return None
+
+
+def parse_verdict(text: str) -> tuple[bool, str]:
+    """The checker's reply as JSON ({"verdict","reason"}) or the older 'PASS reason' / 'FAIL reason'."""
+    t = (text or "").strip()
+    m = re.search(r"\{.*\}", t, re.S)
+    if m:
+        try:
+            d = json.loads(m.group(0))
+            return str(d.get("verdict", "")).lower() == "pass", str(d.get("reason", ""))[:200]
+        except (ValueError, AttributeError):
+            pass
+    return t.upper().startswith("PASS"), t[:200]
 MERGE_PROMPT = (
     "Combine these partial answers into one clear answer to the job. Drop repeats, keep facts, note gaps.\n\n"
     "Job: {goal}\n\n{parts}")
@@ -132,6 +176,16 @@ class LearningDispatcher(c.Dispatcher):
     def __init__(self, store: c.Store, learner: Learner, fetch=c.http_json, backoff_s: float = 15):
         super().__init__(store, fetch, backoff_s)
         self.learner = learner
+        self._tl = threading.local()
+        inner = self.fetch
+
+        def fetch_with_extras(url, token, body=None, timeout=5):
+            # coordinator.build_chat_request forwards only a few fields; add ours here (not its file)
+            extra = getattr(self._tl, "extra", None)
+            if extra and isinstance(body, dict) and "messages" in body:
+                body = {**body, **extra}
+            return inner(url, token, body, timeout=timeout)
+        self.fetch = fetch_with_extras
 
     def tick(self, now: float | None = None) -> list[threading.Thread]:
         now = now or time.time()
@@ -142,6 +196,13 @@ class LearningDispatcher(c.Dispatcher):
             avoid = set(t["request"].get("avoid") or [])
             free = [w for wid, w in workers.items() if wid not in busy and wid not in avoid
                     and c.is_available(w, now) and (not t["want_worker"] or wid == t["want_worker"])]
+            req = t["request"]
+            live = [w for wid, w in workers.items() if wid not in avoid and c.is_available(w, now)]
+            if req.get("biggest") and live:       # merges, plans, escalations: the strongest model, wait for it
+                top = max(model_size_b(w.get("model")) for w in live)
+                free = [w for w in free if model_size_b(w.get("model")) >= top]
+            elif req.get("min_b") and any(model_size_b(w.get("model")) >= req["min_b"] for w in live):
+                free = [w for w in free if model_size_b(w.get("model")) >= req["min_b"]]   # checker >= producer
             if not free:
                 continue
             w = self.learner.pick(t, free)
@@ -159,7 +220,11 @@ class LearningDispatcher(c.Dispatcher):
         # phones often run a 2,048-token window: trim persona + history so the prompt fits
         n_ctx = chat.ctx_for(w, self.fetch, self.__dict__.setdefault("_ctx", {}))
         t = {**t, "request": chat.fit_request(t["request"], n_ctx)}
-        super().run(t, w)
+        self._tl.extra = {k: t["request"][k] for k in ("response_format",) if k in t["request"]}
+        try:
+            super().run(t, w)
+        finally:
+            self._tl.extra = None
         after = self.store.get(t["id"]) or {}
         kind = t["request"].get("kind") or DEFAULT_KIND
         model = w.get("model")
@@ -181,6 +246,10 @@ class Jobs:
         self.store, self.learner = store, learner
         with store.lock:
             store.db.executescript(JOB_SCHEMA)
+            have = {r[1] for r in store.db.execute("PRAGMA table_info(job_parts)")}
+            for col, typ in (("kind", "TEXT"), ("deps", "TEXT"), ("note", "TEXT")):
+                if col not in have:
+                    store.db.execute(f"ALTER TABLE job_parts ADD COLUMN {col} {typ}")
 
     def _q(self, sql, args=()):
         with self.store.lock:
@@ -201,28 +270,59 @@ class Jobs:
         if parts:
             self._start_parts(jid, parts[:MAX_PARTS])
         else:
-            tid = self.store.add_task({"prompt": PLAN_PROMPT.format(n=MAX_PARTS, goal=goal), "kind": "plan",
-                                       "max_tokens": 400, "job": jid})
+            tid = self.store.add_task({"prompt": PLAN_PROMPT.format(n=MAX_PARTS, goal=goal, kinds=", ".join(PART_KINDS)),
+                                       "kind": "plan", "max_tokens": 500, "job": jid, "biggest": True,
+                                       "response_format": PLAN_FORMAT})
             self._set(jid, plan_task=tid)
         return jid
 
-    def _start_parts(self, jid: int, parts: list[str]):
+    def _start_parts(self, jid: int, parts: list):
+        """parts: instructions as strings, or {"instruction", "kind", "depends_on"} from the planner.
+        A part's task is created once the parts it depends on are settled (see _launch_ready)."""
         job = self.get(jid)
         for i, p in enumerate(parts):
-            tid = self.store.add_task({"prompt": p, "kind": job["kind"], "max_tokens": job["max_tokens"], "job": jid},
-                                      verify=bool(job["check_parts"]))
+            p = p if isinstance(p, dict) else {"instruction": p}
+            kind = p.get("kind") if p.get("kind") in MIN_MODEL_B else job["kind"]
+            deps = sorted({int(d) for d in p.get("depends_on") or [] if isinstance(d, int) and 0 <= d < i})
             with self.store.lock:
-                self.store.db.execute("INSERT INTO job_parts(job_id, idx, prompt, task_id) VALUES(?,?,?,?)",
-                                      (jid, i, p, tid))
+                self.store.db.execute("INSERT INTO job_parts(job_id, idx, prompt, kind, deps) VALUES(?,?,?,?,?)",
+                                      (jid, i, p["instruction"], kind, json.dumps(deps)))
         self._set(jid, state="running")
+        self._launch_ready(self.get(jid))
+
+    def _launch_ready(self, j: dict):
+        by = {p["idx"]: p for p in j["parts"]}
+        for p in j["parts"]:
+            if p["task_id"] or p["verdict"] is not None:
+                continue
+            deps = [by[d] for d in json.loads(p.get("deps") or "[]") if d in by]
+            if any(d["verdict"] is None for d in deps):
+                continue
+            prompt = p["prompt"]
+            got = [(d, task_text(self.store.get(d["task_id"]))) for d in deps if d["verdict"] in ("pass", "unchecked")]
+            if got:
+                prompt += "\n\nResults from earlier parts that you can use:\n" + "\n\n".join(
+                    f"[{d['prompt'][:100]}]\n{txt[:1500]}" for d, txt in got)
+            tid = self.store.add_task({"prompt": prompt, "kind": p.get("kind") or j["kind"],
+                                       "max_tokens": j["max_tokens"], "job": j["id"]}, verify=bool(j["check_parts"]))
+            self._part(j["id"], p["idx"], task_id=tid)
 
     @staticmethod
-    def parse_plan(text: str, goal: str) -> list[str]:
+    def parse_plan(text: str, goal: str) -> list:
+        """Never raises: a reply that is not a usable list becomes one part, the goal itself.
+        Items may be strings (older planners) or objects; depends_on is 1-based in the reply."""
         m = re.search(r"\[.*\]", text or "", re.S)
         try:
-            parts = [p.strip() for p in json.loads(m.group(0)) if isinstance(p, str) and p.strip()] if m else []
+            raw = json.loads(m.group(0)) if m else []
         except ValueError:
-            parts = []
+            raw = []
+        parts = []
+        for x in raw if isinstance(raw, list) else []:
+            if isinstance(x, str) and x.strip():
+                parts.append(x.strip())
+            elif isinstance(x, dict) and isinstance(x.get("instruction"), str) and x["instruction"].strip():
+                deps = [d - 1 for d in x.get("depends_on") or [] if isinstance(d, int) and not isinstance(d, bool)]
+                parts.append({"instruction": x["instruction"].strip(), "kind": x.get("kind"), "depends_on": deps})
         return parts[:MAX_PARTS] or [goal]
 
     def get(self, jid: int) -> dict | None:
@@ -249,6 +349,9 @@ class Jobs:
         for tid in [j["plan_task"], j["merge_task"]] + [x for p in j["parts"] for x in (p["task_id"], p["check_task"])]:
             if tid:
                 self.store.transition(tid, "cancelled", "job cancelled", expect=set(c.STATES) - c.FINAL)
+        for p in j["parts"]:
+            if p["verdict"] is None:
+                self._part(jid, p["idx"], verdict="fail", note="cancelled")
         self._set(jid, state="cancelled")
         return True
 
@@ -273,8 +376,10 @@ class Jobs:
             return
         if j["state"] == "running":
             for p in j["parts"]:
-                if p["verdict"] is None:
+                if p["verdict"] is None and p["task_id"]:
                     self._step_part(j, p)
+            j = self.get(jid)
+            self._launch_ready(j)
             j = self.get(jid)
             if all(p["verdict"] is not None for p in j["parts"]):
                 good = [(p, self.store.get(p["task_id"])) for p in j["parts"] if p["verdict"] in ("pass", "unchecked")]
@@ -286,8 +391,9 @@ class Jobs:
                 failed = [p["prompt"][:120] for p in j["parts"] if p["verdict"] == "fail"]
                 if failed:
                     body += "\n\nParts that failed (say these are missing): " + "; ".join(failed)
+                # merging is where small models lose the most: always the biggest model that is up
                 tid = self.store.add_task({"prompt": MERGE_PROMPT.format(goal=j["goal"], parts=body), "kind": "merge",
-                                           "max_tokens": max(512, j["max_tokens"]), "job": jid})
+                                           "max_tokens": max(512, j["max_tokens"]), "job": jid, "biggest": True})
                 self._set(jid, state="merging", merge_task=tid)
             return
         if j["state"] == "merging":
@@ -303,19 +409,59 @@ class Jobs:
             sets = ", ".join(f"{k}=?" for k in f)
             self.store.db.execute(f"UPDATE job_parts SET {sets} WHERE job_id=? AND idx=?", (*f.values(), jid, idx))
 
+    def _biggest(self) -> dict | None:
+        now = time.time()
+        live = [w for w in self.store.workers() if c.is_available(w, now)]
+        return max(live, key=lambda w: model_size_b(w.get("model")), default=None)
+
+    def _retry(self, j: dict, p: dict, t: dict, producer: str | None, why: str):
+        """The cascade after a failed check: once more on another worker, then the biggest model, then give up."""
+        tried = list(dict.fromkeys((t["request"].get("avoid") or []) + ([producer] if producer else [])))
+        def again(req: dict, note: str) -> dict:
+            if t["state"] == "completed":      # an unchecked part is already final: run a fresh task instead
+                return {"task_id": self.store.add_task(req, verify=bool(j["check_parts"]))}
+            self.store.transition(t["id"], "queued", note, expect={"awaiting_verification"},
+                                  worker=None, request=json.dumps(req), not_before=0)
+            return {}
+        if not p["redo"]:
+            f = again(dict(t["request"], avoid=tried), f"{why}, redo elsewhere")
+            return self._part(j["id"], p["idx"], check_task=None, redo=1, note=why, **f)
+        big = self._biggest()
+        if p["redo"] == 1 and big and big["id"] not in tried:
+            f = again(dict(t["request"], avoid=tried, biggest=True), f"{why} twice, escalated to {big['id']}")
+            return self._part(j["id"], p["idx"], check_task=None, redo=2, note=f"escalated to {big['id']}", **f)
+        self.store.transition(t["id"], "failed", f"{why} after {p['redo'] + 1} tries", expect={"awaiting_verification"})
+        self._part(j["id"], p["idx"], verdict="fail", note=why)
+
     def _step_part(self, j: dict, p: dict):
         t = self.store.get(p["task_id"])
-        kind = j["kind"]
-        if t["state"] == "completed" and not j["check_parts"]:
-            return self._part(j["id"], p["idx"], verdict="unchecked")
+        kind = p.get("kind") or j["kind"]
         if t["state"] in ("failed", "cancelled"):
             return self._part(j["id"], p["idx"], verdict="fail")
-        if t["state"] != "awaiting_verification":
+        if t["state"] not in ("awaiting_verification", "completed"):
             return
-        producer = json.loads(t["result"]).get("worker") if t.get("result") else t.get("worker")
+        res = json.loads(t["result"]) if t.get("result") else {}
+        producer = res.get("worker") or t.get("worker")
         if not p["check_task"]:
+            # 1) free hard checks, before any model is asked
+            why = hard_check(task_text(t), res.get("finish"))
+            if why:
+                self.learner.record_quality(kind, self.worker_model(producer), False, 1.0)
+                return self._retry(j, p, t, producer, why)
+            if not j["check_parts"]:
+                return self._part(j["id"], p["idx"], verdict="unchecked")
+            # an escalated answer from the strongest model has no bigger checker: a smaller one would only add noise
+            size = model_size_b(self.worker_model(producer))
+            now = time.time()
+            if p["redo"] == 2 and not any(w["id"] != producer and c.is_available(w, now)
+                                          and model_size_b(w.get("model")) >= size for w in self.store.workers()):
+                self.store.transition(t["id"], "completed", "strongest model, hard checks only", expect={"awaiting_verification"})
+                return self._part(j["id"], p["idx"], verdict="unchecked", note=f"escalated to {producer}")
+            # 2) a checker on another worker, at least as big as the producer when one is up
             ct = self.store.add_task({"prompt": CHECK_PROMPT.format(task=p["prompt"], answer=task_text(t)),
-                                      "kind": "check", "max_tokens": 60, "avoid": [producer], "job": j["id"]})
+                                      "kind": "check", "max_tokens": 80, "avoid": [producer], "job": j["id"],
+                                      "min_b": model_size_b(self.worker_model(producer)),
+                                      "response_format": CHECK_FORMAT})
             return self._part(j["id"], p["idx"], check_task=ct)
         ct = self.store.get(p["check_task"])
         if ct["state"] in ("failed", "cancelled"):     # no checker answer: accept, but learn nothing
@@ -323,18 +469,12 @@ class Jobs:
             return self._part(j["id"], p["idx"], verdict="unchecked")
         if ct["state"] != "completed":
             return
-        passed = task_text(ct).strip().upper().startswith("PASS")
+        passed, reason = parse_verdict(task_text(ct))
         self.learner.record_quality(kind, self.worker_model(producer), passed, 1.0)
         if passed:
-            self.store.transition(t["id"], "completed", "checker: PASS", expect={"awaiting_verification"})
+            self.store.transition(t["id"], "completed", "checker: pass", expect={"awaiting_verification"})
             return self._part(j["id"], p["idx"], verdict="pass")
-        if not p["redo"]:   # one redo on a different worker
-            req = dict(t["request"], avoid=[producer])
-            self.store.transition(t["id"], "queued", "checker: FAIL, redo elsewhere", expect={"awaiting_verification"},
-                                  worker=None, request=json.dumps(req), not_before=0)
-            return self._part(j["id"], p["idx"], check_task=None, redo=1)
-        self.store.transition(t["id"], "failed", "checker: FAIL twice", expect={"awaiting_verification"})
-        self._part(j["id"], p["idx"], verdict="fail")
+        self._retry(j, p, t, producer, "checker: fail" + (f" ({reason[:80]})" if reason else ""))
 
 
 # ---------- phase 22 + 20: HTTP ----------
