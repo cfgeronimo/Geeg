@@ -25,7 +25,7 @@ import time
 MAX_ACTIVE = int(os.environ.get("MAX_ACTIVE", "3"))
 GAP_S = float(os.environ.get("WAVE_GAP_S", "20"))
 HIGH_DRAW = frozenset({"P1", "P2", "P4"})
-GPU_WORDS = ("l1", "9b", "gpu", "laptop model", "llama")
+GPU_WORDS = ("l1", "9b", "gpu", "laptop model", "llama", "usb model copy")
 
 
 def plan(ids: list[str], max_active: int = MAX_ACTIVE, high: frozenset = HIGH_DRAW) -> list[list[str]]:
