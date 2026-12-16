@@ -105,6 +105,13 @@ class Formatting(unittest.TestCase):
                          ("❌ Case `c1` (2 of 9) failed in 1.5 s", "bad"))
         self.assertIn("answered by **L1**", d.say_hub({"ok": 1, "kind": "CHAT", "worker": "L1", "seconds": 2.0, "text": "x"})[0])
 
+    def test_tokens_in_words(self):
+        self.assertEqual(d.tok_words({"prompt": 1240, "completion": 310}), " · 1,240 tokens in, 310 out")
+        self.assertEqual(d.tok_words(None), "")
+        line = d.console_lines([(0, "✅ The laptop model finished", "ok")])[0]
+        self.assertIn("The laptop model finished", line)
+        self.assertNotIn("✅", line)
+
     def test_cards_fit_and_colour(self):
         rows = [(0, "line %d %s" % (i, "q" * 90), "bad" if i == 5 else "info") for i in range(300)]
         msgs = d.cards(rows, "T")
@@ -366,9 +373,30 @@ class BridgeTest(unittest.TestCase):
         self.assertTrue(con.startswith("```ansi"))
         self.assertIn("The N30 asked for chat", con)
         self.assertNotIn("**", con)
+        self.assertNotIn("📥", con)      # no emojis in the console
+        self.assertIn("[", con)
         self.assertNotIn("hi", con.split("asked for chat")[1])      # the N30's words stay on the laptop
         self.b.logs()
         self.assertEqual(len(self.dc.posted(p1t)), 2)      # nothing twice
+
+    def test_console_shows_what_an_answer_cost(self):
+        os.environ["GEEG_TOKEN_LOG"] = str(self.root / "tokens")
+        try:
+            import tokenlog
+            (self.root / "tokens").mkdir()
+            now = time.time()
+            stamp = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
+            (self.root / "crash_events.log").write_text("", encoding="utf-8")
+            self.b.logs()
+            (self.root / "tokens" / f"tokens-{time.strftime('%Y-%m-%d')}.jsonl").write_text(
+                json.dumps({"at": now - 3, "brain": "L1", "prompt": 1240, "completion": 310}) + "\n", encoding="utf-8")
+            with open(self.root / "crash_events.log", "a", encoding="utf-8") as f:
+                f.write(f"{stamp(now - 10)} laptop model starts an answer\n{stamp(now - 2)} laptop model finished\n")
+            self.b.logs()
+            con = self.dc.posted(self.b.ch("laptop-console"))[-1]["content"]
+            self.assertIn("finished its answer in 8 s · 1,240 tokens in, 310 out", con)
+        finally:
+            os.environ.pop("GEEG_TOKEN_LOG", None)
 
     def test_steer_only_cfg_and_confirm(self):
         chan = self.b.ch("steer")

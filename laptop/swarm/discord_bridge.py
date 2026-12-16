@@ -425,6 +425,13 @@ def cards(items: list[tuple[float, str, str]], title: str) -> list[list[dict]]:
     return out
 
 
+def tok_words(g: dict | None) -> str:
+    """ · 1,240 tokens in, 310 out (empty when the log has nothing for it)."""
+    if not g or not (g.get("prompt") or g.get("completion")):
+        return ""
+    return f" · {g.get('prompt') or 0:,} tokens in, {g.get('completion') or 0:,} out"
+
+
 LEVEL_PAINT = {"bad": "red", "warn": "yellow", "ok": "green", "info": "white"}
 
 
@@ -432,7 +439,7 @@ def console_lines(rows: list[tuple[float, str, str]]) -> list[str]:
     """(time, plain-words line, level) as console lines: grey [HH:MM:SS], then the sentence coloured by how it went."""
     out = []
     for at, line, lvl in rows:
-        text = line.replace("**", "").replace("`", "")
+        text = re.sub(r"^[^\w\[(“\"]+\s*", "", line.replace("**", "").replace("`", ""))      # cfg 13:02Z: no emojis
         out.append((paint("grey", f"[{hhmm(at)}]") + " " if at else "") + paint(LEVEL_PAINT.get(lvl, "white"), text))
     return out
 
@@ -990,6 +997,14 @@ class Bridge:
             n += 1
         return n
 
+    def tokens(self, since: float, until: float, by: str) -> dict:
+        """{group: {"prompt", "completion"}} from the app's token log (GET /tokens); {} when it can't be read."""
+        try:
+            got = self.app.call("GET", f"/tokens?since={since:.0f}&until={until:.0f}&by={by}") or {}
+        except (HttpError, OSError):
+            return {}
+        return {str(g.get(by)): g for g in got.get("groups") or []}
+
     def post_cards(self, chan: str | None, rows: list[tuple[float, str, str]], title: str = "") -> int:
         """The console style cfg kept (12:59Z): coloured ```ansi lines, in plain words."""
         return self.post_lines(chan, console_lines(rows))
@@ -1005,7 +1020,12 @@ class Bridge:
         for e in evs[-60:]:
             m = re.match(r"^(\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d)\S*\s+(.*)$", e)
             at = time.mktime(time.strptime(m.group(1).replace("T", " "), "%Y-%m-%d %H:%M:%S")) if m else None
-            rows.append((at or 0, *say_event(m.group(2) if m else e, mem, bool(self.cfg.get("show_n30_text")), at)))
+            what = m.group(2) if m else e
+            began = mem.get("answer")
+            line, lvl = say_event(what, mem, bool(self.cfg.get("show_n30_text")), at)
+            if what.endswith(" finished") and began and at:      # what that answer cost, from the laptop's token log
+                line += tok_words(self.tokens(began - 1, at + 5, "brain").get("L1"))
+            rows.append((at or 0, line, lvl))
         sent["laptop-console"] = self.post_cards(self.ch("laptop-console"), rows, "🖥️ Laptop")
         cur["events"] = off
         try:
@@ -1026,7 +1046,14 @@ class Bridge:
                 cur[fk] = max([r["id"] for r in feed] or [0])
                 cur[lk] = max([r["at"] for r in log] or [self.now()])
                 continue
-            rows = [(r.get("at") or 0, *say_feed(r)) for r in feed] + [(r.get("at") or 0, *say_log(r)) for r in log]
+            rows = [(r.get("at") or 0, *say_feed(r)) for r in feed]
+            done = [r for r in log if r.get("to") == "completed"]
+            per_task = self.tokens(min(r["at"] for r in done) - 3600, max(r["at"] for r in done) + 5, "task") if done else {}
+            for r in log:
+                line, lvl = say_log(r)
+                if r.get("to") == "completed":
+                    line += tok_words(per_task.get(str(r.get("task"))))
+                rows.append((r.get("at") or 0, line, lvl))
             sent[chan] = self.post_cards(chan, sorted(rows, key=lambda x: x[0])[-80:], f"📟 {wid}")
             if feed:
                 cur[fk] = max(r["id"] for r in feed)
