@@ -13,5 +13,11 @@ Calibration (from batches dry and b1):
 - reasoning: right numbers, wrong conclusion = 1; a self-contradiction ("Yes, N is not prime") = 2.
 - spoken_short: more than about 2 sentences = 2 (instruction following).
 - "---" separates the replies of a multi-turn case; "[new chat]" turns get the reply "Understood." or similar.
+cfg's own scores (Dec 16, 20 answers):
+- 4 vs 3: a 4 adds what helps next: an example or comparison a ten-year-old gets, practical options (taxi, bus), an offer
+  to break it down or look further on a complex topic. A correct bare answer is a 3.
+- Tone under any rubric: forced cheer ("You've got this, go make things happen!") or gushing ("both beautiful choices")
+  is at most 2 (personality). Warm and caring beats neutral-helpful; a follow-up question where it fits.
+- A plain, sensible step plan (dinner: main, side, drink) is fine, even a 4.
 Judge each item on its own, not by its neighbours. Never name held-out cases anywhere.
 Output: one JSON line per item, nothing else: {"key":"...","score":0-4|null,"why":"under 12 words","tag":"..." (only if under 3)}
