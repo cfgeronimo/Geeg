@@ -1,0 +1,311 @@
+"""Geeg chat on the laptop: the smartest Geeg, with memory, projects, web search and live steps.
+Standard library only.
+
+One turn:
+  1. "remember that ..." is saved to memory straight away (no model needed), like on the N30.
+  2. Steps are streamed to the page as they happen: Searching memory -> Reading project files ->
+     Searching the web (only when asked) -> Thinking (reasoning text, shown folded like Claude) -> Writing.
+  3. Prompt = persona (static, so llama-server's prompt cache stays warm) + a "keep in mind" message
+     (core memory, recalled memory, project goal/tasks/decisions/files, conversation summary, web results)
+     + the recent messages. Memories and files carry geeg:// links that the page turns into chips.
+  4. The answer streams from the laptop's own model (L1, llama-server :8091) by default, or a named phone
+     worker, or a paid model only when cfg picks one. Thinking is on for hard kinds (big thinking,
+     research, code) and off for the rest, the phone's rule; the page can force it either way.
+  5. Long chats: older messages are folded into a rolling summary by the same model, so context holds.
+"""
+from __future__ import annotations
+
+import html
+import json
+import re
+import threading
+import time
+import urllib.parse
+import urllib.request
+
+import cloud
+import coordinator as c
+from learner import model_key
+
+THINK_KINDS = {"BIG_THINKING", "LONG_RESEARCH", "CODE_OR_BUILD"}
+KEEP_RECENT = 16
+SUMMARIZE_AFTER = 24
+REMEMBER = re.compile(r"^\s*(?:geeg,?\s*)?(?:please\s+)?(?:remember|note)\s+(?:that\s+)?(.{3,})$", re.I | re.S)
+TEACH = re.compile(r"^\s*(?:from now on|always|never|next time)\b(.{3,})$", re.I | re.S)
+LINK_RULE = ("When you use something from memory or a project file, link it like [short name](geeg://memory/ID) or "
+             "[file name](geeg://file/ID) with the ID shown. Answer first, then details. Say how sure you are when unsure.")
+
+
+def web_search(query: str, n: int = 5, fetch=None) -> list[dict]:
+    """DuckDuckGo's HTML page (no key). Returns [{title, url, snippet}]; [] when offline."""
+    url = "https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": query})
+    try:
+        if fetch:
+            page = fetch(url)
+        else:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0) Geeg"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                page = r.read().decode("utf-8", "replace")
+    except OSError:
+        return []
+    out = []
+    for m in re.finditer(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>.*?class="result__snippet"[^>]*>(.*?)</a>',
+                         page, re.S):
+        href = html.unescape(m.group(1))
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(href).query).get("uddg")
+        href = q[0] if q else href
+        strip = lambda s: html.unescape(re.sub(r"<[^>]+>", "", s)).strip()
+        out.append({"title": strip(m.group(2)), "url": href, "snippet": strip(m.group(3))})
+        if len(out) >= n:
+            break
+    return out
+
+
+def stream_llama(url: str, token: str | None, body: dict, on_reason, on_text, stop: threading.Event,
+                 timeout: float = 600) -> dict:
+    """POST an OpenAI-style streaming chat to llama-server; calls on_reason/on_text per piece."""
+    req = urllib.request.Request(url + "/v1/chat/completions", data=json.dumps(dict(body, stream=True)).encode(),
+                                 method="POST", headers={"Content-Type": "application/json"})
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    timings = {}
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        for raw in r:
+            if stop.is_set():
+                break
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                ev = json.loads(data)
+            except ValueError:
+                continue
+            timings = ev.get("timings") or timings
+            for ch in ev.get("choices") or []:
+                d = ch.get("delta") or {}
+                if d.get("reasoning_content"):
+                    on_reason(d["reasoning_content"])
+                if d.get("content"):
+                    on_text(d["content"])
+    return timings
+
+
+class ChatEngine:
+    def __init__(self, mind, vault, learner, store, classify, post=None, search=web_search, streamer=stream_llama):
+        self.mind, self.vault, self.learner, self.store = mind, vault, learner, store
+        self.classify, self.search, self.streamer = classify, search, streamer
+        self.post = post or c.http_json
+
+    # ----- choosing who answers -----
+    def target(self, want: str | None) -> dict | None:
+        now = time.time()
+        ws = {w["id"]: w for w in self.store.workers(with_token=True)}
+        if want and want not in ("auto", "") and not want.startswith("cloud-"):
+            w = ws.get(want)
+            return w if w and c.is_available(w, now) else None
+        if "L1" in ws and c.is_available(ws["L1"], now):
+            return ws["L1"]
+        live = [w for w in ws.values() if c.is_available(w, now)]
+        return self.learner.pick({"request": {"kind": "chat", "prompt": "x"}}, live) if live else None
+
+    # ----- building the prompt -----
+    def system_text(self) -> str:
+        p = self.vault.persona() if self.vault else {}
+        return (p.get("style") or "You are Geeg, cfg's assistant.") + "\n\n" + LINK_RULE
+
+    def context(self, conv: dict, text: str, web: list[dict], steps) -> tuple[str, dict]:
+        used = {"memories": [], "files": [], "web": [u["url"] for u in web]}
+        parts = []
+        core = self.mind.core()
+        steps("Searching memory")
+        recall = self.mind.search(text + " " + " ".join(m["content"] for m in conv["messages"][-2:] if m["role"] == "user"))
+        seen = set()
+        lines = []
+        for m in core + recall:
+            if m["id"] in seen:
+                continue
+            seen.add(m["id"])
+            used["memories"].append(m["id"])
+            lines.append(f"- [{m['category'].lower()}] {m['text']} (geeg://memory/{m['id']})")
+        if lines:
+            parts.append("What you know (memory):\n" + "\n".join(lines))
+        pid = conv.get("project")
+        if pid:
+            p = self.mind.project(pid)
+            if p:
+                steps("Reading project files")
+                pl = [f"Project: {p['name']} (geeg://project/{p['id']})" + (f"\nGoal: {p['goal']}" if p["goal"] else "")]
+                open_tasks = [t["text"] for t in p["tasks"] if not t["done"]][:10]
+                if open_tasks:
+                    pl.append("Open tasks: " + "; ".join(open_tasks))
+                if p["decisions"]:
+                    pl.append("Decisions: " + "; ".join(d["text"] for d in p["decisions"][:6]))
+                if p["files"]:
+                    pl.append("Files: " + ", ".join(f"{f['name']} (geeg://file/{f['id']})" for f in p["files"][:30]))
+                for f in self.mind.search_files(text, pid, 3):
+                    used["files"].append(f["file_id"])
+                    pl.append(f"From {f['name']} (geeg://file/{f['file_id']}): …{f['snip']}…")
+                parts.append("\n".join(pl))
+        else:
+            hits = self.mind.search_files(text, None, 2)
+            for f in hits:
+                used["files"].append(f["file_id"])
+            if hits:
+                parts.append("Possibly relevant project files:\n" + "\n".join(
+                    f"- {f['name']} (geeg://file/{f['file_id']}): …{f['snip']}…" for f in hits))
+        if conv.get("summary"):
+            parts.append("Earlier in this chat (summary): " + conv["summary"])
+        if web:
+            parts.append("Web results (cite the link you use):\n" + "\n".join(
+                f"- {w['title']} — {w['snippet']} ({w['url']})" for w in web))
+        return ("Keep in mind:\n\n" + "\n\n".join(parts)) if parts else "", used
+
+    def messages(self, conv: dict, keep: str) -> list[dict]:
+        msgs = [{"role": "system", "content": self.system_text()}]
+        if keep:
+            msgs.append({"role": "system", "content": keep})
+        hist = [m for m in conv["messages"] if m["id"] > (conv.get("summarized_upto") or 0)][-KEEP_RECENT:]
+        msgs += [{"role": m["role"], "content": m["content"]} for m in hist if m["role"] in ("user", "assistant")]
+        return msgs
+
+    # ----- one turn -----
+    def turn(self, cid: int, text: str, opts: dict, emit, stop: threading.Event | None = None) -> dict:
+        """emit(event, data): step | reasoning | token | done | error. Returns the saved assistant message meta."""
+        stop = stop or threading.Event()
+        t0 = time.time()
+        conv = self.mind.conversation(cid)
+        if not conv:
+            emit("error", {"message": "That chat no longer exists."})
+            return {}
+        self.mind.add_message(cid, "user", text)
+        m = REMEMBER.match(text) or TEACH.match(text)
+        if m:
+            cat = "LESSON" if TEACH.match(text) else None
+            item = self.mind.add(cat, (text if cat else m.group(1)).strip().rstrip("."), source="chat")
+            reply = f"Got it, I'll remember that: [{item['text'][:80]}](geeg://memory/{item['id']})."
+            emit("step", {"text": "Saved to memory"})
+            emit("token", {"text": reply})
+            meta = {"model": "memory", "worker": None, "memories": [item["id"]], "seconds": 0}
+            self.mind.add_message(cid, "assistant", reply, meta)
+            emit("done", meta)
+            return meta
+        conv = self.mind.conversation(cid)
+        kind = self.classify(text)
+        think = opts.get("thinking", "auto")
+        think = (kind in THINK_KINDS) if think == "auto" else bool(think)
+        web = []
+        if opts.get("web"):
+            emit("step", {"text": "Searching the web"})
+            web = self.search(text)
+            emit("sources", {"web": web})
+        keep, used = self.context(conv, text, web, lambda s: emit("step", {"text": s}))
+        msgs = self.messages(conv, keep)
+        want = opts.get("model") or "auto"
+        reasoning, answer = [], []
+        meta = {"kind": kind, "thinking": think, **used}
+        try:
+            if want.startswith("cloud-"):
+                emit("step", {"text": f"Asking {want[6:]} (paid)"})
+                r = cloud.complete(want[6:], msgs, int(opts.get("max_tokens", 1500)))
+                answer.append(r["text"])
+                emit("token", {"text": r["text"]})
+                meta.update(model=r["model"], worker=r["label"])
+            else:
+                w = self.target(want)
+                if not w:
+                    raise RuntimeError("No model is up right now. Start the laptop model (port 8091) or a phone worker.")
+                meta.update(model=model_key(w.get("model")), worker=w["id"])
+                emit("step", {"text": "Thinking" if think else "Writing", "worker": w["id"], "model": meta["model"]})
+                started = [False]
+
+                def on_text(s):
+                    if not started[0]:
+                        started[0] = True
+                        if think:
+                            emit("step", {"text": "Writing"})
+                    answer.append(s)
+                    emit("token", {"text": s})
+
+                def on_reason(s):
+                    reasoning.append(s)
+                    emit("reasoning", {"text": s})
+
+                body = {"messages": msgs, "max_tokens": int(opts.get("max_tokens", 3000 if think else 1200)),
+                        "chat_template_kwargs": {"enable_thinking": think}, "cache_prompt": True}
+                timings = self.streamer(c.worker_url(w), w.get("token"), body, on_reason, on_text, stop)
+                meta["tg_tps"] = (timings or {}).get("predicted_per_second")
+                self.learner.record_speed(w["id"], w.get("model"), timings)
+        except (OSError, ValueError, RuntimeError, cloud.CloudError) as e:
+            emit("error", {"message": str(e)[:300]})
+            meta["error"] = str(e)[:300]
+        meta["seconds"] = round(time.time() - t0, 1)
+        meta["stopped"] = stop.is_set()
+        text_out = "".join(answer).strip()
+        if reasoning:
+            meta["reasoning"] = "".join(reasoning)[-8000:]
+        if text_out or reasoning:
+            meta["message_id"] = self.mind.add_message(cid, "assistant", text_out or "(stopped while thinking)", meta)
+        emit("done", meta)
+        threading.Thread(target=self.maybe_summarize, args=(cid,), daemon=True).start()
+        return meta
+
+    # ----- background: rolling summary + archive copy on the 5 TB drive -----
+    def complete_once(self, msgs: list[dict], max_tokens: int = 400) -> str | None:
+        w = self.target("auto")
+        if not w:
+            return None
+        try:
+            r = self.post(c.worker_url(w) + "/v1/chat/completions", w.get("token"),
+                          {"messages": msgs, "max_tokens": max_tokens, "chat_template_kwargs": {"enable_thinking": False}},
+                          timeout=300)
+            return r["choices"][0]["message"]["content"]
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            return None
+
+    def maybe_summarize(self, cid: int):
+        conv = self.mind.conversation(cid)
+        if not conv:
+            return
+        fresh = [m for m in conv["messages"] if m["id"] > (conv["summarized_upto"] or 0)]
+        if len(fresh) > SUMMARIZE_AFTER:
+            fold = fresh[:-KEEP_RECENT]
+            text = "\n".join(f"{m['role']}: {m['content'][:1500]}" for m in fold)
+            s = self.complete_once([{"role": "system", "content": "Summarize this chat so far in under 150 words: "
+                                     "facts, decisions, open questions. Plain sentences."},
+                                    {"role": "user", "content": (conv["summary"] + "\n\n" + text).strip()}])
+            if s:
+                self.mind.set_summary(cid, s.strip(), fold[-1]["id"])
+                conv = self.mind.conversation(cid)
+        if self.vault:
+            try:
+                self.vault.put_chat({"id": f"laptop-{cid}", "device": "laptop", "title": conv["title"],
+                                     "project": conv["project"], "summary": conv["summary"],
+                                     "messages": [{"role": m["role"], "content": m["content"]} for m in conv["messages"]]})
+            except (OSError, ValueError):
+                pass
+
+    def reflect(self, cid: int | None = None) -> list[dict]:
+        """Ask the model what is worth remembering; results become suggestions for cfg to accept."""
+        convs = [self.mind.conversation(cid)] if cid else [self.mind.conversation(x["id"]) for x in self.mind.conversations(3)]
+        text = "\n\n".join("\n".join(f"{m['role']}: {m['content'][:800]}" for m in cv["messages"][-30:]) for cv in convs if cv)
+        if not text.strip():
+            return []
+        out = self.complete_once([
+            {"role": "system", "content": "From these chats, pick what is worth remembering long term about cfg: facts, "
+             "people, preferences, and lessons (how cfg wants Geeg to do things). Reply with only a JSON list of "
+             '{"category": "FACT|PERSON|PREFERENCE|LESSON|PLAN|NOTE", "text": "...", "why": "..."}; at most 6; '
+             "[] if nothing new."}, {"role": "user", "content": text[-12000:]}], 600)
+        m = re.search(r"\[.*\]", out or "", re.S)
+        try:
+            items = json.loads(m.group(0)) if m else []
+        except ValueError:
+            items = []
+        known = {x["text"].lower() for x in self.mind.list(limit=2000)}
+        made = []
+        for it in items[:6]:
+            if isinstance(it, dict) and isinstance(it.get("text"), str) and it["text"].strip().lower() not in known:
+                made.append(self.mind.suggest(str(it.get("category", "")).upper(), it["text"], str(it.get("why", ""))))
+        return made

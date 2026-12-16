@@ -126,8 +126,8 @@ def grade(test: dict, text: str) -> bool:
 
 
 class TestRunner:
-    def __init__(self, store, learner, exps):
-        self.store, self.learner, self.exps = store, learner, exps
+    def __init__(self, store, learner, exps, mind=None):
+        self.store, self.learner, self.exps, self.mind = store, learner, exps, mind
         self.lock = store.lock
         with self.lock:
             store.db.executescript("""
@@ -135,6 +135,38 @@ CREATE TABLE IF NOT EXISTS test_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, exp_
   model TEXT, started REAL, finished REAL, state TEXT, tasks TEXT, passed INTEGER, total INTEGER, tg_tps REAL,
   results TEXT, error TEXT);
 """)
+            cols = {r[1] for r in store.db.execute("PRAGMA table_info(test_runs)")}
+            if "suite" not in cols:   # added after the first laptop install
+                store.db.execute("ALTER TABLE test_runs ADD COLUMN suite TEXT")
+
+    def suite(self, kind: str) -> list[dict]:
+        """Built-in tests for this kind plus the ones cfg wrote on the Testing page."""
+        own = []
+        if self.mind:
+            for t in self.mind.custom_tests(kind):
+                own.append({"p": t["prompt"], "t": t["max_tokens"], **t["checks"], "custom": t["id"]})
+        return list(SUITES.get(kind, [])) + own
+
+    # ----- side-by-side: the same prompt on several workers, cfg picks the best -----
+    def arena(self, prompt: str, kind: str, workers: list[str], max_tokens: int = 400) -> dict:
+        known = {w["id"] for w in self.store.workers()}
+        ws = [w for w in dict.fromkeys(workers) if w in known][:6]
+        if len(ws) < 2 or not prompt.strip():
+            raise ValueError("pick a prompt and at least two workers")
+        tids = {w: self.store.add_task({"prompt": prompt, "kind": kind, "max_tokens": max_tokens, "test_run": True},
+                                       want_worker=w, max_attempts=1) for w in ws}
+        return {"kind": kind, "tasks": tids}
+
+    def arena_verdict(self, kind: str, winner: int, others: list[int]) -> dict:
+        """cfg's pick counts double for the winner's model; the others each get one miss."""
+        models = {w["id"]: w.get("model") for w in self.store.workers()}
+        done = []
+        for tid, good in [(winner, True)] + [(o, False) for o in others if o != winner]:
+            t = self.store.get(int(tid))
+            if t and t["state"] == "completed" and t["worker"]:
+                self.learner.record_quality(kind, models.get(t["worker"]), good, 2.0 if good else 1.0)
+                done.append({"task": tid, "worker": t["worker"], "good": good})
+        return {"recorded": done}
 
     def worker(self, wid: str) -> dict | None:
         return next((w for w in self.store.workers() if w["id"] == wid), None)
@@ -150,15 +182,16 @@ CREATE TABLE IF NOT EXISTS test_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, exp_
             raise ValueError(f"this trial is for {e['worker']}")
         if model_key(w.get("model")) != e["model"]:
             raise ValueError(f"{wid} runs {model_key(w.get('model'))}; load {e['model']} on it first")
-        suite = SUITES.get(e["kind"])
+        suite = self.suite(e["kind"])
         if not suite:
             raise ValueError(f"no tests for {e['kind']} yet")
         tids = [self.store.add_task({"prompt": t["p"], "kind": e["kind"], "max_tokens": t["t"], "test_run": True},
                                     want_worker=wid, max_attempts=1) for t in suite]
         with self.lock:
             rid = self.store.db.execute(
-                "INSERT INTO test_runs(exp_id, kind, worker, model, started, state, tasks, total) VALUES(?,?,?,?,?,?,?,?)",
-                (exp_id, e["kind"], wid, e["model"], time.time(), "running", json.dumps(tids), len(tids))).lastrowid
+                "INSERT INTO test_runs(exp_id, kind, worker, model, started, state, tasks, total, suite) VALUES(?,?,?,?,?,?,?,?,?)",
+                (exp_id, e["kind"], wid, e["model"], time.time(), "running", json.dumps(tids), len(tids),
+                 json.dumps(suite))).lastrowid
         return self.get(rid)
 
     def start_all(self) -> list[dict]:
@@ -166,7 +199,7 @@ CREATE TABLE IF NOT EXISTS test_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, exp_
         started, used = [], set()
         workers = self.store.workers()
         for e in self.exps.list():
-            if e["state"] == "retired" or e["kind"] not in SUITES:
+            if e["state"] == "retired" or not self.suite(e["kind"]):
                 continue
             for w in workers:
                 if w["id"] in used or (e["worker"] and e["worker"] != w["id"]) or model_key(w.get("model")) != e["model"]:
@@ -184,6 +217,7 @@ CREATE TABLE IF NOT EXISTS test_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, exp_
         d = dict(r)
         d["tasks"] = json.loads(d["tasks"] or "[]")
         d["results"] = json.loads(d["results"]) if d["results"] else None
+        d.pop("suite", None)
         return d
 
     def list(self, limit: int = 50) -> list[dict]:
@@ -199,7 +233,7 @@ CREATE TABLE IF NOT EXISTS test_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, exp_
             tasks = [self.store.get(t) for t in run["tasks"]]
             if any(t["state"] not in ("completed", "failed", "cancelled") for t in tasks):
                 continue
-            suite = SUITES[run["kind"]]
+            suite = json.loads(run["suite"]) if run.get("suite") else SUITES[run["kind"]]
             results, speeds = [], []
             for test, t in zip(suite, tasks):
                 text = ""

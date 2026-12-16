@@ -1,0 +1,220 @@
+"""HTTP routes for chat, memory, projects, teaching knobs and custom tests (used by laptop_app).
+All of these are open to the full token and the N30's phone token: it is cfg's own phone.
+
+  GET  /models                                   who can answer in chat (auto, workers up, paid with keys)
+  GET  /chat/conversations    POST {title, project}
+  GET  /chat/conversations/<id>   POST /chat/conversations/<id> {title, project}   POST .../<id>/delete
+  POST /chat/conversations/<id>/send {text, model, thinking: auto|true|false, web}   -> text/event-stream
+  POST /chat/messages/<id>/feedback {good, lesson?}
+  GET  /mind/memory?category=&q=&forgotten=1     POST {category, text, pinned}
+  POST /mind/memory/<id> {text, category, pinned, forgotten}
+  GET  /mind/suggestions   POST /mind/suggestions/<id> {accept, text?, category?}   POST /mind/reflect {conversation?}
+  GET|POST /mind/projects   GET|POST /mind/projects/<id>   POST /mind/projects/<id>/tasks|decisions {text}
+  POST /mind/tasks/<id> {done}   POST /mind/projects/<id>/files?name=<file> (raw body)
+  GET  /mind/files/<id>  (download)   POST /mind/files/<id>/delete
+  GET|POST /knobs {min_model_b: {kind: b}, time_weight, hot_c, warm_c}
+  GET|POST /tests/custom {kind, prompt, max_tokens, checks: {all, any, re, json, words}}   POST /tests/custom/<id>/delete
+  POST /arena {prompt, kind, workers: [..]}   POST /arena/verdict {kind, winner, others}
+"""
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+import urllib.parse
+
+import cloud
+import coordinator as c
+from learner import MIN_MODEL_B, model_key
+from mind import CATEGORIES
+
+PREFIXES = ("mind", "chat", "knobs", "models", "arena")
+
+
+def wants(parts: list[str]) -> bool:
+    return bool(parts) and (parts[0] in PREFIXES or parts[:2] == ["tests", "custom"])
+
+
+def _int(s) -> int | None:
+    try:
+        return int(s)
+    except (TypeError, ValueError):
+        return None
+
+
+def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
+    mind, engine, learner, store, tests = ctx["mind"], ctx["engine"], ctx["learner"], ctx["store"], ctx.get("tests")
+    if not h.gate(True):
+        return
+    q = {k: urllib.parse.unquote_plus(v) for k, v in q.items()}
+    b = {}
+    raw_upload = method == "POST" and len(parts) == 4 and parts[:2] == ["mind", "projects"] and parts[3] == "files"
+    if method == "POST" and not raw_upload:
+        b = h.body()
+        if b is None:
+            return
+    send = h.send
+    try:
+        # ---------- models ----------
+        if parts == ["models"]:
+            now = time.time()
+            ws = [{"id": w["id"], "model": model_key(w.get("model")), "up": c.is_available(w, now)} for w in store.workers()]
+            paid = [{"id": f"cloud-{n}", "label": f"{n} (paid)"} for n, v in cloud.available().items() if v["key_set"] and v["model"]]
+            return send(200, {"workers": ws, "paid": paid})
+
+        # ---------- chat ----------
+        if parts == ["chat", "conversations"]:
+            if method == "GET":
+                return send(200, mind.conversations())
+            return send(201, mind.new_conversation(str(b.get("title", "")), _int(b.get("project"))))
+        if len(parts) >= 3 and parts[:2] == ["chat", "conversations"] and _int(parts[2]):
+            cid = int(parts[2])
+            if len(parts) == 3:
+                if method == "GET":
+                    conv = mind.conversation(cid)
+                    return send(200, conv) if conv else send(404, {"error": "no such chat"})
+                proj = _int(b["project"]) if "project" in b else -1
+                return send(200, mind.rename_conversation(cid, b.get("title"), proj))
+            if parts[3] == "delete":
+                mind.delete_conversation(cid)
+                return send(200, {"ok": True})
+            if parts[3] == "send":
+                text = str(b.get("text", "")).strip()
+                if not text:
+                    return send(400, {"error": "empty message"})
+                return stream_turn(h, engine, cid, text, b)
+        if len(parts) == 4 and parts[:2] == ["chat", "messages"] and parts[3] == "feedback":
+            mid = _int(parts[2])
+            row = mind.q("SELECT meta FROM message WHERE id=?", (mid,))
+            meta = json.loads(row[0]["meta"]) if row and row[0]["meta"] else {}
+            good = bool(b.get("good"))
+            if meta.get("model") and meta.get("kind"):
+                learner.record_quality(meta["kind"], meta["model"], good, 2.0)
+            meta["feedback"] = "good" if good else "bad"
+            mind.x("UPDATE message SET meta=? WHERE id=?", (json.dumps(meta), mid))
+            out = {"ok": True}
+            if isinstance(b.get("lesson"), str) and b["lesson"].strip():
+                out["memory"] = mind.add("LESSON", b["lesson"], source="feedback")
+            return send(200, out)
+
+        # ---------- memory ----------
+        if parts == ["mind", "memory"]:
+            if method == "GET":
+                if q.get("q"):
+                    return send(200, mind.search(q["q"], limit=50, mark_used=False))
+                cat = q.get("category") if q.get("category") in CATEGORIES else None
+                return send(200, mind.list(cat, forgotten=q.get("forgotten") == "1"))
+            return send(201, mind.add(b.get("category"), str(b.get("text", "")), source=str(b.get("source", "cfg"))[:20],
+                                      pinned=bool(b.get("pinned"))))
+        if len(parts) == 3 and parts[:2] == ["mind", "memory"] and _int(parts[2]):
+            if method == "GET":
+                m = mind.get(int(parts[2]))
+                return send(200, m) if m else send(404, {"error": "no such memory"})
+            return send(200, mind.update(int(parts[2]), **b))
+        if parts == ["mind", "suggestions"]:
+            return send(200, mind.suggestions(q.get("state", "open")))
+        if len(parts) == 3 and parts[:2] == ["mind", "suggestions"] and _int(parts[2]):
+            r = mind.decide(int(parts[2]), bool(b.get("accept")), b.get("text"), b.get("category"))
+            return send(200, r) if r else send(404, {"error": "no open suggestion"})
+        if parts == ["mind", "reflect"]:
+            return send(200, engine.reflect(_int(b.get("conversation"))))
+
+        # ---------- projects ----------
+        if parts == ["mind", "projects"]:
+            if method == "GET":
+                return send(200, mind.projects())
+            return send(201, mind.add_project(str(b.get("name", "")), str(b.get("goal", ""))))
+        if len(parts) >= 3 and parts[:2] == ["mind", "projects"] and _int(parts[2]):
+            pid = int(parts[2])
+            if not mind.project(pid):
+                return send(404, {"error": "no such project"})
+            if len(parts) == 3:
+                if method == "GET":
+                    return send(200, mind.project(pid))
+                return send(200, mind.update_project(pid, b.get("name"), b.get("goal")))
+            if parts[3] == "tasks":
+                return send(200, mind.add_task(pid, str(b.get("text", ""))))
+            if parts[3] == "decisions":
+                return send(200, mind.add_decision(pid, str(b.get("text", ""))))
+            if parts[3] == "files":
+                n = int(h.headers.get("Content-Length") or -1)
+                if n < 0 or n > 2_000_000:
+                    return send(413 if n > 0 else 411, {"error": "file must be under 2 MB"})
+                return send(201, mind.put_file(pid, q.get("name", "file.txt"), h.rfile.read(n)))
+        if len(parts) == 3 and parts[:2] == ["mind", "tasks"] and _int(parts[2]):
+            mind.set_task(int(parts[2]), bool(b.get("done")))
+            return send(200, {"ok": True})
+        if len(parts) >= 3 and parts[:2] == ["mind", "files"] and _int(parts[2]):
+            fid = int(parts[2])
+            if len(parts) == 4 and parts[3] == "delete":
+                return send(200, {"ok": mind.delete_file(fid)})
+            got = mind.file(fid)
+            if not got:
+                return send(404, {"error": "no such file"})
+            meta, data = got
+            h.send_response(200)
+            ctype = "text/plain; charset=utf-8" if meta["name"].rsplit(".", 1)[-1] in ("txt", "md", "py", "kt", "json", "csv", "tsv", "log") \
+                else "application/octet-stream"
+            h.send_header("Content-Type", ctype)
+            h.send_header("Content-Disposition", f'inline; filename="{meta["name"]}"')
+            h.send_header("Content-Length", str(len(data)))
+            h.end_headers()
+            return h.wfile.write(data)
+
+        # ---------- teaching knobs ----------
+        if parts == ["knobs"]:
+            if method == "POST":
+                k = dict(learner.knobs)
+                if isinstance(b.get("min_model_b"), dict):
+                    k["min_model_b"] = {kk: float(v) for kk, v in b["min_model_b"].items() if kk in MIN_MODEL_B}
+                for name, lo, hi in (("time_weight", 0, 2), ("hot_c", 60, 110), ("warm_c", 50, 100)):
+                    if name in b:
+                        k[name] = min(hi, max(lo, float(b[name])))
+                learner.knobs = k
+                mind.set_setting("knobs", k)
+            return send(200, {"knobs": learner.knobs, "defaults": {"min_model_b": MIN_MODEL_B, "time_weight": 0.5,
+                                                                    "hot_c": 90.0, "warm_c": 80.0}})
+
+        # ---------- custom tests + arena ----------
+        if parts == ["tests", "custom"]:
+            if method == "GET":
+                return send(200, mind.custom_tests(q.get("kind")))
+            return send(201, mind.add_custom_test(str(b.get("kind", "QUICK_ANSWER")), str(b.get("prompt", "")),
+                                                  b.get("checks") or {}, int(b.get("max_tokens", 200))))
+        if len(parts) == 4 and parts[:2] == ["tests", "custom"] and parts[3] == "delete":
+            mind.delete_custom_test(int(parts[2]))
+            return send(200, {"ok": True})
+        if parts == ["arena"] and tests:
+            return send(201, tests.arena(str(b.get("prompt", "")), str(b.get("kind", "chat")),
+                                         [str(x) for x in b.get("workers") or []], int(b.get("max_tokens", 400))))
+        if parts == ["arena", "verdict"] and tests:
+            return send(200, tests.arena_verdict(str(b.get("kind", "chat")), int(b["winner"]),
+                                                 [int(x) for x in b.get("others") or []]))
+        return send(404, {"error": "not found"})
+    except (ValueError, KeyError, TypeError) as e:
+        return send(400, {"error": str(e)[:200]})
+
+
+def stream_turn(h, engine, cid: int, text: str, b: dict):
+    h.send_response(200)
+    h.send_header("Content-Type", "text/event-stream")
+    h.send_header("Cache-Control", "no-cache")
+    h.send_header("X-Accel-Buffering", "no")
+    h.end_headers()
+    stop = threading.Event()
+    lock = threading.Lock()
+
+    def emit(event: str, data: dict):
+        if stop.is_set():
+            return
+        try:
+            with lock:
+                h.wfile.write(f"event: {event}\ndata: {json.dumps(data)}\n\n".encode())
+                h.wfile.flush()
+        except OSError:
+            stop.set()     # the page pressed Stop or closed: end the model stream too
+
+    opts = {"model": b.get("model") or "auto", "thinking": b.get("thinking", "auto"), "web": bool(b.get("web")),
+            "max_tokens": b.get("max_tokens") or (3000 if b.get("thinking") is True else 1200)}
+    engine.turn(cid, text, opts, emit, stop)

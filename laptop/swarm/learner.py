@@ -72,8 +72,14 @@ class Learner:
         self.db, self.lock, self.rng = db, lock or threading.RLock(), rng or random.Random()
         # experiments.Experiments sets this: (kind, worker) -> (excluded, score bonus)
         self.policy = lambda kind, w: (False, 0.0)
+        # cfg's adjustments from the Teach page (laptop_app loads/saves them): min_model_b, time_weight, hot_c, warm_c
+        self.knobs: dict = {}
         with self.lock:
             self.db.executescript(LEARN_SCHEMA)
+
+    def knob(self, name: str, default: float) -> float:
+        v = self.knobs.get(name)
+        return float(v) if isinstance(v, (int, float)) else default
 
     # ---------- seeding ----------
     def seed_bench(self, path: str | Path) -> int:
@@ -153,7 +159,8 @@ class Learner:
 
     # ---------- picking ----------
     def fits(self, kind: str, w: dict) -> bool:
-        need = MIN_MODEL_B.get(kind, MIN_MODEL_B[DEFAULT_KIND])
+        mins = {**MIN_MODEL_B, **(self.knobs.get("min_model_b") or {})}
+        need = mins.get(kind, mins[DEFAULT_KIND])
         size = model_size_b(w.get("model"))
         return size >= need if size else need <= 0.8
 
@@ -164,20 +171,21 @@ class Learner:
         prompt_tokens = len(json.dumps(req.get("messages") or req.get("prompt", ""))) / 4
         secs = prompt_tokens / pp + int(req.get("max_tokens", 256)) / tg
         temp = sp["temp_c"] if sp["temp_c"] is not None else w.get("temp_c")
-        if temp is not None and temp >= WARM_C:
+        if temp is not None and temp >= self.knob("warm_c", WARM_C):
             secs *= 1.5               # hot phones throttle
         return secs
 
     def too_hot(self, w: dict) -> bool:
         t = self.speed(w["id"], w.get("model"))["temp_c"]
         t = t if t is not None else w.get("temp_c")
-        return t is not None and t >= HOT_C
+        return t is not None and t >= self.knob("hot_c", HOT_C)
 
     def score(self, kind: str, w: dict, req: dict, sample: bool = True) -> float:
         ok, bad = self.quality(kind, w.get("model"))
         q = self.rng.betavariate(ok + 1, bad + 1) if sample else (ok + 1) / (ok + bad + 2)
         secs = self.expected_seconds(w, req)
-        return q - TIME_WEIGHT * secs / (secs + TIME_SCALE) + self.policy(kind, w)[1]
+        tw = self.knob("time_weight", TIME_WEIGHT)
+        return q - tw * secs / (secs + TIME_SCALE) + self.policy(kind, w)[1]
 
     def pick(self, task: dict, free: list[dict]) -> dict | None:
         req = task["request"]

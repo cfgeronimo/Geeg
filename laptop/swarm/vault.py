@@ -63,6 +63,8 @@ class Vault:
         (self.root / "chats").mkdir(parents=True, exist_ok=True)
         (self.root / "backups").mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
+        self.teach_sink = None      # set by laptop_app: where "teach" goes (the memory bank)
+        self.lesson_source = None   # set by laptop_app: lessons from the memory bank
         self.db = sqlite3.connect(str(self.root / "vault.db"), check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         with self.lock:
@@ -177,7 +179,10 @@ CREATE TABLE IF NOT EXISTS backups (device TEXT, name TEXT, stamp TEXT, path TEX
         if isinstance(upd.get("lessons"), list):
             cur["lessons"] = [str(x)[:500] for x in upd["lessons"]][:100]
         if isinstance(upd.get("teach"), str) and upd["teach"].strip():
-            cur["lessons"] = (cur["lessons"] + [upd["teach"].strip()[:500]])[-100:]
+            if self.teach_sink:                       # laptop app: lessons live in the memory bank (LESSON)
+                self.teach_sink(upd["teach"].strip()[:500])
+            else:
+                cur["lessons"] = (cur["lessons"] + [upd["teach"].strip()[:500]])[-100:]
         p = self.root / "persona.json"
         tmp = p.with_suffix(".tmp")
         tmp.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -187,6 +192,7 @@ CREATE TABLE IF NOT EXISTS backups (device TEXT, name TEXT, stamp TEXT, path TEX
     def system_prompt(self) -> str:
         p = self.persona()
         s = p["style"]
-        if p["lessons"]:
-            s += "\n\nThings cfg taught you:\n" + "\n".join(f"- {x}" for x in p["lessons"][-30:])
+        lessons = p["lessons"] + (self.lesson_source() if self.lesson_source else [])
+        if lessons:
+            s += "\n\nThings cfg taught you:\n" + "\n".join(f"- {x}" for x in lessons[-30:])
         return s

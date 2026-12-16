@@ -1,0 +1,248 @@
+import json
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import chat
+import laptop_app as a
+from chat import ChatEngine, web_search
+from experiments import Experiments
+from mind import Mind, categorize, cosine
+from test_laptop_app import PHONE, TOKEN, FakeFetch, drain, fresh
+from testsuite import TestRunner
+from vault import Vault
+
+HERE = Path(__file__).parent
+
+
+class MindTest(unittest.TestCase):
+    def setUp(self):
+        self.m = Mind(tempfile.mkdtemp())
+
+    def test_seed_from_phone_files_once(self):
+        n = self.m.seed(HERE / "mind-seed")
+        self.assertGreater(n, 30)
+        self.assertEqual(self.m.seed(HERE / "mind-seed"), 0)
+        self.assertTrue(self.m.list("SELF"))
+
+    def test_categorize_matches_phone_rules(self):
+        self.assertEqual(categorize("my sister is Ana"), "PERSON")
+        self.assertEqual(categorize("I work nights at the port"), "FACT")
+        self.assertEqual(categorize("Ana is my sister"), "PERSON")
+        self.assertEqual(categorize("I prefer short answers"), "PREFERENCE")
+        self.assertEqual(categorize("always answer with numbers first"), "LESSON")
+        self.assertEqual(categorize("how to reset the router"), "DOC")
+
+    def test_add_search_edit_forget_restore(self):
+        a1 = self.m.add(None, "My truck is a 2014 Tacoma")
+        self.m.add(None, "I like spicy ramen")
+        self.assertEqual(self.m.add(None, "my truck is a 2014 tacoma")["id"], a1["id"])   # no duplicates
+        hits = self.m.search("what truck do I drive")
+        self.assertEqual(hits[0]["id"], a1["id"])
+        self.assertEqual(self.m.get(a1["id"])["uses"], 1)
+        self.m.update(a1["id"], text="My truck is a 2016 Tacoma", pinned=True)
+        self.assertIn("2016", self.m.search("truck")[0]["text"])
+        self.m.update(a1["id"], forgotten=True)
+        self.assertEqual(self.m.search("truck"), [])
+        self.assertEqual(len(self.m.list(forgotten=True)), 1)
+        self.m.update(a1["id"], forgotten=False)
+        self.assertTrue(self.m.search("truck"))
+        with self.assertRaises(ValueError):
+            self.m.update(a1["id"], category="NOPE")
+
+    def test_embeddings_join_the_ranking(self):
+        vecs = {"I drive a Tacoma": [1, 0, 0], "Ramen is great": [0, 1, 0], "which car do i own": [0.9, 0.1, 0]}
+        m = Mind(tempfile.mkdtemp(), embed=lambda ts: [vecs.get(t, [0, 0, 1]) for t in ts])
+        t = m.add("FACT", "I drive a Tacoma")
+        m.add("PREFERENCE", "Ramen is great")
+        self.assertEqual(m.search("which car do i own")[0]["id"], t["id"])   # no shared keyword, found by meaning
+        self.assertAlmostEqual(cosine([1, 0], [1, 0]), 1.0)
+
+    def test_suggestions_need_approval(self):
+        s = self.m.suggest("LESSON", "Give prices with tax included", "cfg corrected twice")
+        self.assertEqual(self.m.list("LESSON"), [])
+        made = self.m.decide(s["id"], True)
+        self.assertEqual(made["category"], "LESSON")
+        self.assertIsNone(self.m.decide(s["id"], True))
+
+    def test_projects_files_and_search(self):
+        p = self.m.add_project("Garage shelves", "Build 3 shelves")
+        self.m.add_task(p["id"], "Buy brackets")
+        self.m.add_decision(p["id"], "Use 2x10 pine")
+        f = self.m.put_file(p["id"], "../../plan.md", b"Shelf depth 16 inches, brackets every 24 inches")
+        self.assertEqual(f["name"], "plan.md")
+        hit = self.m.search_files("what shelves depth did we pick", p["id"])
+        self.assertEqual(hit[0]["file_id"], f["id"])
+        meta, data = self.m.file(f["id"])
+        self.assertIn(b"16 inches", data)
+        self.assertEqual(self.m.project(p["id"])["files"][0]["name"], "plan.md")
+        self.assertTrue(self.m.delete_file(f["id"]))
+        self.assertEqual(self.m.search_files("shelf"), [])
+
+
+class FakeStream:
+    def __init__(self, reasoning="", text="Hello los"):
+        self.reasoning, self.text, self.bodies = reasoning, text, []
+
+    def __call__(self, url, token, body, on_reason, on_text, stop, timeout=600):
+        self.bodies.append(body)
+        for ch in self.reasoning.split():
+            on_reason(ch + " ")
+        for ch in self.text.split(" "):
+            on_text(ch + " ")
+        return {"predicted_per_second": 11.0}
+
+
+class ChatTest(unittest.TestCase):
+    def setUp(self):
+        self.s, self.l = fresh()
+        self.root = tempfile.mkdtemp()
+        self.v = Vault(self.root)
+        self.m = Mind(self.root)
+        self.fs = FakeStream("let me think", "The shelves are 16 inches deep")
+        self.e = ChatEngine(self.m, self.v, self.l, self.s, a.classify, post=FakeFetch(),
+                            search=lambda q: [{"title": "T", "url": "https://x.test", "snippet": "s"}], streamer=self.fs)
+
+    def run_turn(self, cid, text, **opts):
+        evs = []
+        meta = self.e.turn(cid, text, opts, lambda ev, d: evs.append((ev, d)))
+        return meta, evs
+
+    def test_turn_uses_memory_project_and_streams_steps(self):
+        self.m.add("FACT", "cfg's garage is 20 feet wide")
+        p = self.m.add_project("Garage shelves")
+        f = self.m.put_file(p["id"], "plan.md", b"Shelf depth 16 inches")
+        conv = self.m.new_conversation(project=p["id"])
+        meta, evs = self.run_turn(conv["id"], "How deep are the garage shelves? think it through step by step")
+        steps = [d["text"] for e, d in evs if e == "step"]
+        self.assertEqual(steps[:2], ["Searching memory", "Reading project files"])
+        self.assertIn("Thinking", steps)
+        self.assertIn("Writing", steps)
+        self.assertTrue(any(e == "reasoning" for e, _ in evs))
+        body = self.fs.bodies[0]
+        keep = body["messages"][1]["content"]
+        self.assertIn("garage is 20 feet", keep)
+        self.assertIn(f"geeg://file/{f['id']}", keep)
+        self.assertTrue(body["chat_template_kwargs"]["enable_thinking"])   # BIG_THINKING
+        self.assertEqual(meta["worker"], "L1")
+        saved = self.m.conversation(conv["id"])["messages"]
+        self.assertEqual([x["role"] for x in saved], ["user", "assistant"])
+        self.assertIn("16 inches", saved[1]["content"])
+        self.assertEqual(saved[1]["meta"]["reasoning"].strip(), "let me think")
+
+    def test_quick_question_thinks_off_and_web_only_when_asked(self):
+        conv = self.m.new_conversation()
+        self.run_turn(conv["id"], "what time is it in Tokyo")
+        self.assertFalse(self.fs.bodies[-1]["chat_template_kwargs"]["enable_thinking"])
+        self.assertNotIn("Web results", json.dumps(self.fs.bodies[-1]))
+        _, evs = self.run_turn(conv["id"], "news about llama.cpp", web=True)
+        self.assertIn("Web results", json.dumps(self.fs.bodies[-1]))
+        self.assertTrue(any(e == "sources" for e, _ in evs))
+
+    def test_remember_and_teach_save_without_the_model(self):
+        conv = self.m.new_conversation()
+        _, evs = self.run_turn(conv["id"], "remember that my gate code is 4512")
+        self.assertEqual(self.fs.bodies, [])
+        self.assertTrue(any("4512" in x["text"] for x in self.m.list()))
+        self.run_turn(conv["id"], "From now on give me prices with tax")
+        self.assertEqual(len(self.m.list("LESSON")), 1)
+        # lessons reach every later turn
+        self.run_turn(conv["id"], "how much is a 2x10?")
+        self.assertIn("prices with tax", self.fs.bodies[-1]["messages"][1]["content"])
+
+    def test_no_model_up_reports_plainly(self):
+        for w in self.s.workers():
+            self.s.mark_seen(w["id"], False, "down")
+        conv = self.m.new_conversation()
+        meta, evs = self.run_turn(conv["id"], "hi")
+        self.assertTrue(any(e == "error" and "No model is up" in d["message"] for e, d in evs))
+
+    def test_web_search_parser(self):
+        page = ('<a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fggml.ai%2F&rut=x">'
+                'llama<b>.cpp</b></a> ... <a class="result__snippet" href="x">Fast <b>local</b> LLM</a>')
+        r = web_search("x", fetch=lambda u: page)
+        self.assertEqual(r, [{"title": "llama.cpp", "url": "https://ggml.ai/", "snippet": "Fast local LLM"}])
+
+
+class HttpTest(unittest.TestCase):
+    def setUp(self):
+        self.s, self.l = fresh()
+        root = tempfile.mkdtemp()
+        self.v, self.m = Vault(root), Mind(root)
+        self.e = Experiments(self.s.db, self.s.lock, self.l)
+        self.t = TestRunner(self.s, self.l, self.e, self.m)
+        self.eng = ChatEngine(self.m, self.v, self.l, self.s, a.classify, streamer=FakeStream("", "hi los"))
+        self.d = a.LearningDispatcher(self.s, self.l, fetch=FakeFetch())
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), a.make_app_handler(
+            self.s, self.l, a.Jobs(self.s, self.l), TOKEN, PHONE, self.v, self.e, self.t, self.m, self.eng))
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    def call(self, path, body=None, tok=TOKEN, raw=None, text=False):
+        data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+        req = urllib.request.Request(self.base + path, data=data, method="POST" if data is not None else "GET")
+        req.add_header("Authorization", "Bearer " + tok)
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                out = r.read()
+                return r.status, (out.decode() if text else json.loads(out))
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def test_chat_stream_round_trip_from_phone(self):
+        code, conv = self.call("/chat/conversations", {"title": ""}, tok=PHONE)
+        self.assertEqual(code, 201)
+        code, sse = self.call(f"/chat/conversations/{conv['id']}/send", {"text": "hello"}, tok=PHONE, text=True)
+        self.assertIn("event: step", sse)
+        self.assertIn('"text": "hi "', sse)
+        self.assertIn("event: done", sse)
+        code, full = self.call(f"/chat/conversations/{conv['id']}")
+        self.assertEqual(full["title"], "hello")
+        mid = full["messages"][1]["id"]
+        code, r = self.call(f"/chat/messages/{mid}/feedback", {"good": False, "lesson": "Say hi back first"})
+        self.assertEqual(r["memory"]["category"], "LESSON")
+        self.assertEqual(self.l.quality("QUICK_ANSWER", full["messages"][1]["meta"]["model"])[1], 2.0)
+
+    def test_memory_projects_files_knobs_tests(self):
+        code, m = self.call("/mind/memory", {"text": "I live in San Diego"})
+        self.assertEqual((code, m["category"]), (201, "FACT"))
+        self.assertEqual(self.call(f"/mind/memory/{m['id']}", {"pinned": True})[1]["pinned"], 1)
+        self.assertEqual(self.call("/mind/memory?q=San+Diego")[1][0]["id"], m["id"])
+        code, p = self.call("/mind/projects", {"name": "Shelves", "goal": "3 shelves"})
+        code, f = self.call(f"/mind/projects/{p['id']}/files?name=notes.md", raw=b"depth 16 in")
+        self.assertEqual(code, 201)
+        req = urllib.request.Request(self.base + f"/mind/files/{f['id']}", headers={"Authorization": "Bearer " + TOKEN})
+        self.assertEqual(urllib.request.urlopen(req).read(), b"depth 16 in")
+        code, k = self.call("/knobs", {"time_weight": 5, "min_model_b": {"chat": 2, "bogus": 1}, "hot_c": 85})
+        self.assertEqual(k["knobs"], {"time_weight": 2.0, "min_model_b": {"chat": 2.0}, "hot_c": 85.0})
+        self.assertEqual(self.l.knob("hot_c", 90), 85.0)
+        self.assertEqual(self.m.setting("knobs")["hot_c"], 85.0)
+        code, t = self.call("/tests/custom", {"kind": "QUICK_ANSWER", "prompt": "2+2? number only", "checks": {"re": r"\b4\b"}})
+        self.assertEqual(code, 201)
+        self.assertEqual(self.t.suite("QUICK_ANSWER")[-1]["re"], r"\b4\b")
+        self.assertEqual(self.call("/tests/custom", {"kind": "x", "prompt": "p", "checks": {}})[0], 400)
+        code, ms = self.call("/models")
+        self.assertIn("L1", [w["id"] for w in ms["workers"]])
+
+    def test_arena_and_verdict(self):
+        code, ar = self.call("/arena", {"prompt": "name a color", "kind": "chat", "workers": ["P1", "P5"]})
+        self.assertEqual(code, 201)
+        for _ in range(5):
+            drain(self.d, None, 1)
+        tids = ar["tasks"]
+        code, v = self.call("/arena/verdict", {"kind": "chat", "winner": tids["P5"], "others": [tids["P1"]]})
+        self.assertEqual(len(v["recorded"]), 2)
+        self.assertEqual(self.l.quality("chat", "Huihui-Qwen3.5-2B-abliterated.Q4_K_M")[0], 2.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
