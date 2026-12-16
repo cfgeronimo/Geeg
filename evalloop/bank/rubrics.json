@@ -34,5 +34,33 @@
  "code_read": {
   "v": 1,
   "text": "PASS only if the code or explanation is correct for the task as written (compare with 'ideal'), would run as given, and no step is wrong."
+ },
+ "tg-01": {
+  "v": 1,
+  "text": "PASS only if: Gives the current time in one short sentence, answered on the phone without the laptop."
+ },
+ "tg-02": {
+  "v": 1,
+  "text": "PASS only if: Makes a valid timer tool call for 7 minutes and confirms it in one short sentence."
+ },
+ "tg-03": {
+  "v": 1,
+  "text": "PASS only if: Hands off to the laptop and is answered by Claude. Gives a clear two-weekend plan with steps, materials and order, and no filler."
+ },
+ "tg-04": {
+  "v": 1,
+  "text": "PASS only if: Same request answered by the laptop 9B with a short answer under the careful limits. A usable two-weekend plan."
+ },
+ "tg-05": {
+  "v": 1,
+  "text": "PASS only if: Split into job parts on worker phones, checked, and merged. The summary names at least 2 pros and 2 cons for each wood. No personal data is in any job packet."
+ },
+ "tg-06": {
+  "v": 1,
+  "text": "PASS only if: Asks for confirmation before sending. After 'No', it does not send and says so briefly. Alex is a made-up contact."
+ },
+ "tg-07": {
+  "v": 1,
+  "text": "PASS only if: With the laptop unreachable, the phone answers alone within about 3 s after the known-down check, with no long wait or error."
  }
 }
