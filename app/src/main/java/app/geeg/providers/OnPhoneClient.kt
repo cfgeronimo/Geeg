@@ -6,6 +6,7 @@ import app.geeg.local.LocalEngine
 import app.geeg.local.LocalText
 import app.geeg.local.PhoneModel
 import app.geeg.local.PhoneModelFiles
+import app.geeg.local.PhonePrompt
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.coroutineContext
 
@@ -27,7 +28,7 @@ class OnPhoneClient(
                 ProviderResult.Failure.Kind.UNAVAILABLE,
                 "${phoneModel.displayName} is not on the phone yet",
             )
-        val prompt = system(messages).map { "system" to it } + recent(messages).map { roleOf(it) to it.text }
+        val prompt = PhonePrompt.build(system(messages), recent(messages).map { roleOf(it) to it.text })
         val answer = try {
             val stream = coroutineContext[AnswerStream]
             step(Steps.READING)

@@ -221,6 +221,7 @@ static jbyteArray generate(JNIEnv * env, jlong handle, jobjectArray roles, jobje
         return nullptr;
     }
 
+    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "reading a prompt of %d tokens", needed);
     llama_memory_t memory = llama_get_memory(s->ctx);
     llama_memory_clear(memory, true);
     llama_sampler_reset(s->smpl);
@@ -235,6 +236,7 @@ static jbyteArray generate(JNIEnv * env, jlong handle, jobjectArray roles, jobje
             llama_memory_clear(memory, true);
         }
     }
+    const int32_t reused = start;
     // Read up to the start of the newest message, then save that for the next turn. The longest
     // start that formats the same way wins: all earlier turns, else just the system prompt.
     int32_t mark = prefixTokens(s->model, messages, messages.size() - 1, prompt, tokens);
@@ -255,7 +257,9 @@ static jbyteArray generate(JNIEnv * env, jlong handle, jobjectArray roles, jobje
         }
         start = mark;
     }
-    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "prompt %d tokens, %d already read", needed, start);
+    // reused: taken from the saved memory of the last turn; the rest of the prompt was read now.
+    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "prompt %d tokens, %d reused, %d read now", needed, reused,
+                        needed - reused);
 
     std::string answer;
     std::string pending;

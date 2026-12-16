@@ -111,6 +111,12 @@ class Handoff(
     private val links: () -> LaptopLink?,
     private val pause: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
     private val retryWaitsMs: List<Long> = listOf(1_000, 3_000),
+    /**
+     * A fast check that a route answers at all, used while the laptop is known to be down. Without
+     * it, a known outage still cost a full connect timeout per route and SDK retry (about 12 s on
+     * the N30) before the phone could start answering.
+     */
+    private val probe: (suspend (String) -> Boolean)? = null,
 ) {
     @Volatile private var preferred: String? = null
 
@@ -141,13 +147,18 @@ class Handoff(
             var last: ProviderResult? = null
             // Known down (the watcher or the last request failed): one quick pass, so the phone
             // answers without waiting; the watcher brings the laptop back when it returns.
-            val tries = if (_state.value == LinkState.RECONNECTING) 0 else retryWaitsMs.size
+            val knownDown = _state.value == LinkState.RECONNECTING
+            val tries = if (knownDown) 0 else retryWaitsMs.size
+            val open = if (knownDown && probe != null) routes(link).filter { probe.invoke(it) } else routes(link)
+            if (open.isEmpty()) {
+                return ProviderResult.Failure(ProviderResult.Failure.Kind.UNAVAILABLE, "Could not reach the laptop")
+            }
             for (attempt in 0..tries) {
                 if (attempt > 0) {
                     _state.value = LinkState.RECONNECTING
                     pause(retryWaitsMs[attempt - 1])
                 }
-                for (url in routes(link)) {
+                for (url in open) {
                     val result = laptopApp(url).complete(model, messages, apiKey)
                     if (!unreachable(result)) {
                         reached(url)
@@ -191,11 +202,14 @@ class Handoff(
         const val USB_URL = "http://127.0.0.1:8770"
         const val WATCH_EVERY_MS = 20_000L
 
-        /** True when anything answers HTTP at [url] within 2 s (any status counts: the server is up). */
-        fun httpReachable(url: String): Boolean = try {
+        /** Connect limit for [probe] checks: the laptop answers in well under 100 ms on home Wi-Fi or USB. */
+        const val QUICK_PROBE_MS = 800
+
+        /** True when anything answers HTTP at [url] within [timeoutMs] (any status counts: the server is up). */
+        fun httpReachable(url: String, timeoutMs: Int = 2_000): Boolean = try {
             val c = java.net.URL("$url/v1/models").openConnection() as java.net.HttpURLConnection
-            c.connectTimeout = 2_000
-            c.readTimeout = 2_000
+            c.connectTimeout = timeoutMs
+            c.readTimeout = timeoutMs
             try { c.responseCode > 0 } finally { c.disconnect() }
         } catch (e: java.io.IOException) {
             false

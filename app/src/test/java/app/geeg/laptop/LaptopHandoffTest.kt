@@ -166,6 +166,36 @@ class LaptopHandoffTest {
     }
 
     @Test
+    fun aKnownOutageAsksTheQuickProbeInsteadOfWaitingOnTheLaptop() = runTest {
+        store.set("http://192.168.1.7:8770", "t")
+        val probed = mutableListOf<String>()
+        val open = mutableSetOf<String>()
+        val handoff = Handoff(on = { true }, links = { store.get() }, pause = {}, probe = { probed += it; it in open })
+        val seen = mutableListOf<String>()
+        val up = mutableSetOf<String>()
+        val client = handoff.client(noPlain, answering(up, seen))
+
+        // Goes down: the full retries run once (the probe is not used while it was last seen up).
+        assertTrue(client.complete("geeg-auto", ask("x"), ApiKey("t")) is ProviderResult.Failure)
+        assertTrue(probed.isEmpty())
+        assertEquals(LinkState.RECONNECTING, handoff.state.value)
+
+        // Known down and nothing answers the probe: the phone answers without any laptop call.
+        seen.clear()
+        val failed = client.complete("geeg-auto", ask("x"), ApiKey("t"))
+        assertEquals(ProviderResult.Failure.Kind.UNAVAILABLE, (failed as ProviderResult.Failure).kind)
+        assertTrue(seen.isEmpty())
+        assertEquals(listOf("http://192.168.1.7:8770", Handoff.USB_URL), probed)
+
+        // Back over USB: only the route that answers the probe is asked.
+        open += Handoff.USB_URL
+        up += Handoff.USB_URL
+        assertTrue(client.complete("geeg-auto", ask("x"), ApiKey("t")) is ProviderResult.Success)
+        assertEquals(listOf(Handoff.USB_URL), seen)
+        assertEquals(LinkState.USB, handoff.state.value)
+    }
+
+    @Test
     fun theWatcherFindsTheLaptopAgainAndShowsTheRoute() = runTest {
         store.set("http://192.168.1.7:8770", "t")
         var on = true

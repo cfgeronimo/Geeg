@@ -37,9 +37,12 @@ class PhoneCallBrain(
     override suspend fun reply(history: List<ChatMessage>, onText: (String) -> Unit): String {
         direct(history)?.let { onText(it); return it }
         val file = modelFile() ?: return fallback(history).also(onText)
-        val prompt = system(history).map { "system" to it } + history.takeLast(MAX_TURNS).map { message ->
-            (if (message.role == ChatMessage.Role.USER) "user" else "assistant") to message.text
-        }
+        val prompt = app.geeg.local.PhonePrompt.build(
+            system(history),
+            history.takeLast(MAX_TURNS).map { message ->
+                (if (message.role == ChatMessage.Role.USER) "user" else "assistant") to message.text
+            },
+        )
         val start = System.nanoTime()
         var first = true
         return try {

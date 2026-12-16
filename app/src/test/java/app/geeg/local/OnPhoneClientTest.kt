@@ -74,4 +74,37 @@ class OnPhoneClientTest {
         val result = failing.complete(PhoneModel.QWEN35_4B.id, listOf(ChatMessage(ChatMessage.Role.USER, "hi")), key)
         assertEquals(ProviderResult.Failure.Kind.SERVER, (result as ProviderResult.Failure).kind)
     }
+
+    @Test
+    fun theChangingReminderDoesNotBreakTheCacheOfTheHistory() = runTest {
+        putModel()
+        var turn = 0
+        val smart = OnPhoneClient(engine, files) { listOf("fixed rules", "Keep in mind: turn ${++turn}") }
+        val u = ChatMessage.Role.USER
+        val a = ChatMessage.Role.ASSISTANT
+        val first = listOf(ChatMessage(u, "hi"), ChatMessage(a, "Hello."), ChatMessage(u, "write a poem"))
+        smart.complete(PhoneModel.QWEN35_4B.id, first, key)
+        val turn1 = seen
+        smart.complete(PhoneModel.QWEN35_4B.id, first + ChatMessage(a, "Roses.") + ChatMessage(u, "another"), key)
+        val turn2 = seen
+
+        // What the engine saved last turn (everything before the newest message) starts this turn's prompt.
+        val saved = turn1.dropLast(1)
+        assertEquals(saved, turn2.take(saved.size))
+        assertEquals("system" to "fixed rules", turn2.first())
+        assertEquals(1, turn2.count { it.first == "system" })
+        // The reminder is still read, this turn only, just after cfg's words.
+        assertEquals("user" to "another\n\nKeep in mind: turn 2", turn2.last())
+        assertEquals("user" to "write a poem", turn2[turn2.size - 3])
+    }
+
+    @Test
+    fun withoutAReminderThePromptIsUnchanged() {
+        val history = listOf("user" to "hi", "assistant" to "Hello.", "user" to "bye")
+        assertEquals(listOf("system" to "rules") + history, PhonePrompt.build(listOf("rules"), history))
+        assertEquals(
+            listOf("system" to "rules", "user" to "hi", "assistant" to "Hello.", "system" to "note"),
+            PhonePrompt.build(listOf("rules", "note"), history.dropLast(1)),
+        )
+    }
 }

@@ -70,7 +70,15 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     /** Mirrors the "Laptop hand-off" switch so routing can read it on every message. */
     @Volatile private var handoffOn = false
 
-    val handoff = app.geeg.laptop.Handoff(on = { handoffOn }, links = { laptopLinks.get() })
+    val handoff = app.geeg.laptop.Handoff(
+        on = { handoffOn },
+        links = { laptopLinks.get() },
+        probe = { url ->
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                app.geeg.laptop.Handoff.httpReachable(url, app.geeg.laptop.Handoff.QUICK_PROBE_MS)
+            }
+        },
+    )
 
     /** The chat's router: phone only by default; with Laptop hand-off on, harder work goes to the laptop app. */
     val router = CommandingRouter(
