@@ -61,3 +61,22 @@ class PhoneLogTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WindowTest(unittest.TestCase):
+    def test_counts_inside_the_window_only(self):
+        import json as j
+        import tempfile
+        import time as t
+        import phonelog as pl
+        d = Path(tempfile.mkdtemp())
+        f = pl.path("P1", d)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        at = lambda s: t.strftime("%Y-%m-%dT%H:%M:%S", t.localtime(s))  # noqa: E731
+        f.write_text("\n".join(j.dumps(r) for r in [
+            {"at": at(1000), "event": "crash"},
+            {"at": at(2000), "event": "crash", "why": "SIGILL"}, {"at": at(2001), "event": "adb_drop"},
+            {"at": at(2002), "event": "guard_pause"}, {"at": at(2003), "event": "memory_guard"},
+            {"at": at(9000), "event": "crash"}]) + "\n", encoding="utf-8")
+        self.assertEqual(pl.run_window(["P1"], 1500, 3000, d)["P1"],
+                         {"crashes": 1, "adb_drops": 1, "guard_pauses": 1, "memory_stops": 1, "sigill": 1})

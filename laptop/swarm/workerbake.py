@@ -180,7 +180,7 @@ def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] 
     try:
         for model in (list(models) if exact and models else [m for m in fits(ram_gb, name) if not models or m in models]):
             run_id = f"{day}-{prefix}-{wk.id}-{tag(model)}"
-            free_kb, tps = None, []
+            free_kb, tps, t_run0 = None, [], time.time()
             stopped, rows = None, []
             if model not in have:
                 with push_lock:  # bytes one phone at a time
@@ -241,6 +241,11 @@ def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] 
                 feed.line(wk.id, "error", run=run_id, text=stopped)
             feed.done(wk.id, run=run_id, n=len(rows), of=len(cases))
             ef.write_results(run_id, rows, root)
+            import phonelog
+            rj = root / "runs" / run_id / "run.json"
+            rj.write_text(json.dumps({**(json.loads(rj.read_text()) if rj.exists() else {}), "run": run_id,
+                                      "model": model, "phones": [wk.id], "via": "worker server",
+                                      "phone_log": phonelog.run_window([wk.id], t_run0)}, indent=1) + "\n")
             with GIT:  # phones run side by side; one git or packet step at a time
                 sh([sys.executable, "evalbrain.py", "packet", "--run", run_id], HERE)
                 if push:

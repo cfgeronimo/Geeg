@@ -409,6 +409,8 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
         pack_items: int = 0, lock=None, persona_ab: bool = False) -> dict:
     """pack_items > 0: preload evalbrain's made-up memory pack of that size (tier 2+; install fresh per tier) and
     write meta.json memory_items from what the app reports it holds."""
+    import phonelog
+    t_run0 = time.time()
     allowed: list = []
     bad = tf.scan_apk(apk, allowed) + tf.scan_apk(test_apk, allowed) + (tf.scan_apk(apk_fast, allowed) if apk_fast else [])
     if bad:
@@ -554,7 +556,8 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
         (root / "runs" / run_id / "app_cases.json").write_text(json.dumps(
             [{k: r.get(k) for k in ("phone", "id", "kind", "pass", "skipped", "ms", "error")} for r in app_rows], indent=1) + "\n")
     (root / "runs" / run_id / "run.json").write_text(json.dumps(
-        {"run": run_id, "model": model.name, "phones": sorted(states), "sets": list(sets), **(meta or {})}, indent=1) + "\n")
+        {"run": run_id, "model": model.name, "phones": sorted(states), "sets": list(sets), **(meta or {}),
+         "phone_log": phonelog.run_window(set(states) | {p["id"] for p in small}, t_run0)}, indent=1) + "\n")
     held = {p: st.get("memory_items") for p, st in states.items() if st.get("memory_items") is not None}
     if pack and held:  # what the app says it holds, not what was asked for; the smallest if phones differ
         meta = dict(meta or {}, memory_items=min(held.values()), memory_items_by_phone=held)

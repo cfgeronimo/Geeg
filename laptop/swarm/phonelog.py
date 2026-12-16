@@ -169,6 +169,31 @@ def summary(wid: str, since: float | None = None, root: Path | None = None, now:
             "slowest": [f"{r.get('case')} {round(r['ms'] / 1000, 1)} s" for r in slow]}
 
 
+def window(wid: str, start: float, end: float | None = None, root: Path | None = None) -> dict:
+    """phone.log counts for one run's time window (run.json "phone_log"); no phone time, local file only."""
+    lo = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(start))
+    hi = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(end or time.time()))
+    rows = []
+    try:
+        for l in path(wid, root).read_text(encoding="utf-8").splitlines():
+            try:
+                d = json.loads(l)
+            except ValueError:
+                continue
+            if lo <= d.get("at", "") <= hi:
+                rows.append(d)
+    except OSError:
+        pass
+    n = lambda *k: sum(1 for r in rows if r.get("event") in k)  # noqa: E731
+    return {"crashes": n("crash"), "adb_drops": n("adb_drop"), "guard_pauses": n("guard_pause"),
+            "memory_stops": n("memory_guard"),
+            "sigill": sum(1 for r in rows if r.get("event") in ("crash", "sigill") and "SIGILL" in json.dumps(r))}
+
+
+def run_window(ids, start: float, end: float | None = None, root: Path | None = None) -> dict:
+    return {w: window(w, start, end, root) for w in sorted(ids)}
+
+
 def summary_lines(ids: list[str], since: float | None = None, root: Path | None = None) -> list[str]:
     out = []
     for wid in ids:
