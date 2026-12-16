@@ -24,7 +24,21 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-HOST, PORT = "192.168.1.7", 8790
+def _lan_ip(default: str = "192.168.1.7") -> str:
+    """The laptop's own address on its current network (no packet is sent); the home default if none."""
+    import os
+    import socket
+    if os.environ.get("GEEG_LAN_IP"):
+        return os.environ["GEEG_LAN_IP"]
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as so:
+            so.connect(("192.168.1.1", 9))
+            return so.getsockname()[0]
+    except OSError:
+        return default
+
+
+HOST, PORT = _lan_ip(), 8790
 RATE = int(float(__import__("os").environ.get("WIFI_RATE_MB", "10")) * 1024 * 1024)
 DIR = "/data/geeg/evalmodels"
 TX = "/data/data/com.termux/files/usr"
@@ -172,7 +186,10 @@ def copy_to(wid: str, local: Path, p=None, make_worker=None, server=OneFile) -> 
     with (CopyLock() if server is OneFile else _NoLock()):
         if has(p, s, name, sha):  # another process copied it while this one waited
             return {"id": wid, "file": name, "sha256": sha, "copied": False, "ok": True}
-        srv = server(local, port=free_port()) if server is OneFile else server(local)
+        try:
+            srv = server(local, port=free_port()) if server is OneFile else server(local)
+        except OSError as e:  # the laptop is not on the phones' network (e.g. a hotspot)
+            return {"id": wid, "file": name, "ok": False, "why": f"cannot serve on the LAN: {e.__class__.__name__}"}
         t0 = time.time()
         try:
             p.su(s, f"mkdir -p {DIR}; chmod 700 {DIR}; LD_LIBRARY_PATH={TX}/lib {TX}/bin/curl -sf --max-time 1800 "
