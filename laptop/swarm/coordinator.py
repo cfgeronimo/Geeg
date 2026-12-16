@@ -26,6 +26,7 @@ import hmac
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -207,8 +208,10 @@ def load_worker_files(root: Path = GEEG_ROOT) -> list[dict]:
             insp = json.loads((d / "inspect.json").read_text())
         except (OSError, ValueError):
             continue
+        serve = json.loads((d / "serve.json").read_text()) if (d / "serve.json").exists() else {}
+        usb = serve.get("usb_port")  # phones stay on USB: reach them through `adb forward` (cfg, 2026-12-15)
         out.append({"id": ident["id"], "serial": ident["serial"], "token": ident["token"],
-                    "ip": insp.get("wifi_ip"), "port": WORKER_PORT,
+                    "ip": "127.0.0.1" if usb else insp.get("wifi_ip"), "port": usb or WORKER_PORT,
                     "ram_gb": round(insp["mem"]["MemTotal"] / 1048576),
                     "model": (json.loads((d / "serve.json").read_text()).get("model")
                               if (d / "serve.json").exists() else None)})
@@ -231,7 +234,35 @@ def worker_url(w: dict) -> str:
     return f"http://{w['ip']}:{w['port'] or WORKER_PORT}"
 
 
-def heartbeat_once(store: Store, fetch=http_json):
+ADB = os.environ.get("GEEG_ADB", r"C:\Android\sdk\platform-tools\adb.exe")
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def ensure_forwards(workers: list[dict], run=subprocess.run) -> list[str]:
+    """Re-create missing `adb forward tcp:<usb port> tcp:8092` links (lost when a phone reconnects
+    or the adb server restarts). Returns the ids that were re-linked."""
+    usb = [w for w in workers if w.get("ip") == "127.0.0.1" and w.get("serial")]
+    if not usb:
+        return []
+    try:
+        have = run([ADB, "forward", "--list"], capture_output=True, text=True, timeout=10,
+                   creationflags=NO_WINDOW).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    fixed = []
+    for w in usb:
+        if f"{w['serial']} tcp:{w['port']} tcp:{WORKER_PORT}" not in have:
+            try:
+                run([ADB, "-s", w["serial"], "forward", f"tcp:{w['port']}", f"tcp:{WORKER_PORT}"],
+                    capture_output=True, timeout=10, creationflags=NO_WINDOW)
+                fixed.append(w["id"])
+            except (OSError, subprocess.SubprocessError):
+                pass
+    return fixed
+
+
+def heartbeat_once(store: Store, fetch=http_json, forward=ensure_forwards):
+    forward(store.workers(with_token=True))
     for w in store.workers(with_token=True):
         if not w["ip"]:
             store.mark_seen(w["id"], False, "no Wi-Fi address")

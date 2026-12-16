@@ -222,5 +222,28 @@ class ApiTest(Base):
         self.assertEqual(self.call("/tasks/999")[0], 404)
 
 
+
+class ForwardTest(unittest.TestCase):
+    def test_relinks_only_missing_usb_workers(self):
+        calls = []
+
+        class R:
+            stdout = "AAA tcp:18091 tcp:8092\n"
+
+        def run(args, **kw):
+            calls.append(args)
+            return R()
+        ws = [{"id": "P1", "serial": "AAA", "ip": "127.0.0.1", "port": 18091},
+              {"id": "P2", "serial": "BBB", "ip": "127.0.0.1", "port": 18092},
+              {"id": "P3", "serial": "CCC", "ip": "192.168.1.9", "port": 8092}]
+        self.assertEqual(c.ensure_forwards(ws, run=run), ["P2"])
+        self.assertEqual(calls[-1][1:], ["-s", "BBB", "forward", "tcp:18092", "tcp:8092"])
+        self.assertEqual(len(calls), 2)
+
+    def test_no_usb_workers_runs_nothing(self):
+        self.assertEqual(c.ensure_forwards([{"id": "P3", "ip": "10.0.0.2", "port": 8092}],
+                                           run=lambda *a, **k: 1 / 0), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -69,6 +69,19 @@ What it changes and the numbers: `results/tuning.md`. Off switch for the boot pa
 P7 4B Q4_K_M, P8 2B Q8_0 (mlock). `serve` takes an optional load mode: `serve P1 F 4 f0 4096 mmap+mlock`.
 P1 also keeps 9B Q4_K_M on disk (1.5 t/s; experiments only).
 
+## USB link (2026-12-15)
+
+The phones stay on USB. `py provision.py usb all` makes each llama-server also listen on 0.0.0.0
+and links laptop port `1809N` to phone port 8092 (`adb forward`): P1 = `http://127.0.0.1:18091` …
+P8 = `18098`. The coordinator uses these when `serve.json` has `usb_port`, and re-creates any missing
+forward before every heartbeat (forwards vanish when a phone reconnects or adb restarts). Wi-Fi stays
+on for internet. Undo per phone: drop the `HOST=` line from `/data/geeg/serve.conf`, restart the
+worker, `adb -s <serial> forward --remove-all`, remove `usb_port` from `serve.json`.
+
+Pokémon GO, its fake-GPS app, regibot and the LSPosed (Vector) manager app are disabled on P1–P8 and
+location is off (cfg's pick, 2026-12-15); `undo.sh` has the lines to bring them back. The LSPosed
+Magisk module itself is untouched; `hidemocklocation` was left enabled (not on the card).
+
 ## Coordinator
 
 ```powershell

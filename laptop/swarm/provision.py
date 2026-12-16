@@ -6,6 +6,7 @@
   py provision.py backup   P1|all     boot partition image -> C:\\Geeg\\backups\\<ID>\\ (+ sha256)
   py provision.py push-bin P1|all     llama-server + llama-bench -> /data/geeg/bin (sha256 checked)
   py provision.py push-model P1 F     C:\\Models\\library\\F -> /data/geeg/models/F (sha256 checked)
+  py provision.py usb      P1|all     serve on 0.0.0.0 too and link laptop port 1809N -> phone 8092 over USB
   py provision.py serve P1 F T M C [L] install worker/geeg-worker.sh as a Magisk service.d script with
                                       model F, T threads, taskset mask M ("-" for none), context C; start it (L: load mode, e.g. mmap+mlock)
 
@@ -364,6 +365,10 @@ def cmd_serve(wid: str, w: dict, model: str, threads: str, mask: str, ctx: str, 
             or not re.fullmatch(r"[0-9a-f]*", mask) or load not in ("", "mmap", "none", "mlock", "mmap+mlock"):
         raise ValueError("bad serve settings")
     conf = f'MODEL="{model}"\nTHREADS={threads}\nCPUMASK="{mask}"\nCTX={ctx}\nLOADMODE="{load}"\n'
+    old = GEEG_ROOT / "workers" / wid / "serve.json"
+    usb = json.loads(old.read_text()).get("usb_port") if old.exists() else None
+    if usb:  # keep the USB link set up by `usb`
+        conf += "HOST=0.0.0.0\n"
     tmp = HERE / f".worker-{wid}.conf"
     tmp.write_text(conf, newline="\n")
     try:
@@ -379,8 +384,33 @@ def cmd_serve(wid: str, w: dict, model: str, threads: str, mask: str, ctx: str, 
     su(s, "pkill -f [g]eeg-worker.sh; pkill -f [/]data/geeg/bin/llama-server; sleep 1", check=False)
     su(s, "setsid sh /data/adb/service.d/geeg-worker.sh </dev/null >/dev/null 2>&1", check=False, timeout=60)
     info = {"model": model, "threads": int(threads), "cpumask": mask, "ctx": int(ctx), "load_mode": load or "auto", "port": 8092}
+    if usb:
+        info.update({"host": "0.0.0.0", "usb_port": usb})
     (GEEG_ROOT / "workers" / wid / "serve.json").write_text(json.dumps(info, indent=2) + "\n")
     return {"id": wid, **info}
+
+
+def usb_port(wid: str) -> int:
+    return 18090 + int(wid[1:])
+
+
+def cmd_usb(wid: str, w: dict) -> dict:
+    """Bind llama-server to 0.0.0.0 (HOST in serve.conf) and add the adb forward. Undo: remove the
+    HOST line from /data/geeg/serve.conf and restart the worker; `adb -s <serial> forward --remove-all`."""
+    s = w["serial"]
+    adb(s, "push", str(HERE / "worker" / "geeg-worker.sh"), "/data/local/tmp/geeg-worker.sh")
+    su(s, "mv /data/local/tmp/geeg-worker.sh /data/adb/service.d/geeg-worker.sh && "
+          "chmod 755 /data/adb/service.d/geeg-worker.sh && chown 0:0 /data/adb/service.d/geeg-worker.sh && "
+          "sed -i /^HOST=/d /data/geeg/serve.conf && echo HOST=0.0.0.0 >> /data/geeg/serve.conf")
+    su(s, "pkill -f [g]eeg-worker.sh; pkill -f [/]data/geeg/bin/llama-server; sleep 1", check=False)
+    su(s, "setsid sh /data/adb/service.d/geeg-worker.sh </dev/null >/dev/null 2>&1", check=False, timeout=60)
+    port = usb_port(wid)
+    adb(s, "forward", f"tcp:{port}", "tcp:8092")
+    f = GEEG_ROOT / "workers" / wid / "serve.json"
+    info = json.loads(f.read_text()) if f.exists() else {}
+    info.update({"host": "0.0.0.0", "usb_port": port})
+    f.write_text(json.dumps(info, indent=2) + "\n")
+    return {"id": wid, "usb": f"http://127.0.0.1:{port}"}
 
 
 def main(argv: list[str]) -> int:
@@ -401,7 +431,7 @@ def main(argv: list[str]) -> int:
         print(json.dumps(cmd_push_model(wid, load_workers()[wid], argv[2])))
         return 0
     fn = {"inspect": cmd_inspect, "identity": cmd_identity, "backup": cmd_backup,
-          "push-bin": cmd_push_bin}[cmd]
+          "push-bin": cmd_push_bin, "usb": cmd_usb}[cmd]
     rc = 0
     for wid, w in targets(argv[1] if len(argv) > 1 else "all"):
         try:
