@@ -126,6 +126,10 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
                     JSONObject().put("id", id).put("kind", case.getString("kind")).put("pass", pass).put("ms", ms).put("got", got.take(MAX_GOT))
                         // Passed through untouched for the judge: the case's own area and rubric.
                         .apply { case.opt("area")?.let { put("area", it) }; case.opt("rubric")?.let { put("rubric", it) } }
+                        .apply {
+                            val t = app.geeg.llama.PhoneTokens.totals()
+                            put("prompt_tokens", t[0] - tokensBefore[0]).put("completion_tokens", t[2] - tokensBefore[2])
+                        }
                         .put("tokens", app.geeg.llama.PhoneTokens.totals().let { t ->
                             JSONObject().put("prompt", t[0] - tokensBefore[0]).put("reused", t[1] - tokensBefore[1])
                                 .put("written", t[2] - tokensBefore[2]).put("answers", t[3] - tokensBefore[3])
