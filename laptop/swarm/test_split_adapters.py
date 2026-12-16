@@ -567,10 +567,14 @@ class ClaudeApiTest(Base):
                 for k in ("V1", "V2", "V3"):
                     ch = d[k]
                     self.assertIsInstance(ch, ad.Chain)
-                    g, c = ch.members
+                    g, g2, c = ch.members                       # groq_20b, groq_120b, then the subject
                     self.assertEqual((g.url, g.model, g.key_name), ("https://api.groq.com/openai/v1",
                                                                    "openai/gpt-oss-20b", "groq"))
+                    self.assertEqual((g2.url, g2.model, g2.key_name), ("https://api.groq.com/openai/v1",
+                                                                      "openai/gpt-oss-120b", "groq"))
                     self.assertEqual(Path(g.usage.path), self.dir / "split" / "groq-usage.json")
+                    self.assertEqual(Path(g2.usage.path), self.dir / "split" / "groq-usage.json")
+                    self.assertTrue(g2.guarded)
                     self.assertIsInstance(c, ad.ClaudeApi)
                     self.assertEqual(c.model, m)
                     self.assertTrue(c.dev_ok and c.simulated and ch.simulated)

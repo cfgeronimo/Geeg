@@ -37,27 +37,44 @@ class ModelsTest(unittest.TestCase):
     def test_roles_and_overrides(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "roles.json"
-            self.assertEqual(M.role("helm_planner", p), {"model": "claude-opus-5-5", "effort": "medium"})
-            self.assertEqual(M.role("top_judge", p), {"model": "claude-opus-5-5", "effort": "low"})
-            self.assertEqual(M.role("cheap_judge", p), {"model": "claude-sonnet-5-5", "effort": "low"})
-            for r in ("next_batch_planner", "case_writer", "prompt_tuner"):
+            # cfg Dec 16 19:58Z: grading and test development on the top models, the subjects cheap. (The one place
+            # the built-in picks are spelled out; every other test reads them from M.ROLES / M.role.)
+            for r in ("next_batch_planner", "case_writer", "prompt_tuner", "top_judge", "safety_judge"):
                 self.assertEqual(M.role(r, p), {"model": "claude-fable-5-2", "effort": "medium"})
+            for r in ("helm_planner", "cheap_judge"):
+                self.assertEqual(M.role(r, p), {"model": "claude-opus-5-5", "effort": "low"})
             for r in ("l1_standin", "log_triage"):
-                self.assertEqual(M.role(r, p)["model"], "claude-haiku-5-5")
-            p.write_text(json.dumps({"top_judge": {"model": "claude-fable-5-2", "effort": "high"},
+                self.assertEqual(M.role(r, p), {"model": "claude-haiku-5-5", "effort": None})
+            self.assertEqual(M.roles(p), M.ROLES)                                        # no roles.json: built-ins
+            p.write_text(json.dumps({"top_judge": {"model": "claude-sonnet-4-6", "effort": "xhigh"},
                                      "case_writer": "claude-haiku-4-5", "cheap_judge": {"model": "gpt-x"}}))
-            self.assertEqual(M.role("top_judge", p), {"model": "claude-fable-5-2", "effort": "high"})
+            self.assertEqual(M.role("top_judge", p), {"model": "claude-sonnet-4-6", "effort": "high"})  # stepped down
             self.assertEqual(M.role("case_writer", p), {"model": "claude-haiku-4-5", "effort": None})
-            self.assertEqual(M.role("cheap_judge", p)["model"], "claude-sonnet-5-5")    # unknown model ignored
+            self.assertEqual(M.role("cheap_judge", p), M.ROLES["cheap_judge"])           # unknown model ignored
             with mock.patch.dict(os.environ, {"GEEG_ROLES": str(p)}):
-                self.assertEqual(M.roles()["top_judge"]["model"], "claude-fable-5-2")
+                self.assertEqual(M.roles()["top_judge"]["model"], "claude-sonnet-4-6")
             with mock.patch.dict(os.environ, {"GEEG_ROOT": tmp}):
                 os.environ.pop("GEEG_ROLES", None)
                 self.assertEqual(M.roles_path(), Path(tmp) / "split" / "roles.json")
             p.write_text("not json")
-            self.assertEqual(M.role("top_judge", p)["model"], "claude-opus-5-5")
+            self.assertEqual(M.role("top_judge", p), M.ROLES["top_judge"])             # broken file: built-in pick
         with self.assertRaises(KeyError):
             M.role("nope")
+
+    def test_rotation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "roles.json"
+            self.assertEqual(M.ROTATION, ("claude-haiku-5-5",))
+            self.assertEqual(M.rotation(p), ("claude-haiku-5-5",))            # no roles.json: cheapest only
+            self.assertTrue(set(M.rotation(p)) <= set(M.SUBJECTS))
+            p.write_text(json.dumps({"rotation": ["claude-sonnet-5-5", "gpt-x", "claude-haiku-4-5"]}))
+            self.assertEqual(M.rotation(p), ("claude-sonnet-5-5", "claude-haiku-4-5"))   # unknown model dropped
+            self.assertEqual(M.roles(p), M.ROLES)                                    # rotation key is not a role
+            for bad in ({"rotation": []}, {"rotation": ["gpt-x"]}, {"rotation": "claude-opus-5-5"}):
+                p.write_text(json.dumps(bad))
+                self.assertEqual(M.rotation(p), M.ROTATION)
+            p.write_text("not json")
+            self.assertEqual(M.rotation(p), M.ROTATION)
 
 
 class FakeClaudeTest(unittest.TestCase):

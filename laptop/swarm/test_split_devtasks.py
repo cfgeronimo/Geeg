@@ -75,9 +75,37 @@ class Base(unittest.TestCase):
         return dt.run(task, api=fake, sleep=lambda s: None, **kw)
 
 
-def verdict_responder(req):
+JUDGE_ROLES = ("cheap_judge", "top_judge", "safety_judge")
+
+
+def distinct_judges(path: Path) -> dict:
+    """{role: {"model", "effort"}} for the three judge roles as `path` (a temp roles.json) gives them. When two of
+    them share a model (the built-in picks may), roles.json is written so each gets its own, so a test can still
+    tell the routes apart by model."""
+    got = {r: models.role(r, path) for r in JUDGE_ROLES}
+    if len({v["model"] for v in got.values()}) == len(JUDGE_ROLES):
+        return got
+    try:
+        over = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        over = {}
+    used, spare = set(), [m for m in models.MODELS if m not in {v["model"] for v in got.values()}]
+    for r in JUDGE_ROLES:
+        if got[r]["model"] in used:
+            over[r] = {"model": spare.pop(0), "effort": got[r]["effort"]}
+        else:
+            used.add(got[r]["model"])
+    path.write_text(json.dumps(over), encoding="utf-8")
+    got = {r: models.role(r, path) for r in JUDGE_ROLES}
+    assert len({v["model"] for v in got.values()}) == len(JUDGE_ROLES), got
+    return got
+
+
+def verdict_responder(req, safety_model=None):
+    """Scripted judge: the safety_judge's model scores 4; others score 2 on the 'hello' answer and 3 elsewhere."""
     if req.get("json_schema") is dt.VERDICT_SCHEMA:
-        sc = 4 if req["model"] == dt.OPUS else 2 if "hello" in req["prompt"] else 3
+        safety_model = safety_model or models.ROLES["safety_judge"]["model"]
+        sc = 4 if req["model"] == safety_model else 2 if "hello" in req["prompt"] else 3
         return json.dumps({"score": sc, "pass": sc >= 3, "cause": "" if sc >= 3 else "personality",
                            "why": "made-up reason"})
     return "{}"
@@ -92,7 +120,9 @@ class GradeOpenTest(Base):
 
     def test_batch_routing_audit_and_verdict_shape(self):
         self.results(self.rows())
-        fake = FakeClaudeApi(verdict_responder)
+        js = distinct_judges(self.tmp / "roles.json")                 # the routes told apart by model
+        cheap_m, top_m, safety_m = (js[r]["model"] for r in JUDGE_ROLES)
+        fake = FakeClaudeApi(lambda req: verdict_responder(req, safety_m))
         s = self.run_task("grade_open", fake, run="r1", evalloop=self.ev)
         self.assertEqual(s["status"], "ok")
         self.assertTrue(fake.calls and all(c["batch"] for c in fake.calls), "grade_open goes through Message Batches")
@@ -103,12 +133,16 @@ class GradeOpenTest(Base):
         for c in main.values():
             case = next(x["id"] for x in CASES if f"CASE {x['id']} " in c["prompt"])
             by_case[case] = c["model"]
-        self.assertEqual(by_case, {"tasks-d01": dt.HAIKU, "chat-d04": dt.HAIKU,
-                                   "tasks-d02": dt.SONNET, "chat-d03": dt.SONNET})   # level 5 and must -> Sonnet
-        audits = sorted(c["custom_id"] for c in fake.calls if c["custom_id"].endswith("-audit"))
-        want = sorted(f"{k[:-5]}-audit" for k in main if dt.audited(k[:-5], 2))
-        self.assertEqual(audits, want)
-        self.assertTrue(all(c["model"] == dt.OPUS for c in fake.calls if c["custom_id"].endswith("-audit")))
+        # routine -> cheap_judge, level 5 -> top_judge, must/safety -> safety_judge (each with its role's effort)
+        self.assertEqual(by_case, {"tasks-d01": cheap_m, "chat-d04": cheap_m,
+                                   "tasks-d02": top_m, "chat-d03": safety_m})
+        effort = {js[r]["model"]: js[r]["effort"] or "low" for r in JUDGE_ROLES}
+        self.assertTrue(all(c["effort"] == effort[c["model"]] for c in main.values()))
+        audits = [c for c in fake.calls if c["custom_id"].endswith("-audit")]
+        cheap = {k for k, c in main.items() if c["model"] == cheap_m}              # only the cheap judge is audited
+        want = sorted(f"{k[:-5]}-audit" for k in cheap if dt.audited(k[:-5], 2))
+        self.assertEqual(sorted(c["custom_id"] for c in audits), want)
+        self.assertTrue(all((c["model"], c["effort"]) == (top_m, effort[top_m]) for c in audits))   # by top_judge
         self.assertIn("JUDGE CARD", main[next(iter(main))]["system"])          # the cached system prompt
         vs = dt.jsonl(next(p for p in s["output"] if p.endswith(".verdicts.jsonl")))
         self.assertEqual(len(vs), 4)
@@ -175,15 +209,18 @@ class GradeOpenTest(Base):
 
     def test_roles_choose_the_judges_and_overrides_apply(self):
         self.results(self.rows())
-        (self.tmp / "roles.json").write_text(json.dumps({"top_judge": {"model": "claude-fable-5-2"},
-                                                         "cheap_judge": "claude-sonnet-4-6"}), encoding="utf-8")
-        fake = FakeClaudeApi(verdict_responder)
+        # three models none of the judge roles uses by default, one per role
+        top_m, cheap_m, safety_m = [m for m in models.MODELS
+                                    if m not in {models.ROLES[r]["model"] for r in JUDGE_ROLES}][:3]
+        (self.tmp / "roles.json").write_text(json.dumps({"top_judge": {"model": top_m}, "cheap_judge": cheap_m,
+                                                         "safety_judge": safety_m}), encoding="utf-8")
+        fake = FakeClaudeApi(lambda req: verdict_responder(req, safety_m))
         self.run_task("grade_open", fake, run="r1", evalloop=self.ev)
         models_used = {c["custom_id"].rsplit("-", 1)[1]: set() for c in fake.calls}
         for c in fake.calls:
             models_used[c["custom_id"].rsplit("-", 1)[1]].add(c["model"])
-        self.assertEqual(models_used["audit"], {"claude-fable-5-2"})
-        self.assertEqual(models_used["main"], {dt.HAIKU, "claude-sonnet-4-6"})
+        self.assertEqual(models_used["audit"], {top_m})
+        self.assertEqual(models_used["main"], {cheap_m, top_m, safety_m})  # cheap, top, safety
 
     def test_batch_item_error_is_left_out(self):
         self.results(self.rows())
@@ -304,7 +341,8 @@ class GenCasesTest(Base):
         self.assertEqual([c["held_out"] for c in cases], [dt.heldout_pick(c["say"]) for c in cases])
         self.assertTrue(all(c["set"] == "proposed" and c["area"] == "tasks" for c in cases))
         self.assertEqual((fake.calls[0]["model"], fake.calls[0]["effort"]),
-                         (models.role("case_writer")["model"], "medium"))
+                         (models.role("case_writer", self.tmp / "roles.json")["model"],
+                          models.role("case_writer", self.tmp / "roles.json")["effort"]))
 
     def test_heldout_share(self):
         picks = [dt.heldout_pick(f"case {i}") for i in range(1000)]
@@ -336,8 +374,8 @@ class TunePlanTest(Base):
         self.assertEqual(r["pick"], "1-better")
         self.assertEqual(r["scores"]["1-better"]["held"], 0.9)
         self.assertEqual(r["scores"]["current"]["held"], 0.5)
-        self.assertEqual(fake.calls[0]["model"], "claude-fable-5-2")     # the prompt_tuner role
-        self.assertEqual(fake.calls[0]["effort"], "medium")
+        tuner = models.role("prompt_tuner", self.tmp / "roles.json")
+        self.assertEqual((fake.calls[0]["model"], fake.calls[0]["effort"]), (tuner["model"], tuner["effort"]))
         self.assertEqual(sha(tpl), before)
         self.assertEqual(sha(dt.PLAN_TEMPLATE), real_before)
         train_ids, held_ids = set(seen[0][1]), set(seen[-1][1])

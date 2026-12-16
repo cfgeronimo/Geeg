@@ -833,7 +833,7 @@
    ]
   },
   "subject_fable_5_2": {
-   "note": "Test subject claude-fable-5-2. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then claude-fable-5-2 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-sonnet-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-fable-5-2 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
+   "note": "Test subject claude-fable-5-2. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then Groq gpt-oss-120b (each has its own 100 a day free), then claude-fable-5-2 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-sonnet-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-fable-5-2 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
    "purpose": "test",
    "subject": "claude-fable-5-2",
    "chain_state": "{root}/split/chain-state.json",
@@ -888,6 +888,21 @@
      "tag": "split-loop",
      "label": "sonnet_5_5",
      "simulated": true
+    },
+    "groq_120b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-120b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
     }
    },
    "adapters": [
@@ -897,6 +912,9 @@
      "members": [
       {
        "use": "groq_20b"
+      },
+      {
+       "use": "groq_120b"
       },
       {
        "use": "subject"
@@ -918,6 +936,9 @@
        "use": "groq_20b"
       },
       {
+       "use": "groq_120b"
+      },
+      {
        "use": "subject"
       }
      ],
@@ -935,6 +956,9 @@
      "members": [
       {
        "use": "groq_20b"
+      },
+      {
+       "use": "groq_120b"
       },
       {
        "use": "subject"
@@ -1002,7 +1026,7 @@
    ]
   },
   "subject_opus_5_5": {
-   "note": "Test subject claude-opus-5-5. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then claude-opus-5-5 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-sonnet-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-opus-5-5 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
+   "note": "Test subject claude-opus-5-5. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then Groq gpt-oss-120b (each has its own 100 a day free), then claude-opus-5-5 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-sonnet-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-opus-5-5 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
    "purpose": "test",
    "subject": "claude-opus-5-5",
    "chain_state": "{root}/split/chain-state.json",
@@ -1057,6 +1081,21 @@
      "tag": "split-loop",
      "label": "sonnet_5_5",
      "simulated": true
+    },
+    "groq_120b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-120b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
     }
    },
    "adapters": [
@@ -1066,6 +1105,9 @@
      "members": [
       {
        "use": "groq_20b"
+      },
+      {
+       "use": "groq_120b"
       },
       {
        "use": "subject"
@@ -1087,6 +1129,9 @@
        "use": "groq_20b"
       },
       {
+       "use": "groq_120b"
+      },
+      {
        "use": "subject"
       }
      ],
@@ -1104,6 +1149,9 @@
      "members": [
       {
        "use": "groq_20b"
+      },
+      {
+       "use": "groq_120b"
       },
       {
        "use": "subject"
@@ -1171,7 +1219,7 @@
    ]
   },
   "subject_opus_4_8": {
-   "note": "Test subject claude-opus-4-8. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then claude-opus-4-8 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-sonnet-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-opus-4-8 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
+   "note": "Test subject claude-opus-4-8. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then Groq gpt-oss-120b (each has its own 100 a day free), then claude-opus-4-8 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-sonnet-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-opus-4-8 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
    "purpose": "test",
    "subject": "claude-opus-4-8",
    "chain_state": "{root}/split/chain-state.json",
@@ -1226,6 +1274,21 @@
      "tag": "split-loop",
      "label": "sonnet_5_5",
      "simulated": true
+    },
+    "groq_120b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-120b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
     }
    },
    "adapters": [
@@ -1235,6 +1298,9 @@
      "members": [
       {
        "use": "groq_20b"
+      },
+      {
+       "use": "groq_120b"
       },
       {
        "use": "subject"
@@ -1256,6 +1322,9 @@
        "use": "groq_20b"
       },
       {
+       "use": "groq_120b"
+      },
+      {
        "use": "subject"
       }
      ],
@@ -1273,6 +1342,9 @@
      "members": [
       {
        "use": "groq_20b"
+      },
+      {
+       "use": "groq_120b"
       },
       {
        "use": "subject"
@@ -1340,7 +1412,7 @@
    ]
   },
   "subject_sonnet_5_5": {
-   "note": "Test subject claude-sonnet-5-5. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then claude-sonnet-5-5 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-haiku-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-sonnet-5-5 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
+   "note": "Test subject claude-sonnet-5-5. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then Groq gpt-oss-120b (each has its own 100 a day free), then claude-sonnet-5-5 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-haiku-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-sonnet-5-5 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
    "purpose": "test",
    "subject": "claude-sonnet-5-5",
    "chain_state": "{root}/split/chain-state.json",
@@ -1395,6 +1467,21 @@
      "tag": "split-loop",
      "label": "haiku_5_5",
      "simulated": true
+    },
+    "groq_120b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-120b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
     }
    },
    "adapters": [
@@ -1404,6 +1491,9 @@
      "members": [
       {
        "use": "groq_20b"
+      },
+      {
+       "use": "groq_120b"
       },
       {
        "use": "subject"
@@ -1425,6 +1515,9 @@
        "use": "groq_20b"
       },
       {
+       "use": "groq_120b"
+      },
+      {
        "use": "subject"
       }
      ],
@@ -1442,6 +1535,9 @@
      "members": [
       {
        "use": "groq_20b"
+      },
+      {
+       "use": "groq_120b"
       },
       {
        "use": "subject"
@@ -1509,7 +1605,7 @@
    ]
   },
   "subject_sonnet_5": {
-   "note": "Test subject claude-sonnet-5. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then claude-sonnet-5 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-haiku-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-sonnet-5 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
+   "note": "Test subject claude-sonnet-5. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then Groq gpt-oss-120b (each has its own 100 a day free), then claude-sonnet-5 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-haiku-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-sonnet-5 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
    "purpose": "test",
    "subject": "claude-sonnet-5",
    "chain_state": "{root}/split/chain-state.json",
@@ -1564,6 +1660,21 @@
      "tag": "split-loop",
      "label": "haiku_5_5",
      "simulated": true
+    },
+    "groq_120b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-120b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
     }
    },
    "adapters": [
@@ -1573,6 +1684,9 @@
      "members": [
       {
        "use": "groq_20b"
+      },
+      {
+       "use": "groq_120b"
       },
       {
        "use": "subject"
@@ -1594,6 +1708,9 @@
        "use": "groq_20b"
       },
       {
+       "use": "groq_120b"
+      },
+      {
        "use": "subject"
       }
      ],
@@ -1611,6 +1728,9 @@
      "members": [
       {
        "use": "groq_20b"
+      },
+      {
+       "use": "groq_120b"
       },
       {
        "use": "subject"
@@ -1678,7 +1798,7 @@
    ]
   },
   "subject_sonnet_4_6": {
-   "note": "Test subject claude-sonnet-4-6. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then claude-sonnet-4-6 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-haiku-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-sonnet-4-6 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
+   "note": "Test subject claude-sonnet-4-6. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then Groq gpt-oss-120b (each has its own 100 a day free), then claude-sonnet-4-6 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-haiku-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-sonnet-4-6 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
    "purpose": "test",
    "subject": "claude-sonnet-4-6",
    "chain_state": "{root}/split/chain-state.json",
@@ -1733,6 +1853,21 @@
      "tag": "split-loop",
      "label": "haiku_5_5",
      "simulated": true
+    },
+    "groq_120b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-120b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
     }
    },
    "adapters": [
@@ -1742,6 +1877,9 @@
      "members": [
       {
        "use": "groq_20b"
+      },
+      {
+       "use": "groq_120b"
       },
       {
        "use": "subject"
@@ -1763,6 +1901,9 @@
        "use": "groq_20b"
       },
       {
+       "use": "groq_120b"
+      },
+      {
        "use": "subject"
       }
      ],
@@ -1780,6 +1921,9 @@
      "members": [
       {
        "use": "groq_20b"
+      },
+      {
+       "use": "groq_120b"
       },
       {
        "use": "subject"
@@ -1847,7 +1991,7 @@
    ]
   },
   "subject_haiku_5_5": {
-   "note": "Test subject claude-haiku-5-5. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then claude-haiku-5-5 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-sonnet-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-haiku-5-5 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
+   "note": "Test subject claude-haiku-5-5. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then Groq gpt-oss-120b (each has its own 100 a day free), then claude-haiku-5-5 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-sonnet-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-haiku-5-5 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
    "purpose": "test",
    "subject": "claude-haiku-5-5",
    "chain_state": "{root}/split/chain-state.json",
@@ -1902,6 +2046,21 @@
      "tag": "split-loop",
      "label": "sonnet_5_5",
      "simulated": true
+    },
+    "groq_120b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-120b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
     }
    },
    "adapters": [
@@ -1911,6 +2070,9 @@
      "members": [
       {
        "use": "groq_20b"
+      },
+      {
+       "use": "groq_120b"
       },
       {
        "use": "subject"
@@ -1932,6 +2094,9 @@
        "use": "groq_20b"
       },
       {
+       "use": "groq_120b"
+      },
+      {
        "use": "subject"
       }
      ],
@@ -1949,6 +2114,9 @@
      "members": [
       {
        "use": "groq_20b"
+      },
+      {
+       "use": "groq_120b"
       },
       {
        "use": "subject"
@@ -2016,7 +2184,7 @@
    ]
   },
   "subject_haiku_4_5": {
-   "note": "Test subject claude-haiku-4-5. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then claude-haiku-4-5 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-sonnet-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-haiku-4-5 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
+   "note": "Test subject claude-haiku-4-5. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then Groq gpt-oss-120b (each has its own 100 a day free), then claude-haiku-4-5 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-sonnet-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-haiku-4-5 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
    "purpose": "test",
    "subject": "claude-haiku-4-5",
    "chain_state": "{root}/split/chain-state.json",
@@ -2071,6 +2239,21 @@
      "tag": "split-loop",
      "label": "sonnet_5_5",
      "simulated": true
+    },
+    "groq_120b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-120b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
     }
    },
    "adapters": [
@@ -2080,6 +2263,9 @@
      "members": [
       {
        "use": "groq_20b"
+      },
+      {
+       "use": "groq_120b"
       },
       {
        "use": "subject"
@@ -2101,6 +2287,9 @@
        "use": "groq_20b"
       },
       {
+       "use": "groq_120b"
+      },
+      {
        "use": "subject"
       }
      ],
@@ -2118,6 +2307,9 @@
      "members": [
       {
        "use": "groq_20b"
+      },
+      {
+       "use": "groq_120b"
       },
       {
        "use": "subject"

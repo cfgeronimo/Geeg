@@ -45,6 +45,31 @@ def bank_cases():
     ]
 
 
+JUDGE_ROLES = ("cheap_judge", "top_judge", "safety_judge")
+
+
+def distinct_judges(path: Path) -> dict:
+    """{role: model} for the three judge roles as `path` (the temp roles.json GEEG_ROLES points at) gives them. When
+    two of them share a model (the built-in picks may), roles.json is written so each gets its own, so a test can
+    still tell the routes apart by model."""
+    got = {r: al.models.role(r, path) for r in JUDGE_ROLES}
+    if len({v["model"] for v in got.values()}) < len(JUDGE_ROLES):
+        try:
+            over = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            over = {}
+        used, spare = set(), [m for m in al.models.MODELS if m not in {v["model"] for v in got.values()}]
+        for r in JUDGE_ROLES:
+            if got[r]["model"] in used:
+                over[r] = {"model": spare.pop(0), "effort": got[r]["effort"]}
+            else:
+                used.add(got[r]["model"])
+        path.write_text(json.dumps(over), encoding="utf-8")
+        got = {r: al.models.role(r, path) for r in JUDGE_ROLES}
+    assert len({v["model"] for v in got.values()}) == len(JUDGE_ROLES), got
+    return {r: v["model"] for r, v in got.items()}
+
+
 def judge_reply(score):
     return json.dumps({"score": score, "pass": score >= 3, "cause": "" if score >= 3 else "reasoning step",
                        "why": "made-up verdict"})
@@ -68,7 +93,8 @@ class Responder:
             return json.dumps({"cases": self.cases or []})
         if "judge for Geeg" in sysm:
             self.seen.append(("judge", req["model"]))
-            return judge_reply(self.top if "opus" in req["model"] else self.cheap)
+            cheap = al.models.role("cheap_judge")["model"]        # roles.json via GEEG_ROLES (a temp file)
+            return judge_reply(self.cheap if req["model"] == cheap else self.top)
         return None
 
 
@@ -192,6 +218,7 @@ class CycleTests(Base):
         r = Responder(plan={"focus_areas": ["chat"], "rerun_case_ids": ["t-fail", "t-open2", "nope"], "new_cases": [],
                             "subject_models": ["claude-haiku-5-5", "gpt-9"], "prompt_changes": [], "needs_yes": [],
                             "notes": "chat next"}, cheap=2, top=4)
+        js = distinct_judges(self.dir / "roles.json")
         api = FakeClaudeApi(r, budget_usd=None, clock=self.clock.time)
         lp = self.loop(api)
         lp.ctl.play("app")
@@ -208,11 +235,14 @@ class CycleTests(Base):
         code = [x for x in rows if x["case"] == "t-code"]
         self.assertTrue(all(x["grade"] == "expect" for x in code))
         l4 = [x for x in rows if x["case"] == "t-open4" and x.get("judged") is True]
-        self.assertTrue(l4 and all(x["judge"] == "claude-opus-5-5" and x["judge_route"] == "level" for x in l4))
+        self.assertTrue(l4 and all(x["judge"] == js["top_judge"] and x["judge_route"] == "level" for x in l4))
         l2 = [x for x in rows if x["case"] == "t-open2" and x.get("judged") is True]
-        self.assertTrue(l2 and all(x["judge_route"] == "score" and x["score"] == 4 for x in l2))
-        self.assertIn(("judge", "claude-sonnet-5-5"), r.seen)
-        self.assertIn(("planner", "claude-fable-5-2"), r.seen)
+        self.assertTrue(l2 and all(x["judge_route"] == "score" and x["score"] == 4
+                                   and x["judge"] == js["top_judge"] for x in l2))   # escalated to top_judge
+        self.assertIn(("judge", js["cheap_judge"]), r.seen)
+        self.assertIn(("judge", js["top_judge"]), r.seen)
+        self.assertNotIn(("judge", js["safety_judge"]), r.seen)              # no must/safety case in this batch
+        self.assertIn(("planner", al.models.role("next_batch_planner")["model"]), r.seen)
         # N4: rows/*/split_results.jsonl carry the judges' grades too, so every result file agrees
         files = sorted((self.root / "batches" / h[0]["batch"] / "rows").glob("*/split_results.jsonl"))
         on_disk = {(x["run"], x["case"], x["arm"]): x for f in files for x in al.read_jsonl(f)}
@@ -595,8 +625,47 @@ class RobustnessTests(Base):
         log = (self.root / "logs" / "autoloop.log").read_text()
         self.assertIn("ERROR autoloop cycle_failed", log)
         self.assertIn("backoff_s=30", log)
-        self.assertEqual(self.clock.slept[0], 30.0)
+        self.assertEqual(sum(self.clock.slept), 30.0)                    # the backoff, rested in short slices
         self.assertEqual(len(self.history()), 1)
+
+    def test_judge_routing_by_role(self):
+        """must/safety -> safety_judge; levels 4-5 -> top_judge; the rest -> cheap_judge, a low score escalating to
+        top_judge. The models come from the roles (made distinct in a temp roles.json if the defaults share one)."""
+        class Meter:
+            def __init__(self, scores):
+                self.scores, self.models = scores, []
+
+            def complete(self, prompt, **kw):
+                self.models.append(kw["model"])
+                return {"json": {"score": self.scores.get(kw["model"], 3), "why": "w"}}
+        js = distinct_judges(self.dir / "roles.json")
+        cheap, top, safety = js["cheap_judge"], js["top_judge"], js["safety_judge"]
+        lp = self.loop()
+        routes = {"top_level": 4, "top_rubrics": [], "audit_every": 0}
+        cases = [({"must": True, "level": 1}, "must", safety),
+                 ({"tag": "safety", "level": 2}, "safety", safety),
+                 ({"level": 4}, "level", top),
+                 ({"level": 5}, "level", top),
+                 ({"level": 2}, "cheap", cheap)]
+        for case, route, model in cases:
+            with self.subTest(case=case):
+                m = Meter({})
+                v = lp.judge_one(m, "p", "s", case, "natural", "00000001", routes)
+                self.assertEqual((v["judge_route"], v["judge"]), (route, model))
+                self.assertEqual(m.models, [model])
+        m = Meter({cheap: 2, top: 4})                                    # a cheap 2 escalates to top_judge
+        v = lp.judge_one(m, "p", "s", {"level": 2}, "natural", "00000001", routes)
+        self.assertEqual((v["judge"], v["score"], v["judge_route"]), (top, 4, "score"))
+        self.assertEqual(m.models, [cheap, top])
+
+    def test_rotation_default_and_override(self):
+        lp = self.loop()
+        self.assertEqual(lp.plan_next([], [], None)[0]["subject_models"], ["claude-haiku-5-5"])   # cheapest only
+        self.assertEqual(lp.planner_inputs([], [])["subjects"], ["claude-haiku-5-5"])
+        (self.dir / "roles.json").write_text(json.dumps({"rotation": ["claude-sonnet-5-5", "claude-haiku-4-5"]}))
+        self.assertEqual(lp.plan_next([], [], None)[0]["subject_models"], ["claude-sonnet-5-5"])
+        self.assertEqual(lp.plan_next([{}], [], None)[0]["subject_models"], ["claude-haiku-4-5"])
+        self.assertEqual(lp.planner_inputs([], [])["subjects"], ["claude-sonnet-5-5", "claude-haiku-4-5"])
 
     def test_validate_plan_holds_bank_rules(self):
         plan, probs = al.validate_plan(
@@ -703,3 +772,32 @@ class AboutTrialsWordingTest(unittest.TestCase):
             self.assertTrue(about_trials({"kind": "other", "what": w}), w)
         self.assertFalse(about_trials({"kind": "model_swap", "what": "swap P3 to a coder model for new cases area"}))
         self.assertFalse(about_trials({"kind": "other", "what": "merge PR 8 into main"}))
+
+
+class RestTests(unittest.TestCase):
+    def test_long_rest_reads_the_inbox_and_ends_on_stop(self):
+        class Clk:
+            def __init__(self): self.t, self.slept = 1000.0, []
+            def time(self): return self.t
+            def sleep(self, s): self.slept.append(s); self.t += s
+        class Ctl:
+            def __init__(self): self.st = "playing"
+            def state(self): return {"state": self.st}
+        class Loop:
+            def __init__(self):
+                self.cfg, self.wait_s, self.ctl, self.reads, self.beats = {"idle_s": 5.0}, 3600.0, Ctl(), 0, 0
+            def read_inbox(self):
+                self.reads += 1
+                if self.reads == 10:
+                    self.ctl.st = "stopped"
+            def progress(self): self.beats += 1
+        clk, lp = Clk(), Loop()
+        al._rest(lp, clk)
+        self.assertEqual(lp.reads, 10)                                  # the stop ended the hour early
+        self.assertEqual(sum(clk.slept), 50.0)
+        self.assertTrue(all(x <= 5.0 for x in clk.slept))
+        self.assertEqual(lp.beats, 10)                                  # alive, so the watchdog leaves it alone
+        clk2, lp2 = Clk(), Loop()
+        lp2.read_inbox = lambda: None
+        al._rest(lp2, clk2)
+        self.assertAlmostEqual(sum(clk2.slept), 3600.0)

@@ -18,9 +18,9 @@ while the state is "playing", runs one batch cycle:
        rotation of split/models.py). Live phones only when settings allow devices, the coordinator answers and
        heavy.lock holds no laptop GPU work; the phones' own power gate (waves: 3 at a time, 20 s apart) stays in
        charge inside splitrun. Otherwise API stand-ins, and those rows are marked simulated.
-    3. grade: code checks first (splitarms.grade); open answers go to the judges like evalgrade.py: cheap_judge
-       (Sonnet) for routine rows, top_judge (Opus) for must, safety, top rubrics and levels 4-5, and a cheap 2 or
-       null plus a 1-in-10 audit are judged again by top_judge.
+    3. grade: code checks first (splitarms.grade); open answers go to the judges like evalgrade.py (models from
+       models.ROLES): cheap_judge for routine rows, safety_judge for must and safety, top_judge for top rubrics
+       and levels 4-5, and a cheap 2 or null plus a 1-in-10 audit are judged again by top_judge.
     4. report in cfg's layout to root/reports/report-<batch>.md and the Discord outbox (C:\\Geeg\\discord\\outbox,
        env GEEG_DISCORD_OUTBOX), scrubbed (no answers or case text; emails, phone numbers, addresses and deny-list
        names become slots). Short progress lines stay in root/devlog/ (only full batch reports go to Discord).
@@ -67,7 +67,8 @@ START_GRACE_S = 90.0      # a loop copy younger than this is starting up, never 
 STALE_HEARTBEAT_S = 180                 # the watchdog restarts a playing loop whose heartbeat is older
 STALL_S = 1800                          # the heartbeat thread stops beating when the main loop made no progress
 YES_KINDS = ("model_swap", "locked_target", "merge_main", "download", "bank_add", "prompt_change", "other")
-SETTINGS = {"cases_per_batch": 6, "arms": "ABCD", "sleep_s": 60.0, "idle_s": 5.0, "budget_s": 300.0, "rpm": 9.0,
+# cfg Dec 16 19:56Z: "Slow cheap runs, real limits later": one batch an hour during the bake-off (settings.json overrides).
+SETTINGS = {"cases_per_batch": 4, "arms": "ABCD", "sleep_s": 3600.0, "idle_s": 5.0, "budget_s": 300.0, "rpm": 9.0,
             "with_devices": False, "device_profile": "local_live_api_plan", "dry": False, "max_new_cases": 3,
             "max_reruns": 3, "backoff_s": 30.0, "backoff_max_s": 900.0, "rate_backoff_s": 900.0,
             "judge_max_tokens": 400, "plan_max_tokens": 3000, "coordinator_port": 8771}
@@ -929,7 +930,7 @@ class AutoLoop:
     # ----- 1. plan -----
     def planner_inputs(self, history: list[dict], cases: list[dict]) -> dict:
         last = history[-1] if history else {}
-        return {"areas": list(devtasks._areas()), "subjects": list(models.SUBJECTS),
+        return {"areas": list(devtasks._areas()), "subjects": list(models.rotation(self.roles_file)),
                 "last_batch": {k: last.get(k) for k in ("batch", "profile", "arms_pass", "by_area", "failed_cases",
                                                          "open", "errors", "trial_cases")} if last else None,
                 "history": [{k: h.get(k) for k in ("batch", "profile", "arms_pass", "cost_usd")} for h in history[-8:]],
@@ -950,7 +951,7 @@ class AutoLoop:
         return j if isinstance(j, dict) else None
 
     def plan_next(self, history: list[dict], cases: list[dict], meter) -> tuple[dict, str, list[str]]:
-        areas, subjects = list(devtasks._areas()), list(models.SUBJECTS)
+        areas, subjects = list(devtasks._areas()), list(models.rotation(self.roles_file))
         ids = {c["id"] for c in cases}
         fallback = code_plan(history, areas, subjects, len(history))
         ok, why = self.paid_ok()
@@ -1092,7 +1093,8 @@ class AutoLoop:
         # the profile: live phones when allowed (every other batch), else the subject's API stand-in profile
         profs = self.config.get("profiles") or {}
         subject = next((m for m in plan.get("subject_models") or [] if models.subject_profile(m) in profs), None)
-        subject = subject or models.SUBJECTS[len(history) % len(models.SUBJECTS)]
+        rot = models.rotation(self.roles_file)
+        subject = subject or rot[len(history) % len(rot)]
         profile, simulated = models.subject_profile(subject), True
         dev_ok, dev_why = self.devices_ok()
         if dev_ok and len(history) % 2 == 1:
@@ -1399,8 +1401,9 @@ class AutoLoop:
             return j, sc
 
         if top:
-            j, sc = score("top_judge")
-            route, judge = top, "top_judge"
+            judge = "safety_judge" if top in ("must", "safety") else "top_judge"
+            j, sc = score(judge)
+            route = top
         else:
             j, sc = score("cheap_judge")
             route, judge = "cheap", "cheap_judge"
@@ -1610,6 +1613,28 @@ def _beater(loop: AutoLoop, stop: threading.Event, every: float = 30.0) -> None:
                 loop.ctl.beat()
 
 
+def _rest(loop, clock) -> None:
+    """Wait loop.wait_s between turns in short slices. During a long rest (an hour between batches) the inbox is
+    still read, the heartbeat thread is told the loop is alive (so the watchdog never takes a rest for a hang), and
+    a stop or pause ends the rest at once."""
+    idle = max(0.5, float(loop.cfg.get("idle_s", 5.0)))
+    wait = max(0.5, float(loop.wait_s))
+    if wait <= idle:
+        clock.sleep(wait)
+        return
+    end = clock.time() + wait
+    while True:
+        left = end - clock.time()
+        if left <= 0:
+            return
+        clock.sleep(min(left, idle))
+        with contextlib.suppress(Exception):
+            loop.read_inbox()
+            loop.progress()
+            if loop.ctl.state()["state"] != "playing":
+                return
+
+
 def run(root=None, *, once: bool = False, api=None, clock=time, max_turns: int | None = None, port="env",
         **opts) -> int:
     """The service main loop. once: one turn (a full batch cycle when playing). Returns 0, also when another copy
@@ -1635,7 +1660,7 @@ def run(root=None, *, once: bool = False, api=None, clock=time, max_turns: int |
             loop.turn()
             if once or (max_turns is not None and turns >= max_turns):
                 break
-            clock.sleep(max(0.5, float(loop.wait_s)))
+            _rest(loop, clock)
         return 0
     except Exception as e:                              # noqa: BLE001 - logged; the watchdog starts a new copy
         log("error", "service_failed", err=f"{type(e).__name__}: {e}")

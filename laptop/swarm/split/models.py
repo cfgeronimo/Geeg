@@ -56,18 +56,35 @@ MODELS: dict[str, dict] = {
 UNKNOWN_PRICE = (10.0, 50.0)       # a model not in the table is priced as the dearest, so estimates stay on the safe side
 
 # Our picks (cfg's order of Dec 16). effort None: the model's own default (or none).
+# cfg Dec 16 19:52Z: test as cheap as possible, then 19:58Z: "Grading should be the most expensive along side
+# testing development." So the models under test stay cheap (Groq first, then Haiku: see ROTATION and the subject
+# profiles), while grading and test development (planning batches, writing cases, tuning prompts) use the top
+# models. Every role can be changed in roles.json.
 ROLES: dict[str, dict] = {
     "next_batch_planner": {"model": "claude-fable-5-2", "effort": "medium"},
     "case_writer": {"model": "claude-fable-5-2", "effort": "medium"},
     "prompt_tuner": {"model": "claude-fable-5-2", "effort": "medium"},
-    "helm_planner": {"model": "claude-opus-5-5", "effort": "medium"},      # arm C's planner
-    "top_judge": {"model": "claude-opus-5-5", "effort": "low"},
-    "cheap_judge": {"model": "claude-sonnet-5-5", "effort": "low"},
+    "helm_planner": {"model": "claude-opus-5-5", "effort": "low"},        # arm C's planner (part of what is tested)
+    "top_judge": {"model": "claude-fable-5-2", "effort": "medium"},       # levels 4-5, escalations, the 1-in-10 audit
+    "safety_judge": {"model": "claude-fable-5-2", "effort": "medium"},    # must-pass and safety answers
+    "cheap_judge": {"model": "claude-opus-5-5", "effort": "low"},         # the routine answers
     "l1_standin": {"model": "claude-haiku-5-5", "effort": None},           # the laptop 9B while l1.off is there
     "log_triage": {"model": "claude-haiku-5-5", "effort": None},
 }
 
-SUBJECTS: tuple[str, ...] = tuple(MODELS)       # all eight, rotated as phone / laptop stand-ins and helm
+SUBJECTS: tuple[str, ...] = tuple(MODELS)       # all eight have a subject profile
+# The models the always-on loop rotates through as subjects. Cheapest only by default (cfg 19:52Z); roles.json
+# {"rotation": [...]} widens it again.
+ROTATION: tuple[str, ...] = ("claude-haiku-5-5",)
+
+
+def rotation(path=None) -> tuple:
+    r = _overrides(path).get("rotation")
+    if isinstance(r, list):
+        ok = tuple(m for m in r if m in MODELS)
+        if ok:
+            return ok
+    return ROTATION
 
 
 def short(model: str) -> str:

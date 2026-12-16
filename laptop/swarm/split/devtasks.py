@@ -7,8 +7,8 @@ use; claudeapi's ledger is the only stop), and writes its result
 as files under --out. Nothing here edits code, the bank, rubrics, judge rules, prompt templates or devices,
 and nothing posts anywhere: cfg (or the manager) reviews the proposal files and decides.
 
-    grade_open         judge split_results.jsonl rows graded "open" (Haiku routine, Sonnet levels 4-5/must/safety,
-                       1-in-10 Opus audit), verdicts in evalbrain's shape
+    grade_open         judge split_results.jsonl rows graded "open" (cheap_judge routine with a 1-in-10 top_judge
+                       audit, top_judge levels 4-5/top rubrics, safety_judge must/safety), verdicts in evalbrain's shape
     judge_agreement    agreement per area/rubric/level between judges (or cfg's key); flag rubric lines to revise
     diagnose_failures  cluster failed rows by area/arm/tag, root causes with evidence ids, proposed regression cases
     gen_cases          new made-up level 4-5 cases (width >= 2) for an area, deduped against the bank, 20% held out
@@ -24,7 +24,7 @@ CLI (from laptop/swarm):
     python -m split.devtasks <task> [--dry] [--out DIR] [--no-batch] [--roles PATH] [--arg key=value ...]
     python -m split.devtasks --queue C:\\Geeg\\split\\devtasks\\queue.jsonl
 --dry runs against split/fakeclaude.py (no key, no network) so the prompts and outputs can be checked.
-Models come from split/models.py roles (case_writer, prompt_tuner, cheap_judge, top_judge, log_triage), with
+Models come from split/models.py roles (case_writer, prompt_tuner, cheap_judge, top_judge, safety_judge, log_triage), with
 cfg's overrides in C:\\Geeg\\split\\roles.json. If claudeapi raises BudgetExhausted (credit or its ledger cap)
 the task stops with status "credit_out"; RateLimited gives "rate_limited" (the queue keeps the item for later).
 Standard library only.
@@ -544,8 +544,9 @@ def judge_routes(root=None) -> dict:
 
 def route_judge(case: dict, rubric: str, level: int, routes: dict, top: str = SONNET,
                 routine: str = HAIKU) -> tuple[str, str]:
-    """(model, why) as evalgrade.is_top: must, safety, top rubrics and levels 4-5 go to `top` (the cheap_judge
-    role, Sonnet 5.5); the rest to `routine` (Haiku 5.5)."""
+    """(model, why) as evalgrade.is_top: must, safety, top rubrics and levels 4-5 go to `top`; the rest to
+    `routine`. grade_open picks the role by `why`: safety_judge for must/safety, top_judge for rubric/level,
+    cheap_judge for the rest."""
     if case.get("must"):
         return top, "must"
     if case.get("tag") == "safety":
@@ -596,7 +597,7 @@ def grade_open(ctx: Ctx, results=None, run=None, bank=None, evalloop=None, use_c
         it["rows"].append({"case": c["id"], "arm": r.get("arm")})
     order = sorted(items)[:limit] if limit else sorted(items)
     reqs, meta = [], {}
-    judge, auditor = ctx.role("cheap_judge"), ctx.role("top_judge")
+    judge, auditor, safety = ctx.role("cheap_judge"), ctx.role("top_judge"), ctx.role("safety_judge")
     for k in order:
         it, c = items[k], items[k]["case"]
         try:
@@ -604,16 +605,17 @@ def grade_open(ctx: Ctx, results=None, run=None, bank=None, evalloop=None, use_c
                              source=it["source"], label=f"{c['id']}/{it['rows'][0]['arm']}")
         except PrivacyRefused:
             continue
-        model, why = route_judge(c, it["rubric"], c.get("level", 1), routes, top=judge["model"])
+        _, why = route_judge(c, it["rubric"], c.get("level", 1), routes, top=auditor["model"], routine=judge["model"])
+        who = safety if why in ("must", "safety") else judge if why == "cheap" else auditor
+        model = who["model"]
         prompt = fill(user_t, rubric=it["rubric"], rubric_v=rub[it["rubric"]].get("v", 1),
                       rubric_text=rub[it["rubric"]].get("text", ""), case=c["id"], area=c.get("area", ""),
                       level=c.get("level", ""), ask=data["ask"], ideal=data["ideal"], answer=data["answer"])
         base = {"prompt": prompt, "system": system, "max_tokens": max_tokens, "json_schema": VERDICT_SCHEMA,
                 "effort": "low"}
-        reqs.append(dict(base, custom_id=f"{k}-main", model=model,
-                         effort=judge["effort"] or "low" if model == judge["model"] else "low"))
+        reqs.append(dict(base, custom_id=f"{k}-main", model=model, effort=who["effort"] or "low"))
         meta[k] = {"model": model, "why": why}
-        if audited(k, every):
+        if why == "cheap" and audited(k, every):        # the audit checks the cheap judge (as autoloop.escalates)
             reqs.append(dict(base, custom_id=f"{k}-audit", model=auditor["model"], effort=auditor["effort"] or "low"))
             meta[k]["audit"] = True
     res = ctx.ask(reqs) if reqs else {}
@@ -648,7 +650,7 @@ def grade_open(ctx: Ctx, results=None, run=None, bank=None, evalloop=None, use_c
     passed = sum(1 for v in verdicts if v["pass"])
     lines = [f"# grade_open {ctx.stem}", "",
              f"**Verdict:** judged {len(verdicts)} open answers: {passed} pass, {len(verdicts) - passed} fail."
-             + (f" Opus audit agreed on pass/fail {audit[1]} of {audit[0]}." if audit[0] else ""), "",
+             + (f" top_judge audit agreed on pass/fail {audit[1]} of {audit[0]}." if audit[0] else ""), "",
              f"Source: {path}", f"Verdicts (evalbrain shape, proposals until merged by `evalbrain verdicts`): {vpath}",
              "", "## By judge route", md_list(f"{r}: {n}" for r, n in sorted(by_route.items())),
              "", "## Skipped", md_list(f"{r}: {n}" for r, n in sorted(skipped.items()))] + _footer(ctx)
