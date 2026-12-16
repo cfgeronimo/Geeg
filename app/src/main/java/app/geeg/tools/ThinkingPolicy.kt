@@ -22,7 +22,7 @@ object ThinkingPolicy {
 
     // Price and number checks the phone model got wrong in the swarm's dry run (Dec 16), however short.
     private val numberCheck = Regex(
-        """\b(cheaper|better (deal|buy|value)|per (ounce|oz|item|unit|pound|lb|kg|litre|liter)|which costs|is \d+ (a )?prime( number)?|is it prime)\b""",
+        """\b(cheaper|better (deal|buy|value)|per (ounce|oz|item|unit|pound|lb|kg|litre|liter)|which costs|is \d+ (a )?prime( number)?|is it prime|\d+ ?(%|percent) (off|discount|tax|tip|more|less|increase|decrease))\b""",
         RegexOption.IGNORE_CASE,
     )
 

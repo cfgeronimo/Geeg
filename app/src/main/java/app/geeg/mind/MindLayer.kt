@@ -84,7 +84,11 @@ class MindLayer(
     private fun stepsLine(latest: String?, call: Boolean): String? {
         latest ?: return null
         val thinking = app.geeg.tools.ThinkingPolicy.decide(latest, isToolOrCommand = false, inCall = call)
-        return if (thinking.on) "This one is harder: work it out in two or three short steps first, check any numbers, then give the answer plainly." else null
+        if (!thinking.on) return null
+        val percents = PERCENT.findAll(latest).count()
+        return "This one is harder: work it out in two or three short steps first, check any numbers, then give the answer plainly." +
+            // Batch 1: "20% off then 10% tax" came out as 8% less; it is 0.8 x 1.1 = 0.88, so 12% less.
+            if (percents >= 2) " Apply each percent to the amount left after the one before (multiply, don't add)." else ""
     }
 
     /** The answer to [question] says Geeg doesn't know, after only a quick look: one deeper look is worth it. */
@@ -165,3 +169,5 @@ class MindLayer(
         return listOf(base, "Keep in mind (don't read this out):\n" + lines.joinToString("\n"))
     }
 }
+
+private val PERCENT = Regex("""\d+(?:\.\d+)?\s*(?:%|percent)""", RegexOption.IGNORE_CASE)

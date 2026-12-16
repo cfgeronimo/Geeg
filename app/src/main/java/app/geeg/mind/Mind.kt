@@ -188,9 +188,12 @@ class Mind(
             if (hits.isNotEmpty()) {
                 memory.used(hits.map { it.id })
                 // What cfg said and what Geeg or the laptop noted are kept apart, so a guess is never passed off as cfg's word.
-                val (told, noted) = hits.partition { it.fromCfg }
+                // Newest first: when cfg changed something ("water every 4 days now"), the old note
+                // can still match, and the model kept the first one it read (swarm batch 1, Dec 16).
+                val (told, noted) = hits.sortedByDescending { it.updated }.partition { it.fromCfg }
                 if (told.isNotEmpty()) lines += "What cfg told you before: " + told.joinToString("; ") { "(${it.category.spoken}) ${it.text.take(120)}" }
                 if (noted.isNotEmpty()) lines += "What you noted yourself (less sure than cfg's own words): " + noted.joinToString("; ") { "(${it.category.spoken}) ${it.text.take(120)}" }
+                if (hits.size > 1) lines += "These notes are newest first. If two disagree, the newest is right; if two could be different people or things, say which you mean or ask."
             }
         } else if (notes != null && words.isNotEmpty()) {
             val hits = notes.search(latest, 5).filter { n -> norm(n.text).split(' ').any { it in words } }.take(3)
