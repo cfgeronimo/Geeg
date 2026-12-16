@@ -330,5 +330,41 @@ class SteerRouteTest(HttpTest):
         pass
 
 
+
+class AgentSteerTest(unittest.TestCase):
+    """A job part its own phone agent runs: notes and stops go to the swarm coordinator's /agent routes."""
+
+    def fake(self, rows, answer=(200, {"taken": True})):
+        sent = []
+
+        def call(method, path, body=None):
+            sent.append((method, path, body))
+            return (200, rows) if path == "/agent/tasks" else answer
+        import web_mind
+        return web_mind.Agent("http://x", "t", call), sent
+
+    def test_a_note_goes_to_the_running_agent_task_of_that_phone(self):
+        a, sent = self.fake([{"id": 7, "worker": "P1", "state": "running"}, {"id": 9, "worker": "P2", "state": "running"},
+                             {"id": 5, "worker": "P1", "state": "done"}])
+        self.assertEqual(a.note("P1", "make it shorter"), ("taken", 7))
+        self.assertEqual(sent[-1], ("POST", "/agent/note", {"task": 7, "note": "make it shorter"}))
+        self.assertEqual(a.cancel("P1"), 7)
+        self.assertEqual(sent[-1], ("POST", "/agent/cancel", {"task": 7}))
+
+    def test_nothing_running_or_ended_or_refused_is_said_so(self):
+        a, sent = self.fake([{"id": 5, "worker": "P1", "state": "done"}])
+        self.assertEqual(a.note("P1", "x"), ("idle", None))
+        self.assertIsNone(a.cancel("P1"))
+        self.assertEqual([s for s in sent if s[0] == "POST"], [])
+        a, _ = self.fake([{"id": 7, "worker": "P1", "state": "running"}], (200, {"taken": False, "state": "done"}))
+        self.assertEqual(a.note("P1", "x"), ("ended", 7))
+        a, _ = self.fake([{"id": 7, "worker": "P1", "state": "running"}], (400, {"error": "personal text refused"}))
+        self.assertEqual(a.note("P1", "x"), ("personal", 7))
+
+        def down(*_):
+            raise OSError("refused")
+        import web_mind
+        self.assertIsNone(web_mind.Agent("http://x", "t", down).running("P1"))
+
 if __name__ == "__main__":
     unittest.main()

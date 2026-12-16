@@ -40,6 +40,63 @@ from mind import CATEGORIES
 
 LAPTOP_WORKER = "L1"      # the laptop's own model: the one worker a personal note may go to
 
+
+class Agent:
+    """The phone agents' own steering, on the swarm coordinator (127.0.0.1:8771): a job part that went out by
+    fingerprint runs there as an agent task with its own id, so a note or a stop for it goes through
+    POST /agent/note and /agent/cancel. Only work text: personal notes never reach this (403 before it)."""
+
+    def __init__(self, url: str, token: str, call=None):
+        self.url, self.token = url.rstrip("/"), token
+        self.call = call or self._http
+
+    def _http(self, method: str, path: str, body=None):
+        import urllib.request
+        import urllib.error
+        req = urllib.request.Request(self.url + path, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read() or b"{}")
+            except ValueError:
+                return e.code, {}
+
+    def running(self, wid: str) -> int | None:
+        """The agent task this phone is running now, if any."""
+        try:
+            code, rows = self.call("GET", "/agent/tasks")
+        except (OSError, ValueError):
+            return None
+        if code != 200 or not isinstance(rows, list):
+            return None
+        return max((r["id"] for r in rows if r.get("worker") == wid and r.get("state") == "running"), default=None)
+
+    def note(self, wid: str, text: str) -> tuple[str, int | None]:
+        aid = self.running(wid)
+        if aid is None:
+            return "idle", None
+        try:
+            code, out = self.call("POST", "/agent/note", {"task": aid, "note": text})
+        except (OSError, ValueError):
+            return "down", aid
+        return ("taken" if code == 200 and out.get("taken") else "personal" if code == 400 else "ended"), aid
+
+    def cancel(self, wid: str) -> int | None:
+        aid = self.running(wid)
+        if aid is None:
+            return None
+        try:
+            code, out = self.call("POST", "/agent/cancel", {"task": aid})
+        except (OSError, ValueError):
+            return None
+        return aid if code == 200 and out.get("taken") else None
+
+
+AGENT: Agent | None = None      # set by laptop_app.main
+
 PREFIXES = ("mind", "chat", "knobs", "models", "arena", "devices", "helm", "providers", "laptop", "image", "media", "commands", "check")
 
 
@@ -470,7 +527,14 @@ def devices(send, method, parts, q, b, mind, learner, store):
             with store.lock:
                 cur = store.db.execute("SELECT id FROM tasks WHERE worker=? AND state='running'", (wid,)).fetchone()
             if outcome in ("idle", "other") and cur and live and not any(e["task"] == cur["id"] and not e["done"] for e in list(live.tasks.values())):
-                msg = f"Task #{cur['id']} on {wid} is a job part its own phone agent runs, and that can't take a note yet. Nothing was sent."
+                # a job part its own phone agent runs: the note goes to that agent, which rewrites the answer with it
+                got, aid = AGENT.note(wid, text) if AGENT is not None else ("down", None)
+                if got == "taken":
+                    return send(200, {"steered": cur["id"], "agent_task": aid})
+                msg = {"idle": f"Task #{cur['id']} on {wid} just finished on the phone. Nothing was sent.",
+                       "ended": f"Task #{cur['id']} on {wid} ended before your note arrived. Nothing was sent.",
+                       "personal": f"The phone agent refused that note as personal. Send it to L1 instead.",
+                       "down": f"Task #{cur['id']} on {wid} runs on its phone agent, and the swarm coordinator did not answer. Nothing was sent."}[got]
                 outcome = "agent"
             return send(409, {"error": msg, "outcome": outcome, "task": tid, "follow": task if outcome in ("ended", "idle", "full") else None})
         req = {"prompt": text, "kind": str(b.get("kind") or "chat"), "max_tokens": int(b.get("max_tokens") or 400), "source": "manual"}
@@ -534,7 +598,8 @@ def devices(send, method, parts, q, b, mind, learner, store):
         if live:
             for t in done:
                 live.cancel(t)
-        return send(200, {"cancelled": done})
+        aid = AGENT.cancel(wid) if AGENT is not None and wid != LAPTOP_WORKER else None      # a job part on the phone's own agent
+        return send(200, {"cancelled": done, **({"agent_task": aid} if aid else {})})
     if act == "chat":      # this device's own chat: one conversation per device, kept
         chats = mind.setting("device_chats", {}) or {}
         conv = mind.conversation(int(chats[wid])) if chats.get(wid) else None

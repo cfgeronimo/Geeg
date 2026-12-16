@@ -1767,6 +1767,7 @@ def main() -> int:
     disp.helm = helm
     # job parts with context by fingerprint: the swarm thread's coordinator serves POST /jobs (knob ctx_jobs turns it on)
     disp.ctx_jobs = ctxsend.Sender(os.environ.get("GEEG_CTX_JOBS_URL") or "http://127.0.0.1:8771", token)
+    web_mind.AGENT = web_mind.Agent(os.environ.get("GEEG_CTX_JOBS_URL") or "http://127.0.0.1:8771", token)      # steer/stop for agent tasks
     jobs.outcome = disp.ctx_jobs.outcome
     handler = make_app_handler(store, learner, jobs, token, phone_token, vault, exps, tests,
                                                                  mind, engine, triage, hub)
