@@ -473,8 +473,9 @@ def read_battery(serial: str, run=subprocess.run) -> dict:
 
 
 def stop_worker(serial: str, run=subprocess.run):
-    """Same kill switch as by hand: the worker script stops the model server and stays off across reboots."""
-    run([ADB, "-s", serial, "shell", "su -c 'touch /data/geeg/disable'"], capture_output=True, timeout=15,
+    """Same kill switch as by hand: the worker script stops the model server and stays off across reboots.
+    The file says who set it and when, so a phone found switched off can be traced (recover.py prints it)."""
+    run([ADB, "-s", serial, "shell", "su -c 'echo \"coordinator battery check $(date -u +%FT%TZ)\" > /data/geeg/disable'"], capture_output=True, timeout=15,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
