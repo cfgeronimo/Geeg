@@ -202,6 +202,8 @@ class LearningDispatcher(c.Dispatcher):
         for t in self.store.next_queued(now):
             avoid = set(t["request"].get("avoid") or [])
             held = self.learner.held      # on hold: only work cfg sends to that device by name
+            if t["request"].get("job") or t["request"].get("test_run"):
+                held = held | self.learner.reserved(now)      # chat and hand-offs come before background work
             free = [w for wid, w in workers.items() if wid not in busy and wid not in avoid
                     and c.is_available(w, now) and (wid == t["want_worker"] if t["want_worker"] else wid not in held)]
             req = t["request"]

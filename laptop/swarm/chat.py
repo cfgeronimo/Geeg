@@ -343,7 +343,11 @@ class ChatEngine:
                     emit("step", {"text": f"Shortened the context to fit {w['id']} ({n_ctx} tokens)"})
                 body = {"messages": msgs, "max_tokens": out_tokens,
                         "chat_template_kwargs": {"enable_thinking": think}, "cache_prompt": True}
-                timings = self.streamer(c.worker_url(w), w.get("token"), body, on_reason, on_text, stop)
+                self.learner.reserve(w["id"])
+                try:
+                    timings = self.streamer(c.worker_url(w), w.get("token"), body, on_reason, on_text, stop)
+                finally:
+                    self.learner.release(w["id"])
                 if think and not answer and not stop.is_set():
                     # the thinking used the whole allowance: ask again for the answer alone
                     emit("step", {"text": "Writing"})

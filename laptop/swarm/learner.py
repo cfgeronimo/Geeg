@@ -26,6 +26,7 @@ import math
 import random
 import re
 import threading
+import time
 from pathlib import Path
 
 # Task kinds. The upper-case ones are the N30's TaskPlacement.Job names (app.geeg.assist), so a
@@ -180,6 +181,18 @@ class Learner:
         t = self.speed(w["id"], w.get("model"))["temp_c"]
         t = t if t is not None else w.get("temp_c")
         return t is not None and t >= self.knob("hot_c", HOT_C)
+
+    def reserve(self, wid: str, seconds: float = 90):
+        """A live chat is using this worker: background work (job parts, tests) waits or goes elsewhere."""
+        self.__dict__.setdefault("_reserved", {})[wid] = time.time() + seconds
+
+    def release(self, wid: str, linger: float = 20):
+        """The chat turn ended; keep the worker free a little longer, because a follow-up usually comes."""
+        self.__dict__.setdefault("_reserved", {})[wid] = time.time() + linger
+
+    def reserved(self, now: float | None = None) -> set:
+        now = now or time.time()
+        return {w for w, until in self.__dict__.get("_reserved", {}).items() if until > now}
 
     @property
     def held(self) -> set:

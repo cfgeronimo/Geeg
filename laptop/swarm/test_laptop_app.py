@@ -407,6 +407,20 @@ class SizePriorTest(unittest.TestCase):
         self.assertEqual(l.size_prior(big["model"]), 0)
 
 
+class ChatFirstTest(unittest.TestCase):
+    def test_background_parts_keep_off_a_worker_that_a_chat_is_using(self):
+        s, l = fresh([WORKERS[0], WORKERS[2]])
+        d = a.LearningDispatcher(s, l, fetch=FakeFetch())
+        l.reserve("L1")
+        part = s.add_task({"prompt": "a job part", "kind": "research", "job": 1})
+        hand = s.add_task({"prompt": "from the N30", "kind": "chat"}, want_worker="L1")
+        drain(d, None, 3)
+        self.assertEqual(s.get(part)["worker"], "P5")
+        self.assertEqual(s.get(hand)["worker"], "L1")
+        l.release("L1", linger=0)
+        self.assertEqual(l.reserved(), set())
+
+
 class PhoneLinkTest(unittest.TestCase):
     """The N30 reaches the laptop over USB through `adb reverse`; the service keeps that link alive."""
 
