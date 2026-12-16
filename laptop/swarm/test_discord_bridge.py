@@ -89,6 +89,31 @@ class Formatting(unittest.TestCase):
         self.assertIn("[04:00:01]", ev)
         self.assertIn("service start", ev)
 
+    def test_plain_words(self):
+        mem = {}
+        self.assertIn("started writing", d.say_event("laptop model starts an answer", mem, at=100)[0])
+        line, lvl = d.say_event("laptop model finished", mem, at=112)
+        self.assertEqual((line, lvl), ("✅ The laptop model finished its answer in 12 s", "ok"))
+        self.assertIn("Heavy job started: **gradle build**", d.say_event("heavy lock taken by n30: gradle build", mem, at=0)[0])
+        self.assertIn("after 2 min", d.say_event("heavy lock given back by n30", {"heavy": 1}, at=121)[0])
+        self.assertIn("Discord", d.say_event("request discord CHAT: hello", {})[0])
+        self.assertIn("“what is 2+2”", d.say_event("request evalloop CHAT: what is 2+2", {})[0])
+        self.assertEqual(d.say_event("service stop", {})[1], "bad")
+        self.assertIn("waiting for your yes", d.say_log({"task": 3, "to": "awaiting_approval", "kind": "LONG_RESEARCH"})[0])
+        self.assertIn("long research", d.say_log({"task": 3, "to": "running", "kind": "LONG_RESEARCH"})[0])
+        self.assertEqual(d.say_feed({"kind": "answer", "ok": False, "case": "c1", "n": 2, "of": 9, "ms": 1500}),
+                         ("❌ Case `c1` (2 of 9) failed in 1.5 s", "bad"))
+        self.assertIn("answered by **L1**", d.say_hub({"ok": 1, "kind": "CHAT", "worker": "L1", "seconds": 2.0, "text": "x"})[0])
+
+    def test_cards_fit_and_colour(self):
+        rows = [(0, "line %d %s" % (i, "q" * 90), "bad" if i == 5 else "info") for i in range(300)]
+        msgs = d.cards(rows, "T")
+        self.assertEqual(msgs[0][0]["title"], "T")
+        self.assertEqual(msgs[0][0]["color"], d.RED)
+        for m in msgs:
+            self.assertLessEqual(len(m), 10)
+            self.assertLessEqual(sum(len(c["description"]) + len(c.get("title", "")) for c in m), 6000)
+
     def test_code_chunks_fit(self):
         out = d.code_chunks([f"line {i} " + "x" * 80 for i in range(100)])
         self.assertGreater(len(out), 1)
@@ -334,8 +359,11 @@ class BridgeTest(unittest.TestCase):
         self.b.logs()
         p1 = self.dc.posted(p1t)
         self.assertEqual(len(p1), 2)
-        self.assertIn("chat-1", p1[1]["content"])
-        self.assertIn("request n30", self.dc.posted(self.b.ch("laptop-console"))[0]["content"])
+        self.assertIn("chat-1", p1[1]["embeds"][0]["description"])
+        self.assertIn("passed", p1[1]["embeds"][0]["description"])
+        con = self.dc.posted(self.b.ch("laptop-console"))[0]["embeds"][0]["description"]
+        self.assertIn("The N30** asked for chat", con)
+        self.assertNotIn("hi", con.split("asked for chat")[1])      # the N30's words stay on the laptop
         self.b.logs()
         self.assertEqual(len(self.dc.posted(p1t)), 2)      # nothing twice
 

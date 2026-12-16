@@ -295,6 +295,136 @@ def event_line(text: str) -> str:
     return (paint("grey", f"[{when}]") + " " if when else "") + paint(color, clean(what, 220))
 
 
+# ---------- plain words (cfg, 12:55Z: "easier to understand"): one emoji and a short sentence per line, as cards that
+# read the same on the phone (Discord's phone app shows no colours inside ```ansi blocks)
+
+SOURCE_WORDS = {"n30": "the N30", "phone": "the N30", "call": "a call on the N30", "desktop": "the laptop window",
+                "v1": "an app", "discord": "Discord", "teacher": "the test teacher", "evalloop": "a test", "bench": "a speed test",
+                "farm": "a test", "together": "a test"}
+PRIVATE_SOURCES = ("n30", "phone", "call", "desktop", "discord")
+LEVEL_COLOR = {"bad": RED, "warn": YELLOW, "ok": GREEN, "info": BLUE}
+
+
+def words(kind: str | None) -> str:
+    return (kind or "").replace("_", " ").lower() or "a question"
+
+
+def say_event(what: str, mem: dict, show_text: bool = False, at: float | None = None) -> tuple[str, str]:
+    """A crash_events.log entry in plain words, and how it went (ok, info, warn, bad). `mem` keeps the time an answer
+    or a heavy job started, so the line that ends it can say how long it took."""
+    w = what.strip()
+    m = re.match(r"request (\S+) ([A-Z_]*):\s?(.*)$", w)
+    if m:
+        src, kind, text = m.groups()
+        who = SOURCE_WORDS.get(src, src)
+        quote = "" if (src in PRIVATE_SOURCES and not show_text) or not text.strip() else f" · “{clean(text, 90)}”"
+        return f"📥 **{who[:1].upper() + who[1:]}** asked for {words(kind)}{quote}", "info"
+    m = re.match(r"(.+?) starts an answer$", w)
+    if m:
+        mem["answer"] = at
+        return f"✍️ The {m.group(1)} started writing an answer", "info"
+    m = re.match(r"(.+?) finished$", w)
+    if m:
+        took = f" in {at - mem.pop('answer'):.0f} s" if at and mem.get("answer") else ""
+        return f"✅ The {m.group(1)} finished its answer{took}", "ok"
+    m = re.match(r"(.+?) waits for (.+?): (.*)$", w)
+    if m:
+        return f"⏳ The {m.group(1)} is waiting its turn: {clean(m.group(2), 40)} is busy with {clean(m.group(3), 80)}", "warn"
+    m = re.match(r"heavy lock taken by (.+?): (.*)$", w)
+    if m:
+        mem["heavy"] = at
+        return f"🔒 Heavy job started: **{clean(m.group(2), 90)}** ({clean(m.group(1), 30)}). Other heavy work waits.", "warn"
+    m = re.match(r"heavy lock given back by (.+)$", w)
+    if m:
+        took = f" after {(at - mem.pop('heavy')) / 60:.0f} min" if at and mem.get("heavy") else ""
+        return f"🔓 Heavy job finished{took} ({clean(m.group(1), 30)}). The laptop is free for the next one.", "ok"
+    if w.startswith("recover: cleared"):
+        return "🧹 Cleared a heavy-job lock left behind by a program that had stopped", "warn"
+    if w == "service start":
+        return "🟢 **Laptop app started**", "ok"
+    if w == "service stop":
+        return "🔴 **Laptop app stopped**", "bad"
+    if re.search(r"(?i)crash|fail|error|unexpected|power", w):
+        return f"⚠️ {clean(w, 160)}", "bad"
+    return f"▫️ {clean(w, 160)}", "info"
+
+
+STATE_WORDS = {"queued": ("📨", "waiting in line"), "assigned": ("📤", "handed over"), "running": ("✍️", "working on it"),
+               "completed": ("✅", "done"), "failed": ("❌", "failed"), "cancelled": ("🚫", "cancelled"),
+               "awaiting_approval": ("🛑", "waiting for your yes"), "awaiting_verification": ("🔎", "being checked")}
+
+
+def say_log(r: dict) -> tuple[str, str]:
+    icon, word = STATE_WORDS.get(r.get("to") or "", ("▫️", r.get("to") or "?"))
+    s = f"{icon} Task **#{r.get('task')}** ({words(r.get('kind'))}): {word}"
+    if r.get("to") in ("queued", "assigned") and r.get("prompt"):
+        s += f" · “{clean(r['prompt'], 80)}”"
+    if r.get("error"):
+        s += f" · {clean(r['error'], 90)}"
+    return s, "bad" if r.get("to") == "failed" else "ok" if r.get("to") == "completed" else "info"
+
+
+def say_feed(r: dict) -> tuple[str, str]:
+    k, src = r.get("kind"), {"farm": "test farm", "eval": "eval", "bake": "bake-off", "together": "together test"}.get(r.get("source"), "test")
+    prog = f" ({r['n']} of {r['of']})" if r.get("n") is not None and r.get("of") else ""
+    secs = f" in {r['ms'] / 1000:.1f} s" if r.get("ms") else ""
+    case = f" `{clean(r['case'], 40)}`" if r.get("case") else ""
+    if k == "start":
+        return f"🏁 **{src.capitalize()} run started**{prog or (' · ' + str(r['of']) + ' cases' if r.get('of') else '')}", "info"
+    if k == "done":
+        return f"🏆 **{src.capitalize()} run finished** {clean(r.get('text'), 120)}".rstrip(), "ok"
+    if k == "answer":
+        mark, lvl = ("✅ passed", "ok") if r.get("ok") else ("❌ failed", "bad") if r.get("ok") is False else ("❔ to be graded", "info")
+        return f"{mark.split()[0]} Case{case}{prog} {mark.split(' ', 1)[1]}{secs}", lvl
+    if k == "error":
+        return f"⚠️ Case{case}{prog}: {clean(r.get('text'), 120)}", "bad"
+    if k == "case":
+        return f"▶️ Case{case}{prog} started", "info"
+    return f"▫️ {clean(r.get('text'), 140)}", "info"
+
+
+def say_hub(r: dict, show_text: bool = False) -> tuple[str, str]:
+    ok = r.get("ok")
+    icon, lvl = ("✅", "ok") if ok else ("❌", "bad") if ok is not None else ("⏳", "info")
+    where = r.get("worker") or r.get("tool") or r.get("route") or "?"
+    took = f" in {r['seconds']:.1f} s" if isinstance(r.get("seconds"), (int, float)) else ""
+    s = f"{icon} Asked for {words(r.get('kind'))} → answered by **{where}**{took}"
+    if show_text and r.get("text"):
+        s += f" · “{clean(r['text'], 80)}”"
+    if ok is not None and not ok and r.get("note"):
+        s += f" · {clean(r['note'], 80)}"
+    return s, lvl
+
+
+def cards(items: list[tuple[float, str, str]], title: str) -> list[list[dict]]:
+    """(time, line, level) rows as cards: `04:12` then the line; a card's colour is its worst row. Returns messages,
+    each within Discord's limits (10 cards, 6,000 characters)."""
+    rank = {"bad": 3, "warn": 2, "ok": 1, "info": 0}
+    made, desc, worst = [], [], "info"
+    for at, line, lvl in items:
+        row = (f"`{time.strftime('%H:%M', time.localtime(at))}` " if at else "") + line
+        if desc and sum(len(x) + 1 for x in desc) + len(row) > 2800:
+            made.append({"description": "\n".join(desc), "color": LEVEL_COLOR[worst]})
+            desc, worst = [], "info"
+        desc.append(row[:2800])
+        worst = lvl if rank[lvl] > rank[worst] else worst
+    if desc:
+        made.append({"description": "\n".join(desc), "color": LEVEL_COLOR[worst]})
+    if made:
+        made[0]["title"] = title
+    out, pack, size = [], [], 0
+    for c in made:
+        n = len(c["description"]) + len(c.get("title", ""))
+        if pack and (size + n > 5800 or len(pack) >= 10):
+            out.append(pack)
+            pack, size = [], 0
+        pack.append(c)
+        size += n
+    if pack:
+        out.append(pack)
+    return out
+
+
 def code_chunks(lines: list[str], lang: str = "ansi") -> list[str]:
     """Lines packed into as few ```ansi messages as fit in Discord's 2,000 characters."""
     out, cur, room = [], [], MSG_MAX - len(lang) - 8
@@ -848,13 +978,28 @@ class Bridge:
             n += 1
         return n
 
+    def post_cards(self, chan: str | None, rows: list[tuple[float, str, str]], title: str) -> int:
+        if not chan or not rows:
+            return 0
+        n = 0
+        for pack in cards(rows, title):
+            self.dc.post(chan, None, pack)
+            n += 1
+        return n
+
     def logs(self) -> dict:
         cur = self.state.setdefault("cursors", {})
         sent = {}
         evs, off = new_events(int(cur.get("events") or 0))
         if "events" not in cur:      # first run: start from now, not from the whole history
             evs = []
-        sent["laptop-console"] = self.post_lines(self.ch("laptop-console"), [event_line(e) for e in evs[-60:]])
+        mem = self.state.setdefault("console_mem", {})
+        rows = []
+        for e in evs[-60:]:
+            m = re.match(r"^(\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d)\S*\s+(.*)$", e)
+            at = time.mktime(time.strptime(m.group(1).replace("T", " "), "%Y-%m-%d %H:%M:%S")) if m else None
+            rows.append((at or 0, *say_event(m.group(2) if m else e, mem, bool(self.cfg.get("show_n30_text")), at)))
+        sent["laptop-console"] = self.post_cards(self.ch("laptop-console"), rows, "🖥️ Laptop")
         cur["events"] = off
         try:
             devices = self.app.call("GET", "/devices") or []
@@ -874,8 +1019,8 @@ class Bridge:
                 cur[fk] = max([r["id"] for r in feed] or [0])
                 cur[lk] = max([r["at"] for r in log] or [self.now()])
                 continue
-            rows = [(r.get("at") or 0, feed_line(r)) for r in feed] + [(r.get("at") or 0, log_line(r)) for r in log]
-            sent[chan] = self.post_lines(chan, [s for _, s in sorted(rows, key=lambda x: x[0])][-80:])
+            rows = [(r.get("at") or 0, *say_feed(r)) for r in feed] + [(r.get("at") or 0, *say_log(r)) for r in log]
+            sent[chan] = self.post_cards(chan, sorted(rows, key=lambda x: x[0])[-80:], f"📟 {wid}")
             if feed:
                 cur[fk] = max(r["id"] for r in feed)
             if log:
@@ -895,7 +1040,8 @@ class Bridge:
             else:
                 open_ = [r["id"] for r in rows if r.get("id", 0) > last and r not in done]
                 take = [r for r in done if not open_ or r["id"] < min(open_)]
-                sent["device-n30"] = self.post_lines(chan, [hub_line(r, bool(self.cfg.get("show_n30_text"))) for r in take])
+                sent["device-n30"] = self.post_cards(chan, [(r.get("at") or 0, *say_hub(r, bool(self.cfg.get("show_n30_text")))) for r in take],
+                                                     "📱 N30")
                 if take:
                     cur["hub"] = take[-1]["id"]
         self.save()
