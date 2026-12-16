@@ -146,8 +146,15 @@ def parse_instrument(out: str) -> tuple[bool, int, list[str]]:
 def parse_raw(out: str) -> tuple[bool, int, list[str], list[str]]:
     """`am instrument -r` output -> (green, tests finished, failed names, skipped names). Codes: 0 ok, -1 error,
     -2 failure, -3 ignored, -4 assumption failure (skipped). Falls back to the plain parser without status codes."""
-    cur, done = {}, []
+    cur, done, stack_of, in_stack = {}, [], {}, None
     for line in out.splitlines():
+        if in_stack is not None and not line.startswith("INSTRUMENTATION_"):
+            in_stack.append(line)
+            continue
+        in_stack = None
+        if line.startswith("INSTRUMENTATION_STATUS: stack="):
+            in_stack = cur.setdefault("stack", [line.split("=", 1)[1]])
+            continue
         m = re.match(r"INSTRUMENTATION_STATUS: (class|test)=(.*)", line)
         if m:
             cur[m.group(1)] = m.group(2).strip()
@@ -156,12 +163,15 @@ def parse_raw(out: str) -> tuple[bool, int, list[str], list[str]]:
         if m:
             code = int(m.group(1))
             if code != 1 and cur.get("test"):
-                done.append((f"{cur.get('class', '')}#{cur['test']}", code))
+                name = f"{cur.get('class', '')}#{cur['test']}"
+                done.append((name, code))
+                if cur.get("stack"):  # first lines of the failure, no more (test text only, no app data)
+                    stack_of[name] = " | ".join(l.strip() for l in cur["stack"][:3] if l.strip())[:300]
             cur = {}
     if not done:
         g, n, failed = parse_instrument(out)
         return g, n, failed, []
-    failed = [t for t, c in done if c in (-1, -2)]
+    failed = [f"{t}: {stack_of[t]}" if t in stack_of else t for t, c in done if c in (-1, -2)]
     skipped = [t for t, c in done if c in (-3, -4)]
     crashed = "INSTRUMENTATION_FAILED" in out or "Process crashed" in out
     ran = len(done) - len(skipped)
