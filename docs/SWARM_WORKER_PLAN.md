@@ -75,7 +75,7 @@ Built after the bake-off. Nothing here touches the phones or the laptop until th
      N30 or another phone;
    - every request is logged per phone (URL, status, bytes, why allowed); refusals are logged too.
 2. Reports go to Opus through the capped teacher route.
-3. No data cap at home. On the hotspot, 50 MB a day per phone until cfg says otherwise.
+3. No data cap, at home or on the hotspot (cfg 19:25Z). Use is still logged per phone.
 
 ## Questions for cfg (answered above)
 1. Web route for workers: (a) through a laptop proxy with logging and a daily data cap (recommended); (b) straight from
