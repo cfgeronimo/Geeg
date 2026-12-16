@@ -16,7 +16,7 @@ class CrashLogTest(unittest.TestCase):
             stdout = ""
         if cmd[0] == "nvidia-smi":
             R.stdout = "71, 78.20, 96, 5321\n" if "--query-gpu" in cmd[1] else "C:\\Tools\\llama.cpp\\llama-server.exe, 5100\n"
-        elif cmd[0] == "adb":
+        elif os.path.basename(cmd[0]).lower().startswith("adb"):
             R.stdout = "List of devices attached\nde55e241\tdevice\nabc\tunauthorized\nxyz\tdevice\n"
         return R
 

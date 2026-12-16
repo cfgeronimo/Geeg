@@ -15,6 +15,7 @@ from __future__ import annotations
 import csv
 import io
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -141,8 +142,16 @@ def power() -> dict:
         return {}
 
 
+def adb_path() -> str:
+    """The first that exists: GEEG_ADB, C:\\adb\\adb.exe (this laptop), adb on the path, the SDK's copy."""
+    for p in (os.environ.get("GEEG_ADB"), r"C:\adb\adb.exe", shutil.which("adb"), r"C:\Android\sdk\platform-tools\adb.exe"):
+        if p and os.path.exists(p):
+            return p
+    return "adb"
+
+
 def adb_count(run=subprocess.run) -> str:
-    out = _run([os.environ.get("GEEG_ADB") or (r"C:\Android\sdk\platform-tools\adb.exe" if os.name == "nt" else "adb"), "devices"], 8, run)
+    out = _run([adb_path(), "devices"], 8, run)
     if "List of devices" not in out:
         return ""
     return str(sum(1 for ln in out.splitlines()[1:] if ln.strip().endswith("\tdevice")))
