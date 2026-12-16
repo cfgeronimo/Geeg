@@ -74,6 +74,19 @@ class MindTest {
     }
 
     @Test
+    fun percentChainsGetTheMultiplyHint() = runTest {
+        val settings = AssistSettingsStore(store.dataStore)
+        settings.set(settings.get().copy(projectsMemory = true, smartConversation = true))
+        val layer = MindLayer(mind, settings)
+        // Batch 1, Dec 16: "20% off then 10% tax" was answered as 8% less (it is 12% less).
+        val chain = layer.system(listOf(user("a jacket is 20% off then 10% tax, how much less than full price do I pay?")))
+        assertTrue(chain[1], chain[1].contains("multiply, don't add"))
+        val single = layer.system(listOf(user("which is cheaper per ounce, 12 oz for 3 dollars or 20 oz for 4.50?")))
+        assertTrue(single[1], single[1].contains("This one is harder"))
+        assertTrue(single[1], !single[1].contains("multiply, don't add"))
+    }
+
+    @Test
     fun layerFollowsTheSwitches() = runTest {
         val settings = AssistSettingsStore(store.dataStore)
         val layer = MindLayer(mind, settings)

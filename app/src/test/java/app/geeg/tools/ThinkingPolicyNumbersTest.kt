@@ -12,6 +12,7 @@ class ThinkingPolicyNumbersTest {
         assertTrue(on("is 57 prime"))
         assertTrue(on("which is cheaper per ounce, 12 oz for \$3 or 20 oz for \$4.50?"))
         assertTrue(on("which is the better deal"))
+        assertTrue(on("20% off then 10% tax, what do I pay?"))
     }
 
     @Test fun smallTalkAndCallsStayFast() {
