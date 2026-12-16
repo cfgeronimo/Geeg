@@ -1602,6 +1602,7 @@ def main() -> int:
     disp = LearningDispatcher(store, learner)
     # every worker as a thread: tasks are streamed so the page shows the thinking and the text as they are written
     store.live, store.feed = threads.Live(), threads.Feed(store.db, store.lock)
+    threads.watch_cancels(store, store.live)      # Stop, a hand-off cancel or a deadline also closes the phone's stream
     disp.live, disp.streamer, disp.steer_note = store.live, chat.stream_llama, store.feed.steer_note
     threading.Thread(target=c.loop, args=(lambda: c.heartbeat_once(store), c.HEARTBEAT_S, stop), daemon=True).start()
     threading.Thread(target=c.loop, args=(disp.tick, 1, stop), daemon=True).start()

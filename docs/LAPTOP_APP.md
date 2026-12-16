@@ -649,7 +649,7 @@ task, kept in memory; the finished thinking is kept with the task's result as be
 |---|---|
 | `GET /devices/<id>/thread` | the thread: `tasks` (oldest first), `live`, `testing` |
 | `GET /devices/<id>/live?task=&text=&thinking=&feed=` | only what is new since those positions |
-| `POST /devices/<id>/steer {"text"}` | a note to the running task, else a new task for that device (laptop token only) |
+| `POST /devices/<id>/steer {"text", "task"}` | a note for that task only; 409 with `outcome` ended, other, full, idle or agent when it can't take it (the page keeps the text). Without `task`: a new task; with `"follow": n` a follow-up that carries task n's question and answer. Personal text to a worker phone: 403 (laptop token only) |
 | `POST /devices/<id>/feed` | test runners post lines: `{"source": farm, eval, bake or together, "run", "kind": start, case, answer, thinking, log, done or error, "case", "text", "n", "of", "ok", "ms", "model"}` or `{"lines": [...]}` (laptop token only; made-up test data only) |
 | `GET /devices/<id>/feed/ask?run=` | a runner asks between cases: `{}`, `{"stop": true}` or `{"skip": "<case>"}`; taken once |
 | `POST /devices/<id>/tests {"stop": true}` or `{"skip": "<case>"}` | the page's Stop tests and Skip buttons |
@@ -668,3 +668,16 @@ lock carries both fields. `python heavy.py recover` clears a dead lock, an old `
 `l1.writing`, and writes what it cleared to `crash_events.log`; the app runs it at every start, and it is the step
 to run at logon before anything waits on the lock. `python heavy.py holder` prints the live holder as JSON, or
 nothing with exit code 1 when the lock is free, so a script never has to read the file itself.
+
+### Steering like Claude (Dec 16, from the steering research)
+
+A note belongs to the task cfg is looking at, never to whatever the device is on by then. When it lands, the
+answer stops, every note waiting goes in as one turn ("A change from cfg while you were writing … Write the complete
+answer again with this change"), and the device writes its whole answer again, so the stored result is complete.
+The half answer it stopped is kept with the note. A note after the last word is refused (409 "ended") and the
+page offers it as a follow-up instead; nothing is dropped silently. Up to 4 notes per task. A retry sends the
+notes already taken. A small window keeps the task's own question and the note and cuts the half answer first.
+Streamed calls ask the server for a comment line every second, so a note or Stop is seen within a second even
+before the first word. Stop (and a hand-off cancel or a job part's deadline) closes the phone's stream, so the
+phone stops writing and is really free. A worker phone never gets a personal note (403, same screen as tasks).
+Job parts sent by fingerprint run in the phone's own agent and can't take a note yet (409 "agent").

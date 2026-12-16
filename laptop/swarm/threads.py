@@ -17,7 +17,7 @@ import json
 import threading
 import time
 
-STEER_MAX = 4          # steers taken by one task; more than that is a new task
+STEER_MAX = 4          # notes one task takes; after that cfg is asked to send a follow-up instead
 KEEP_S = 120           # a finished task's live text stays this long, so the page can show how it ended
 FEED_KEEP = 5000       # feed lines kept per worker
 KINDS = ("start", "case", "answer", "thinking", "log", "done", "error")
@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS device_feed (id INTEGER PRIMARY KEY AUTOINCREMENT, at
 CREATE INDEX IF NOT EXISTS device_feed_w ON device_feed(worker, id);
 CREATE TABLE IF NOT EXISTS task_steers (task_id INTEGER, at REAL, worker TEXT, text TEXT, after_chars INTEGER);
 """
+STEER_COLUMNS = ("partial TEXT",)        # added later: the half answer the note stopped
+
+
+NOTE_WRAP = "A change from cfg while you were writing:\n{notes}\n\nWrite the complete answer again with this change."
+TAIL_CHARS = 1500      # of a half answer, kept as the earlier turn when a note comes in; the head goes first when the window is small
 
 
 class Live:
@@ -35,9 +40,12 @@ class Live:
         self.now, self.lock, self.tasks = now, threading.Lock(), {}
 
     def start(self, tid: int, worker: str) -> dict:
-        e = {"task": tid, "worker": worker, "started": self.now(), "thinking": "", "text": "", "steers": [], "waiting": [],
-             "restart": threading.Event(), "done": None}
+        """A live entry for one attempt at a task. A retry of the same task keeps the notes it already took."""
         with self.lock:
+            old = self.tasks.get(tid)
+            e = {"task": tid, "worker": worker, "started": self.now(), "thinking": "", "text": "",
+                 "steers": list(old["steers"]) if old else [], "waiting": [], "restart": threading.Event(),
+                 "done": None, "closing": False, "cancelled": False, "lock": self.lock}
             for k in [k for k, v in self.tasks.items() if v["done"] and self.now() - v["done"] > KEEP_S]:
                 del self.tasks[k]
             self.tasks[tid] = e
@@ -47,6 +55,17 @@ class Live:
         with self.lock:
             if tid in self.tasks:
                 self.tasks[tid]["done"] = self.now()
+                self.tasks[tid]["closing"] = True
+
+    def cancel(self, tid: int) -> bool:
+        """The task was cancelled (Stop, a hand-off cancel, a deadline): close its stream so the phone stops writing."""
+        with self.lock:
+            e = self.tasks.get(tid)
+            if e is None or e["done"]:
+                return False
+            e["cancelled"] = e["closing"] = True
+            e["restart"].set()
+        return True
 
     def of_worker(self, worker: str) -> dict | None:
         """The task this worker is writing now (else the one it just finished)."""
@@ -62,22 +81,75 @@ class Live:
                 "thinking": e["thinking"][after_think:], "thinking_at": len(e["thinking"]),
                 "text": e["text"][after:], "text_at": len(e["text"]), "steers": list(e["steers"]), "waiting": len(e["waiting"])}
 
-    def steer(self, worker: str, text: str) -> int | None:
-        """-> the task that will take the steer, or None when the worker is not writing anything."""
-        e = self.of_worker(worker)
-        if e is None or e["done"] or len(e["steers"]) + len(e["waiting"]) >= STEER_MAX:
-            return None
-        e["waiting"].append(text)
-        e["restart"].set()
-        return e["task"]
+    def steer(self, worker: str, text: str, task: int | None = None) -> tuple[str, int | None]:
+        """A note for the task cfg is looking at. -> (outcome, task id):
+        ("taken", n)  it will carry on with the note;  ("ended", n)  task n finished before the note arrived;
+        ("other", n)  the device is now on task n, not the one named;  ("full", n)  it already took STEER_MAX notes;
+        ("idle", None)  the device is writing nothing that can take a note."""
+        with self.lock:
+            if task is not None:
+                e = self.tasks.get(int(task))
+                if e is None or e["worker"] != worker:
+                    cur = next((x for x in self.tasks.values() if x["worker"] == worker and not x["closing"]), None)
+                    return ("other", cur["task"]) if cur else ("idle", None)
+            else:
+                e = next((x for x in self.tasks.values() if x["worker"] == worker and not x["closing"]), None)
+                if e is None:
+                    return "idle", None
+            if e["closing"]:
+                return "ended", e["task"]
+            if len(e["steers"]) + len(e["waiting"]) >= STEER_MAX:
+                return "full", e["task"]
+            e["waiting"].append(text)
+            e["restart"].set()
+            return "taken", e["task"]
+
+
+def _turns(msgs: list[dict], partial: str, notes: list[str]) -> list[dict]:
+    """The task's own turns, the half answer (its tail) and the notes as one user turn. A note before the first word
+    joins the last user turn rather than making two user turns in a row."""
+    said = NOTE_WRAP.format(notes="\n".join("- " + n for n in notes))
+    out = list(msgs)
+    if partial.strip():
+        out.append({"role": "assistant", "content": partial[-TAIL_CHARS:]})
+        out.append({"role": "user", "content": said})
+    elif out and out[-1].get("role") == "user":
+        out[-1] = dict(out[-1], content=f"{out[-1].get('content') or ''}\n\n{said}")
+    else:
+        out.append({"role": "user", "content": said})
+    return out
+
+
+def _fitted(msgs: list[dict], fit, first_user: str) -> list[dict]:
+    """Fit to the worker's window without losing the task itself: the head of the half answer goes first, then the
+    half answer, and only then does the window's own trimming decide."""
+    if not fit:
+        return msgs
+    keeps = lambda ms: any(m.get("role") == "user" and first_user and first_user in str(m.get("content") or "") for m in ms)
+    tries = [msgs]
+    if len(msgs) >= 2 and msgs[-2].get("role") == "assistant":
+        tries += [msgs[:-2] + [dict(msgs[-2], content=msgs[-2]["content"][-300:]), msgs[-1]], msgs[:-2] + [msgs[-1]]]
+    for ms in tries:
+        got = fit(ms)
+        if keeps(got):
+            return got
+    return fit(tries[-1])
 
 
 def ask(streamer, url: str, token, body: dict, timeout: float, e: dict, fit=None, note=None) -> dict:
     """One model call for a task, streamed into its live entry `e`. -> the non-streamed response shape:
-    {"choices": [{"message": {"content", "reasoning_content"}, "finish_reason"}], "timings", "usage"}."""
-    msgs = list(body.get("messages") or [])
+    {"choices": [{"message": {"content", "reasoning_content"}, "finish_reason"}], "timings", "usage"}.
+    Notes that arrive while it writes stop the answer; every note waiting then goes in as one turn and the worker
+    writes the complete answer again with the change. Notes taken on an earlier attempt are sent again on a retry."""
+    base = list(body.get("messages") or [])
+    first_user = next((str(m.get("content") or "") for m in base if m.get("role") == "user"), "")
+    taken = [s["text"] for s in e["steers"]]
+    partial = ""
+    lock = e.get("lock") or threading.Lock()
+    # the server sends a comment line every second, so a note or a stop is seen within a second even before the first word
+    body = dict(body, sse_ping_interval=1, return_progress=True)
     while True:
-        e["restart"].clear()
+        msgs = _turns(base, partial, taken) if taken else base
         e["text"], seen = "", len(e["thinking"])
 
         def on_reason(s):
@@ -85,16 +157,23 @@ def ask(streamer, url: str, token, body: dict, timeout: float, e: dict, fit=None
 
         def on_text(s):
             e["text"] += s
-        info = streamer(url, token, dict(body, messages=fit(msgs) if fit else msgs), on_reason, on_text, e["restart"], timeout) or {}
-        if not e["waiting"]:
-            break
-        said = e["waiting"].pop(0)                      # cfg steered: the worker carries on from what it has, with the note
-        e["steers"].append({"at": time.time(), "text": said, "after_chars": len(e["text"])})
-        if note:
-            note(e["task"], e["worker"], said, len(e["text"]))
-        if e["text"].strip():
-            msgs.append({"role": "assistant", "content": e["text"]})
-        msgs.append({"role": "user", "content": said})
+        info = streamer(url, token, dict(body, messages=_fitted(msgs, fit, first_user)), on_reason, on_text, e["restart"], timeout) or {}
+        with lock:
+            notes, e["waiting"] = e["waiting"], []
+            if e["cancelled"]:
+                raise OSError(f"{e['worker']}: stopped by cfg")
+            if not notes:
+                e["closing"] = True                     # from here on a note is refused, never silently dropped
+                e["restart"].clear()
+                break
+            e["restart"].clear()
+        at = len(e["text"])
+        partial = e["text"] if e["text"].strip() else partial
+        for said in notes:
+            e["steers"].append({"at": time.time(), "text": said, "after_chars": at})
+            if note:
+                note(e["task"], e["worker"], said, at, partial)
+        taken += notes
         e["thinking"] = e["thinking"][:seen] + (e["thinking"][seen:] and e["thinking"][seen:] + "\n\n[steered]\n\n")
     timings = {k: v for k, v in info.items() if k != "finish_reason"}
     return {"choices": [{"message": {"content": e["text"], "reasoning_content": e["thinking"] or None},
@@ -102,11 +181,30 @@ def ask(streamer, url: str, token, body: dict, timeout: float, e: dict, fit=None
             "timings": timings or None, "usage": info.get("usage")}
 
 
+def watch_cancels(store, live: Live):
+    """Every move of a task to cancelled (Stop on the Workers page, a hand-off cancel, a job part's deadline) also
+    closes its stream, so the phone stops writing and is really free. Wraps this store's transition only."""
+    inner = store.transition
+
+    def transition(tid, to, *a, **k):
+        ok = inner(tid, to, *a, **k)
+        if ok and to == "cancelled":
+            live.cancel(int(tid))
+        return ok
+    store.transition = transition
+    return store
+
+
 class Feed:
     def __init__(self, db, lock, now=time.time):
         self.db, self.lock, self.now, self.asks = db, lock, now, {}
         with lock:
             db.executescript(SCHEMA)
+            for col in STEER_COLUMNS:
+                try:
+                    db.execute("ALTER TABLE task_steers ADD COLUMN " + col)
+                except Exception:          # already there
+                    pass
             db.commit()
 
     def add(self, worker: str, lines) -> int:
@@ -169,9 +267,10 @@ class Feed:
             return {}
         return {k: v for k, v in a.items() if k != "at"}
 
-    def steer_note(self, tid: int, worker: str, text: str, after_chars: int):
+    def steer_note(self, tid: int, worker: str, text: str, after_chars: int, partial: str = ""):
         with self.lock:
-            self.db.execute("INSERT INTO task_steers VALUES(?,?,?,?,?)", (tid, self.now(), worker, text[:2000], after_chars))
+            self.db.execute("INSERT INTO task_steers(task_id, at, worker, text, after_chars, partial) VALUES(?,?,?,?,?,?)",
+                            (tid, self.now(), worker, text[:2000], after_chars, (partial or "")[:12000]))
             self.db.commit()
 
 
@@ -184,8 +283,9 @@ def thread(store, worker: str, live: Live | None, feed: Feed | None, limit: int 
         ids = [r["id"] for r in rows]
         steers = {}
         if ids and feed is not None:
-            for s in store.db.execute(f"SELECT task_id, at, text, after_chars FROM task_steers WHERE task_id IN ({','.join('?' * len(ids))}) ORDER BY at", ids):
-                steers.setdefault(s["task_id"], []).append({"at": s["at"], "text": s["text"], "after_chars": s["after_chars"]})
+            for s in store.db.execute(f"SELECT task_id, at, text, after_chars, partial FROM task_steers WHERE task_id IN ({','.join('?' * len(ids))}) ORDER BY at", ids):
+                steers.setdefault(s["task_id"], []).append({"at": s["at"], "text": s["text"], "after_chars": s["after_chars"],
+                                                           "partial": (s["partial"] or "")[-2000:]})
     out = []
     for r in reversed(rows):
         req = json.loads(r["request"])

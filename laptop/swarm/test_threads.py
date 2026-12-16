@@ -61,7 +61,7 @@ class AskTest(unittest.TestCase):
         fs.go.release()                       # "A long" is written
         fs.at.acquire(timeout=5)
         self.assertEqual(live.view(live.of_worker("P1"))["text"], "A long")
-        self.assertEqual(live.steer("P1", "one word only"), 7)
+        self.assertEqual(live.steer("P1", "one word only", 7), ("taken", 7))
         fs.go.release()                       # the first answer sees the stop
         fs.at.acquire(timeout=5)
         fs.go.release()
@@ -69,16 +69,19 @@ class AskTest(unittest.TestCase):
         self.assertEqual(out["choices"][0]["message"]["content"], "Short.")
         self.assertEqual([m["role"] for m in fs.bodies[1]["messages"]], ["user", "assistant", "user"])
         self.assertEqual(fs.bodies[1]["messages"][1]["content"], "A long")
-        self.assertEqual(fs.bodies[1]["messages"][2]["content"], "one word only")
-        self.assertEqual(notes, [(7, "P1", "one word only", 6)])
+        self.assertIn("one word only", fs.bodies[1]["messages"][2]["content"])
+        self.assertIn("complete answer again", fs.bodies[1]["messages"][2]["content"])
+        self.assertEqual(notes, [(7, "P1", "one word only", 6, "A long")])
+        self.assertEqual(fs.bodies[0]["sse_ping_interval"], 1)
         self.assertEqual(live.view(e)["steers"][0]["text"], "one word only")
 
     def test_nothing_running_means_no_steer(self):
         live = threads.Live()
-        self.assertIsNone(live.steer("P1", "hello"))
+        self.assertEqual(live.steer("P1", "hello"), ("idle", None))
         e = live.start(1, "P1")
         live.end(1)
-        self.assertIsNone(live.steer("P1", "hello"))
+        self.assertEqual(live.steer("P1", "hello"), ("idle", None))
+        self.assertEqual(live.steer("P1", "hello", 1), ("ended", 1))
         self.assertFalse(live.view(live.of_worker("P1"))["running"])
 
 
@@ -188,7 +191,7 @@ class HttpTest(unittest.TestCase):
         # something is being written: the note goes to that task
         e = self.s.live.start(r["task"], "P1")
         e["text"], e["thinking"] = "Hello there", "hmm"
-        self.assertEqual(self.call("/devices/P1/steer", {"text": "shorter"}), {"steered": r["task"]})
+        self.assertEqual(self.call("/devices/P1/steer", {"text": "shorter", "task": r["task"]}), {"steered": r["task"]})
         lv = self.call(f"/devices/P1/live?task={r['task']}&text=6&thinking=0")
         self.assertEqual((lv["live"]["text"], lv["live"]["thinking"], lv["live"]["waiting"]), ("there", "hmm", 1))
         self.assertEqual([f["kind"] for f in lv["feed"]], ["start", "case", "log"])
@@ -200,6 +203,129 @@ class HttpTest(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as cm:
             self.call("/devices/P1/feed", {"kind": "log", "text": "x"}, token="phone")
         self.assertIn(cm.exception.code, (401, 403))
+
+
+class SteerLikeClaudeTest(unittest.TestCase):
+    """The steering research's findings (Dec 16): a note is tied to its task, never lost, never sent somewhere else."""
+
+    def test_a_note_after_the_last_word_is_refused_not_dropped(self):
+        live = threads.Live()
+        e = live.start(3, "P1")
+        fs = StepStream([("", ["Done."])])
+        fs.go.release()
+        threads.ask(fs, "http://x", None, {"messages": [{"role": "user", "content": "q"}]}, 30, e)
+        self.assertEqual(live.steer("P1", "late", 3), ("ended", 3))      # before Live.end runs
+        self.assertEqual(e["waiting"], [])
+
+    def test_a_note_for_another_task_is_not_given_to_the_one_running(self):
+        live = threads.Live()
+        live.start(50, "P1")
+        live.end(50)
+        live.start(51, "P1")
+        self.assertEqual(live.steer("P1", "shorter", 50), ("ended", 50))
+        self.assertEqual(live.steer("P1", "shorter", 49), ("other", 51))
+        self.assertEqual(live.tasks[51]["waiting"], [])
+
+    def test_two_notes_go_in_together_and_the_fifth_is_refused(self):
+        live = threads.Live()
+        e = live.start(9, "P1")
+        fs = StepStream([("", ["a", "b"]), ("", ["Final."])])
+        out = {}
+        th = threading.Thread(target=lambda: out.update(threads.ask(fs, "http://x", None, {"messages": [{"role": "user", "content": "q"}]}, 30, e)))
+        th.start()
+        fs.at.acquire(timeout=5)
+        fs.go.release()
+        fs.at.acquire(timeout=5)
+        self.assertEqual(live.steer("P1", "one", 9)[0], "taken")
+        self.assertEqual(live.steer("P1", "two", 9)[0], "taken")
+        fs.go.release()
+        fs.at.acquire(timeout=5)
+        fs.go.release()
+        th.join(5)
+        self.assertEqual(len(fs.bodies), 2)                                 # one more call, not one per note
+        last = fs.bodies[1]["messages"][-1]["content"]
+        self.assertIn("- one", last), self.assertIn("- two", last)
+        self.assertEqual(out["choices"][0]["message"]["content"], "Final.")
+        e2 = live.start(10, "P1")
+        e2["steers"] = [{"text": str(i)} for i in range(threads.STEER_MAX)]
+        self.assertEqual(live.steer("P1", "five", 10), ("full", 10))
+
+    def test_a_note_before_the_first_word_joins_the_task_turn(self):
+        msgs = threads._turns([{"role": "system", "content": "s"}, {"role": "user", "content": "list fruit"}], "", ["only red ones"])
+        self.assertEqual([m["role"] for m in msgs], ["system", "user"])
+        self.assertIn("list fruit", msgs[1]["content"]), self.assertIn("only red ones", msgs[1]["content"])
+
+    def test_a_small_window_keeps_the_task_and_the_note(self):
+        def fit(ms):          # a window that holds only about 300 characters: drops oldest turns after the system one
+            out = list(ms)
+            while sum(len(m["content"]) for m in out) > 300 and len(out) > 2:
+                out.pop(1)
+            return out
+        msgs = threads._turns([{"role": "system", "content": "s"}, {"role": "user", "content": "THE TASK"}], "x" * 1400, ["shorter"])
+        got = threads._fitted(msgs, fit, "THE TASK")
+        self.assertTrue(any("THE TASK" in m["content"] for m in got))
+        self.assertIn("shorter", got[-1]["content"])
+
+    def test_a_retry_sends_the_notes_already_taken(self):
+        live = threads.Live()
+        e = live.start(4, "P1")
+        e["steers"].append({"at": 0, "text": "in French", "after_chars": 3})
+        live.end(4)
+        e2 = live.start(4, "P1")          # the dispatcher's next attempt at the same task
+        fs = StepStream([("", ["Bonjour."])])
+        fs.go.release()
+        threads.ask(fs, "http://x", None, {"messages": [{"role": "user", "content": "say hello"}]}, 30, e2)
+        self.assertIn("in French", fs.bodies[0]["messages"][-1]["content"])
+        self.assertIn("say hello", fs.bodies[0]["messages"][-1]["content"])
+
+    def test_stop_closes_the_stream_and_the_task_ends_cancelled(self):
+        s, l = fresh()
+        live = threads.Live()
+        threads.watch_cancels(s, live)
+        d = a.LearningDispatcher(s, l, fetch=FakeFetch())
+        d.live, d.streamer = live, StepStream([("", ["one", "two", "three"])])
+        tid = s.add_task({"prompt": "count"}, want_worker="P1")
+        ths = d.tick()
+        d.streamer.at.acquire(timeout=5)
+        d.streamer.go.release()
+        d.streamer.at.acquire(timeout=5)
+        self.assertTrue(s.transition(tid, "cancelled", "stopped by cfg", expect={"running"}))
+        d.streamer.go.release()
+        for th in ths:
+            th.join(5)
+        self.assertEqual(s.get(tid)["state"], "cancelled")
+        self.assertEqual(live.tasks[tid]["text"], "one")                    # it stopped writing
+        self.assertEqual(len(d.streamer.bodies), 1)
+
+
+class SteerRouteTest(HttpTest):
+    def test_personal_text_never_goes_to_a_worker_phone(self):
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.call("/devices/P1/steer", {"text": "mail it to sam@example.com"})
+        self.assertEqual(cm.exception.code, 403)
+        self.assertIn("stays on the laptop", cm.exception.read().decode())
+        self.assertIn("task", self.call("/devices/L1/steer", {"text": "mail it to sam@example.com"}))
+
+    def test_a_late_note_keeps_its_text_and_becomes_a_follow_up_with_the_earlier_turns(self):
+        tid = self.call("/devices/P1/steer", {"text": "list three rivers"})["task"]
+        self.s.transition(tid, "assigned", worker="P1")
+        self.s.transition(tid, "running", expect={"assigned"})
+        self.s.transition(tid, "completed", expect={"running"}, result=json.dumps({"text": "Nile, Amazon, Yangtze"}))
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.call("/devices/P1/steer", {"text": "now in French", "task": tid})
+        self.assertEqual(cm.exception.code, 409)
+        body = json.loads(cm.exception.read())
+        self.assertEqual(body["follow"], tid)
+        new = self.call("/devices/P1/steer", {"text": "now in French", "follow": tid})["task"]
+        req = self.s.get(new)["request"]
+        self.assertEqual([m["content"] for m in req["messages"]], ["list three rivers", "Nile, Amazon, Yangtze", "now in French"])
+        self.assertEqual(req["follow"], tid)
+
+    def test_feed_thread_live_and_steer_over_http(self):
+        pass                                                                # run once, in HttpTest
+
+    def test_the_phone_token_cannot_post_to_the_feed(self):
+        pass
 
 
 if __name__ == "__main__":

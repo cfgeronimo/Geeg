@@ -805,7 +805,7 @@ function devChatRender(msgs) {
 }
 async function openDevice(id, fresh) {
   DEV = id; DEVLOGAT = 0; $("dvlog").innerHTML = ""; $("devpanel").hidden = false;
-  TH = { task: null, text: 0, thinking: 0, feed: 0, sig: "", busy: false }; $("dvthread").innerHTML = ""; $("dvtabs").querySelector('[data-v="thread"]').click(); $("dvtest").hidden = true; loadThread(true).catch(e => toast(e.message));
+  TH = { task: null, text: 0, thinking: 0, feed: 0, sig: "", busy: false, follow: null }; $("dvthread").innerHTML = ""; $("dvtabs").querySelector('[data-v="thread"]').click(); $("dvtest").hidden = true; loadThread(true).catch(e => toast(e.message));
   const conv = await api(`/devices/${id}/chat`, fresh ? { new: true } : {}); DEVCONV = conv.id; devChatRender(conv.messages || []);
   await Promise.all([loadDevices(), loadDevLog()]);
 }
@@ -833,7 +833,7 @@ async function devSay() {
 $("dvsaybtn").onclick = devSay; $("dvsay").addEventListener("keydown", e => { if (e.key === "Enter") devSay(); });
 setInterval(() => { if (page === "workers") { loadDevices().catch(() => {}); loadDevLog().catch(() => {}); } }, 2000);
 // ----- a device as a thread: tasks, live thinking and text, test lines, steer -----
-let TH = { task: null, text: 0, thinking: 0, feed: 0, sig: "", busy: false };
+let TH = { task: null, text: 0, thinking: 0, feed: 0, sig: "", busy: false, follow: null };
 const FROMWHO = { manual: "You", n30: "Geeg, from the phone", phone: "Geeg, from the phone", desktop: "Geeg, from this app", v1: "Geeg", job: "A swarm job", geeg: "Geeg", evalloop: "Eval loop", bench: "Benchmark", teacher: "Practice" };
 const thinkHtml = (t, open) => t ? `<details class="think"${open ? " open" : ""}><summary>${open ? "Thinking" : "Thought process"}</summary><div>${esc(t)}</div></details>` : "";
 function taskHtml(t) {
@@ -892,13 +892,24 @@ async function loadThread(force) {
     const busy = lt != null;
     $("dvsteerlabel").textContent = busy ? `Steer task #${lt} while it writes` : `Message ${dev}`;
     $("dvsteer").placeholder = busy ? "For example: shorter, and answer in a list" : "For example: summarize this in two lines…";
-    $("dvsteerhint").textContent = busy ? "Your note stops the answer it is writing, and it carries on from there with your note." : "It is idle, so this starts a new task on this device only. While it writes, the same box steers it.";
+    if (!$("dvsteerhint").querySelector(".warn,.bad") || busy) $("dvsteerhint").textContent = busy ? `Your note goes to task #${lt} only: it stops, takes the note and writes its whole answer again with it.` :
+      TH.follow != null ? `Sends a follow-up to task #${TH.follow}, with its question and answer.` : "It is idle, so this starts a new task on this device only. While it writes, the same box steers it.";
+    if (busy) TH.follow = null;
     if (stick || force) box.scrollTop = box.scrollHeight;
   } finally { TH.busy = false; }
 }
 async function devSteer() {
-  const text = $("dvsteer").value.trim(); if (!text || !DEV) return; $("dvsteer").value = "";
-  try { const r = await api(`/devices/${DEV}/steer`, { text }); toast(r.steered ? `Task #${r.steered} takes your note and carries on.` : `Task #${r.task} sent to ${DEV}.`); loadThread(true); } catch (e) { toast(e.message); }
+  const text = $("dvsteer").value.trim(); if (!text || !DEV) return;
+  const body = { text }; if (TH.task != null) body.task = TH.task; else if (TH.follow != null) body.follow = TH.follow;
+  try {
+    const r = await fetch("/devices/" + DEV + "/steer", { method: "POST", headers: H(), body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 409) { TH.follow = j.follow ?? null; $("dvsteerhint").innerHTML = `<span class="warn">${esc(j.error || "Not sent.")}</span>`; return; }   // the text stays in the box
+    if (!r.ok) { $("dvsteerhint").innerHTML = `<span class="bad">${esc(j.error || "Not sent.")}</span>`; return; }
+    $("dvsteer").value = ""; TH.follow = null;
+    toast(j.steered ? `Task #${j.steered} takes your note and writes its answer again with it.` : body.follow != null ? `Follow-up to #${body.follow} sent as task #${j.task}.` : `Task #${j.task} sent to ${DEV}.`);
+    loadThread(true);
+  } catch (e) { toast(e.message); }
 }
 for (const t of $("dvtabs").querySelectorAll("button")) t.onclick = () => {
   for (const o of $("dvtabs").querySelectorAll("button")) { o.setAttribute("aria-pressed", o === t); $("dvv-" + o.dataset.v).hidden = o !== t; }

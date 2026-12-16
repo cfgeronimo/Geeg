@@ -32,8 +32,12 @@ import recall as recall_mod
 import l1ctl
 import media as media_mod
 import coordinator as c
+import screen
+import threads
 from learner import MIN_MODEL_B, model_key
 from mind import CATEGORIES
+
+LAPTOP_WORKER = "L1"      # the laptop's own model: the one worker a personal note may go to
 
 PREFIXES = ("mind", "chat", "knobs", "models", "arena", "devices", "helm", "providers", "laptop", "image", "media", "commands", "check")
 
@@ -384,8 +388,6 @@ def _prompt(req: dict) -> str:
     return next((m.get("content", "") for m in reversed(req.get("messages") or []) if m.get("role") == "user"), "")
 
 
-import threads
-
 
 def devices(send, method, parts, q, b, mind, learner, store):
     ws = {w["id"]: w for w in store.workers()}
@@ -447,15 +449,47 @@ def devices(send, method, parts, q, b, mind, learner, store):
         feed.add(wid, {"source": (feed.testing(wid) or {}).get("source"), "run": (feed.testing(wid) or {}).get("run"), "kind": "log",
                        "text": "cfg: stop the tests on this phone" if b.get("stop") else f"cfg: skip {what['skip']}"})
         return send(200, {"told": what})
-    if act == "steer" and method == "POST":      # a note to the task it is writing now; with nothing running it is a new task for it
+    if act == "steer" and method == "POST":      # like a note to Claude mid-answer: tied to the task cfg is looking at
         text = str(b.get("text") or "").strip()
         if not text:
             return send(400, {"error": "need text"})
-        tid = live.steer(wid, text) if live else None
-        if tid is not None:
-            return send(200, {"steered": tid})
-        tid = store.add_task({"prompt": text, "kind": str(b.get("kind") or "chat"), "max_tokens": int(b.get("max_tokens") or 400),
-                              "source": "manual"}, want_worker=wid, max_attempts=1)
+        if wid != LAPTOP_WORKER:
+            why = screen.looks_personal(text)
+            if why:      # a worker phone never gets personal text, the same rule as for tasks
+                return send(403, {"error": f"That stays on the laptop: it holds {why}, and {wid} is a worker phone. Send it to L1 instead."})
+        task = _int(b.get("task"))
+        if task is not None:
+            outcome, tid = live.steer(wid, text, task) if live else ("idle", None)
+            if outcome == "taken":
+                return send(200, {"steered": tid})
+            msg = {"ended": f"Task #{task} finished before your note arrived. Send it again to make it a follow-up to #{task}.",
+                   "other": f"{wid} has moved on to task #{tid}; your note was for #{task}. Nothing was sent.",
+                   "full": f"Task #{task} already took {threads.STEER_MAX} notes. Send this as a follow-up when it finishes.",
+                   "idle": f"Task #{task} is not being written on {wid} now. Send it again to make it a follow-up to #{task}."}[outcome]
+            with store.lock:
+                cur = store.db.execute("SELECT id FROM tasks WHERE worker=? AND state='running'", (wid,)).fetchone()
+            if outcome in ("idle", "other") and cur and live and not any(e["task"] == cur["id"] and not e["done"] for e in list(live.tasks.values())):
+                msg = f"Task #{cur['id']} on {wid} is a job part its own phone agent runs, and that can't take a note yet. Nothing was sent."
+                outcome = "agent"
+            return send(409, {"error": msg, "outcome": outcome, "task": tid, "follow": task if outcome in ("ended", "idle", "full") else None})
+        req = {"prompt": text, "kind": str(b.get("kind") or "chat"), "max_tokens": int(b.get("max_tokens") or 400), "source": "manual"}
+        follow = _int(b.get("follow"))
+        if follow is not None:      # a follow-up: the earlier task's question and answer come along as earlier turns
+            with store.lock:
+                r = store.db.execute("SELECT request, result FROM tasks WHERE id=?", (follow,)).fetchone()
+            if r:
+                prev = json.loads(r["request"])
+                try:
+                    got = json.loads(r["result"] or "{}").get("text") or ""
+                except ValueError:
+                    got = ""
+                req = {**req, "messages": [{"role": "user", "content": _prompt(prev)}]
+                       + ([{"role": "assistant", "content": got[-threads.TAIL_CHARS:]}] if got.strip() else [])
+                       + [{"role": "user", "content": text}], "follow": follow}
+                req.pop("prompt")
+                if wid != LAPTOP_WORKER and screen.looks_personal(" ".join(m["content"] for m in req["messages"])):
+                    return send(403, {"error": f"That stays on the laptop: task #{follow} holds something personal, and {wid} is a worker phone."})
+        tid = store.add_task(req, want_worker=wid, max_attempts=1)
         return send(201, {"task": tid})
     if act == "log" and method == "GET":
         after = float(q.get("after") or 0)
@@ -485,15 +519,20 @@ def devices(send, method, parts, q, b, mind, learner, store):
         text = str(b.get("prompt") or "").strip()
         if not text:
             return send(400, {"error": "need prompt"})
+        if wid != LAPTOP_WORKER and screen.looks_personal(text):
+            return send(403, {"error": f"That stays on the laptop: it holds {screen.looks_personal(text)}, and {wid} is a worker phone."})
         tid = store.add_task({"prompt": text, "kind": str(b.get("kind") or "chat"),
                               "max_tokens": int(b.get("max_tokens") or 400), "source": "manual"}, want_worker=wid, max_attempts=1)
         return send(201, {"task": tid})
-    if act == "stop":      # cancel what it is doing and what waits for it by name; other work is re-queued elsewhere by the next pick
+    if act == "stop":      # cancel what it is doing and what waits for it by name; the stream is closed too (threads.watch_cancels)
         with store.lock:
             ids = [r["id"] for r in store.db.execute(
                 "SELECT id FROM tasks WHERE (worker=? AND state IN ('assigned','running')) OR (want_worker=? AND state='queued')",
                 (wid, wid))]
         done = [t for t in ids if store.transition(t, "cancelled", f"stopped on {wid} by cfg", expect=set(c.STATES) - c.FINAL)]
+        if live:
+            for t in done:
+                live.cancel(t)
         return send(200, {"cancelled": done})
     if act == "chat":      # this device's own chat: one conversation per device, kept
         chats = mind.setting("device_chats", {}) or {}
