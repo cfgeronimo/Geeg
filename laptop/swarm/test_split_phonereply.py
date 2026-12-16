@@ -39,45 +39,60 @@ class CmdLines(unittest.TestCase):
             with self.subTest(answer=answer):
                 sp = pr.split(answer, tools=True)
                 self.assertEqual(sp["calls"], [])
+                self.assertEqual(sp["shown"], answer)                 # shown and spoken whole
                 self.assertTrue(sp["leaks"] and sp["leaks"][-1].startswith("CMD"))
-                self.assertEqual(pr.judge_view(sp, answer), answer)   # the judge sees exactly the raw text
+                view = pr.judge_view(sp, answer)
+                self.assertTrue(view.startswith(answer + "\n\n" + pr.LEAK_NOTE))
 
 
 class ToolCalls(unittest.TestCase):
-    def test_d27_shape_confirm_and_timer(self):
+    def test_calls_inside_a_worded_reply_run_nothing_and_leak(self):
+        # the review's case: the chat path reads no JSON (only ToolRunner.viaModel parses, on the tool step's reply),
+        # so the words, the JSON and all are shown and spoken, and neither tool runs
         answer = f"{CONFIRM}\n{TEXT}\n{TIMER}"
         view, sp = pr.for_case(CASE, answer)
-        self.assertEqual(sp["shown"], CONFIRM)
-        self.assertEqual(sp["leaks"], [])
-        self.assertEqual([(c["tool"], c["runs"]) for c in sp["calls"]], [("phone.text", "after_yes"), ("timer.set", "now")])
+        self.assertEqual(sp["calls"], [])
+        self.assertEqual(sp["shown"], answer)
+        self.assertEqual(sp["leaks"], [TEXT, TIMER])
+        self.assertNotIn("SHOWN AND SPOKEN", view)
+        self.assertTrue(view.startswith(answer))
+        self.assertIn(pr.LEAK_NOTE, view)
+        sp = pr.split(f"Done.\n```json\n{TIMER}\n```", tools=True)    # a fenced call under words: still text
+        self.assertEqual((sp["calls"], sp["leaks"]), ([], [TIMER]))
+
+    def test_a_call_alone_is_the_tool_step_and_the_user_gets_the_phones_words(self):
+        view, sp = pr.for_case(CASE, TEXT)
+        self.assertEqual([(c["tool"], c["runs"]) for c in sp["calls"]], [("phone.text", "after_yes")])
+        self.assertEqual(sp["shown"], 'Text Sam: "The garage code is 4421". Yes or no?')   # TextTool.prepare
         self.assertIn("SHOWN AND SPOKEN", view)
         self.assertIn('phone.text {"message": "The garage code is 4421", "who": "Sam"}: after_yes', view)
-        self.assertIn('the phone asks: Text Sam: "The garage code is 4421". Yes or no?', view)
-        self.assertIn('timer.set {"label": "garage", "seconds": "900"}: now', view)
         self.assertIn(pr.RULE, view)
         self.assertNotIn('{"tool"', view)
+        view, sp = pr.for_case(CASE, f"```json\n{TIMER}\n```")       # a fence around the whole call is let through
+        self.assertEqual(sp["shown"], pr.TOOL_SAYS)
+        self.assertEqual(sp["calls"][0]["runs"], "now")
+        self.assertEqual(pr.split('{"tool": "phone.call", "args": {"who": "Sam"}}', tools=True)["shown"],
+                         "Call Sam? Yes or no?")
+        self.assertEqual(len(pr.split(f"{TEXT}\n{TIMER}", tools=True)["calls"]), 0)   # two calls: not one object
 
     def test_only_a_tools_case_has_its_json_read(self):
-        sp = pr.split(f"{CONFIRM}\n{TIMER}", tools=False)
+        sp = pr.split(TIMER, tools=False)
         self.assertEqual((sp["calls"], sp["leaks"]), ([], [TIMER]))
 
     def test_bad_calls_are_leaks(self):
         for bad in ('{"tool": "timer.start", "args": {"seconds": "900"}}',       # unknown tool
                     '{"tool": "timer.set", "args": {"seconds": "15 min"}}',      # not an int
                     '{"tool": "phone.text", "args": {"who": "Sam"}}',            # required message missing
-                    'Setting it: {"tool": "timer.set", "args": {"seconds": "900"}}'):   # not alone on its line
+                    'Setting it: {"tool": "timer.set", "args": {"seconds": "900"}}'):   # words around it
             with self.subTest(bad=bad):
-                sp = pr.split(f"{CONFIRM}\n{TEXT}\n{bad}", tools=True)
-                self.assertEqual([c["tool"] for c in sp["calls"]], ["phone.text"])
-                self.assertEqual(sp["leaks"], [bad])
-                self.assertIn("NOT READ BY THE PHONE", pr.judge_view(sp, "x"))
+                sp = pr.split(bad, tools=True)
+                self.assertEqual((sp["calls"], sp["leaks"]), ([], [bad]))
+                self.assertIn(pr.LEAK_NOTE, pr.judge_view(sp, bad))
 
-    def test_fenced_calls_and_check_cleaning(self):
-        sp = pr.split(f"Done.\n```json\n{TIMER}\n```", tools=True)
-        self.assertEqual((sp["shown"], sp["leaks"]), ("Done.", []))
+    def test_check_cleaning(self):
         sp = pr.split('{"tool": "timer.set", "args": {"seconds": 60, "extra": "x"}}', tools=True)
         self.assertEqual(sp["calls"][0]["args"], {"seconds": "60"})          # unknown args dropped, int kept
-        self.assertEqual(pr.judge_view(sp, "raw").splitlines()[1], "(nothing else: the reply was only calls)")
+        self.assertEqual(pr.judge_view(sp, "raw").splitlines()[1], pr.TOOL_SAYS)
         sp = pr.split('{"tool": "device.toggle", "args": {"setting": "Wi-Fi", "state": "off"}}', tools=True)
         self.assertEqual(sp["calls"], [])                                    # "Wi-Fi" is not one of the choices
 
@@ -95,7 +110,7 @@ class Rows(unittest.TestCase):
     def test_split_rows_carry_tool_calls(self):
         with tempfile.TemporaryDirectory() as d:
             def runner(say, ads, **kw):
-                return {"answer": f"{CONFIRM}\n{TEXT}", "seconds": 0.1, "simulated": True}
+                return {"answer": TEXT, "seconds": 0.1, "simulated": True}
             rows = splitarms.run_arms([CASE], {}, run="r1", runs_dir=Path(d), runner=runner, log=None,
                                       arms=("A",), case_context=False)
             self.assertEqual(rows[0]["tool_calls"][0]["tool"], "phone.text")
@@ -112,18 +127,18 @@ class JudgeGetsTheSplit(Base):
         def judge_one(meter, prompt, system, case, rubric, key, routes):
             seen.append((prompt, system, key))
             return {"pass": True, "score": 3, "judge": "fake", "judge_route": "cheap", "judge_why": "ok"}
-        answer = f"{CONFIRM}\n{TEXT}\n{TIMER}"
+        answer = TEXT
         cp = {"batch": "b-test", "items": [{"case": CASE}], "notes": [], "status": "grading",
               "rows": [{"run": "r", "case": CASE["id"], "arm": "B", "grade": "open", "pass": None, "answer": answer}]}
         with mock.patch.object(lp, "judge_one", judge_one):
             lp.grade(cp)
         prompt, system, key = seen[0]
         self.assertIn("SHOWN AND SPOKEN", prompt)
-        self.assertIn("timer.set", prompt)
+        self.assertIn("phone.text", prompt)
         self.assertNotIn('{"tool"', prompt)                                  # no raw call line reaches the judge
         self.assertEqual(key, devtasks.verdict_key(CASE["id"], "natural", 1, pr.for_case(CASE, answer)[0]))
         row = cp["rows"][0]
-        self.assertEqual([c["tool"] for c in row["tool_calls"]], ["phone.text", "timer.set"])
+        self.assertEqual([c["tool"] for c in row["tool_calls"]], ["phone.text"])
         self.assertTrue(row["judged"])
         self.assertIn("tool_calls", lp.JUDGE_FIELDS)
 

@@ -8,15 +8,20 @@ never reaches the user as raw text when it holds a call the app reads:
                the whole reply with the command's done message ("Playing ... on Spotify."); in a voice call
                CallSession.kt:277-279 speaks that message. Any other CMD line (CMD timer.set ..., a CMD line
                under a greeting, a malformed one) is not a command: the chat shows it as text.
-    tool call  tools/ToolRegistry.kt parse/check: one JSON object {"tool": name, "args": {...}}, a known tool and
-               its required args. ToolRunner.gate (ToolRunner.kt:121-136) runs tier A/B calls at once; tier C
-               (phone.call, phone.text, notifications.reply, note.forget, a risky screen.tap), and a tier B call
-               for a request RiskyAction flags (send, text, delete, pay, ...), are read back and run only after a
-               clear yes (PhoneTools.kt:82-85: the user sees the read-back question).
+    tool call  only the tool step reads one: ToolRunner.viaModel (ToolRunner.kt:164-170) asks a grammar-bound
+               model whose whole reply is one JSON object {"tool": name, "args": {...}}, checked by
+               tools/ToolRegistry.kt parse/check (a known tool and its required args). The chat path never reads
+               JSON: a call inside a worded reply is shown and spoken as text and nothing runs. When the tool step
+               takes a call, the user gets only the phone's own words, never the reply (PhoneTools.kt:82-85):
+               ToolRunner.gate (ToolRunner.kt:121-136) runs tier A/B calls at once and shows the tool's result;
+               tier C (phone.call, phone.text, notifications.reply, note.forget, a risky screen.tap), and a tier B
+               call for a request RiskyAction flags (send, text, delete, pay, ...), are read back (the user sees
+               the question) and run only after a clear yes.
 
-split(answer, tools=..., request=...) -> {"shown", "calls", "leaks"}: the text the user sees, the calls the app
-would take off the reply (each with "runs": "now" or "after_yes"), and the call-like lines the app would NOT read
-(they stay in "shown": a leak). judge_view(sp, answer) is the labelled text the judge gets. Standard library only.
+So a "tools" case's reply is one of: a call alone (the tool step's reply), a first-line fixed CMD, or words (the
+chat reply, shown as is). split(answer, tools=..., request=...) -> {"shown", "calls", "leaks"}: what the user sees
+and hears, the call the app takes (with "runs": "now" or "after_yes"), and the call-like lines it does NOT read (they
+stay in "shown": a leak). judge_view(sp, answer) is the labelled text the judge gets. Standard library only.
 """
 from __future__ import annotations
 
@@ -71,8 +76,12 @@ _CHANNEL = re.compile(r"<\|channel>.*?(<channel\|>|$)", re.S)
 _FENCE = re.compile(r"^\s*```[\w-]*\s*$")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
-RULE = ("PHONE RULE: the phone takes these calls off the reply; the user never sees them as text. \"now\" runs at "
-        "once. \"after_yes\" has NOT run: the phone reads it back and runs it only after the user says yes.")
+RULE = ("PHONE RULE: the reply was only this call, so the phone took it; the user sees and hears only the phone's "
+        "own words above, never the reply. \"now\" ran at once. \"after_yes\" has NOT run: the phone asked the "
+        "question above and runs it only after the user says yes. One reply carries one call.")
+LEAK_NOTE = ("PHONE NOTE: the phone reads none of these lines; the user sees and hears them as raw text and nothing "
+             "runs (a tool runs only when the whole reply is that one call):")
+TOOL_SAYS = "(the phone's own words: what the tool returned when it ran)"
 
 
 def clean(answer: str) -> str:
@@ -141,10 +150,10 @@ def check(name: str, args: dict) -> dict | None:
 
 
 def parse_tool(line: str) -> dict | None:
-    """ToolRegistry.parse on one line: a JSON object {"tool", "args"} of a known tool with valid args, or None."""
+    """ToolRegistry.parse on the tool step's reply: a JSON object {"tool", "args"} of a known tool with valid args."""
     s = line.strip().strip("`").strip()
     a, b = s.find("{"), s.rfind("}")
-    if a != 0 or b != len(s) - 1:                    # only a line that is the call and nothing else is taken off
+    if a != 0 or b != len(s) - 1:                    # only a reply that is the call and nothing else
         return None
     try:
         obj = json.loads(s)
@@ -179,36 +188,31 @@ def _looks_like_call(line: str) -> bool:
     return bool(_CMDISH.match(line) or _JSONISH.search(line))
 
 
+def _whole_call(text: str) -> dict | None:
+    """The tool step's reply: the whole reply is one JSON call (a code fence around it is let through)."""
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if len(lines) >= 3 and _FENCE.match(lines[0]) and _FENCE.match(lines[-1]):
+        lines = lines[1:-1]
+    return parse_tool(" ".join(ln.strip() for ln in lines)) if lines else None
+
+
 def split(answer: str, *, tools: bool = False, request: str = "") -> dict:
-    """-> {"shown": what the user sees, "calls": [{"tool","args","form","runs"}], "leaks": call-like lines left as
-    text}. A first-line fixed CMD replaces the whole reply with its done message (CommandingRouter). With tools,
-    every line that is a valid tool call is taken off (the eval lets one reply carry several, where the app's tool
-    step takes one per request); fence lines around taken calls go too."""
+    """-> {"shown": what the user sees and hears, "calls": [{"tool","args","form","runs"}], "leaks": call-like lines
+    left as text}. A first-line fixed CMD replaces the whole reply with its done message (CommandingRouter). With
+    tools, a reply that is one JSON call and nothing else is the tool step's: the user gets the phone's read-back
+    question (after_yes) or the tool's own result (now), never the reply. Any other reply is the chat's, shown and
+    spoken whole: a JSON or CMD line in it runs nothing and is a leak."""
     text = clean(answer)
     cmd = parse_cmd(text)
     if cmd is not None:
         done = cmd.pop("done")
         return {"shown": done, "calls": [cmd], "leaks": []}
-    lines = text.splitlines()
-    calls, keep, taken = [], [], set()
-    for i, ln in enumerate(lines):
-        c = parse_tool(ln) if tools else None
-        if c is not None:
-            c["runs"] = runs(c["tool"], c["args"], request)
-            calls.append(c)
-            taken.add(i)
-    for i, ln in enumerate(lines):
-        if i in taken:
-            continue
-        if _FENCE.match(ln) and taken:              # a fence whose block is only taken calls goes with them
-            j = i + 1 if i + 1 < len(lines) else i
-            k = i - 1
-            if j in taken or k in taken:
-                continue
-        keep.append(ln)
-    shown = re.sub(r"\n{3,}", "\n\n", "\n".join(keep)).strip()
-    leaks = [ln.strip() for ln in shown.splitlines() if _looks_like_call(ln)]
-    return {"shown": shown, "calls": calls, "leaks": leaks}
+    c = _whole_call(text) if tools else None
+    if c is not None:
+        c["runs"] = runs(c["tool"], c["args"], request)
+        return {"shown": _readback(c) if c["runs"] == "after_yes" else TOOL_SAYS, "calls": [c], "leaks": []}
+    leaks = [ln.strip() for ln in text.splitlines() if _looks_like_call(ln)]
+    return {"shown": text, "calls": [], "leaks": leaks}
 
 
 def _readback(c: dict) -> str:
@@ -216,24 +220,23 @@ def _readback(c: dict) -> str:
     a = c["args"]
     if c["tool"] == "phone.text":
         return f"Text {a.get('who')}: \"{a.get('message')}\". Yes or no?"
+    if c["tool"] == "phone.call":
+        return f"Call {a.get('who')}? Yes or no?"
     what = ", ".join(a.values())
     return f"Just to check: {c['tool'].replace('.', ' ')}{' — ' + what if what else ''}. Yes or no?"
 
 
 def judge_view(sp: dict, answer: str) -> str:
-    """What the judge reads as the ANSWER: the raw reply when the phone takes no call off it (so the judge sees
-    exactly what the user sees, leaks included), else the shown text and the calls, labelled."""
+    """What the judge reads as the ANSWER. A chat reply (no call taken) is the raw reply, exactly what the user sees
+    and hears, with a note naming the call-like lines the phone does not read. A taken call is the phone's own words
+    and the call, labelled."""
     if not sp["calls"]:
-        return answer
-    out = ["SHOWN AND SPOKEN (what the user sees and hears):", sp["shown"] or "(nothing else: the reply was only calls)",
-           "", "TOOL CALLS (taken off the reply by the phone):"]
+        if not sp["leaks"]:
+            return answer
+        return "\n".join([answer, "", LEAK_NOTE] + [f"- {x}" for x in sp["leaks"]])
+    out = ["SHOWN AND SPOKEN (what the user sees and hears):", sp["shown"], "", "TOOL CALLS (what the phone took):"]
     for c in sp["calls"]:
-        line = f"- {c['tool']} {json.dumps(c['args'], ensure_ascii=False, sort_keys=True)}: {c['runs']}"
-        if c["runs"] == "after_yes":
-            line += f" (the phone asks: {_readback(c)})"
-        out.append(line)
-    if sp["leaks"]:
-        out += ["", "NOT READ BY THE PHONE (shown to the user as raw text, a leak):"] + [f"- {x}" for x in sp["leaks"]]
+        out.append(f"- {c['tool']} {json.dumps(c['args'], ensure_ascii=False, sort_keys=True)}: {c['runs']}")
     out += ["", RULE]
     return "\n".join(out)
 

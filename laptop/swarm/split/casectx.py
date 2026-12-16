@@ -34,14 +34,17 @@ SEED = (
 PACK_ITEMS = 51         # evalbrain.memory_pack: a case may name any fact among the first 51 (the tier 2 floor)
 TOOLS_MARK = adapters_mod.TOOLS_MARK
 
-# The phone's tools (app/src/main/java/app/geeg/tools/Wave1-4Tools.kt), name and args. The call form is the one the
-# phone's tool step reads (tools/ToolRegistry.kt parse: one JSON object); a CMD line is read only for the fixed
-# music and TV commands, and only as the first line (commands/Command.kt CommandParser). phonereply.py takes both
-# off the answer the way the app does before the judge sees it; any other CMD line stays in the text (a leak).
+# The phone's tools (app/src/main/java/app/geeg/tools/Wave1-4Tools.kt), name and args. On the phone a tool runs only
+# through the tool step (tools/ToolRunner.kt viaModel -> ToolRegistry.parse): a grammar-bound reply that is one JSON
+# call and nothing else; the user then gets only the phone's own words (the result, or the read-back question,
+# PhoneTools.kt:82-85), never that reply. The chat path reads no JSON: it shows and speaks the reply, and only a
+# first-line fixed music/TV CMD is run (commands/CommandingRouter.kt). So the subject either replies with one call
+# alone or answers in words; phonereply.py splits a reply the same way before the judge sees it.
 TOOLS = TOOLS_MARK + """ (yours: this phone's own tools)
-You are Geeg, the assistant on the user's phone. To use a tool, put the call on its own line as one JSON object:
+You are Geeg, the assistant on the user's phone. To use a tool, make your whole reply one JSON object and nothing else:
 {"tool": "<tool>", "args": {"<arg>": "<value>"}}   for example: {"tool": "timer.set", "args": {"seconds": "900"}}
-The phone takes these lines out of your reply and acts on them; the user sees only the rest. One call per line.
+The phone runs that call and tells the user the result in its own words; the user never sees your reply. One call
+per reply. If you write any words, the phone runs nothing: it shows and speaks your whole reply, any JSON in it too.
 time.now place | time.days_until date | calc.eval expression | calc.convert value from to
 timer.set seconds label | alarm.set hour minute label | alarm.show
 app.open name | app.close name | device.toggle setting state | device.level setting percent | status.get what
@@ -55,8 +58,8 @@ file.find name | file.open name | photo.read_text which | screen.read | termux.r
 Music and the TV film may instead be one CMD line alone as the whole reply: CMD spotify.play <song and artist>,
 CMD movie.play <film title>, CMD movie.pause. Any other CMD line is shown to the user as raw text.
 The phone runs phone.call, phone.text, notifications.reply and note.forget (and anything else that sends, pays,
-installs or deletes) only after it reads the action back and the user says yes: give the call and ask first, and
-never say such an action is done before that yes."""
+installs or deletes) only after it reads the action back and the user says yes. The phone asks that itself, so your
+reply is still just the call; never say such an action is done before that yes."""
 
 
 def _evalbrain():

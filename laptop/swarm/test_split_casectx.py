@@ -55,9 +55,12 @@ class CaseContext(unittest.TestCase):
         from split import phonereply
         line = next(ln for ln in casectx.TOOLS.splitlines() if ln.startswith('{"tool": "<tool>"'))
         example = line.split("for example:", 1)[1].strip()
-        sp = phonereply.split("Done soon.\n" + example, tools=True)
+        sp = phonereply.split(example, tools=True)                # the example alone is what the tool step reads
         self.assertEqual(sp["calls"][0]["tool"], "timer.set")
-        self.assertEqual(sp["leaks"], [])
+        sp = phonereply.split("Done soon.\n" + example, tools=True)  # under words it runs nothing: the block says so
+        self.assertEqual((sp["calls"], sp["leaks"]), ([], [example]))
+        self.assertIn("whole reply one JSON object and nothing else", casectx.TOOLS)
+        self.assertIn("If you write any words, the phone runs nothing", casectx.TOOLS)
         for name in re.findall(r"\b([a-z]+\.[a-z_]+)\b", casectx.TOOLS.split("Music and the TV")[0]):
             self.assertIn(name, phonereply.TOOLS)
 
