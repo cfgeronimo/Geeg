@@ -344,6 +344,11 @@ class ChatEngine:
                 body = {"messages": msgs, "max_tokens": out_tokens,
                         "chat_template_kwargs": {"enable_thinking": think}, "cache_prompt": True}
                 timings = self.streamer(c.worker_url(w), w.get("token"), body, on_reason, on_text, stop)
+                if think and not answer and not stop.is_set():
+                    # the thinking used the whole allowance: ask again for the answer alone
+                    emit("step", {"text": "Writing"})
+                    body = dict(body, max_tokens=min(out_tokens, 900), chat_template_kwargs={"enable_thinking": False})
+                    timings = self.streamer(c.worker_url(w), w.get("token"), body, on_reason, on_text, stop)
                 meta["tg_tps"] = (timings or {}).get("predicted_per_second")
                 self.learner.record_speed(w["id"], w.get("model"), timings)
         except (OSError, ValueError, RuntimeError, cloud.CloudError) as e:

@@ -39,7 +39,9 @@ def day() -> str:
 
 
 class Relays:
-    def __init__(self, keyfile: str | Path, store=None, hold=None, opener=urllib.request.urlopen, serve: bool = True):
+    def __init__(self, keyfile: str | Path, store=None, hold=None, opener=urllib.request.urlopen, serve: bool = True,
+                 base_port: int = BASE_PORT):
+        self.base_port = base_port
         self.keyfile, self.store, self.hold, self.opener, self.serve = Path(keyfile), store, hold, opener, serve
         self.lock = threading.Lock()
         self.servers: dict[str, ThreadingHTTPServer] = {}
@@ -137,7 +139,7 @@ class Relays:
 
     def _attach(self, p: dict):
         pid = p["id"]
-        port = BASE_PORT + int(pid[1:]) - 1
+        port = self.base_port + int(pid[1:]) - 1
         tok = self.tokens.setdefault(pid, secrets.token_urlsafe(24))
         if self.serve and pid not in self.servers:
             try:

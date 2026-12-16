@@ -158,6 +158,22 @@ class ChatTest(unittest.TestCase):
         self.run_turn(conv["id"], "how much is a 2x10?")
         self.assertIn("prices with tax", self.fs.bodies[-1]["messages"][1]["content"])
 
+    def test_thinking_that_uses_all_the_room_gets_an_answer_only_retry(self):
+        calls = []
+
+        def stream(url, token, body, on_reason, on_text, stop, timeout=600):
+            calls.append(body["chat_template_kwargs"]["enable_thinking"])
+            if calls[-1]:
+                on_reason("thinking for ever ")
+            else:
+                on_text("The answer.")
+            return {}
+        self.e.streamer = stream
+        conv = self.m.new_conversation()
+        meta, evs = self.run_turn(conv["id"], "why is the sky blue?", thinking=True)
+        self.assertEqual(calls, [True, False])
+        self.assertEqual(self.m.conversation(conv["id"])["messages"][-1]["content"], "The answer.")
+
     def test_no_model_up_reports_plainly(self):
         for w in self.s.workers():
             self.s.mark_seen(w["id"], False, "down")
@@ -373,6 +389,13 @@ class HelmTest(unittest.TestCase):
         self.assertIn("switch it on", e.turn(cid, "still?", {"model": "helm"}, lambda ev, d: None)["error"])
 
 
+def free_port() -> int:
+    import socket
+    with socket.socket() as k:      # not the live service's 18201: a port nobody holds
+        k.bind(("127.0.0.1", 0))
+        return k.getsockname()[1]
+
+
 class RelayTest(unittest.TestCase):
     """A free cloud model attached as worker C1 through a local relay that looks like llama-server."""
 
@@ -388,7 +411,8 @@ class RelayTest(unittest.TestCase):
             return io.BytesIO(json.dumps({"choices": [{"message": {"content": "ready"}}],
                                           "usage": {"completion_tokens": 5}}).encode())
         self.r = Relays(Path(tempfile.mkdtemp()) / "keys.json", self.s,
-                        lambda wid, on: self.held.add(wid) if on else self.held.discard(wid), opener=opener)
+                        lambda wid, on: self.held.add(wid) if on else self.held.discard(wid), opener=opener,
+                        base_port=free_port())
 
     def tearDown(self):
         for srv in self.r.servers.values():
