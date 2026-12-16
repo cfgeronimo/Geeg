@@ -79,7 +79,7 @@ object CallTest {
 
     fun resultLine(
         run: Run, case: Case, heard: String, answer: String, firstSoundMillis: Long?, totalMillis: Long?, at: Long,
-        timedOut: Boolean, firstAnswerMillis: Long? = null,
+        timedOut: Boolean, firstAnswerMillis: Long? = null, tokens: LongArray? = null,
     ): String = JSONObject()
         .put("batch", run.batch)
         .put("id", case.id)
@@ -92,6 +92,7 @@ object CallTest {
         .put("first_answer_said_ms", firstAnswerMillis ?: JSONObject.NULL)
         .put("total_ms", totalMillis ?: JSONObject.NULL)
         .put("timed_out", timedOut)
+        .put("tokens", tokens?.let { JSONObject().put("prompt", it[0]).put("reused", it[1]).put("written", it[2]).put("answers", it[3]) } ?: JSONObject.NULL)
         .put("at", at)
         .toString()
 }
@@ -184,6 +185,7 @@ class CallTestRecorder(private val run: CallTest.Run, private val now: () -> Lon
     private var clipEnd = 0L
     private var firstSound: Long? = null
     private var firstAnswer: Long? = null
+    private var tokensAtStart: LongArray? = null
     private var linesAtStart = 0
     private var sawThinking = false
     private val written = HashSet<String>()
@@ -195,6 +197,7 @@ class CallTestRecorder(private val run: CallTest.Run, private val now: () -> Lon
         clipEnd = now()
         firstSound = null
         firstAnswer = null
+        tokensAtStart = runCatching { app.geeg.llama.PhoneTokens.totals() }.getOrNull()
         linesAtStart = lines
         sawThinking = false
     }
@@ -228,7 +231,10 @@ class CallTestRecorder(private val run: CallTest.Run, private val now: () -> Lon
 
     private fun write(case: CallTest.Case, heard: String, answer: String, first: Long?, total: Long?, timedOut: Boolean) {
         if (!written.add(case.id)) return
-        val line = CallTest.resultLine(run, case, heard, answer, first, total, System.currentTimeMillis(), timedOut, firstAnswer)
+        val tokens = tokensAtStart?.let { before ->
+            runCatching { app.geeg.llama.PhoneTokens.totals() }.getOrNull()?.let { after -> LongArray(4) { after[it] - before[it] } }
+        }
+        val line = CallTest.resultLine(run, case, heard, answer, first, total, System.currentTimeMillis(), timedOut, firstAnswer, tokens)
         runCatching { run.results.appendText(line + "\n") }.onFailure { CallLog.problem("call test: result not written", it) }
         CallLog.info("call test ${case.id} (level ${case.level}): ${if (timedOut) "timed out" else "answered"} in ${total ?: "-"} ms")
     }

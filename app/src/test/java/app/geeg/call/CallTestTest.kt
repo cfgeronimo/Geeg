@@ -139,3 +139,15 @@ class CallTestTest {
         return file
     }
 }
+
+class PhoneTokensTest {
+    @org.junit.Test
+    fun totalsAddUpEveryAnswer() {
+        val before = app.geeg.llama.PhoneTokens.totals()
+        app.geeg.llama.PhoneTokens.record(app.geeg.llama.PhoneTokens.Count(prompt = 1500, reused = 1200, written = 40))
+        app.geeg.llama.PhoneTokens.record(app.geeg.llama.PhoneTokens.Count(prompt = 300, reused = 0, written = 10))
+        val after = app.geeg.llama.PhoneTokens.totals()
+        org.junit.Assert.assertArrayEquals(longArrayOf(1800, 1200, 50, 2), LongArray(4) { after[it] - before[it] })
+        org.junit.Assert.assertEquals(300, app.geeg.llama.PhoneTokens.last.read)
+    }
+}

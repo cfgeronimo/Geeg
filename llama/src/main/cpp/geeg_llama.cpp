@@ -30,6 +30,11 @@ struct Session {
         std::vector<uint8_t> state;
     };
     Snap snaps[2];
+    // Token counts of the last answer (for the token reports, cfg Dec 16): the whole prompt, how
+    // much of it came from a saved start, and how many tokens were written.
+    std::atomic<int32_t> lastPrompt{0};
+    std::atomic<int32_t> lastReused{0};
+    std::atomic<int32_t> lastProduced{0};
 };
 
 void throwIllegalState(JNIEnv * env, const char * message) {
@@ -304,6 +309,9 @@ static jbyteArray generate(JNIEnv * env, jlong handle, jobjectArray roles, jobje
                             needed - reused);
     }
 
+    s->lastPrompt = needed;
+    s->lastReused = reused;
+    s->lastProduced = 0;
     std::string answer;
     std::string pending;
     const llama_token * next = tokens.data() + start;
@@ -319,6 +327,7 @@ static jbyteArray generate(JNIEnv * env, jlong handle, jobjectArray roles, jobje
         pos += nextCount;
         token = llama_sampler_sample(smpl, s->ctx, -1);
         if (llama_vocab_is_eog(vocab, token)) break;
+        s->lastProduced = produced + 1;
         char piece[256];
         const int32_t n = llama_token_to_piece(vocab, token, piece, sizeof(piece), 0, false);
         if (n > 0) {
@@ -359,6 +368,16 @@ extern "C" JNIEXPORT jbyteArray JNICALL
 Java_app_geeg_llama_LlamaNative_chatGrammar(JNIEnv * env, jobject, jlong handle, jobjectArray roles,
                                              jobjectArray texts, jint maxTokens, jstring grammar) {
     return generate(env, handle, roles, texts, maxTokens, nullptr, grammar);
+}
+
+// {prompt tokens, of them reused from a saved start, tokens written} for the last answer.
+extern "C" JNIEXPORT jintArray JNICALL
+Java_app_geeg_llama_LlamaNative_lastTokens(JNIEnv * env, jobject, jlong handle) {
+    auto * s = reinterpret_cast<Session *>(handle);
+    const jint values[3] = {s->lastPrompt.load(), s->lastReused.load(), s->lastProduced.load()};
+    jintArray out = env->NewIntArray(3);
+    env->SetIntArrayRegion(out, 0, 3, values);
+    return out;
 }
 
 extern "C" JNIEXPORT void JNICALL

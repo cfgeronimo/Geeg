@@ -32,7 +32,9 @@ import java.io.File
  * "area","rubric" (copied to the result)}. The built-in set is
  * app/src/androidTest/assets/farm/cases.jsonl (made-up data only). To replay another file, push it
  * to the phone and pass `-e cases <file>.jsonl` (looked up in /sdcard/Android/data/app.geeg.test/files/) or an absolute path the app can read. Each case also writes one result
- * line {"id","kind","pass","ms","got"} to <app external files>/farm_results.jsonl for the runner.
+ * line {"id","kind","pass","ms","got","tokens":{"prompt","reused","written","answers"}} to
+ * <app external files>/farm_results.jsonl for the runner (tokens: the phone model's counts for this
+ * case; a warm-up running at the same time would be counted too).
  *
  * Kinds: tool (rule table → tool and args), recall (keyword memory search on the seed), sorter
  * (no look / quick / deep), system and call_system (what the model is told), selfcheck (sums),
@@ -59,6 +61,7 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
         // No "expect": the raw answer is only recorded, for a judge outside the phone.
         val expect = case.optJSONObject("expect") ?: JSONObject()
         val start = System.nanoTime()
+        val tokensBefore = app.geeg.llama.PhoneTokens.totals()
         var got = ""
         var pass = false
         try {
@@ -123,6 +126,10 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
                     JSONObject().put("id", id).put("kind", case.getString("kind")).put("pass", pass).put("ms", ms).put("got", got.take(MAX_GOT))
                         // Passed through untouched for the judge: the case's own area and rubric.
                         .apply { case.opt("area")?.let { put("area", it) }; case.opt("rubric")?.let { put("rubric", it) } }
+                        .put("tokens", app.geeg.llama.PhoneTokens.totals().let { t ->
+                            JSONObject().put("prompt", t[0] - tokensBefore[0]).put("reused", t[1] - tokensBefore[1])
+                                .put("written", t[2] - tokensBefore[2]).put("answers", t[3] - tokensBefore[3])
+                        })
                         .put("device", android.os.Build.MODEL).apply { Farm.modelFile?.let { put("model", it) } }.toString() + "\n",
                 )
             }
