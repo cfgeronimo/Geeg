@@ -855,7 +855,8 @@ class TeacherTest(unittest.TestCase):
         here = Path(__file__).resolve().parent
         files = subprocess.run(["git", "ls-files", "*.py", "*.pyw", "*.sh", "*.json"], cwd=here, capture_output=True,
                                text=True).stdout.split()
-        hits = [f for f in files if not Path(f).name.startswith("test_")
+        refuses = {"sandbox.py"}   # names :8091 only in the list of live ports it refuses to touch
+        hits = [f for f in files if not Path(f).name.startswith("test_") and Path(f).name not in refuses
                 and re.search(r"(?<![0-9a-fA-F])8091(?![0-9a-fA-F])", (here / f).read_text(encoding="utf-8", errors="replace"))]
         self.assertEqual(hits, [])
 

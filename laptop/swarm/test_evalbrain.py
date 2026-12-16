@@ -79,6 +79,9 @@ class Brain(unittest.TestCase):
         self.assertEqual(t["claude_judge"]["in_est"], 0)   # same answers as r1: all cached, nothing to judge
         self.assertEqual(t["vs_last"]["run"], "r1")
         self.assertEqual(t["vs_last"]["phone"], 110 * (len(rows) - 1))
+        dv = eb.score(self.root, "r2")["devices"]["P1"]
+        self.assertIn("chat", dv["area"])
+        self.assertIsNotNone(dv["first_try_pass"])
         tl = eb.token_lines(self.root, "r2")
         self.assertEqual(len(tl), len(rows) - 1)            # nothing to judge in r2, so no judge line
         self.assertEqual({x["brain"] for x in tl}, {"P1"})
