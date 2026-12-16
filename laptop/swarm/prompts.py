@@ -93,8 +93,8 @@ def fit_context(items: list[dict], budget: int) -> tuple[list[dict], int]:
 
 
 # ---------- the shared playbook (one file for the N30, the laptop and the workers) ----------
-PLAYBOOK_PATHS = (Path(__file__).resolve().parents[2] / "app" / "src" / "main" / "assets" / "mind" / "playbook.md",
-                  Path(__file__).resolve().parent / "mind-seed" / "playbook.md")
+PLAYBOOK_PATHS = (Path(__file__).resolve().parent / "mind-seed" / "playbook.md",      # the laptop's kept mirror first: the app
+                  Path(__file__).resolve().parents[2] / "app" / "src" / "main" / "assets" / "mind" / "playbook.md")      # copy can be an older branch's
 _playbook: dict = {}
 
 
