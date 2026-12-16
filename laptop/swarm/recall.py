@@ -18,6 +18,7 @@ import json
 import math
 import re
 import time
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -39,6 +40,7 @@ CHUNK = 900                  # characters; about 220 tokens, well inside a small
 DIMS = 256                   # vectors are cut to their first 256 numbers (Matryoshka models keep their meaning there)
 BATCH = 16
 MAX_EXPORT = 800 * 2 ** 20     # a conversations file bigger than this is left alone
+RERANK_POOL, RERANK_CHARS = 6, 600      # how many of the best matches the reranker reads, and how much of each
 MIN_COS = 0.30
 GOOD = 0.35                  # a search score at or above this is a real match; below it is a guess
 QUERY_PREFIX = "task: search result | query: "
@@ -156,10 +158,31 @@ def _exchange(path: Path, cid: str, n: int, title: str, pair: list) -> dict:
 
 
 # ---------- the index ----------
+def http_rerank(url: str, timeout: float = 1.5, post=None):
+    """A llama-server started with --reranking: POST /v1/rerank {"query", "documents"} -> a score per document.
+    The short time limit keeps a memory question quick: a slow reranker is skipped, not waited for."""
+    def rerank(query: str, texts: list[str]):
+        body = json.dumps({"query": query, "documents": texts}).encode()
+        if post is not None:
+            out = post(url.rstrip("/") + "/v1/rerank", body, timeout)
+        else:
+            req = urllib.request.Request(url.rstrip("/") + "/v1/rerank", data=body, headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                out = json.loads(r.read())
+        scores = [None] * len(texts)
+        for x in out.get("results") or []:
+            if isinstance(x.get("index"), int) and 0 <= x["index"] < len(texts):
+                scores[x["index"]] = float(x.get("relevance_score", x.get("score", 0)))
+        return None if any(v is None for v in scores) else scores
+    return rerank
+
+
 class Recall:
     def __init__(self, mind, embed=None, now=time.time):
         """embed(texts) -> [[float]] or None when the embedding server is down."""
         self.mind, self.embed, self.now = mind, embed, now
+        self.rerank = None           # rerank(query, texts) -> [score per text] or None; set once a reranker is installed
+        self._rerank_down = 0.0
         with mind.lock:
             mind.db.executescript(SCHEMA)
         self._vecs = None            # [(id, array)] kept in memory; dropped when the index changes
@@ -362,8 +385,32 @@ class Recall:
             if (d["source"], d["ref"]) not in seen:
                 seen.add((d["source"], d["ref"]))
                 top.append(d)
-        return top[:limit]
+        return self.reranked(query, top[:max(limit, RERANK_POOL)])[:limit]
+
+    def reranked(self, query: str, hits: list[dict]) -> list[dict]:
+        """A small reranker reads the question against each of the best few matches and puts them in order, so the
+        phone gets the two that really answer it. The matches keep the scores of the places they move to (the
+        phone's bar stays the same bar). Without a reranker, or when it is slow or down, the order stays."""
+        if self.rerank is None or len(hits) < 2 or self.now() < self._rerank_down:
+            return hits
+        pool = hits[:RERANK_POOL]
+        try:
+            got = self.rerank(query, [(h["title"] + "\n" if h["title"] else "") + h["text"][:RERANK_CHARS] for h in pool])
+        except Exception:
+            got = None
+        if not got or len(got) != len(pool):
+            self._rerank_down = self.now() + 60
+            return hits
+        order = sorted(range(len(pool)), key=lambda i: -got[i])
+        scores = [h["score"] for h in pool]
+        return [dict(pool[i], score=scores[k], by=pool[i]["by"] + "+rerank") for k, i in enumerate(order)] + hits[RERANK_POOL:]
 
     def status(self) -> dict:
         by = {r["source"]: r["n"] for r in self.mind.q("SELECT source, COUNT(*) AS n FROM recall_doc GROUP BY source")}
-        return {"chunks": by, "without_vectors": self.pending(), "embedding": bool(self._embed(["ping"]))}
+        rr = None
+        if self.rerank is not None:
+            try:
+                rr = bool(self.rerank("ping", ["ping", "pong"]))
+            except Exception:
+                rr = False
+        return {"chunks": by, "without_vectors": self.pending(), "embedding": bool(self._embed(["ping"])), "reranker": rr}

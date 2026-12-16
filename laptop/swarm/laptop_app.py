@@ -77,7 +77,7 @@ from ladder import Ladder
 import media as media_mod
 from media import Media
 from reflect import Reflection
-from recall import Recall
+from recall import Recall, http_rerank
 from mind import http_embed
 from chat import ChatEngine
 from helm import Helm
@@ -1568,6 +1568,9 @@ def main() -> int:
     # the meaning index: synced memory, the phone's chats and cfg's old chats, searched by meaning. The small embedding
     # model is its own llama-server on the CPU (GEEG_EMBED_URL, default 127.0.0.1:8092); without it search is by words.
     engine.recall = Recall(mind, http_embed(os.environ.get("GEEG_EMBED_URL") or "http://127.0.0.1:8092"))
+    if os.environ.get("GEEG_RERANK_URL", "http://127.0.0.1:8093") != "off":      # a small reranker on the processor; skipped while it is down
+        engine.recall.rerank = http_rerank(os.environ.get("GEEG_RERANK_URL") or "http://127.0.0.1:8093",
+                                           float(os.environ.get("GEEG_RERANK_TIMEOUT") or 2.5))
     engine.imports = str(Path(vault.root) / "imports") if vault is not None else None
 
     def recall_tick():

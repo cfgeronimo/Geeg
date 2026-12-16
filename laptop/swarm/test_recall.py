@@ -142,6 +142,32 @@ class RecallTest(unittest.TestCase):
         self.assertEqual(n, 1)
         self.assertEqual(self.r.status()["chunks"], {"n30": 1})
 
+    def test_a_reranker_reorders_the_best_matches_and_a_dead_one_is_skipped(self):
+        self.r.put("n30", "chat1/1", "", "cfg: which shelves for the garage\nassistant: you were comparing steel and pine shelves", 1.0)
+        self.r.put("n30", "chat1/2", "", "cfg: garage shelves decision\nassistant: you decided on the steel shelves for the garage", 2.0)
+        before = self.r.search("what did I decide about the garage shelves", 2)
+        asked = []
+
+        def rerank(q, texts):
+            asked.append(texts)
+            return [1.0 if "decided on the steel" in t else 0.1 for t in texts]
+        self.r.rerank = rerank
+        after = self.r.search("what did I decide about the garage shelves", 2)
+        self.assertIn("decided on the steel", after[0]["text"])
+        self.assertTrue(after[0]["by"].endswith("+rerank"))
+        self.assertEqual([h["score"] for h in after], [h["score"] for h in before])      # the phone's bar is unchanged
+        self.r.rerank = lambda q, texts: (_ for _ in ()).throw(OSError("down"))
+        self.assertEqual(len(self.r.search("what did I decide about the garage shelves", 2)), 2)      # still answers
+        self.r.rerank = rerank
+        n = len(asked)
+        self.r.search("what did I decide about the garage shelves", 2)
+        self.assertEqual(len(asked), n)                                                    # rested for a minute after the failure
+
+    def test_the_rerank_client_reads_scores_by_index(self):
+        post = lambda url, body, timeout: {"results": [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": -2.0}]}      # noqa: E731
+        self.assertEqual(recall.http_rerank("http://x", post=post)("q", ["a", "b"]), [-2.0, 0.9])
+        self.assertIsNone(recall.http_rerank("http://x", post=lambda *a: {"results": []})("q", ["a"]))
+
 
 if __name__ == "__main__":
     unittest.main()

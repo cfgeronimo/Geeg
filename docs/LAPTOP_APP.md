@@ -548,3 +548,11 @@ a trace that survives a cut, all in `C:\Geeg`, each line flushed to the disk:
   "No, thanks" saves nothing.
 - A job part that went out by fingerprint reports its check to the swarm coordinator (`POST /jobs/<id>/outcome`), so
   the work-memory notes that part carried get a win or a miss.
+
+## Reranker for memory search (cfg's yes, Dec 16 08:20Z)
+
+`/mind/search` and the laptop's own memory look-ups pass their best 6 matches through a small reranker (a second
+llama-server with `--reranking` on the processor, `127.0.0.1:8093`, `GEEG_RERANK_URL`, "off" disables). It reads the
+question against each match and puts them in order, so the phone gets the two that really answer. Matches keep the
+scores of the places they move to. It has 2.5 s (`GEEG_RERANK_TIMEOUT`); slow or down, the order stays as it was and
+it is not asked again for a minute. The chat models are unchanged.
