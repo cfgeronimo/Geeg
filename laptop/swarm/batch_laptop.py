@@ -144,7 +144,7 @@ def run_memory(app: App, log) -> dict:
     times, hits = [], []
     for q in qs:
         t0 = time.time()
-        code, d = app.call("/mind/search?q=" + urllib.request.quote(q))
+        code, d = app.call("/mind/search", {"q": q, "k": 5})      # POST: GET gives no hits (batch 1 read null)
         times.append(round(time.time() - t0, 3))
         rows = d if isinstance(d, list) else d.get("hits") or d.get("results") or []
         hits.append(len(rows) if code < 300 else None)
@@ -304,12 +304,38 @@ def report(batch: int, r: dict) -> str:
     return "\n".join(lines)
 
 
+NEEDS_L1 = ("route", "firstword", "research")      # steps that measure the laptop model
+
+
+def wait_free(limit_s: float, log, holder=None, sleep=time.sleep, now=time.time) -> dict | None:
+    """Waits until no other program holds the heavy lock (the app's own hand-offs and jobs don't count).
+    None when free, else the holder still there after limit_s."""
+    if holder is None:
+        try:
+            import heavy
+            holder = heavy.holder
+        except ImportError:
+            return None
+    end, told = now() + limit_s, False
+    while True:
+        h = holder()
+        if not h or h.get("who") in ("laptop app", "laptop app hand-off"):
+            return None
+        if now() >= end:
+            return h
+        if not told:
+            told = True
+            log(f"waiting for {h.get('who')} ({h.get('what') or 'a heavy job'}) to give the laptop back")
+        sleep(10)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--batch", type=int, required=True)
     ap.add_argument("--url", default="http://127.0.0.1:8770")
     ap.add_argument("--only", default="route,memory,firstword,research,steer")
     ap.add_argument("--phone")
+    ap.add_argument("--lock-wait", type=int, default=900, help="seconds to wait for another program's heavy job")
     a = ap.parse_args(argv)
     keys = json.loads(CFG.read_text(encoding="utf-8")) if CFG.exists() else {}
     token = os.environ.get("GEEG_SWARM_TOKEN") or keys.get("swarm_token") or keys.get("token")
@@ -327,6 +353,13 @@ def main(argv=None) -> int:
     for i, k in enumerate(k for k in steps if k in want):
         if i and k in ("firstword", "research"):
             time.sleep(REST_S)                  # the careful rule: a rest before anything that uses the laptop model
+        if k in NEEDS_L1:
+            h = wait_free(a.lock_wait, log)
+            if h:      # batch 1 measured the lock, not the laptop model: such a step is reported as not run
+                r[k] = {"ok": False, "error": f"not run: {h.get('who')} held the laptop ({h.get('what') or 'a heavy job'}) "
+                                              f"for {a.lock_wait} s"}
+                log(f"{k}: {r[k]['error']}")
+                continue
         try:
             r[k] = steps[k]()
         except Exception as e:                  # one step failing never hides the others' results

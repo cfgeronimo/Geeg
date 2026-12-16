@@ -938,6 +938,26 @@ class GateHoldTest(unittest.TestCase):
         with g:                                              # and the gate is free again afterwards
             pass
 
+    def test_the_routing_question_never_waits_behind_a_heavy_job(self):
+        import chat, laptop_app
+        asked = []
+        w = {"id": "L1", "ip": "127.0.0.1", "port": 8091, "token": None, "model": "9b", "state": "idle", "last_seen": 9e12}
+
+        class S:
+            def workers(self, with_token=False):
+                return [w]
+        g = chat.Gate()
+        g.hold = lambda: {"who": "eval loop", "what": "farm"}
+        ask = laptop_app.ask_l1(S(), lambda *a, **k: asked.append(a) or {"choices": [{"message": {"content": "{}"}}]}, gate=g)
+        orig = laptop_app.c.is_available
+        laptop_app.c.is_available = lambda *a: True
+        self.addCleanup(setattr, laptop_app.c, "is_available", orig)
+        self.assertIsNone(ask("p", {}))                      # the rules decide, at once
+        self.assertEqual(asked, [])
+        g.hold = lambda: None
+        self.assertEqual(ask("p", {}), {})
+        self.assertEqual(len(asked), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

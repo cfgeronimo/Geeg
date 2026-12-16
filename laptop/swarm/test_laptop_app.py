@@ -425,7 +425,7 @@ class HttpTest(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"{}")
 
-    def test_a_phone_handoff_waits_its_turn_behind_a_heavy_job(self):
+    def test_a_phone_handoff_never_waits_behind_another_programs_heavy_job(self):
         import heavy
         body = {"model": "geeg-auto", "messages": [{"role": "user", "content": "Say hello in French."}]}
         old = a.V1_QUEUE_S
@@ -436,7 +436,7 @@ class HttpTest(unittest.TestCase):
             code, r = self.call("/v1/chat/completions", body, tok=PHONE)
             self.assertEqual(code, 503)                                  # no Claude here: the phone answers by itself
             self.assertIn("busy with a build", r["error"]["message"])
-            self.assertGreaterEqual(time.time() - t0, 0.9)               # it waited for its turn first
+            self.assertLess(time.time() - t0, 0.5)                       # cfg's live question falls back at once (batch 1: 45 s)
             self.assertEqual(heavy.holder()["who"], "n30 thread")        # and never took the lock from the build
             self.assertEqual(len(self.f.calls), before)                  # no model was asked meanwhile
             heavy.release("n30 thread")
@@ -554,6 +554,35 @@ class HttpTest(unittest.TestCase):
                                                        "messages": [{"role": "user", "content": "hi"}]}, tok=PHONE, raw=True)
         self.assertEqual(code, 200)
         self.assertIn('"content": "answer from', txt)
+        self.assertTrue(txt.rstrip().endswith("data: [DONE]"))
+
+    def test_claudes_answer_streams_to_the_phone_as_it_is_written(self):
+        import heavy
+
+        class Helm:
+            def ready(self):
+                return True
+
+            def conf(self):
+                return {"model": "m"}
+
+            def stream(self, messages, on_text, stop, max_tokens, timeout, where, effort):
+                for w in ("Bon", "jour"):
+                    on_text(w)
+                return {"text": "Bonjour", "model": "m"}
+        self.srv.RequestHandlerClass = a.make_app_handler(self.s, self.l, self.jobs, TOKEN, PHONE, engine=type("E", (), {"helm": Helm()})())
+        self.assertTrue(heavy.take("a build", "n30 thread"))
+        try:
+            t0 = time.time()
+            code, txt = self.call("/v1/chat/completions", {"model": "geeg-auto", "stream": True,
+                                                           "messages": [{"role": "user", "content": "Say hello in French."}]},
+                                  tok=PHONE, raw=True)
+        finally:
+            heavy.release("n30 thread")
+        self.assertEqual(code, 200)
+        self.assertLess(time.time() - t0, 2)                       # no wait behind the build
+        self.assertEqual(txt.count('"content": '), 2)              # two pieces, as written
+        self.assertIn('"by": "Claude"', txt)
         self.assertTrue(txt.rstrip().endswith("data: [DONE]"))
 
     def test_swarm_handoff_and_cancel(self):

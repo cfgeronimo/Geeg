@@ -252,8 +252,10 @@ def ask_l1(store: c.Store, fetch=c.http_json, gate=None):
         w = next((w for w in store.workers(with_token=True) if w["id"] == "L1"), None)
         if not w or not c.is_available(w, time.time()):
             return None
-        if gate is not None and gate.busy:
-            return None      # the laptop model is writing: the routing rules decide, nothing is added on top of it
+        if gate is not None and (gate.busy or gate.lock.locked() or (gate.hold and gate.hold())):
+            # the laptop model is writing, someone waits for it, or another program's heavy job has the laptop:
+            # the routing rules decide at once (batch 1: a route question sat 60 s behind a test run's lock)
+            return None
         with gate or NO_GATE:
             r = fetch(c.worker_url(w) + "/v1/chat/completions", w.get("token"),
                       {"messages": [{"role": "user", "content": prompt}], "max_tokens": 80, "temperature": 0,
@@ -615,10 +617,15 @@ class Jobs:
         return self._q("SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (limit,))
 
     def progress(self, j: dict) -> str:
+        # a job is background work: it waits while another program has the laptop's one heavy turn. Batch 1 showed
+        # "planning" for 301 s with no reason given, so the wait is named.
+        h = heavy.other(HANDOFF) if j["state"] not in JOB_FINAL else None
+        h = h if h and h.get("who") not in (heavy.ME, "bench") else None
+        wait = f", waiting while {h.get('who')} runs {h.get('what') or 'a heavy job'}" if h else ""
         if j["state"] == "planning":
-            return "planning"
+            return "planning" + wait
         done = sum(1 for p in j["parts"] if p["verdict"] in ("pass", "fail", "unchecked"))
-        return f"{done}/{len(j['parts'])} parts" + (", merging" if j["state"] == "merging" else "")
+        return f"{done}/{len(j['parts'])} parts" + (", merging" if j["state"] == "merging" else "") + wait
 
     def cancel(self, jid: int) -> bool:
         j = self.get(jid)
@@ -1282,6 +1289,49 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                     "text": r["text"], "error": None, "final": True, "label": r["label"]}
 
         # ----- OpenAI-compatible -----
+        def sse_writer(self, label: str):
+            """Streams an answer to the phone as it is written. The headers go out with the first words, so an answer
+            that fails before any word can still fall back to the next answerer."""
+            h = self
+
+            class W:
+                opened = False
+
+                def _ev(self, delta: dict, finish=None, extra=None):
+                    ev = {"id": "h0", "object": "chat.completion.chunk", "model": label,
+                          "choices": [{"index": 0, "delta": delta, "finish_reason": finish}], **(extra or {})}
+                    h.wfile.write(b"data: " + json.dumps(ev).encode() + b"\n\n")
+                    h.wfile.flush()
+
+                def text(self, t: str):
+                    if not t:
+                        return
+                    try:
+                        if not self.opened:
+                            self.opened = True
+                            done = getattr(h, "v1_done", None)
+                            if done:
+                                done()      # the turn and the lock are given back before the words go out
+                            h.send_response(200)
+                            h.send_header("Content-Type", "text/event-stream")
+                            h.send_header("Cache-Control", "no-cache")
+                            h.end_headers()
+                            self._ev({"role": "assistant", "content": t})
+                        else:
+                            self._ev({"content": t})
+                    except OSError:
+                        pass      # the phone hung up: Claude finishes, nobody reads it
+
+                def end(self, ok: bool):
+                    try:
+                        self._ev({}, "stop" if ok else "length", {"geeg": {"by": "Claude", "pending": False}})
+                        h.wfile.write(b"data: [DONE]\n\n")
+                        h.wfile.flush()
+                    except OSError:
+                        pass
+                    return None
+            return W()
+
         def chat(self, b: dict):
             """A hand-off from the phone obeys the laptop load rule: one at a time, behind any other heavy job, and it
             holds the heavy lock while a model on this laptop works. When the lock stays taken, nothing on the laptop's
@@ -1306,6 +1356,11 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                 while True:
                     held[1] = heavy.room() is None and heavy.take("phone hand-off", HANDOFF)
                     if held[1] or time.time() >= end:
+                        break
+                    h = heavy.other(HANDOFF)
+                    if h and h.get("who") != HANDOFF:
+                        # a build, a test run or a swarm job has the laptop: cfg's live question never waits behind it
+                        # (batch 1: 45 s behind the eval loop). Claude answers, else the phone answers by itself.
                         break
                     time.sleep(0.5)
                 send = self.send
@@ -1376,12 +1431,19 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                              "final": True, "checked_by": lr.get("checked_by") or None}
             if v is None and model == "geeg-auto" and helm is not None and helm.ready():
                 # Claude at the helm (cfg, 2026-12-16): the N30's hand-offs go to it first, local models are the fallback
+                sse = self.sse_writer(f"Claude {helm.conf().get('model')}") if b.get("stream") else None
                 try:
-                    r = helm.complete(with_persona(with_memory(with_cue(msgs, b.get("geeg")), mind, text, getattr(engine, "recall", None)), vault), max(mt, 1024))
+                    r = helm.stream(with_persona(with_memory(with_cue(msgs, b.get("geeg")), mind, text, getattr(engine, "recall", None)), vault),
+                                    sse.text if sse else None, None, max(mt, 1024), 300, "handoff", "low")
                     v = {"id": "h0", "state": "completed", "progress": "completed", "worker": "Claude",
                          "text": r["text"], "error": None, "final": True, "helm_model": r["model"]}
                 except Exception as e:
                     print("helm:", str(e)[:200], flush=True)
+                if sse and sse.opened:      # the words already went out as Claude wrote them (batch 1: one piece after 47.8 s)
+                    if hub and hid:
+                        hub.finish(hid, worker="Claude", model=v.get("helm_model") if v else None, seconds=round(time.time() - t0, 1),
+                                   ok=v is not None, **({} if v else {"note": "Claude stopped mid-answer"}))
+                    return sse.end(v is not None)
             if v is not None:
                 pass
             elif model.startswith("cloud-"):

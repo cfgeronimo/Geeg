@@ -31,6 +31,14 @@ class BatchTest(unittest.TestCase):
         text = b.report(1, {"route": {"ok": False, "error": "HTTPError 401"}, "uptime": {"checks": 2, "answered": 0}})
         self.assertIn("route did not run: HTTPError 401", text)
 
+    def test_steps_wait_for_another_programs_lock_then_say_not_run(self):
+        t = [0.0]
+        seen = iter([{"who": "eval loop", "what": "farm"}, None])
+        self.assertIsNone(b.wait_free(60, lambda s: None, lambda: next(seen), lambda s: t.__setitem__(0, t[0] + s), lambda: t[0]))
+        held = b.wait_free(30, lambda s: None, lambda: {"who": "eval loop"}, lambda s: t.__setitem__(0, t[0] + s), lambda: t[0])
+        self.assertEqual(held["who"], "eval loop")
+        self.assertIsNone(b.wait_free(30, lambda s: None, lambda: {"who": "laptop app hand-off"}))
+
     def test_no_made_up_case_looks_personal(self):
         import screen
         for t, _, _ in b.ROUTE_CASES:
