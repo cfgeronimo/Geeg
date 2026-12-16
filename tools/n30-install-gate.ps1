@@ -11,6 +11,10 @@ $file = Join-Path $Reports "$Commit.json"
 if (-not (Test-Path $file)) { Write-Output "GATE CLOSED: no farm report for $Commit (not tested)"; exit 1 }
 $report = Get-Content $file -Raw | ConvertFrom-Json
 if ($report.commit -ne $Commit) { Write-Output "GATE CLOSED: the report is for $($report.commit)"; exit 1 }
+# The runner writes the report, replays the regression cases, then writes it again. An error or a
+# power cut in between leaves a green file that never saw the replay, so only a report the runner
+# marked as finished ("final": true, written as its very last step) counts.
+if ($report.final -ne $true) { Write-Output "GATE CLOSED: the farm report is not marked final (the run did not finish, or the runner is older than the final field)"; exit 1 }
 if ($report.green -ne $true) {
     $red = @($report.shards | Where-Object { -not $_.green } | ForEach-Object { "shard $($_.index) on $($_.device): $($_.failed -join ', ') $($_.reason)" })
     Write-Output "GATE CLOSED: the farm run was not all green"; $red | ForEach-Object { Write-Output "  $_" }; exit 1
