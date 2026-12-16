@@ -395,7 +395,7 @@ class GuardsTest(unittest.TestCase):
         task = {"task": 7, "type": "shell", "prompt": "ls", "template": "direct",
                 "extra": {"files": [{"name": "in.txt", "text": "x"}]}}
         out = agent.work(task)
-        self.assertIn("packet.json", out["result"])
+        self.assertNotIn("packet.json", out["result"])   # the packet stays in memory, out of the job folder
         self.assertIn("in.txt", out["result"])
         agent.finish(task, agent.WORK / "7")
         self.assertFalse((agent.WORK / "7").exists())
@@ -553,34 +553,15 @@ class WorkMemoryTest(unittest.TestCase):
         self.assertTrue(out["verified"])
         self.assertEqual(n, 1)
 
-    def test_research_reuses_checked_source(self):
+    def test_research_is_refused_until_webgate(self):
         import agent
         agent.CONF = {"llm": "x", "token": "t"}
-        agent.WM_PATH = Path(self.tmp.name) / "phone2.db"
-        url = "https://en.wikipedia.org/wiki/ARM_Cortex-A73"
-        searched, read = [], []
-        agent.web_search = lambda run, q, n=5: searched.append(q) or [
-            {"title": "Cortex-A73", "url": url, "snippet": "s"}, {"title": "Other", "url": "https://b.example/x", "snippet": "s"}]
-        agent.read_page = lambda run, u, limit=1800, q="": read.append(u) or ("text about the core " * 30)
-        agent.Run.llm = lambda self, msgs, max_tokens=700, temperature=0.3: \
-            "Cortex-A73 query" if max_tokens <= 24 else "It was announced in 2016 [1][2].\nSources: [1] [2]"
         self.hub.submit({"type": "research", "prompt": "When was the Cortex-A73 announced?", "worker": "P1",
                          "extra": {"template": "search-read-cite"}})
         p = self.hub.next_for(self.ws[0])
         out = agent.research(agent.Run(), p)
-        self.hub.result(self.ws[0], {"task": p["task"], "ok": True, "verified": out["verified"], "memory": out["memory"]})
-        self.assertTrue(any(m["kind"] == "source" and m["evidence"] == url for m in out["memory"]))
-        # another phone, another research job on the same subject: the checked source comes in its packet
-        agent.web_search = lambda run, q, n=5: []   # search finds nothing this time
-        read.clear()
-        self.hub.submit({"type": "research", "prompt": "Which phones used the Cortex-A73?", "worker": "P2",
-                         "lane": "practice",
-                         "extra": {"template": "search-read-cite"}})
-        p = self.hub.next_for(self.ws[1])
-        self.assertTrue(any(m.get("evidence") == url for m in p["extra"]["memory"]))
-        out = agent.research(agent.Run(), p)
-        self.assertIn(url, read)
-        self.assertIn(url, [s["url"] for s in out["sources"]])
+        self.assertEqual(out["status"], "refused")
+        self.assertFalse(out["ok"] or out["verified"] or out["memory"] or out["sources"])
 
 
 class LightDutyTest(unittest.TestCase):

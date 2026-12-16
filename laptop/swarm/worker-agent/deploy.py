@@ -2,12 +2,15 @@
 
   py deploy.py install P2|all     Termux + Termux:Boot APKs (C:\\Geeg\\downloads\\termux, sha256 checked)
   py deploy.py setup   P2|all     packages + pip tools inside Termux (background; log ~/geeg/setup.log)
-  py deploy.py agent   P2|all     agent files, token, laptop ssh key, Termux:Boot script, root grant; start
+  py deploy.py agent   P2|all     agent files, token, laptop ssh key, Termux:Boot script; start (no root grant)
   py deploy.py status  P2|all     setup log tail, agent alive, sshd alive
 
 Undo per phone: `pm uninstall com.termux.boot com.termux` removes all of it (Termux keeps everything in
-its own app data). The root grant for Termux is a Magisk policy: `magisk --sqlite "DELETE FROM policies
-WHERE uid=<termux uid>"`. Never touches the N30 (provision.adb refuses it).
+its own app data). Termux gets no root: deploy never writes a Magisk policy, removes any old Termux row
+(`magisk --sqlite "DELETE FROM policies WHERE uid=<termux uid>"`) and stops if one is still there.
+Ports (design D27): adb reverse holds exactly tcp:8771 (coordinator) and tcp:8772 (webgate), read back
+after setting; never the laptop app's or the laptop model's port. Only serials in workers.json, never
+the N30 (provision.adb refuses it too).
 """
 from __future__ import annotations
 
@@ -27,7 +30,39 @@ APK_SHA = {"termux-app-0.118.3-arm64.apk": "72fdb596045116bf5ba1b5bdf5b26fddb9ac
            "termux-boot-0.8.1.apk": "97e6d336f05b59f7cb25e8efa7173e0a6e665f3022b75c6d55a69b6399ecacc8"}
 H = "/data/data/com.termux/files/home"
 SSH_KEY = Path(r"C:\Geeg\ssh\geeg_workers")  # laptop key for sshd on the phones (USB only)
-COORD_PORT = int(os.environ.get("GEEG_SWARM_PORT", "8770"))  # same variable as the coordinator
+COORD_PORT, WEBGATE_PORT = 8771, 8772  # constants (D27): not GEEG_SWARM_PORT, which once pointed at 8770
+REVERSE = {f"tcp:{COORD_PORT}", f"tcp:{WEBGATE_PORT}"}
+N30 = "de55e241"
+
+
+def worker_serial(s: str) -> str:
+    """Only a serial listed in workers.json, and never the N30."""
+    if s == N30 or s in getattr(p, "FORBIDDEN", ()):
+        raise PermissionError("refusing the N30")
+    if s not in {w["serial"] for w in p.load_workers().values()}:
+        raise PermissionError(f"{s} is not a worker in workers.json")
+    return s
+
+
+def reverse_ports(s: str) -> dict:
+    """adb reverse set to exactly {8771, 8772}, then read back; anything else stops the deploy."""
+    worker_serial(s)
+    p.adb(s, "reverse", "--remove-all", check=False)
+    for port in sorted(REVERSE):
+        p.adb(s, "reverse", port, port)
+    got = {ln.split()[1] for ln in p.adb(s, "reverse", "--list", check=False).splitlines() if len(ln.split()) >= 3}
+    if got != REVERSE:
+        raise RuntimeError(f"adb reverse is {sorted(got)}, expected exactly {sorted(REVERSE)}")
+    return {"reverse": sorted(got)}
+
+
+def no_root(s: str, u: str) -> dict:
+    """Termux has no Magisk grant: remove an old row, then check none is left."""
+    p.su(s, f"magisk --sqlite \"DELETE FROM policies WHERE uid={int(u)}\"", check=False)
+    left = p.su(s, f"magisk --sqlite \"SELECT uid FROM policies WHERE uid={int(u)}\"", check=False).strip()
+    if left:
+        raise RuntimeError(f"Termux uid {u} still has a Magisk policy row: not starting the agent")
+    return {"root": "none"}
 
 
 def uid(s: str) -> str:
@@ -54,7 +89,7 @@ def tx(s: str, script_rel: str, background: bool = False, timeout: int = 600, li
 
 
 def cmd_install(wid: str, w: dict) -> dict:
-    s = w["serial"]
+    s = worker_serial(w["serial"])
     out = {}
     for name, sha in APK_SHA.items():
         f = APKS / name
@@ -82,7 +117,7 @@ def cmd_install(wid: str, w: dict) -> dict:
 
 
 def cmd_setup(wid: str, w: dict) -> dict:
-    s = w["serial"]
+    s = worker_serial(w["serial"])
     put_home(s, HERE / "setup-termux.sh", "geeg/setup.sh", "700")
     big = int(json.loads((p.GEEG_ROOT / "workers" / wid / "serve.json").read_text()).get("cpumask") or "f0", 16)
     tx(s, "geeg/setup.sh", background=True, little=f"{0xff & ~big:02x}")
@@ -90,7 +125,7 @@ def cmd_setup(wid: str, w: dict) -> dict:
 
 
 def cmd_agent(wid: str, w: dict) -> dict:
-    s = w["serial"]
+    s = worker_serial(w["serial"])
     u = uid(s)
     for f in ("agent.py", "workmem.py", "../ctxjobs.py", "start-geeg.sh"):
         put_home(s, HERE / f, f"geeg/{Path(f).name}", "700")
@@ -108,22 +143,19 @@ def cmd_agent(wid: str, w: dict) -> dict:
         raise RuntimeError(f"missing {SSH_KEY}.pub (ssh-keygen -t ed25519 -N '' -f {SSH_KEY})")
     put_home(s, SSH_KEY.with_suffix(".pub"), ".ssh/authorized_keys", "600")
     p.su(s, f"chmod 700 {H}/.ssh")
-    # root for the logged `root` tool: Magisk policy 2 = allow, logging on
-    p.su(s, f"magisk --sqlite \"REPLACE INTO policies (uid,policy,until,logging,notification) "
-            f"VALUES({u},2,0,1,0)\"", check=False)
-    # phone -> laptop coordinator over USB
-    p.adb(s, "reverse", f"tcp:{COORD_PORT}", f"tcp:{COORD_PORT}", check=False)
+    done = no_root(s, u)
+    done.update(reverse_ports(s))  # phone -> laptop coordinator and webgate over USB, nothing else
     p.adb(s, "forward", f"tcp:{19020 + int(wid[1:])}", "tcp:8022", check=False)
     p.su(s, f"pkill -u {u} -f [g]eeg/agent.py", check=False)
     p.adb(s, "push", str(HERE / "geeg-agent.sh"), "/data/local/tmp/geeg-agent.sh")
     p.su(s, "cat /data/local/tmp/geeg-agent.sh > /data/adb/service.d/geeg-agent.sh && rm /data/local/tmp/geeg-agent.sh && "
             "chmod 755 /data/adb/service.d/geeg-agent.sh")
     tx(s, "geeg/start-geeg.sh", background=True)
-    return {"id": wid, "agent": "started", "ssh": f"ssh -p {19020 + int(wid[1:])} -i {SSH_KEY} 127.0.0.1"}
+    return {"id": wid, "agent": "started", **done, "ssh": f"ssh -p {19020 + int(wid[1:])} -i {SSH_KEY} 127.0.0.1"}
 
 
 def cmd_status(wid: str, w: dict) -> dict:
-    s = w["serial"]
+    s = worker_serial(w["serial"])
     r = p.su(s, f"tail -3 {H}/geeg/setup.log 2>/dev/null; grep -E 'PIP_(OK|FAIL)' {H}/geeg/setup.log 2>/dev/null | tr '\\n' ' '; "
                 f"echo; pgrep -f [g]eeg/agent.py >/dev/null && echo agent:up || echo agent:down; "
                 f"pgrep -f [s]shd >/dev/null && echo sshd:up || echo sshd:down", check=False)

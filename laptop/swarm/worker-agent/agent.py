@@ -1,17 +1,18 @@
 """Geeg worker agent. Runs in Termux on each worker phone (started by Termux:Boot).
 
-Pulls tasks from the laptop coordinator (over USB, adb reverse -> 127.0.0.1:8770), works them with the
+Pulls tasks from the laptop coordinator (over USB, adb reverse -> 127.0.0.1:8771), works them with the
 phone's own llama-server (127.0.0.1:8092) and a few tools, logs every task to ~/geeg/log.db and sends
-the log back. Standard library only; uses ddgs / trafilatura when they are installed.
+the log back. Standard library only.
 
-Tools: web_search, read_page, run_python / shell in ~/work/<task>, git (through shell), and `root`
-(su -c, logged with the command) for device-level tests.
+Tools: run_python in ~/work/<task>; a plain shell only for cfg's own device tests (switch worker_shell_task, off).
+Nothing runs as root (no su), and the agent itself opens no web page: research jobs are refused until the web goes
+through the laptop's webgate (SWARM_WORKER_DESIGN.md step 14). The only sockets it opens are 127.0.0.1 (the model
+server and the coordinator).
 Task types and their templates (the coordinator picks the template and learns which works best):
-  research: search-read-cite | snippets-cite     coding: write-test-fix | write-run     shell: direct
+  coding: write-test-fix | write-run     reasoning     check     *_part     shell: direct (switch)
 """
 from __future__ import annotations
 
-import html
 import json
 import os
 import re
@@ -44,12 +45,25 @@ def note_budget() -> int:
         try:
             m = served_model() if ROUTER else None
             req = urllib.request.Request(CONF["llm"] + "/props" + (f"?model={urllib.parse.quote(m)}" if m else ""), headers={"Authorization": f"Bearer {CONF['token']}"})
-            with urllib.request.urlopen(req, timeout=5) as r:
+            with _open(req, timeout=5) as r:
                 p = json.loads(r.read())
             _N_CTX.append(int(p.get("default_generation_settings", {}).get("n_ctx") or p.get("n_ctx") or 0))
         except Exception:
             return NOTE_BUDGET
     return int(_N_CTX[0] * 0.10 * 4) if _N_CTX[0] else NOTE_BUDGET
+
+
+def switch(task: dict, name: str) -> bool:
+    """A phone-side switch from the job packet ("switches", or "extra"."switches"); every switch is off unless the
+    packet turns it on."""
+    sw = task.get("switches") or (task.get("extra") or {}).get("switches") or {}
+    return sw.get(name) is True
+
+
+def writes_memory(task: dict) -> bool:
+    """A phone writes its own work memory only when neither worker_profile nor memory_off says no (design D1): under
+    worker_profile only laptop-verified items reach the pool, through laptop code."""
+    return not (switch(task, "worker_profile") or (task.get("extra") or {}).get("memory_off") or task.get("memory_off"))
 
 
 def memory_for(task: dict, kinds, query: str, limit: int = 3) -> list[dict]:
@@ -61,11 +75,12 @@ def memory_for(task: dict, kinds, query: str, limit: int = 3) -> list[dict]:
         return []
     items = list(x.get("memory") or [])
     states = ("trial", "proven") if task.get("lane") == "practice" else ("proven",)  # 7.9: trial only in practice
-    wm = workmem.WorkMemory(WM_PATH)
-    try:
-        items += wm.search(query, kinds, limit, ttype=task.get("type"), states=states)
-    finally:
-        wm.close()
+    if writes_memory(task):  # under worker_profile the packet's lessons are all: no local work memory, read or written
+        wm = workmem.WorkMemory(WM_PATH)
+        try:
+            items += wm.search(query, kinds, limit, ttype=task.get("type"), states=states)
+        finally:
+            wm.close()
     seen, out, size = set(), [], 0
     budget = note_budget()
     for it in workmem.scrub(items):
@@ -143,7 +158,6 @@ def bare_code(code: str) -> str:
 
 WORK = HOME / "work"
 DB = HOME / "geeg" / "log.db"
-UA = "Mozilla/5.0 (Linux; Android 10) geeg-worker"
 
 
 # ---------- model choice (router mode) ----------
@@ -160,7 +174,7 @@ def served_model() -> str | None:
     name = None
     try:
         req = urllib.request.Request(CONF["llm"] + "/models", headers={"Authorization": f"Bearer {CONF['token']}"})
-        with urllib.request.urlopen(req, timeout=5) as r:
+        with _open(req, timeout=5) as r:
             data = json.loads(r.read()).get("data") or []
         loaded = [m["id"] for m in data if isinstance(m.get("status"), dict) and m["status"].get("value") == "loaded"]
         name = loaded[0] if loaded else None
@@ -189,12 +203,25 @@ def router_said(e) -> bool:
 
 
 # ---------- plumbing ----------
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
+
+
+def _open(req, timeout: float):
+    """Every request the agent makes goes through here, and only to this phone's own loopback (the model server, and
+    the coordinator through adb reverse). Anything else is refused before a socket opens."""
+    url = req.full_url if isinstance(req, urllib.request.Request) else str(req)
+    u = urllib.parse.urlsplit(url)
+    if u.scheme != "http" or u.hostname not in LOCAL_HOSTS:
+        raise PermissionError(f"refused: the agent only talks to 127.0.0.1, not {u.scheme}://{u.hostname}")
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
 def post(url: str, body: dict, token: str | None = None, timeout: float = 30) -> dict:
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
                                  headers={"Content-Type": "application/json"})
     if token:
         req.add_header("Authorization", f"Bearer {token}")
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with _open(req, timeout=timeout) as r:
         return json.loads(r.read() or b"{}")
 
 
@@ -277,7 +304,7 @@ def llm_stream(body: dict, poll, every: float = 3.0, timeout: float = 900, wait_
                                      method="POST", headers={"Content-Type": "application/json",
                                                              "Authorization": f"Bearer {CONF['token']}"})
         try:
-            r = urllib.request.urlopen(req, timeout=timeout)
+            r = _open(req, timeout=timeout)
         except urllib.error.URLError as e:
             if not ROUTER and router_said(e):
                 body = with_model(body)
@@ -386,98 +413,10 @@ class Run:
         return r["choices"][0]["message"]["content"] or ""
 
 
-def fetch(url: str, timeout: float = 20) -> str:
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read(2_000_000).decode(r.headers.get_content_charset() or "utf-8", errors="replace")
-
-
-def strip_html(s: str) -> str:
-    s = re.sub(r"(?is)<(script|style|noscript|svg|nav|footer|header).*?</\1>", " ", s)
-    s = re.sub(r"(?s)<[^>]+>", " ", s)
-    return re.sub(r"\s+", " ", html.unescape(s)).strip()
-
-
-# ---------- tools ----------
-def web_search(run: Run, q: str, n: int = 5) -> list[dict]:
-    run.tool("web_search", q)
-    try:
-        from ddgs import DDGS  # type: ignore
-        return [{"title": r.get("title", ""), "url": r.get("href", ""), "snippet": r.get("body", "")}
-                for r in DDGS().text(q, max_results=n)]
-    except Exception:
-        pass
-    page = fetch("https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": q}))
-    out = []
-    for m in re.finditer(r'(?s)class="result__a" href="([^"]+)"[^>]*>(.*?)</a>.*?class="result__snippet"[^>]*>(.*?)</a>', page):
-        url = m.group(1)
-        if "uddg=" in url:
-            url = urllib.parse.unquote(url.split("uddg=")[1].split("&")[0])
-        out.append({"title": strip_html(m.group(2)), "url": url, "snippet": strip_html(m.group(3))})
-        if len(out) >= n:
-            break
-    if not out:  # DuckDuckGo may answer with a bot check: use Wikipedia's public search API instead
-        run.tool("web_search_fallback", "wikipedia")
-        try:
-            hits = []
-            for qq in wiki_queries(q):  # a whole sentence finds nothing there: try its key words
-                d = json.loads(fetch("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
-                    {"action": "query", "list": "search", "srsearch": qq, "srlimit": n, "format": "json"})))
-                hits = d.get("query", {}).get("search", [])
-                if hits:
-                    break
-            for r in hits:
-                t = r.get("title", "")
-                out.append({"title": t, "url": "https://en.wikipedia.org/wiki/" + urllib.parse.quote(t.replace(" ", "_")),
-                            "snippet": strip_html(r.get("snippet", ""))})
-        except Exception as e:
-            run.tool("web_search_failed", str(e)[:200])
-    return out
-
-
-WIKI_STOP = set("""a an the of to in on for and or by with from at as is are was were be been it its this that
-these those what which who whom when where why how many much year years find then write python script compute
-computes computing how before after did does do announce announced release released first number tell me give""".split())
-
-
-def wiki_queries(q: str) -> list[str]:
-    """The sentence, then its key words (names, model numbers), then the most specific of those."""
-    words = [w for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-\.]*", q) if w.lower() not in WIKI_STOP
-             and not re.fullmatch(r"(19|20)\d\d", w)]
-    key = [w for w in words if any(c.isdigit() for c in w) or w[:1].isupper()]
-    out = [q, " ".join(words), " ".join(key), " ".join(sorted(key, key=lambda w: -sum(c.isdigit() for c in w))[:2])]
-    return [x for i, x in enumerate(out) if x.strip() and x not in out[:i]]
-
-
-def best_window(txt: str, q: str, limit: int) -> str:
-    """The part of a long page that mentions the query words most, so the answer isn't cut off."""
-    if len(txt) <= limit or not q:
-        return txt[:limit]
-    words = {w for w in re.findall(r"[a-z0-9]{3,}", q.lower())}
-    low, best, at = txt.lower(), -1.0, 0
-    weight = {w: 1 / (1 + low.count(w)) for w in words}  # rare words (like a model number) count most
-    for i in range(0, len(txt) - limit + 1, limit // 4):
-        n = sum(weight[w] * min(low.count(w, i, i + limit), 3) for w in words)
-        if n > best:
-            best, at = n, i
-    return txt[at:at + limit]
-
-
-def read_page(run: Run, url: str, limit: int = 1800, q: str = "") -> str:
-    run.tool("read_page", url)
-    try:
-        import trafilatura  # type: ignore
-        txt = trafilatura.extract(trafilatura.fetch_url(url) or "") or ""
-        if txt:
-            return best_window(txt, q, limit)
-    except Exception:
-        pass
-    return best_window(strip_html(fetch(url)), q, limit)
-
-
-def shell(run: Run, cmd: str, cwd: Path, timeout: int = 120, root: bool = False) -> tuple[int, str]:
-    run.tool("root" if root else "shell", cmd)
-    argv = ["su", "-c", cmd] if root else ["bash", "-lc", cmd]
+def shell(run: Run, cmd: str, cwd: Path, timeout: int = 120) -> tuple[int, str]:
+    """A plain shell as the Termux user. Never root: there is no su path in the agent."""
+    run.tool("shell", cmd)
+    argv = ["bash", "-lc", cmd]
     try:
         p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout)
         return p.returncode, (p.stdout + p.stderr)[-4000:]
@@ -496,52 +435,14 @@ def run_python(run: Run, code: str, cwd: Path, timeout: int = 60) -> tuple[int, 
 
 
 # ---------- templates ----------
+REFUSED_RESEARCH = "research is off: the web goes only through the laptop's webgate (design step 14)"
+
+
 def research(run: Run, task: dict) -> dict:
-    q = task["prompt"]
-    query = run.llm([{"role": "user", "content": f"Write one short web search query (max 8 words) for: {q}\nOnly the query."}],
-                    max_tokens=24).strip().strip('"').splitlines()[0][:120] or q[:120]
-    known = [m for m in memory_for(task, ("source",), q + " " + query) if m["evidence"].startswith("http")]
-    if known:
-        run.tool("work_memory", f"{len(known)} checked sources")
-    hits = [{"title": m["topic"], "url": m["evidence"], "snippet": m["text"][:300]} for m in known]
-    hits += [h for h in web_search(run, query, 6) if h["url"] not in {k["evidence"] for k in known}]
-    sources = []
-    if task["template"] == "search-read-cite":
-        for h in hits:
-            if len(sources) >= 3:
-                break
-            try:
-                txt = read_page(run, h["url"], q=query + " " + q)
-                if len(txt) > 200:
-                    sources.append({"title": h["title"], "url": h["url"], "text": txt})
-            except Exception as e:
-                run.tool("read_page_failed", f"{h['url']} {e}"[:200])
-    if not sources:  # snippets-cite, or every page failed
-        sources = [{"title": h["title"], "url": h["url"], "text": h["snippet"]} for h in hits[:5] if h["snippet"]]
-    if not sources:  # never let the model answer from memory and invent citations
-        return {"ok": False, "verified": False, "result": f"no search results for: {query}", "sources": [],
-                "check": "0 sources"}
-    for src in sources:  # drop the page's own footnote marks like [ 53 ] so they aren't mistaken for ours
-        src["text"] = re.sub(r"\[\s*(\d+|[a-z]|citation needed|edit)\s*\]", "", src["text"])
-    ctx = "\n\n".join(f"[{i}] {s['title']} ({s['url']})\n{s['text']}" for i, s in enumerate(sources, 1))
-    ans = run.llm([{"role": "system", "content": "You answer from the given sources only. Cite them inline as [1], [2]. "
-                    "Be concise: 5-10 sentences. End with a 'Sources:' list of the numbers and URLs you used."},
-                   {"role": "user", "content": f"Task: {q}\n\nSources:\n{ctx}"}], max_tokens=600)
-    body = re.split(r"(?im)^\W*sources\W*$|\bSources:", ans)[0]  # the list at the end is not a citation
-    cited = {int(n) for n in re.findall(r"\[(\d+)\]", body) if 0 < int(n) <= len(sources)}
-    learned = []
-    if len(cited) >= 2:  # sources that backed a verified answer
-        day = time.strftime("%Y-%m-%d")
-        learned = [{"kind": "source", "evidence": sources[n - 1]["url"], "topic": sources[n - 1]["title"][:200],
-                    "text": f"Checked {day}: confirmed facts for '{q[:200]}'. Reliability: cited in a verified "
-                            f"answer ({'encyclopedia' if 'wikipedia.org' in sources[n - 1]['url'] else 'web page'})."}
-                   for n in sorted(cited)]
-        learned.append({"kind": "finding", "topic": q[:200], "text": body.strip()[:600],
-                        "evidence": " ".join(sources[n - 1]["url"] for n in sorted(cited))[:300]})
-        learned = remember(learned, "research")
-    return {"ok": bool(ans.strip()), "verified": len(cited) >= 2, "result": ans, "memory": learned,
-            "sources": [{"n": i, "title": s["title"], "url": s["url"]} for i, s in enumerate(sources, 1)],
-            "check": f"{len(cited)} of {len(sources)} sources cited"}
+    """Refused, not degraded: no search, no page read, no answer from the model's memory with made-up citations."""
+    run.tool("refused", "research")
+    return {"ok": False, "verified": False, "status": "refused", "result": REFUSED_RESEARCH, "sources": [],
+            "memory": [], "check": "refused"}
 
 
 CODE_RE = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.S)
@@ -611,7 +512,7 @@ def coding(run: Run, task: dict, cwd: Path) -> dict:
             break
         first_err = first_err or (out.strip().splitlines() or [""])[-1][:300]
         msgs += [{"role": "assistant", "content": reply},
-                 {"role": "user", "content": f"It failed (exit {rc}). Output:\n{out[-1500:]}\nFix it: the code, or the test if its expected value is wrong. Same rules."}]
+                 {"role": "user", "content": f"It failed (exit {rc}). Output:\n{out[-1500:]}\nFix the code only: keep every assert exactly as it is. Same rules."}]
     passed = rc == 0 and "ALL TESTS PASSED" in out and "assert" in code
     hidden = (task.get("extra") or {}).get("hidden_tests")
     if hidden:  # tests the model never saw: they decide `verified`
@@ -630,7 +531,9 @@ def coding(run: Run, task: dict, cwd: Path) -> dict:
     learned = []
     topic = task["prompt"][:150]
     ev = "hidden tests" if hidden else "own tests"
-    if passed:  # only what passed its tests is worth remembering
+    if not writes_memory(task):
+        pass  # worker_profile or memory_off: no self-written memory at all
+    elif passed:  # only what passed its tests is worth remembering
         if first_err:
             learned.append({"kind": "fix", "topic": topic, "evidence": ev,
                             "text": f"Error: {first_err[:150]}\nFixed code that passed:\n{bare_code(code)}"})
@@ -642,7 +545,7 @@ def coding(run: Run, task: dict, cwd: Path) -> dict:
         if err and seen_before(topic + err):
             learned.append({"kind": "failed", "topic": topic, "evidence": ev,
                             "text": f"Did not work (failed twice): {err}\nTried:\n{bare_code(code)[:300]}"})
-    learned = remember(learned, "coding")
+    learned = remember(learned, "coding") if learned else []
     return {"ok": rc == 0, "verified": passed, "result": f"exit {rc}\n{out[-2000:]}", "memory": learned,
             "files": [{"name": "main.py", "text": code[:20000]}], "check": "tests ran and passed" if passed else "tests failed"}
 
@@ -824,9 +727,10 @@ def reasoning(run: Run, task: dict) -> dict:
 
 
 def multistep(run: Run, task: dict, cwd: Path) -> dict:
-    """search -> read -> write and run a script with what was found -> summary with the source."""
+    """search -> read -> write and run a script with what was found -> summary with the source. Refused while
+    research is (it starts with a search)."""
     found = research(run, dict(task, template="search-read-cite"))
-    if not found.get("sources"):
+    if found.get("status") == "refused" or not found.get("sources"):
         return found
     code_task = dict(task, template="write-test-fix", prompt=(
         f"{task['prompt']}\n\nWhat the web search found:\n{found['result'][:1500]}\n\n"
@@ -840,7 +744,12 @@ def multistep(run: Run, task: dict, cwd: Path) -> dict:
 
 
 def shell_task(run: Run, task: dict, cwd: Path) -> dict:
-    rc, out = shell(run, task["prompt"], cwd, timeout=300, root=task.get("root", False))
+    """cfg's own device tests only, behind worker_shell_task (off). A "root" flag in the task is ignored: nothing in
+    the agent runs as root."""
+    if not switch(task, "worker_shell_task"):
+        run.tool("refused", "shell")
+        return {"ok": False, "verified": False, "status": "refused", "result": "shell jobs are off (worker_shell_task)"}
+    rc, out = shell(run, task["prompt"], cwd, timeout=300)
     return {"ok": rc == 0, "verified": rc == 0, "result": f"exit {rc}\n{out}"}
 
 
@@ -879,8 +788,7 @@ def work(task: dict) -> dict:
     WANT_MODEL[:] = [w for w in [(task.get("extra") or {}).get("want_model")] if w]
     task["_used"] = []  # work-memory items this job used (shared with sub-steps)
     cwd = WORK / str(task["task"])
-    cwd.mkdir(parents=True, exist_ok=True)
-    (cwd / "packet.json").write_text(json.dumps(task))  # what this job was given; removed by finish()
+    cwd.mkdir(parents=True, exist_ok=True)  # the packet stays in memory: job code never sees it in its folder
     for fl in (task.get("extra") or {}).get("files") or []:  # task files from the packet
         name = re.sub(r"[^A-Za-z0-9._-]", "_", str(fl.get("name", "")))[:100].lstrip(".") or "file"
         (cwd / name).write_text(str(fl.get("text", "")))
@@ -926,7 +834,7 @@ def work(task: dict) -> dict:
 def llm_up() -> bool:
     try:
         req = urllib.request.Request(CONF["llm"] + "/health", headers={"Authorization": f"Bearer {CONF['token']}"})
-        with urllib.request.urlopen(req, timeout=5) as r:
+        with _open(req, timeout=5) as r:
             return json.loads(r.read()).get("status") == "ok"
     except Exception:
         return False
