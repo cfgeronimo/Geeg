@@ -90,6 +90,59 @@ class OneFile:
         self.srv.server_close()
 
 
+COPY_LOCK = Path(r"C:\Geeg\wifi-copy.lock")   # one Wi-Fi copy at a time across every process (stager, runs)
+
+
+class CopyLock:
+    """Cross-process: a file with the holder's pid; a dead holder's lock is taken over."""
+
+    def __init__(self, path: Path = COPY_LOCK, wait_s: float = 7200):
+        self.path, self.wait_s = path, wait_s
+
+    def __enter__(self):
+        import os
+        end = time.time() + self.wait_s
+        while True:
+            try:
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(fd, str(os.getpid()).encode())
+                os.close(fd)
+                return self
+            except FileExistsError:
+                try:
+                    pid = int(self.path.read_text() or 0)
+                except (OSError, ValueError):
+                    pid = 0
+                if pid and not _alive(pid):
+                    self.path.unlink(missing_ok=True)
+                    continue
+                if time.time() > end:
+                    raise TimeoutError("Wi-Fi copy lock")
+                time.sleep(5)
+
+    def __exit__(self, *a):
+        self.path.unlink(missing_ok=True)
+
+
+def _alive(pid: int) -> bool:
+    import subprocess
+    out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True,
+                         creationflags=0x08000000).stdout
+    return str(pid) in out
+
+
+def free_port(start: int = PORT, tries: int = 10) -> int:
+    import socket
+    for port in range(start, start + tries):
+        with socket.socket() as so:
+            try:
+                so.bind((HOST, port))
+                return port
+            except OSError:
+                continue
+    return start
+
+
 def has(p, serial: str, name: str, sha: str) -> bool:
     out = str(p.su(serial, f"[ -f {DIR}/{name} ] && sha256sum {DIR}/{name}", check=False, timeout=600))
     return out.split()[:1] == [sha]
@@ -104,18 +157,29 @@ def copy_to(wid: str, local: Path, p=None, make_worker=None, server=OneFile) -> 
     s, name, sha = w["serial"], local.name, sha_of(local)
     if has(p, s, name, sha):
         return {"id": wid, "file": name, "sha256": sha, "copied": False, "ok": True}
+    # already on the phone as a serving model: link it in, no copy
+    out = str(p.su(s, f"[ -f /data/geeg/models/{name} ] && sha256sum /data/geeg/models/{name}", check=False, timeout=600))
+    if out.split()[:1] == [sha]:
+        p.su(s, f"mkdir -p {DIR}; ln /data/geeg/models/{name} {DIR}/{name} 2>/dev/null || cp /data/geeg/models/{name} {DIR}/{name}",
+             check=False, timeout=600)
+        if has(p, s, name, sha):
+            (make_worker or wb.Worker)(wid, w).undo(f"eval model {name} linked from models", f"rm -f {DIR}/{name}")
+            return {"id": wid, "file": name, "sha256": sha, "copied": False, "linked": True, "ok": True}
     free_kb = int((str(p.su(s, "df -k /data | tail -1", check=False)).split() or ["", "", "", "0"])[3] or 0)
     if free_kb * 1024 < local.stat().st_size + 2 * 1024 ** 3:
         return {"id": wid, "file": name, "ok": False, "why": "not enough room on the phone"}
     (make_worker or wb.Worker)(wid, w).undo(f"eval model {name} over Wi-Fi", f"rm -f {DIR}/{name}")
-    srv = server(local)
-    t0 = time.time()
-    try:
-        p.su(s, f"mkdir -p {DIR}; chmod 700 {DIR}; LD_LIBRARY_PATH={TX}/lib {TX}/bin/curl -sf --max-time 1800 "
-                f"-o {DIR}/{name}.part {srv.url}", check=False, timeout=1900)
-    finally:
-        srv.stop()
-    secs = round(time.time() - t0)
+    with (CopyLock() if server is OneFile else _NoLock()):
+        if has(p, s, name, sha):  # another process copied it while this one waited
+            return {"id": wid, "file": name, "sha256": sha, "copied": False, "ok": True}
+        srv = server(local, port=free_port()) if server is OneFile else server(local)
+        t0 = time.time()
+        try:
+            p.su(s, f"mkdir -p {DIR}; chmod 700 {DIR}; LD_LIBRARY_PATH={TX}/lib {TX}/bin/curl -sf --max-time 1800 "
+                    f"-o {DIR}/{name}.part {srv.url}", check=False, timeout=1900)
+        finally:
+            srv.stop()
+        secs = round(time.time() - t0)
     out = str(p.su(s, f"sha256sum {DIR}/{name}.part 2>/dev/null", check=False, timeout=600))
     if out.split()[:1] != [sha]:
         p.su(s, f"rm -f {DIR}/{name}.part", check=False)
@@ -123,6 +187,14 @@ def copy_to(wid: str, local: Path, p=None, make_worker=None, server=OneFile) -> 
     p.su(s, f"mv {DIR}/{name}.part {DIR}/{name}; chmod 644 {DIR}/{name}", check=False)
     mbs = round(local.stat().st_size / 1e6 / max(secs, 1), 1)
     return {"id": wid, "file": name, "sha256": sha, "copied": True, "ok": True, "s": secs, "MB_s": mbs}
+
+
+class _NoLock:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
 
 
 def place(p, serial: str, name: str, dest_dir: str, owner: str | None = None, ctx_dir: str | None = None) -> bool:
