@@ -19,6 +19,11 @@ class OnPhoneClient(
     private val files: PhoneModelFiles,
     /** The system messages for a conversation: the plain local prompt unless "Smart conversation" is on. */
     private val system: suspend (List<ChatMessage>) -> List<String> = { listOf(LOCAL_SYSTEM_PROMPT) },
+    /**
+     * The system messages for [warm]: the same, except that it must not use up anything given once,
+     * such as a due reminder, since nobody reads a warm-up's answer.
+     */
+    private val warmSystem: suspend (List<ChatMessage>) -> List<String> = system,
 ) : ChatClient {
 
     /**
@@ -28,7 +33,7 @@ class OnPhoneClient(
     suspend fun warm(model: String, messages: List<ChatMessage>) {
         val file = files.fileFor(PhoneModel.byId(model)) ?: return
         val next = messages + ChatMessage(ChatMessage.Role.USER, app.geeg.local.PhoneWarm.NEXT)
-        engine.warmUp(file, PhonePrompt.build(system(next), recent(next).map { roleOf(it) to it.text }))
+        engine.warmUp(file, PhonePrompt.build(warmSystem(next), recent(next).map { roleOf(it) to it.text }))
     }
 
     override suspend fun complete(model: String, messages: List<ChatMessage>, apiKey: ApiKey): ProviderResult {

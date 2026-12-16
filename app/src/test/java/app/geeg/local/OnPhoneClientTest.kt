@@ -92,7 +92,7 @@ class OnPhoneClientTest {
     fun theChangingReminderDoesNotBreakTheCacheOfTheHistory() = runTest {
         putModel()
         var turn = 0
-        val smart = OnPhoneClient(engine, files) { listOf("fixed rules", "Keep in mind: turn ${++turn}") }
+        val smart = OnPhoneClient(engine, files, system = { listOf("fixed rules", "Keep in mind: turn ${++turn}") })
         val u = ChatMessage.Role.USER
         val a = ChatMessage.Role.ASSISTANT
         val first = listOf(ChatMessage(u, "hi"), ChatMessage(a, "Hello."), ChatMessage(u, "write a poem"))

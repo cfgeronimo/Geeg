@@ -65,13 +65,16 @@ class MindLayer(
         return if (due.isEmpty()) reply else "$reply Also, you asked me to remind you: ${due.joinToString("; ")}."
     }
 
-    /** The system messages for the phone model: [extraRules] are added after the base prompt. */
-    suspend fun system(conversation: List<ChatMessage>, extraRules: String = ""): List<String> {
+    /**
+     * The system messages for the phone model: [extraRules] are added after the base prompt. With
+     * [takeDue] false (the warm-up, whose answer nobody reads) due reminders are left for a real turn.
+     */
+    suspend fun system(conversation: List<ChatMessage>, extraRules: String = "", takeDue: Boolean = true): List<String> {
         val s = switches.get()
         val base = (if (s.smartConversation) Persona.PROMPT else LOCAL_SYSTEM_PROMPT) +
             (if (extraRules.isEmpty()) "" else "\n$extraRules")
         if (!s.smartConversation) return listOf(base)
-        val due = if (conversation.isNotEmpty() && s.projectsMemory) intentions?.due().orEmpty() else emptyList()
+        val due = if (takeDue && conversation.isNotEmpty() && s.projectsMemory) intentions?.due().orEmpty() else emptyList()
         val latest = conversation.lastOrNull()?.takeIf { it.role == ChatMessage.Role.USER }?.text
         // A memory question asks the laptop's search first; the phone's keyword matches below always stay.
         val search = recall

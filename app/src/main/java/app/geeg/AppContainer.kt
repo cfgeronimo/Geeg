@@ -72,7 +72,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     val commandRunner = app.geeg.commands.CommandRunner { command -> laptopCommands.named(command) ?: hubRunner.run(command) }
 
     private val phoneEngine = LlamaEngine()
-    private val onPhoneClient by lazy { OnPhoneClient(phoneEngine, phoneModels) { mindLayer.system(it) } }
+    private val onPhoneClient by lazy { OnPhoneClient(phoneEngine, phoneModels, system = { mindLayer.system(it) }, warmSystem = { mindLayer.system(it, takeDue = false) }) }
 
     /** The Geeg Laptop app's URL and phone token (encrypted). Read from files/laptop_link.json once. */
     val laptopLinks = app.geeg.laptop.LaptopLinkStore(

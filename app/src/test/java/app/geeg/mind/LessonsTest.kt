@@ -61,6 +61,21 @@ class LessonsTest {
     }
 
     @Test
+    fun theWarmUpLeavesADueReminderForTheRealAnswer() = runTest {
+        val settings = AssistSettingsStore(store.dataStore)
+        settings.set(settings.get().copy(projectsMemory = true, smartConversation = true))
+        val memory = MemoryItems()
+        val layer = MindLayer(
+            Mind(MemoryProjects(), null, { 1L }, memory), settings, now = { 1L }, memory = memory,
+            intentions = Intentions(memory, { 1L }, { true }),
+        )
+        layer.answer(listOf(ChatMessage(ChatMessage.Role.USER, "remind me to test when I am home")))
+        val talk = listOf(ChatMessage(ChatMessage.Role.USER, "…"))
+        assertFalse(layer.system(talk, takeDue = false).last().contains("test"))
+        assertTrue(layer.system(talk).last().contains("remind cfg (they asked you to): test"))
+    }
+
+    @Test
     fun theLayerRecordsCorrectionsOnlyWhenSwitchedOn() = runTest {
         val settings = AssistSettingsStore(store.dataStore)
         val memory = MemoryItems()
