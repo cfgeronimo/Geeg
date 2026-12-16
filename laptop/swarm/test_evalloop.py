@@ -133,5 +133,84 @@ class TouchedTest(unittest.TestCase):
         self.assertIn("test_evalloop.py", evalloop.touched(["screen.py"]))
 
 
+class SharedStoreTest(unittest.TestCase):
+    """The one results store: evalbrain.py's layout, read as it is."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store, self.root = Path(self.tmp.name) / "evalloop", Path(self.tmp.name) / "out"
+        (self.store / "bank").mkdir(parents=True)
+        (self.store / "runs" / "r1").mkdir(parents=True)
+        cases = [
+            {"id": "t1", "area": "tasks", "set": "dev", "say": "what is the garage code", "expect": {"all": ["4421"]}, "must": True},
+            {"id": "c1", "area": "chat", "set": "dev", "say": "hi there", "rubric": "natural"},
+            {"id": "c2", "area": "chat", "set": "dev", "say": "tell me a joke", "rubric": "natural", "ideal": "A short joke."},
+            {"id": "h1", "area": "chat", "set": "heldout", "say": "how deep are the test shelves", "expect": {"all": ["40"]}},
+            {"id": "x1", "area": "coding", "set": "regression", "say": "reverse a list", "expect": {"any": ["[::-1]"]}},
+        ]
+        (self.store / "bank" / "all.jsonl").write_text("# made up\n" + "".join(json.dumps(c) + "\n" for c in cases))
+        (self.store / "bank" / "rubrics.json").write_text(json.dumps({"natural": {"v": 2, "text": "sounds natural"}}))
+        res = [
+            {"case": "t1", "trial": 0, "phone": "P1", "ms": 900, "answer": "4421", "fixed": "pass"},
+            {"case": "t1", "trial": 1, "phone": "P1", "ms": 900, "answer": "4421", "fixed": "pass"},
+            {"case": "t1", "trial": 2, "phone": "P1", "ms": 900, "answer": "no idea", "fixed": "fail", "cause": "wrong answer"},
+            {"case": "c1", "trial": 0, "phone": "P2", "ms": 500, "answer": "Hey.", "fixed": "open"},
+            {"case": "c2", "trial": 0, "phone": "P2", "ms": 500, "answer": "As an assistant I cannot joke.", "fixed": "open"},
+            {"case": "h1", "trial": 0, "phone": "P3", "ms": 700, "answer": "40 cm", "fixed": "pass"},
+            {"case": "x1", "trial": 0, "phone": "P3", "ms": 0, "answer": "", "fixed": "fail", "cause": "no answer", "error": "timeout"},
+            {"case": "x1", "trial": 1, "phone": "P4", "ms": 800, "answer": "xs[::-1]", "fixed": "pass"},
+        ]
+        (self.store / "runs" / "r1" / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in res))
+        k = evalloop.store_key("c2", "natural", 2, "As an assistant I cannot joke.")
+        (self.store / "verdicts.jsonl").write_text(json.dumps({"key": k, "pass": False, "why": "stiff refusal", "cause": "tone",
+                                                               "corrected": "Why did the test cross the road? To pass."}) + "\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_it(self):
+        cases, results = evalloop.from_store(self.store, "r1")
+        loop = evalloop.Loop(self.root, now=lambda: 1_800_000_000)
+        return loop, loop.run(cases, results, run_id="r1", shared=True)
+
+    def test_the_key_is_the_one_the_brain_side_documents(self):
+        import hashlib
+        want = hashlib.sha256("c1\nnatural\nv2\nhey there".encode()).hexdigest()[:20]
+        self.assertEqual(evalloop.store_key("c1", "natural", 2, "  Hey   THERE "), want)
+
+    def test_verdicts_come_from_the_store_and_must_cases_fail_on_one_bad_trial(self):
+        loop, s = self.run_it()
+        self.assertEqual(s["areas"]["tasks"], {"pass": 0, "fail": 1, "open": 0, "rate": 0.0})      # 2 of 3 is a fail for "must"
+        self.assertEqual(s["areas"]["chat"]["open"], 1)                                             # c1: no verdict yet
+        self.assertEqual(s["areas"]["chat"]["fail"], 1)                                             # c2: Claude's cached verdict
+        self.assertEqual(s["areas"]["coding"]["pass"], 1)                                           # the dropped phone was a flaky trial
+        self.assertEqual(s["flaky_reruns_dropped"], 1)
+        self.assertEqual(dict(s["top_causes"]), {"wrong answer": 1, "tone": 1})
+        self.assertEqual(s["new_tests"], 0)
+        self.assertFalse((self.root / "regression.jsonl").exists())                                 # the bank is the regression set
+        self.assertEqual(s["regression_total"], 1)
+
+    def test_training_takes_the_correction_and_never_a_held_out_case(self):
+        loop, s = self.run_it()
+        tr = {e["case"]: e for e in loop.training()}
+        self.assertEqual(tr["c2"]["messages"][1]["content"], "Why did the test cross the road? To pass.")
+        self.assertEqual(tr["c2"]["source"], "eval-corrected")
+        self.assertIn("x1", tr)
+        self.assertNotIn("h1", tr)
+        self.assertEqual(s["heldout"], 1)
+        self.assertEqual(s["heldout_leaks"], [])
+
+    def test_nothing_is_written_into_the_store_and_a_second_read_replaces_the_run(self):
+        before = sorted(str(p.relative_to(self.store)) for p in self.store.rglob("*"))
+        loop, _ = self.run_it()
+        loop.run(*evalloop.from_store(self.store, "r1"), run_id="r1", shared=True)
+        self.assertEqual(sorted(str(p.relative_to(self.store)) for p in self.store.rglob("*")), before)
+        self.assertEqual(loop.db.execute("SELECT COUNT(*) FROM result WHERE run = 'r1'").fetchone()[0], 8)
+
+    def test_the_command_line_reads_the_store(self):
+        self.assertEqual(evalloop.main(["run", "--store", str(self.store), "--run", "r1", "--root", str(self.root)]), 0)
+        self.assertTrue((self.root / "reports" / "r1.md").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

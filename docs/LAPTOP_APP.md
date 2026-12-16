@@ -606,6 +606,15 @@ cfg, 1:37 AM: Claude is the brain of testing, not the laptop's local model. The 
 - **What never goes to a phone in an archive:** `.gitattributes` marks `laptop/swarm/mind-seed/**` (cfg's starter memory), `laptop/swarm/results/**` and `laptop/swarm/workers.json` as `export-ignore`, so `git archive` leaves them out. The one test that reads the starter memory skips where the folder is absent. A plain `tar` needs its own exclude.
 - **Hand-off notes hold facts, not instructions:** memory items that say how to work (LESSON, SCRIPT, "After Task: ...") are left out of the notes added to a hand-off, because the laptop model acted them out.
 
+
+One results store (plan gap L2). The eval loop keeps its cases, results and Claude's verdicts in the repo folder
+`evalloop/` (`bank/<area>.jsonl`, `runs/<run>/results.jsonl`, `verdicts.jsonl`; written by `evalbrain.py`).
+`python evalloop.py run --store <repo>/evalloop --run <run id>` reads that folder as it is and writes nothing into
+it. The fixed verdict is the result line's own `fixed`, an open answer takes Claude's verdict from the cache by the
+same key, a `must` case fails if one trial fails and any other case goes by majority. The bank's `regression` set is
+the regression set, so no second one is kept. What the code half works out (failure groups, training examples, the
+held-out proof, the short report) stays in `D:\Geeg\testfarm` on the laptop and never goes into git.
+
 ## The careful limits on the laptop model, in code (Dec 16)
 
 cfg, 1:31 AM, after the graphics card cut out 35 to 60 s into full power: no power cap, no heat guard, "just act carefully". The limits live in the one gate every request to the laptop model passes (`chat.Gate`, `chat.careful`):

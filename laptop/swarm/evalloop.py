@@ -27,7 +27,16 @@ A case (one JSON line):  {"id", "area", "prompt" or "turns": [...],
   "ideal": "a corrected answer, when one is known", "held_out": true|false}
 A result (one JSON line): {"case", "phone", "answer", "seconds", "route", "tool", "tool_call", "error", "run", "verdict"}
 
-Everything is kept in one folder (D:\\Geeg\\testfarm on the laptop, or --root): evalloop.db, regression.jsonl,
+One results store, shared with evalbrain.py (the repo folder evalloop/: bank/<area>.jsonl, runs/<run>/results.jsonl,
+verdicts.jsonl). This file reads it as it is and writes nothing into it:
+
+    python evalloop.py run --store ../../evalloop --run 20261216-01
+
+There the fixed verdict is the result line's own "fixed" (evalbrain.fixed wrote it; it is not worked out a second
+time), an open answer takes Claude's verdict from the cache by the same key, a "must" case fails if one trial fails,
+any other case by majority, and the bank's own "regression" set is the regression set (none is copied here).
+
+What this file works out is kept in one folder (D:\\Geeg\\testfarm on the laptop, or --root): evalloop.db, regression.jsonl,
 training.jsonl, heldout.json, reports/<run>.md. Standard library only.
 """
 from __future__ import annotations
@@ -212,7 +221,95 @@ def groups(settled: list[dict]) -> list[dict]:
     return sorted(out, key=lambda g: -g["n"])
 
 
-# ---------- the store ----------
+# ---------- the shared store (evalbrain.py's layout), read only ----------
+def store_key(case_id: str, rubric_id: str, version, answer: str) -> str:
+    """The verdict cache key, the same as evalbrain.key (kept equal by a test)."""
+    norm = re.sub(r"\s+", " ", (answer or "").strip().lower())
+    return hashlib.sha256(f"{case_id}\n{rubric_id}\nv{version}\n{norm}".encode()).hexdigest()[:20]
+
+
+def store_cause(cause: str, area: str, error: bool) -> str:
+    if error or cause in ("no answer", "tests not run"):
+        return "flaky phone"
+    if cause in CAUSES:
+        return cause
+    if cause == "forbidden phrase" and area in ("personality", "chat", "tone"):
+        return "tone"
+    return "wrong answer"
+
+
+def from_store(store: str | Path, run: str) -> tuple[list[dict], list[dict]]:
+    """-> (cases, results) in this file's shapes. Each result carries "verdict_row": the verdict already decided
+    by the store (fixed check, else Claude's cached verdict, else open)."""
+    store = Path(store)
+    cases, raw = [], {}
+    for f in sorted((store / "bank").glob("*.jsonl")):
+        for c in read_lines(f):
+            raw[c["id"]] = c
+            ex = dict(c.get("expect") or {})
+            if c.get("rubric"):
+                ex["rubric"] = c["rubric"]
+            cases.append({"id": c["id"], "area": c.get("area") or "chat", "expect": ex, "ideal": c.get("ideal"),
+                          "held_out": c.get("set") == "heldout", "must": bool(c.get("must")), "set": c.get("set"),
+                          **({"turns": c["turns"]} if isinstance(c.get("turns"), list) else {"prompt": c.get("say") or c.get("prompt") or ""})})
+    try:
+        rub = json.loads((store / "bank" / "rubrics.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        rub = {}
+    vf = store / "verdicts.jsonl"
+    seen = {v["key"]: v for v in (read_lines(vf) if vf.exists() else []) if v.get("key")}
+    results = []
+    for r in read_lines(store / "runs" / run / "results.jsonl"):
+        c = raw.get(r.get("case"))
+        if c is None:
+            continue
+        area, fixed, err = c.get("area") or "chat", r.get("fixed"), bool(r.get("error"))
+        if err or fixed == "fail":
+            v = {"verdict": "fail", "cause": store_cause(str(r.get("cause") or ""), area, err),
+                 "why": str(r.get("error") or r.get("cause") or "")[:160], "by": "checks"}
+        elif fixed == "pass":
+            v = {"verdict": "pass", "cause": None, "why": "", "by": "checks"}
+        else:
+            rid = c.get("rubric")
+            got = seen.get(store_key(c["id"], rid, (rub.get(rid) or {}).get("v"), r.get("answer", ""))) if rid else None
+            if got is None or not isinstance(got.get("pass"), bool):        # not judged yet, or Claude said unknown
+                v = {"verdict": "open", "cause": None, "why": "needs Claude's verdict", "by": "checks"}
+            elif got["pass"]:
+                v = {"verdict": "pass", "cause": None, "why": str(got.get("why") or "")[:160], "by": "claude"}
+            else:
+                v = {"verdict": "fail", "cause": store_cause(str(got.get("cause") or ""), area, False),
+                     "why": str(got.get("why") or "")[:160], "by": "claude",
+                     **({"corrected": got["corrected"].strip()} if isinstance(got.get("corrected"), str) and got["corrected"].strip() else {})}
+        results.append({"case": c["id"], "phone": r.get("phone"), "answer": r.get("answer"), "trial": r.get("trial", 0),
+                        "seconds": r["ms"] / 1000 if isinstance(r.get("ms"), (int, float)) else None, "verdict_row": v})
+    return cases, results
+
+
+def settle_trials(rows: list[dict], must: set[str]) -> list[dict]:
+    """One row per case when a case is run several times on purpose: a "must" case fails if one trial fails,
+    any other case needs a majority of its answered trials. A dropped phone is not an answered trial."""
+    by: dict[str, list[dict]] = {}
+    for r in rows:
+        by.setdefault(r["case"], []).append(r)
+    out = []
+    for cid, rs in by.items():
+        passes = [r for r in rs if r["verdict"] == "pass"]
+        real = [r for r in rs if r["verdict"] == "fail" and r["cause"] != "flaky phone"]
+        flaky = [r for r in rs if r["verdict"] == "fail" and r["cause"] == "flaky phone"]
+        opens = [r for r in rs if r["verdict"] == "open"]
+        if real and (cid in must or len(real) * 2 >= len(passes) + len(real) + len(opens)):
+            pick = real[0]
+        elif opens and not (cid not in must and len(passes) * 2 > len(passes) + len(real) + len(opens)):
+            pick = opens[0]
+        elif passes:
+            pick = passes[0]
+        else:
+            pick = (flaky or rs)[0]
+        out.append(dict(pick, flaky=len(flaky) if pick["verdict"] != "fail" or pick["cause"] != "flaky phone" else 0, seen=len(rs)))
+    return out
+
+
+# ---------- this file's own folder ----------
 class Loop:
     def __init__(self, root: str | Path | None = None, now=time.time):
         self.root, self.now = Path(root) if root else default_root(), now
@@ -329,7 +426,9 @@ class Loop:
         return n
 
     # ----- one run -----
-    def run(self, cases: list[dict], results: list[dict], run_id: str | None = None) -> dict:
+    def run(self, cases: list[dict], results: list[dict], run_id: str | None = None, shared: bool = False) -> dict:
+        """shared = the cases and results come from the shared store (from_store): verdicts are taken as given,
+        trials are settled by the must / majority rule, and no regression file is written here."""
         run_id = run_id or time.strftime("%Y%m%d-%H%M%S", time.localtime(self.now()))
         by_id = {c["id"]: c for c in cases if isinstance(c.get("id"), str)}
         self.freeze(cases)
@@ -338,15 +437,16 @@ class Loop:
             c = by_id.get(rec.get("case"))
             if c is None:
                 continue
-            v = judged(c, rec)
+            v = rec["verdict_row"] if shared and rec.get("verdict_row") else judged(c, rec)
             rows.append({"case": c["id"], "area": c.get("area") or "chat", "phone": rec.get("phone"), "seconds": rec.get("seconds"),
                          "route": rec.get("route"), "answer": clean(rec.get("answer"))[:4000], **v})
+        self.db.execute("DELETE FROM result WHERE run = ?", (run_id,))       # the same run read again replaces itself
         self.db.executemany("INSERT INTO result(run, case_id, area, phone, verdict, cause, why, seconds, route, answer, by) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                             [(run_id, r["case"], r["area"], str(r["phone"] or ""), r["verdict"], r["cause"], r["why"], r["seconds"],
                               r["route"], r["answer"], r["by"]) for r in rows])
-        settled = settle(rows)
+        settled = settle_trials(rows, {c["id"] for c in by_id.values() if c.get("must")}) if shared else settle(rows)
         grps = groups(settled)
-        new_tests = self.add_regression(by_id, grps)
+        new_tests = [] if shared else self.add_regression(by_id, grps)
         train = self.add_training(by_id, settled)
         areas = {}
         for r in settled:
@@ -360,7 +460,8 @@ class Loop:
                    "duplicates_dropped": sum(r["seen"] - 1 - r["flaky"] for r in settled if r["seen"] > 1),
                    "open": sum(1 for r in settled if r["verdict"] == "open"),
                    "groups": grps, "top_causes": [(g["cause"], g["n"]) for g in grps[:3]],
-                   "new_tests": len(new_tests), "regression_total": len(self.regression()),
+                   "new_tests": len(new_tests),
+                   "regression_total": sum(1 for c in by_id.values() if c.get("set") == "regression") if shared else len(self.regression()),
                    "training": train, "heldout": len(self.held()), "heldout_leaks": self.heldout_leaks()}
         self.db.execute("INSERT OR REPLACE INTO run(id, at, cases, results, summary) VALUES(?,?,?,?,?)",
                         (run_id, self.now(), len(by_id), len(rows), json.dumps(summary)))
@@ -424,8 +525,10 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="The eval loop's code half: fixed checks, results store, held-out proof, report.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
-    r.add_argument("--cases", required=True)
-    r.add_argument("--results", required=True)
+    r.add_argument("--cases")
+    r.add_argument("--results")
+    r.add_argument("--store", help="the shared store folder (evalbrain.py's evalloop/); needs --run")
+    r.add_argument("--run")
     r.add_argument("--root")
     r.add_argument("--variants", help="cases written by Claude for the regression set (one JSON line each)")
     h = sub.add_parser("check-heldout")
@@ -441,6 +544,16 @@ def main(argv=None) -> int:
         leaks = loop.heldout_leaks()
         print(json.dumps({"heldout": len(loop.held()), "training": len(loop.training()), "leaks": leaks}))
         return 1 if leaks else 0
+    if a.store:
+        if not a.run:
+            ap.error("--store needs --run")
+        cases, results = from_store(a.store, a.run)
+        s = loop.run(cases, results, run_id=a.run, shared=True)
+        print(json.dumps({k: s[k] for k in ("run", "cases", "answered", "areas", "top_causes", "open", "training", "heldout", "heldout_leaks")}))
+        print(str(loop.root / "reports" / (s["run"] + ".md")), file=sys.stderr)
+        return 1 if s["heldout_leaks"] else 0
+    if not (a.cases and a.results):
+        ap.error("give --cases and --results, or --store and --run")
     if a.variants:
         loop.add_variants(read_lines(a.variants))
     cases = read_lines(a.cases) + [c for c in loop.regression()]
