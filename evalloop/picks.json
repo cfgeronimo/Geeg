@@ -138,9 +138,14 @@
      "median_s": 30.1,
      "n": 6,
      "rate": 0.0
+    },
+    "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
+     "median_s": 27.1,
+     "n": 9,
+     "rate": 0.667
     }
    },
-   "pick": null
+   "pick": "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0"
   },
   "personality": {
    "models": {
@@ -220,6 +225,11 @@
      "median_s": 20.7,
      "n": 14,
      "rate": 0.857
+    },
+    "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
+     "median_s": 42.1,
+     "n": 12,
+     "rate": 0.833
     }
    },
    "pick": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M"
@@ -240,9 +250,14 @@
      "median_s": 19.2,
      "n": 14,
      "rate": 0.714
+    },
+    "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
+     "median_s": 18.3,
+     "n": 12,
+     "rate": 0.75
     }
    },
-   "pick": "Huihui-Qwen3.5-2B-abliterated.Q8_0"
+   "pick": "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0"
   },
   "memory": {
    "models": {
@@ -260,6 +275,11 @@
      "median_s": 29.7,
      "n": 14,
      "rate": 0.0
+    },
+    "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
+     "median_s": 12.4,
+     "n": 2,
+     "rate": 1.0
     }
    },
    "pick": null
@@ -322,9 +342,14 @@
      "median_s": 6.6,
      "n": 7,
      "rate": 0.429
+    },
+    "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
+     "median_s": 38.5,
+     "n": 9,
+     "rate": 0.556
     }
    },
-   "pick": null
+   "pick": "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0"
   },
   "coding": {
    "models": {
@@ -504,6 +529,11 @@
      "median_s": 10.0,
      "n": 7,
      "rate": 0.0
+    },
+    "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
+     "median_s": 24.7,
+     "n": 1,
+     "rate": 0.0
     }
    },
    "pick": null
@@ -524,9 +554,14 @@
      "median_s": 12.0,
      "n": 6,
      "rate": 0.333
+    },
+    "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
+     "median_s": 8.7,
+     "n": 12,
+     "rate": 0.25
     }
    },
-   "pick": null
+   "pick": "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0"
   },
   "tasks": {
    "models": {
@@ -606,9 +641,14 @@
      "median_s": 17.0,
      "n": 2,
      "rate": 1.0
+    },
+    "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
+     "median_s": 17.1,
+     "n": 12,
+     "rate": 0.5
     }
    },
-   "pick": null
+   "pick": "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0"
   }
  },
  "moto g 5G - 2024 4GB": {
