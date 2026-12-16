@@ -103,7 +103,9 @@ def merge(root: Path, run: str) -> dict:
     want = {it["key"] for it in _items(d / "packet.jsonl")}
     cheap = {v["key"]: v for v in eb.lines(d / "verdicts-cheap.jsonl")}
     top = {v["key"]: v for v in eb.lines(d / "verdicts-top.jsonl")}
+    every = int(routes(root).get("audit_every", AUDIT_EVERY))
     out, judge, missing, flips = [], defaultdict(int), [], 0
+    audit = [0, 0]                                   # audited cheap verdicts, of which pass/fail held
     for k in sorted(want):
         v = top.get(k) or cheap.get(k)
         if not v:
@@ -111,12 +113,18 @@ def merge(root: Path, run: str) -> dict:
             continue
         if k in top and k in cheap and _pass(top[k]) != _pass(cheap[k]):
             flips += 1
+        if k in top and k in cheap and cheap[k].get("score") in (0, 1, 3, 4) and every and int(k[:8], 16) % every == 0:
+            audit[0] += 1
+            audit[1] += _pass(top[k]) == _pass(cheap[k])
         judge["top" if k in top else "cheap"] += 1
         out.append({x: v[x] for x in ("key", "score", "why", "tag", "corrected") if x in v})
     if missing:
         raise ValueError(f"{len(missing)} packet items have no verdict yet, e.g. {missing[:3]}")
     eb.dump(d / "verdicts.jsonl", out)
     info = {"judged_by": dict(judge), "escalated_flipped": flips,
+            # for the report's "Workflow and architecture" group: does the cheap judge still hold up?
+            "audit": {"checked": audit[0], "held": audit[1],
+                      "rate": round(audit[1] / audit[0], 3) if audit[0] else None, "floor": routes(root).get("agreement_floor")},
             "est_tokens": {"cheap_in": _est(d / "packet-cheap.jsonl"), "top_in": _est(d / "packet-top.jsonl"),
                            "cheap_out": _est(d / "verdicts-cheap.jsonl"), "top_out": _est(d / "verdicts-top.jsonl"),
                            "card_and_rubrics_once": _est(root / "JUDGE.md") + _est(root / "bank" / "rubrics.json")},
