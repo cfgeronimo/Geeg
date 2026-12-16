@@ -59,6 +59,15 @@ class OnPhoneClientTest {
     }
 
     @Test
+    fun theWindowStartStaysPutForSeveralTurnsSoThePromptCacheHolds() {
+        val all = (0 until 19).map { ChatMessage(ChatMessage.Role.USER, "m$it " + "x".repeat(496 - "m$it ".length + 4)) }
+        val starts = (14..18).map { n -> client.recent(all.take(n)).first().text.substringBefore(' ') }
+        assertEquals(listOf("m6", "m6", "m6", "m6", "m6"), starts)
+        assertEquals("m12", client.recent(all).first().text.substringBefore(' '))
+        assertEquals(all.take(5), client.recent(all.take(5)))
+    }
+
+    @Test
     fun aModelErrorIsAFailureNotACrash() = runTest {
         putModel()
         val failing = OnPhoneClient({ _, _, _ -> error("out of memory") }, files)
