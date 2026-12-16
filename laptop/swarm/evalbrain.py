@@ -565,7 +565,19 @@ def report(root: Path, run: str, prev: str | None = None) -> str:
     else:
         lines_.append(f"- **Phones:** not measured, because the {t.get('not_measured', 0)} answers carry no counts.")
     j = t.get("claude_judge") or {}
-    lines_.append(f"- **Claude grading:** about {j.get('in_est', 0) + j.get('out_est', 0):,} tokens (an estimate, the least it could be).")
+    gp = root / "runs" / run / "grading.json"
+    g = json.loads(gp.read_text(encoding="utf-8")) if gp.exists() else None
+    if g:
+        e = g.get("est_tokens", {})
+        by = g.get("judged_by", {})
+        au = g.get("audit", {})
+        lines_.append(f"- **Claude grading:** cheaper judge about {e.get('cheap_in', 0) + e.get('cheap_out', 0):,} tokens "
+                      f"({by.get('cheap', 0)} answers), top judge about {e.get('top_in', 0) + e.get('top_out', 0):,} "
+                      f"({by.get('top', 0)} answers); estimates. The top judge changed {g.get('escalated_flipped', 0)} close calls"
+                      + (f"; spot checks agreed {round(au['rate'] * 100)}% (floor {round((au.get('floor') or 0) * 100)}%)."
+                         if au.get("rate") is not None else "."))
+    else:
+        lines_.append(f"- **Claude grading:** about {j.get('in_est', 0) + j.get('out_est', 0):,} tokens (an estimate, the least it could be).")
     vs = t.get("vs_last") or {}
     if vs.get("phone") is not None or vs.get("claude_judge") is not None:
         lines_.append(f"- **Change from {vs.get('run')}:** phones {vs.get('phone')}, grading {vs.get('claude_judge')}.")
