@@ -1,0 +1,120 @@
+package app.geeg.farm
+
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import app.geeg.GeegApplication
+import app.geeg.call.CALL_RULES
+import app.geeg.call.SentenceChunker
+import app.geeg.mind.LaptopRecall
+import app.geeg.providers.ChatMessage
+import app.geeg.providers.Provider
+import app.geeg.local.PhoneModel
+import app.geeg.router.RouteResult
+import app.geeg.tools.SelfCheck
+import app.geeg.tools.ToolRules
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
+import java.io.File
+
+/**
+ * Finish plan step 8b: replays scripted requests against the farm build (app.geeg.test), one test
+ * per case, so `-e numShards N -e shardIndex i` splits the cases across the worker phones.
+ *
+ * Cases are JSON lines: {"id","kind","say","expect":{…},"needs_model":bool}. The built-in set is
+ * app/src/androidTest/assets/farm/cases.jsonl (made-up data only). To replay another file, push it
+ * to the phone and pass `-e cases /data/local/tmp/<file>.jsonl`. Each case also writes one result
+ * line {"id","kind","pass","ms","got"} to <app external files>/farm_results.jsonl for the runner.
+ *
+ * Kinds: tool (rule table → tool and args), recall (keyword memory search on the seed), sorter
+ * (no look / quick / deep), system and call_system (what the model is told), selfcheck (sums),
+ * speech (spoken pieces), chat (a real answer; skipped where the phone has no model file).
+ */
+@RunWith(Parameterized::class)
+class FarmReplayTest(private val id: String, private val case: JSONObject) {
+    private val app get() = ApplicationProvider.getApplicationContext<GeegApplication>()
+    private fun user(text: String) = ChatMessage(ChatMessage.Role.USER, text)
+
+    @Before
+    fun switchesOn() = runBlocking {
+        val settings = app.container.assistSettings
+        settings.set(settings.get().copy(projectsMemory = true, smartConversation = true))
+    }
+
+    @Test
+    fun replay() {
+        val say = case.getString("say")
+        val expect = case.getJSONObject("expect")
+        val start = System.nanoTime()
+        var got = ""
+        var pass = false
+        try {
+            got = when (case.getString("kind")) {
+                "tool" -> ToolRules().matches(say).firstOrNull()?.let { JSONObject().put("tool", it.tool).put("args", JSONObject(it.args)).toString() } ?: "none"
+                "recall" -> app.container.memory.search(say, 3).joinToString(" | ") { it.text }
+                "sorter" -> LaptopRecall.sort(say).name
+                "system" -> runBlocking { app.container.mindLayer.system(listOf(user(say)), takeDue = false).joinToString("\n") }
+                "call_system" -> runBlocking { app.container.mindLayer.system(listOf(user(say)), CALL_RULES, takeDue = false).joinToString("\n") }
+                "selfcheck" -> SelfCheck.fix(say).first
+                "speech" -> SentenceChunker().let { c -> (c.add(say) + listOfNotNull(c.finish())).joinToString("\n") }
+                "chat" -> {
+                    val model = runBlocking { PhoneModel.byId(app.container.settingsStore.get(Provider.ON_PHONE).modelId) }
+                    assumeTrue("no phone model file on this phone", app.container.phoneModels.fileFor(model) != null)
+                    when (val r = runBlocking { app.container.chatSend(listOf(user(say)), Provider.ON_PHONE) }) {
+                        is RouteResult.Answered -> r.text
+                        else -> r.toString()
+                    }
+                }
+                else -> error("unknown kind ${case.getString("kind")}")
+            }
+            check(case.getString("kind"), expect, got)
+            pass = true
+        } finally {
+            val ms = (System.nanoTime() - start) / 1_000_000
+            runCatching {
+                File(app.getExternalFilesDir(null), "farm_results.jsonl").appendText(
+                    JSONObject().put("id", id).put("kind", case.getString("kind")).put("pass", pass).put("ms", ms).put("got", got.take(600)).toString() + "\n",
+                )
+            }
+        }
+    }
+
+    private fun check(kind: String, expect: JSONObject, got: String) {
+        fun list(key: String) = expect.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
+        when (kind) {
+            "tool" -> {
+                val call = if (got == "none") null else JSONObject(got)
+                assertEquals("$id tool", expect.getString("tool"), call?.optString("tool"))
+                val want = expect.optJSONObject("args")
+                want?.keys()?.forEach { k -> assertEquals("$id arg $k", want.getString(k), call?.getJSONObject("args")?.optString(k)) }
+            }
+            "sorter" -> assertEquals(id, expect.getString("look"), got)
+            "selfcheck" -> assertEquals(id, expect.getString("text"), got)
+            "speech" -> assertEquals(id, list("pieces").joinToString("\n"), got)
+            else -> {
+                if (expect.optBoolean("empty")) assertTrue("$id: expected nothing, got $got", got.isBlank())
+                list("contains").forEach { assertTrue("$id: \"$it\" missing in: $got", got.contains(it, ignoreCase = true)) }
+                list("not_contains").forEach { assertTrue("$id: \"$it\" should not be in: $got", !got.contains(it, ignoreCase = true)) }
+            }
+        }
+    }
+
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun cases(): List<Array<Any>> {
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            val path = InstrumentationRegistry.getArguments().getString("cases")
+            val text = if (path.isNullOrBlank()) instrumentation.context.assets.open("farm/cases.jsonl").bufferedReader().use { it.readText() }
+            else File(path).readText()
+            return text.lineSequence().map { it.trim() }.filter { it.startsWith("{") }
+                .map { JSONObject(it) }.map { arrayOf<Any>(it.getString("id"), it) }.toList()
+        }
+    }
+}
