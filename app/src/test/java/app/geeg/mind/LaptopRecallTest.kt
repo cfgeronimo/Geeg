@@ -11,9 +11,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import org.junit.rules.TemporaryFolder
 
 /** Finish plan step 7.7: old chats go to the laptop, and memory questions ask its search first. */
+// org.json is a stub in plain unit tests; Robolectric gives the real one (as in MemorySyncTest).
+@RunWith(RobolectricTestRunner::class)
 class LaptopRecallTest {
     @get:Rule
     val dir = TemporaryFolder()

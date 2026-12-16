@@ -13,7 +13,11 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+// org.json is a stub in plain unit tests; Robolectric gives the real one (as in MemorySyncTest).
+@RunWith(RobolectricTestRunner::class)
 class LaptopClientTest {
 
     private val hub = MockWebServer().apply { start() }

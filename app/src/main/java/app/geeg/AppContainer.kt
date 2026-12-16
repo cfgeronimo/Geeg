@@ -298,6 +298,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
             mindLayer.answer(history)
                 ?: history.lastOrNull()?.takeIf { it.role == app.geeg.providers.ChatMessage.Role.USER }
                     ?.let { phoneTools.spoken(it.text) }
+                    ?.let { mindLayer.withDue(it) }
         },
     )
 
@@ -327,6 +328,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
                 return app.geeg.router.RouteResult.Answered(it, Provider.ON_PHONE, "Geeg memory (on phone)", emptyList())
             }
         }
-        return phoneTools.send(conversation, pick)
+        val result = phoneTools.send(conversation, pick)
+        return if (result is app.geeg.router.RouteResult.Answered) result.copy(text = mindLayer.withDue(result.text)) else result
     }
 }

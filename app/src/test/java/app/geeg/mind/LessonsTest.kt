@@ -43,6 +43,24 @@ class LessonsTest {
     }
 
     @Test
+    fun aReminderComesWithTheNextToolAnswerButNotWithAConfirm() = runTest {
+        val settings = AssistSettingsStore(store.dataStore)
+        settings.set(settings.get().copy(projectsMemory = true))
+        val memory = MemoryItems()
+        var home = false
+        val layer = MindLayer(
+            Mind(MemoryProjects(), null, { 1L }, memory), settings, now = { 1L }, memory = memory,
+            intentions = Intentions(memory, { 1L }, { home }),
+        )
+        layer.answer(listOf(ChatMessage(ChatMessage.Role.USER, "remind me to test when I am home")))
+        assertEquals("It's 11 PM.", layer.withDue("It's 11 PM."))
+        home = true
+        assertEquals("Text Alysia: \"hi\". Yes or no?", layer.withDue("Text Alysia: \"hi\". Yes or no?"))
+        assertEquals("It's 11 PM. Also, you asked me to remind you: test.", layer.withDue("It's 11 PM."))
+        assertEquals("It's 11 PM.", layer.withDue("It's 11 PM."))
+    }
+
+    @Test
     fun theLayerRecordsCorrectionsOnlyWhenSwitchedOn() = runTest {
         val settings = AssistSettingsStore(store.dataStore)
         val memory = MemoryItems()

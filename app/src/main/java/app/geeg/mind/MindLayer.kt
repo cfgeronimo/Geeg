@@ -54,6 +54,17 @@ class MindLayer(
         return withDue + (link?.let { "\n$it" } ?: memoryLink)
     }
 
+    /**
+     * [reply] from the tools or a model, plus any reminder that has come due ("remind me … when I'm
+     * home"), so a turn the tools answer still brings it up. A reply that asks a question (a confirm)
+     * keeps the reminder for the next turn.
+     */
+    suspend fun withDue(reply: String): String {
+        if (!switches.get().projectsMemory || reply.trimEnd().endsWith("?")) return reply
+        val due = runCatching { intentions?.due() }.getOrNull().orEmpty()
+        return if (due.isEmpty()) reply else "$reply Also, you asked me to remind you: ${due.joinToString("; ")}."
+    }
+
     /** The system messages for the phone model: [extraRules] are added after the base prompt. */
     suspend fun system(conversation: List<ChatMessage>, extraRules: String = ""): List<String> {
         val s = switches.get()
@@ -63,8 +74,9 @@ class MindLayer(
         val due = if (conversation.isNotEmpty() && s.projectsMemory) intentions?.due().orEmpty() else emptyList()
         val latest = conversation.lastOrNull()?.takeIf { it.role == ChatMessage.Role.USER }?.text
         // A memory question asks the laptop's search first; the phone's keyword matches below always stay.
-        val recalled = if (s.projectsMemory && recall != null && latest != null && LaptopRecall.isMemoryQuestion(latest)) {
-            runCatching { LaptopRecall.line(recall.invoke(latest)) }.getOrNull()
+        val search = recall
+        val recalled = if (s.projectsMemory && search != null && latest != null && LaptopRecall.isMemoryQuestion(latest)) {
+            runCatching { LaptopRecall.line(search(latest)) }.getOrNull()
         } else {
             null
         }
