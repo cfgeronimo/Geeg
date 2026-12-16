@@ -1,6 +1,8 @@
 import json
 import random
 import sqlite3
+import os
+import shutil
 import tempfile
 import threading
 import time
@@ -10,6 +12,7 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 import coordinator as c
 import laptop_app as a
@@ -470,6 +473,13 @@ class LearnerUpgradeTest(unittest.TestCase):
 
 class HttpTest(unittest.TestCase):
     def setUp(self):
+        # each test gets its own heavy.lock: an earlier test file may leave the shared test lock taken, and then
+        # every hand-off here answers 503 "the laptop is busy" (seen in Windows full runs, not alone)
+        lock_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, lock_dir, True)
+        env = mock.patch.dict(os.environ, {"GEEG_HEAVY_LOCK": str(Path(lock_dir) / "heavy.lock")})
+        env.start()
+        self.addCleanup(env.stop)
         self.s, self.l = fresh()
         self.f = FakeFetch()
         self.d = a.LearningDispatcher(self.s, self.l, fetch=self.f)
