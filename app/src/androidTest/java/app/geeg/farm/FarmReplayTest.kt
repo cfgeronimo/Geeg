@@ -37,6 +37,9 @@ import java.io.File
  * Kinds: tool (rule table → tool and args), recall (keyword memory search on the seed), sorter
  * (no look / quick / deep), system and call_system (what the model is told), selfcheck (sums),
  * speech (spoken pieces), chat (a real answer; skipped where the phone has no model file).
+ * In "turns", a turn that is exactly "[new chat]" starts a fresh conversation and keeps the memory
+ * store; it gets no answer of its own. (The in-process "Earlier today cfg mentioned" small-talk cue
+ * survives it, as it does in the app.)
  */
 @RunWith(Parameterized::class)
 class FarmReplayTest(private val id: String, private val case: JSONObject) {
@@ -82,6 +85,13 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
                     val talk = ArrayList<ChatMessage>()
                     val answers = ArrayList<String>()
                     for (turn in turns) {
+                        // "[new chat]": a fresh conversation (new chat id, no earlier turns in the prompt)
+                        // with the memory store kept, so recall is tested from memory, not from the chat.
+                        if (turn.trim() == NEW_CHAT) {
+                            talk.clear()
+                            app.container.conversation.newConversation()
+                            continue
+                        }
                         talk += user(turn)
                         val answer = when (val r = runBlocking { app.container.chatSend(talk, Provider.ON_PHONE) }) {
                             is RouteResult.Answered -> r.text
@@ -131,6 +141,7 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
 
     companion object {
         const val MAX_GOT = 8_000
+        const val NEW_CHAT = "[new chat]"
 
         @JvmStatic
         @Parameterized.Parameters(name = "{0}")
