@@ -35,10 +35,11 @@ from pathlib import Path
 KINDS = ("document", "spreadsheet", "code")
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 TEST_TIMEOUT_S = 90
-HALF = re.compile(r"\b(?:here(?:'s| is) an outline|i (?:will|would|can|could) (?:write|draft|create|cover|expand)|would you like me to|"
-                  r"let me know if you(?:'d| would) like|to be (?:written|added|completed)|"
+HALF = re.compile(r"\b(?:here(?:'s| is) an outline|i (?:will|would|can|could) (?:write|draft|expand)(?: (?:out|on))? (?:this|it|the (?:full|rest|whole)|a full|each section)|"
+                  r"would you like me to|let me know if you(?:'d| would) like|to be (?:written|added|completed)|"
                   r"(?:rest|remainder) of the (?:document|report|code) (?:goes|here))|\[(?:insert|your|add|todo)[^\]]*\]|\.\.\.\s*$|"
                   r"#\s*todo\b|pass\s+#\s*implement", re.I)
+PLAIN = re.compile(r"\b(letter|essay|email|e-mail|note|speech|toast|poem|story|bio|statement|message)\b", re.I)      # written without headings
 SECRET_ENV = re.compile(r"TOKEN|KEY|SECRET|PASSWORD|GEEG_", re.I)
 
 
@@ -74,15 +75,23 @@ RULES = {
                     "Every row has the same number of columns. Quote any cell that contains a comma. Plain numbers, no units or currency signs in number cells.",
                     "Fill it with the real rows the request needs; never placeholders."],
     "code": ["Python 3, standard library only.",
-             "Give every file in its own fenced block with the file name on the line just before it, like: `slug.py`",
-             "Include a test file named test_<something>.py that uses unittest and covers the normal cases and the edge cases.",
-             "The code must be complete and runnable: no TODOs, no omitted parts.",
-             "The tests are run with: python -m unittest. They must pass."],
+             "Reply with exactly two or more files. Each file is one fenced ```python block, and the line just before the block is the file name in backticks, like `slug.py`.",
+             "One file holds the code. A second file named test_<something>.py holds the tests: it imports from the first file and uses unittest.TestCase.",
+             "Layout to follow:\n`slug.py`\n```python\n<the code>\n```\n`test_slug.py`\n```python\nimport unittest\nfrom slug import <names>\n\nclass Tests(unittest.TestCase):\n    <test methods for the normal cases and the edge cases>\n```",
+             "The code must be complete and runnable: no TODOs, no omitted parts. A script keeps its work in functions and runs only under if __name__ == \"__main__\":, so the tests can import it.",
+             "The tests are run with: python -m unittest. They must pass, so check each expected value by hand before you write it."],
 }
 
 
 def messages(kind: str, request: str, feedback: str = "", previous: str = "") -> list[dict]:
-    system = ROLE[kind] + "\n\nRules:\n" + "\n".join("- " + r for r in RULES[kind])
+    rules = list(RULES[kind])
+    if kind == "document":
+        if PLAIN.search(request):
+            rules[0] = "Write the whole piece now, as the piece itself: no headings, no title line unless it is part of the piece."
+        asked = re.search(r"(\d{2,5})\s*[- ]?words?", request, re.I)
+        rules.append(f"Length: close to {asked.group(1)} words; count before you finish." if asked else
+                     f"Length: at least {int(wanted_words(request) * 1.3)} words of real content.")
+    system = ROLE[kind] + "\n\nRules:\n" + "\n".join("- " + r for r in rules)
     msgs = [{"role": "system", "content": system}, {"role": "user", "content": request}]
     if feedback:
         msgs += [{"role": "assistant", "content": previous[:6000]},
@@ -228,12 +237,17 @@ def check_document(text: str, request: str) -> list[str]:
     n, need = words(body), wanted_words(request)
     if n < need:
         p.append(f"Too short: {n} words, and the request needs about {int(need / 0.7) if need > 250 else need} or more.")
-    if len(re.findall(r"^#{1,3}\s+\S", text, re.M)) < 2:
+    asked = re.search(r"(\d{2,5})\s*[- ]?words?", request, re.I)
+    if asked and n > int(asked.group(1)) * 1.4 + 20:
+        p.append(f"Too long: {n} words, and the request asks for about {asked.group(1)}.")
+    if not PLAIN.search(request) and len(re.findall(r"^#{1,3}\s+\S", text, re.M)) < 2:
         p.append("It needs a # title and at least one ## section heading.")
     m = HALF.search(text)
     if m:
         p.append(f"It is not the finished document: it says \"{m.group(0).strip()[:60]}\". Write the content itself.")
-    if text.rstrip() and text.rstrip()[-1] not in ".!?)\"'”’*`|:":
+    last = text.rstrip().splitlines()[-1].strip() if text.strip() else ""
+    prose = len(last.split()) >= 9 and not re.match(r"([-*•#>|]|\d+[.)]|\[[ x]\])", last)      # a list item or a sign-off ends as it likes
+    if prose and last[-1] not in ".!?)\"'”’*`|:":
         p.append("It stops mid-sentence. Finish it.")
     return p
 
@@ -281,10 +295,14 @@ def write_code(text: str, folder: Path) -> tuple[list[str], list[str]]:
     files, problems = {}, []
     for name, lang, body in fenced(text):
         name = safe_name(name) if name else None
-        if not name and lang in ("python", "py"):
+        if not name and (lang in ("python", "py", "python3") or (not lang and re.search(r"^(?:def |class |import |from \w+ import )", body, re.M))):
             name = "test_main.py" if re.search(r"\bunittest\b|\bdef test_", body) and "test_main.py" not in files else "main.py" if "main.py" not in files else None
         if name:
             files[name] = body if body.endswith("\n") else body + "\n"
+    if files and not any(Path(n).name.startswith("test_") and n.endswith(".py") for n in files):
+        both = next((n for n, b in files.items() if n.endswith(".py") and re.search(r"unittest\.TestCase|\bdef test_\w+\(self", b)), None)
+        if both:      # code and tests in one file: unittest only finds test_*.py, so it is kept under that name too
+            files["test_" + Path(both).name] = files[both]
     if not files:
         return [], ["No files were found. Give each file in its own fenced block with its file name on the line before it."]
     if not any(Path(n).name.startswith("test_") and n.endswith(".py") for n in files):

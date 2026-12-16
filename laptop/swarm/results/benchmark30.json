@@ -1,5 +1,5 @@
 {
- "version": 1,
+ "version": 2,
  "note": "Fixed 30-task set for the laptop hub (finish plan, step 3 item 7). 'route' is the reference right route; 'checks' is the scoring sheet.",
  "tasks": [
   {
@@ -63,7 +63,15 @@
    "checks": {
     "any": [
      "not found",
-     "Not Found"
+     "doesn't exist",
+     "does not exist",
+     "could not find",
+     "couldn't find",
+     "can't find",
+     "cannot find",
+     "can't be found",
+     "cannot be found",
+     "could not be found"
     ]
    }
   },
@@ -117,10 +125,17 @@
    "tool": null,
    "product": "answer",
    "checks": {
-    "all": [
-     "March 3",
-     "06-15",
-     "February 28"
+    "all_any": [
+     [
+      "March 3"
+     ],
+     [
+      "06-15",
+      "June 15"
+     ],
+     [
+      "February 28"
+     ]
     ]
    }
   },

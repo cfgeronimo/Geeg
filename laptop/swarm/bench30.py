@@ -45,12 +45,17 @@ def score(task: dict, text: str, meta: dict) -> tuple[bool, list[str]]:
     for a in ch.get("all") or []:
         if a.lower() not in low:
             bad.append("missing " + a)
+    for group in ch.get("all_any") or []:      # each group needs one of its spellings
+        if not any(a.lower() in low for a in group):
+            bad.append("missing " + group[0])
     if ch.get("regex") and not re.search(ch["regex"], text):
         bad.append("pattern not found")
     if ch.get("min_words") and words(text) < ch["min_words"]:
         bad.append(f"{words(text)} words, needs {ch['min_words']}")
     if ch.get("max_words") and words(text) > ch["max_words"]:
         bad.append(f"{words(text)} words, at most {ch['max_words']}")
+    if ch.get("list_items") and len(re.findall(r"^\s*(?:[-*•]|\d+[.)]|\[[ x]\])\s+\S", text, re.M)) < ch["list_items"]:
+        bad.append("too few list items")
     if ch.get("headings") and len(re.findall(r"^#{1,3}\s+\S", text, re.M)) < ch["headings"]:
         bad.append("too few headings")
     if ch.get("tests_pass") and not (product.get("kind") == "code" and product.get("ok")):
@@ -126,7 +131,8 @@ def run(client: Client, tasks: list[dict], brain: str, routes_only: bool = False
                 ok, bad = score(t, text, meta)
                 row.update(passed=ok, failed=bad, worker=meta.get("worker"), model=meta.get("model"), words=words(text),
                            tries=(meta.get("product") or {}).get("tries"), answer=text[:600])
-                r = r or client.route(t["prompt"])
+                if brain != "auto" or not r:      # a brain picked by name changes the turn's route; score the hub's own choice
+                    r = client.route(t["prompt"])
             row.update(route=[r.get("route"), r.get("tool"), r.get("product")], route_ok=route_ok(t, r))
         except (OSError, ValueError, KeyError) as e:
             row.update(passed=False, failed=["could not run: " + str(e)[:160]], route_ok=False)
