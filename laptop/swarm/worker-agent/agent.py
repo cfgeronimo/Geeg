@@ -293,10 +293,13 @@ def note_turn(notes: list, writing: bool) -> dict:
     return {"role": "user", "content": f"A change from cfg: {said}. Take it into account from here on."}
 
 
-def llm_stream(body: dict, poll, every: float = 3.0, timeout: float = 900, wait_s: float = 600) -> dict:
+def llm_stream(body: dict, poll, every: float = 3.0, timeout: float = 900, wait_s: float = 600,
+               watchdog=None, think_budget: int = 0) -> dict:
     """The model call, streamed so cfg can steer it: every `every` s poll() -> None, "stop" or [notes]; on a stop or
     a note the stream is closed (llama-server frees the slot when the client goes away) and Steer is raised.
-    Returns the same shape as a plain call: choices[0].message.content and timings."""
+    Returns the same shape as a plain call: choices[0].message.content and timings.
+    watchdog (workerprof.Watchdog): a looping answer closes the stream; the reply says "watchdog": true.
+    think_budget: at that many thinking pieces the stream is closed; the reply carries the cut thinking."""
     body = with_model(dict(body, stream=True, sse_ping_interval=1))
     end = time.time() + wait_s
     while True:
@@ -315,7 +318,7 @@ def llm_stream(body: dict, poll, every: float = 3.0, timeout: float = 900, wait_
                 raise
             time.sleep(20)
             continue
-        text, timings, last = [], {}, time.time()
+        text, think, timings, last, tripped, cut = [], [], {}, time.time(), False, False
         try:
             for raw in r:
                 line = raw.decode(errors="replace").strip()
@@ -325,8 +328,17 @@ def llm_stream(body: dict, poll, every: float = 3.0, timeout: float = 900, wait_
                     except ValueError:
                         d = {}
                     delta = ((d.get("choices") or [{}])[0] or {}).get("delta") or {}
-                    text.append(delta.get("content") or "")
+                    piece, thought = delta.get("content") or "", delta.get("reasoning_content") or ""
+                    text.append(piece)
                     timings = d.get("timings") or timings
+                    if thought:
+                        think.append(thought)
+                        if think_budget and len(think) >= think_budget:
+                            cut = True
+                            break
+                    if watchdog is not None and watchdog.feed(piece or thought):
+                        tripped = True
+                        break
                 if time.time() - last >= every:
                     last = time.time()
                     s = poll()
@@ -336,7 +348,12 @@ def llm_stream(body: dict, poll, every: float = 3.0, timeout: float = 900, wait_
                         raise Steer(notes=s, partial="".join(text))
         finally:
             r.close()
-        return {"choices": [{"message": {"content": "".join(text)}}], "timings": timings}
+        out = {"choices": [{"message": {"content": "".join(text)}}], "timings": timings}
+        if tripped:
+            out["watchdog"] = True
+        if think:
+            out["thinking"], out["cut"] = "".join(think), cut
+        return out
 
 
 _REAL_LLM_POST = llm_post
@@ -753,6 +770,161 @@ def shell_task(run: Run, task: dict, cwd: Path) -> dict:
     return {"ok": rc == 0, "verified": rc == 0, "result": f"exit {rc}\n{out}"}
 
 
+# ---------- worker profile and coding pipeline (design step 9; switches worker_profile, worker_codepipe) ----------
+SPEEDS = HOME / "geeg" / "speeds.json"
+
+
+def n_ctx() -> int:
+    """This phone's real context window from /props (cached), 2048 when the server can't say."""
+    note_budget()
+    return _N_CTX[0] if _N_CTX and _N_CTX[0] else 2048
+
+
+def think_budget(task: dict) -> int:
+    """The thinking arm (D7): level 3 or more, switch worker_think, sampling.think; 200 tokens on 2B, 250 on 4B,
+    none on 0.8B."""
+    import workerprof as wp
+    s = wp.field(task, "sampling") or {}
+    if not (switch(task, "worker_think") and s.get("think") and int(task.get("level") or wp.field(task, "level") or 0) >= 3):
+        return 0
+    if s.get("think_budget"):
+        return int(s["think_budget"])
+    m = str(task.get("model") or "").lower()
+    return wp.THINK_BUDGET["4b"] if "4b" in m else 0 if "0.8b" in m else wp.THINK_BUDGET["2b"]
+
+
+def prof_call(run: Run, msgs: list, samp: dict, speeds, think: int = 0) -> dict:
+    """One model call under the profile: the sampling preset, prompt cache on, the loop watchdog, and the thinking
+    cut (at the limit the stream stops and a second request closes the thinking and asks for `ANSWER:`)."""
+    import workerprof as wp
+    notes = run.check()                                   # a stop raises before the call
+    if notes:
+        msgs = msgs + [note_turn(notes, writing=False)]
+    body = {"messages": msgs, "max_tokens": samp["max_tokens"], "temperature": samp["temperature"],
+            "top_p": samp["top_p"], "top_k": samp["top_k"], "presence_penalty": samp["presence_penalty"],
+            "cache_prompt": True, "chat_template_kwargs": {"enable_thinking": bool(think)}}
+    t0 = time.time()
+    try:
+        r = llm_stream(body, run.poll, watchdog=wp.Watchdog(), think_budget=think)
+    except Steer as st:
+        raise Preempted("stopped by cfg") if st.stop else Preempted("changed by cfg mid-answer")
+    if r.get("cut"):
+        closed = msgs + [{"role": "assistant", "content": "<think>\n" + r["thinking"] + "\n</think>\n\nANSWER:"}]
+        r2 = llm_stream(dict(body, messages=closed, max_tokens=60, chat_template_kwargs={"enable_thinking": False}),
+                        run.poll, watchdog=wp.Watchdog())
+        r = dict(r2, choices=[{"message": {"content": "ANSWER:" + (r2["choices"][0]["message"]["content"] or "")}}],
+                 cut=True, thinking=r["thinking"])
+    t = r.get("timings") or {}
+    run.prompt_tokens += int(t.get("prompt_n", 0))
+    run.gen_tokens += int(t.get("predicted_n", 0))
+    run.gen_time += float(t.get("predicted_ms", 0)) / 1000
+    speeds.add(t)
+    r["s"] = round(time.time() - t0, 1)
+    return r
+
+
+def run_draft(run: Run, code: str, cwd: Path, run_s: int) -> tuple[str, tuple | None, str]:
+    """Ruff (E9, F) and the draft's own asserts, counted one by one. Returns (ruff, (passed, total), output)."""
+    import shutil
+    import workerprof as wp
+    rf = "n/a"
+    (cwd / "main.py").write_text(code)
+    if shutil.which("ruff"):
+        try:
+            p = subprocess.run(["ruff", "check", "--select", "E9,F", "--quiet", "--output-format", "concise",
+                                "main.py"], cwd=cwd, capture_output=True, text=True, timeout=20)
+            codes = re.findall(r"\b([EF]\d{3})\b", p.stdout)
+            rf = "ok" if p.returncode == 0 else (codes[0] if codes else "fail")
+        except (OSError, subprocess.TimeoutExpired):
+            rf = "n/a"
+    rc, out = run_python(run, wp.counted(code), cwd, timeout=run_s)
+    return rf, wp.own_tests(out), out
+
+
+def code_job(run: Run, task: dict, cwd: Path) -> dict:
+    """Draft 1 -> ruff E9,F -> own asserts -> [a second draw, or one repair turn on NameError, SyntaxError or
+    ImportError, only if time left >= 1.3 x draft 1] -> the draft with the most own asserts passed. k > 1 only as a
+    scorecard arm, capped by the phone's measured speed. Never writes memory; the laptop grades."""
+    import workerprof as wp
+    speeds = wp.Speeds(SPEEDS, CONF.get("id", ""))
+    budget = wp.Budget.for_task(task, speeds, n_ctx())
+    lessons = wp.pack_lessons(wp.field(task, "lessons") or [], "code")
+    samp = wp.sampling(task)
+    msgs = wp.fit_messages(wp.messages(task, lessons), samp["max_tokens"], budget.n_ctx)
+    if msgs is None:
+        return {"ok": False, "verified": False, "status": "refused", "result": "prompt does not fit n_ctx",
+                "memory": []}
+    run_s = int((wp.field(task, "limits") or {}).get("run_s") or 30)
+    pipe = wp.field(task, "pipeline") or {}
+    codepipe = switch(task, "worker_codepipe")
+    prompt_t = sum(wp.tokens_of(m["content"]) for m in msgs)
+    k = budget.k(int(pipe.get("k") or 1), prompt_t, samp["max_tokens"]) if codepipe else 1
+    drafts, repairs, planned = [], [], budget.planned(prompt_t, [samp["max_tokens"]], run_s=5)
+
+    def draw(n: int, second: bool, extra: list | None = None, repair: bool = False) -> dict:
+        sm = wp.sampling(task, second=second)
+        r = prof_call(run, msgs + (extra or []), sm, speeds)
+        reply = r["choices"][0]["message"]["content"] or ""
+        code = wp.code_of(reply)
+        d = {"n": n, "t": sm["temperature"], "tokens": int((r.get("timings") or {}).get("predicted_n", 0)),
+             "s": r["s"], "code": code, "reply": reply, "repair": repair, "watchdog": bool(r.get("watchdog"))}
+        if code is None:
+            d.update(ruff="none", own=None, out="no python block")
+        else:
+            d["ruff"], d["own"], d["out"] = run_draft(run, code, cwd, run_s)
+        drafts.append(d)
+        return d
+
+    d1 = draw(1, second=False)
+    passed = lambda d: d.get("own") and d["own"][0] == d["own"][1] and d["own"][1] > 0  # noqa: E731
+    while codepipe and len(drafts) < k and not passed(drafts[-1]) and budget.second_ok(drafts[-1]["s"]):
+        draw(len(drafts) + 1, second=True)
+    last = drafts[-1]
+    if codepipe and not any(passed(d) for d in drafts) and int(pipe.get("max_repairs", 1)) > 0 \
+            and budget.second_ok(d1["s"]):
+        if last.get("code") is not None and wp.repairable(last.get("out", "")):
+            ex = [{"role": "assistant", "content": last["reply"]}, wp.repair_turn(last["code"], last["out"])]
+            d = draw(len(drafts) + 1, second=False, extra=ex, repair=True)
+            repairs.append({"n": d["n"], "error": wp.error_name(last["out"])})
+        elif len(drafts) < max(k, 2) and pipe.get("second_draw", "if_time") == "if_time":
+            draw(len(drafts) + 1, second=True)
+    chosen, rule = wp.choose(drafts)
+    best = next(d for d in drafts if d["n"] == chosen)
+    ok = best.get("code") is not None
+    return {"ok": ok, "verified": False, "status": "done" if ok else "format_fail",
+            "answer": f"```python\n{best['code']}\n```" if ok else best["reply"][-2000:],
+            "result": (best.get("out") or "")[-2000:],
+            "drafts": [{"n": d["n"], "t": d["t"], "tokens": d["tokens"], "s": d["s"], "ruff": d["ruff"],
+                        "own_tests": f"{d['own'][0]}/{d['own'][1]}" if d.get("own") else "0/0",
+                        "watchdog": d["watchdog"]} for d in drafts],
+            "chosen": chosen, "rule": rule, "repairs": repairs,
+            "self_check": "pass" if passed(best) else ("fail" if best.get("own") else "none"),
+            "planned_s": round(planned, 1), "lessons_used": [ls.get("id", "") for ls in lessons],
+            "files": [{"name": "main.py", "text": (best.get("code") or "")[:20000]}], "memory": [],
+            "check": f"own asserts {best['own'][0]}/{best['own'][1]}" if best.get("own") else "no own asserts"}
+
+
+def reason_job(run: Run, task: dict) -> dict:
+    """One answer with the `ANSWER:` contract; thinking only as the arm (think_budget), cut at its limit."""
+    import workerprof as wp
+    speeds = wp.Speeds(SPEEDS, CONF.get("id", ""))
+    budget = wp.Budget.for_task(task, speeds, n_ctx())
+    lessons = wp.pack_lessons(wp.field(task, "lessons") or [], "reason")
+    samp = wp.sampling(task)
+    msgs = wp.fit_messages(wp.messages(task, lessons), samp["max_tokens"], budget.n_ctx)
+    if msgs is None:
+        return {"ok": False, "verified": False, "status": "refused", "result": "prompt does not fit n_ctx",
+                "memory": []}
+    r = prof_call(run, msgs, samp, speeds, think=think_budget(task))
+    ans = r["choices"][0]["message"].get("content") or ""
+    m = re.findall(r"ANSWER:\s*(.+)", ans)
+    return {"ok": bool(m), "verified": False, "status": "done" if m else "format_fail", "result": ans[-3000:],
+            "answer": m[-1].strip() if m else "", "unsure": bool(m) and m[-1].strip().lower() == "unsure",
+            "thinking_cut": bool(r.get("cut")), "watchdog": bool(r.get("watchdog")), "memory": [],
+            "lessons_used": [ls.get("id", "") for ls in lessons],
+            "planned_s": round(budget.planned(sum(wp.tokens_of(x["content"]) for x in msgs), [samp["max_tokens"]]), 1)}
+
+
 # ---------- device facts ----------
 def temps() -> tuple[float | None, float | None]:
     cpu = None
@@ -794,7 +966,11 @@ def work(task: dict) -> dict:
         (cwd / name).write_text(str(fl.get("text", "")))
     t0 = time.time()
     try:
-        if task["type"] == "research":
+        if switch(task, "worker_profile") and task["type"] in ("coding", "code"):
+            out = code_job(run, task, cwd)
+        elif switch(task, "worker_profile") and task["type"] in ("reasoning", "reason"):
+            out = reason_job(run, task)
+        elif task["type"] == "research":
             out = research(run, task)
         elif task["type"] == "coding":
             out = coding(run, task, cwd)

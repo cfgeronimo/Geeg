@@ -105,7 +105,8 @@ class AgentStep2(unittest.TestCase):
         self.assertEqual(FakeModel.seen, [])          # not even a query was written by the model
 
     def test_no_self_written_memory_under_worker_profile_or_memory_off(self):
-        for extra in ({"switches": {"worker_profile": True}}, {"extra": {"memory_off": True}}):
+        # (worker_profile's own path, code_job, is covered in test_workerprof.py: no memory there either)
+        for extra in ({"extra": {"memory_off": True}}, {"memory_off": True}):
             out = agent.work(self.job(type="coding", template="write-run", prompt="add one", **extra))
             self.assertTrue(out["verified"])
             self.assertEqual(out["memory"], [])
@@ -116,8 +117,7 @@ class AgentStep2(unittest.TestCase):
     def test_the_repair_prompt_changes_code_only(self):
         FakeModel.reply = "```python\ndef f(x):\n    return x\nassert f(1) == 2\n```"
         try:
-            agent.work(self.job(type="coding", template="write-test-fix", prompt="add one",
-                                switches={"worker_profile": True}))
+            agent.work(self.job(type="coding", template="write-test-fix", prompt="add one"))
         finally:
             FakeModel.reply = "```python\ndef f(x):\n    return x + 1\nassert f(1) == 2\n```"
         fix = [m["content"] for b in FakeModel.seen for m in b["messages"] if m["role"] == "user" and "failed" in m["content"]]

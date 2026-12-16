@@ -127,7 +127,7 @@ def cmd_setup(wid: str, w: dict) -> dict:
 def cmd_agent(wid: str, w: dict) -> dict:
     s = worker_serial(w["serial"])
     u = uid(s)
-    for f in ("agent.py", "workmem.py", "../ctxjobs.py", "start-geeg.sh"):
+    for f in ("agent.py", "workmem.py", "workerprof.py", "../ctxjobs.py", "start-geeg.sh"):
         put_home(s, HERE / f, f"geeg/{Path(f).name}", "700")
     put_home(s, HERE / "start-geeg.sh", ".termux/boot/start-geeg", "700")
     # identity for the coordinator: id + this phone's worker token (the laptop copy of worker.json)
