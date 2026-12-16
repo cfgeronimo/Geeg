@@ -583,6 +583,12 @@ class BridgeTest(unittest.TestCase):
         (docs / "02-a.md").write_text("# A\nhello again\n## One\nx\n## Two\ny", encoding="utf-8")
         self.assertEqual(self.b.docs(docs)["02-a.md"], "edited")
         self.assertIn("hello again", self.dc.posted(self.dc.thread("A"))[0]["embeds"][0]["description"])
+        # the running loop holds an older copy of the state: its saves keep what the docs run wrote
+        loop = d.Bridge({"guild_id": "1", "owner_ids": ["42"]}, self.b.dc, self.b.app, self.root / "state.json", self.root / "outbox")
+        loop.state["docs2"] = {}
+        loop.save()
+        self.assertIn("02-a.md", json.loads((self.root / "state.json").read_text())["docs2"])
+        self.assertEqual(self.b.docs(docs)["02-a.md"], "edited")
 
 
 class StartsWithTheService(unittest.TestCase):

@@ -875,6 +875,10 @@ class Bridge:
 
     def save(self):
         with self.lock:
+            if not getattr(self, "owns_docs", False):      # docs2 is written by the one-off `docs` run, never by the loop:
+                disk = load_json(self.state_path, {})      # keep what that run saved instead of an older copy
+                if isinstance(disk, dict) and "docs2" in disk:
+                    self.state["docs2"] = disk["docs2"]
             save_json(self.state_path, self.state)
 
     def ch(self, name: str) -> str | None:
@@ -1293,6 +1297,10 @@ class Bridge:
         forum. A doc that keeps its number of messages is edited in place; else its messages are posted again."""
         if not self.ch("docs") or not self.ch("start-here"):
             raise RuntimeError("no docs channels yet: run setup")
+        self.owns_docs = True
+        disk = load_json(self.state_path, {})
+        if isinstance(disk, dict) and disk.get("docs2"):
+            self.state["docs2"] = disk["docs2"]
         posted = self.state.setdefault("docs2", {})
         out = {}
         for p in sorted(folder.glob("*.md")):
