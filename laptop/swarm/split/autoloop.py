@@ -41,6 +41,13 @@ The command goals (settings "commands_run": true, off by default; docs/COMMANDS.
 every case of evalloop/bank/commands.jsonl in "commands_arms" (default "AB"), on the subject's API stand-in, never
 the phones. Code grades them first (splitarms.grade_why); the judge only gets what code cannot decide.
 
+The rotating pool (settings "rotating_pool": true, off by default; split/taskpool.py, docs/COMMANDS.md section 19):
+every batch then draws its requests from the day's seeded subset of the task-request pool (the bank's train cases
+plus generated made-up requests), case order and arm order shuffled by a logged seed, always on the API stand-ins
+(never the phones: the pool holds command goals too). Open steering reruns still go first. After the batch, code
+counts passes per area and level and one cheap call (role pool_reassess, Haiku 5.5) reassesses the pool for the next
+day; its tokens are in the report's "Tokens and $" section. Inbox {"cmd": "pool", "do": "today" | "reassess"}.
+
 Held-out cases (split/heldout.py: split or set heldout/final, a held_out flag, an id in <bank>/worker/heldout.ids or
 final.ids, or in evalloop's frozen heldout.json) are never drawn: not by normal batches (rotation, focus, planner and
 steered reruns, steered trials, planner inputs) and not by the ladder.
@@ -73,7 +80,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import devloop, devtasks, heldout, intake, ladder, models, phonereply, splitarms, splitlog, splitrun
+from . import devloop, devtasks, heldout, intake, ladder, models, phonereply, splitarms, splitlog, splitrun, taskpool
 
 TAG = devloop.TAG                       # "split-loop": every Claude call of the loop is metered under it
 PORT = 8775
@@ -101,9 +108,16 @@ SETTINGS = {"cases_per_batch": 4, "arms": "ABCD", "sleep_s": 3600.0, "idle_s": 5
             # the command goals run (evalloop/bank/commands.jsonl): a switch, off by default. When on, the inbox
             # command {"cmd": "run", "set": "commands"} (or a steer that says "run commands") makes the next batch
             # run every command-goal case in commands_arms only (not split work), on API stand-ins, never the phones
-            "commands_run": False, "commands_arms": "AB"}
+            "commands_run": False, "commands_arms": "AB",
+            # the rotating task-request pool (split/taskpool.py), a switch, off by default. When on, every batch
+            # that is not a commands or ladder batch draws from the day's subset of the pool, on API stand-ins only;
+            # pool_reassess_model false keeps the reassess code-only (no tokens at all)
+            "rotating_pool": False, "pool_day_size": 24, "pool_no_repeat_days": 7, "pool_max_new": 3,
+            "pool_reassess_model": True}
 COMMANDS_AREA = "commands"
 _RUN_COMMANDS = re.compile(r"^\W*(please\W+)?(run|test|start)?\W*(the\W+)?commands?(\W+(set|goals|tests?|now))*\W*$", re.I)
+_POOL_WORDS = re.compile(r"^\W*((show\W+)?(today'?s|todays)\W+pool|pool\W+today|reassess(\W+the)?\W+pool(\W+now)?|"
+                        r"reassess\W+now)\W*$", re.I)
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0          # CREATE_NO_WINDOW
 DETACHED = 0x00000008 if os.name == "nt" else 0           # DETACHED_PROCESS
 BREAKAWAY = 0x01000000 if os.name == "nt" else 0          # CREATE_BREAKAWAY_FROM_JOB
@@ -986,6 +1000,9 @@ class AutoLoop:
             self.dev_line(self.status_text())
         elif cmd == "run":
             return self.ask_run(str(d.get("set") or ""), by)
+        elif cmd == "steer" and self.cfg.get("rotating_pool") and not d.get("rerun") and \
+                _POOL_WORDS.match(str(d.get("text") or "").strip()):
+            return self.pool_command(str(d.get("text")), by)
         elif cmd == "steer" and self.cfg.get("commands_run") and steer_is_commands(d):
             return self.ask_run(COMMANDS_AREA, by, via="steer")
         elif cmd == "steer":
@@ -993,6 +1010,8 @@ class AutoLoop:
                            rerun=d.get("rerun"), trials=d.get("trials"), clock=self.clock)
             self.dev_line(f"Split loop: steering noted for the next batch (by {by})." if st else
                           "Split loop: an empty steering note was ignored.")
+        elif cmd == "pool":
+            return self.pool_command(str(d.get("do") or d.get("text") or "today"), by)
         elif cmd in ("yes", "no"):
             iid = str(d.get("id") or "")
             ok = self.yes.answer(iid, cmd == "yes", by)
@@ -1023,6 +1042,97 @@ class AutoLoop:
         self.dev_line(f"Split loop: the next batch runs the command goals ({n} cases, arms "
                       f"{self.commands_arms()}) (by {by}).")
         return "run"
+
+    # ----- the rotating pool (rotating_pool) -----
+    def pool(self) -> taskpool.Pool:
+        cases, _ = self.drawable(commands=True)         # held-out never; command goals too (stand-ins only)
+        return taskpool.Pool(self.root / "pool", cases=cases, guard=heldout.Guard(self.bank, self.cfg.get("evalloop_root")),
+                             settings={"day_size": self.cfg.get("pool_day_size"),
+                                       "no_repeat_days": self.cfg.get("pool_no_repeat_days"),
+                                       "max_new": self.cfg.get("pool_max_new")}, clock=self.clock)
+
+    def pool_command(self, what: str, by: str) -> str:
+        if not self.cfg.get("rotating_pool"):
+            self.dev_line("Split loop: the rotating pool is off. Set \"rotating_pool\": true in settings.json and "
+                          "restart the loop.")
+            return "off"
+        w = what.strip().lower()
+        if "reassess" in w:
+            r = self.pool_reassess(batch=f"asked-by-{by}")
+            self.dev_line("Split loop: pool reassessed (" + taskpool.report_line(r).lstrip("- ") + ")")
+            return "pool"
+        self.dev_line(self.pool().today_text())
+        return "pool"
+
+    def pool_reassess(self, batch: str = "", last: dict | None = None, pool: taskpool.Pool | None = None) -> dict:
+        """One reassess of the pool: the pool_reassess role when the paid API is usable and pool_reassess_model is
+        on, else the code-only fallback. Metered under the loop's tag; a spent credit or a rate limit is handled
+        as everywhere else."""
+        pool = pool or self.pool()
+        ok, why = self.paid_ok()
+        use = bool(self.cfg.get("pool_reassess_model", True)) and ok
+        role = models.role("pool_reassess", self.roles_file) if use else None
+        r = pool.reassess(devloop.Meter(self.api) if use else None, role=role, tag=TAG, last=last, batch=batch)
+        if not use:
+            r["error"] = r.get("error") or ("model off in settings" if ok else why)
+        if r.get("error") == "BudgetExhausted":
+            self.on_credit_out("pool reassess")
+        elif r.get("error") == "RateLimited":
+            self.on_rate_limit("pool reassess")
+        self.log("info", "pool_reassess", batch=batch, how=r["how"], tokens_in=r["tokens_in"],
+                 tokens_out=r["tokens_out"], cost_usd=r["cost_usd"])
+        return r
+
+    def new_pool_batch(self) -> dict:
+        """The day's pool: k requests drawn by a logged seed (case order and each case's arm order shuffled), open
+        steering reruns first. Always the subject's API stand-in profile: the pool holds command goals."""
+        now = self.now()
+        history = self.history()
+        batch = "b" + time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
+        if (self.root / "batches" / batch).exists():
+            batch += f"-{len(history) + 1}"
+        k = int(self.cfg["cases_per_batch"])
+        arms = "".join(dict.fromkeys(a for a in str(self.cfg["arms"]).upper() if a in "ABCD")) or "ABCD"
+        cases, blocked = self.drawable()
+        by_id = {c["id"]: c for c in cases}
+        steered = open_steers(self.root)
+        probs: list[str] = []
+        plan, _ = self.apply_steering({"focus_areas": [], "rerun_case_ids": []}, steered, by_id, probs, blocked)
+        chosen: list[dict] = []
+        for i in plan.get("rerun_case_ids") or []:
+            if len(chosen) < max(1, k // 2) and i in by_id:
+                chosen.append({"case": by_id[i], "why": "rerun", "trial": False})
+        pool = self.pool()
+        draw = pool.draw(batch, k - len(chosen), arms, prefer=plan.get("focus_areas") or ())
+        for i in draw["ids"]:
+            c = pool.case(i)
+            if c is None or heldout.is_heldout(c, blocked):
+                probs.append(f"pool request {i} could not be drawn")
+                continue
+            chosen.append({"case": c, "why": f"pool {c.get('pool_area')}", "trial": False,
+                           "arm_order": draw["arm_orders"].get(i), "pool": i})
+        rot = models.rotation(self.roles_file)
+        subject = rot[len(history) % len(rot)]
+        profile = models.subject_profile(subject)
+        paid, paid_why = self.paid_ok()
+        cp = {"batch": batch, "status": "running", "started": _iso(now), "t0": round(now, 3),
+              "plan": {"focus_areas": plan.get("focus_areas") or [], "rerun_case_ids": plan.get("rerun_case_ids") or [],
+                       "new_cases": [], "subject_models": [subject], "prompt_changes": [], "needs_yes": []},
+              "planned_by": f"rotating pool (day {draw['day']}, batch seed {draw['batch_seed']})",
+              "plan_problems": probs, "subject": subject, "profile": profile, "standin_profile": profile,
+              "simulated": True, "devices": "rotating pool: never the phones", "arms": arms, "items": chosen,
+              "index": 0, "tries": {}, "rows": [], "free": not paid and "rate limit" not in str(paid_why),
+              "free_why": "" if paid else paid_why, "cost_usd": 0.0, "calls": 0, "tokens_in": 0, "tokens_out": 0,
+              "notes": [], "steered": [d["id"] for d in steered], "trial_file": None,
+              "pool": {k2: draw[k2] for k2 in ("day", "day_seed", "batch_seed", "ids", "arm_orders")}}
+        self.save(cp)
+        if steered:
+            mark_steers_used(self.root, [d["id"] for d in steered], batch, self.clock)
+        self.log("info", "batch_start", batch=batch, profile=profile, cases=len(chosen), trials=0,
+                 planned_by="pool", free=cp["free"])
+        self.dev_line(f"Split loop: pool batch {batch} started: {len(chosen)} requests on {profile}, arms shuffled "
+                      f"per case (day {draw['day']}).")
+        return cp
 
     def commands_arms(self) -> str:
         arms = "".join(a for a in str(self.cfg.get("commands_arms") or "AB").upper() if a in "ABCD")
@@ -1288,6 +1398,8 @@ class AutoLoop:
             return self.new_commands_batch()
         if ladder.settings(self.cfg)["on"]:
             return self.new_ladder_batch()
+        if self.cfg.get("rotating_pool"):
+            return self.new_pool_batch()
         now = self.now()
         history = self.history()
         batch = "b" + time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
@@ -1567,7 +1679,10 @@ class AutoLoop:
             raise NothingRuns(f"no adapters for {combo['label']}")
         tail = "-free" if combo.get("groq_only") else ""
         bdir = self.root / "batches" / cp["batch"]
-        rows = splitarms.run_arms([it["case"]], ads, run=f"{cp['batch']}-{i:03d}{tail}", arms=tuple(combo["arms"]),
+        arms = tuple(combo["arms"])
+        if it.get("arm_order"):                         # a pool item: its own shuffled arm order (logged seed)
+            arms = tuple([a for a in it["arm_order"] if a in arms] + [a for a in arms if a not in it["arm_order"]])
+        rows = splitarms.run_arms([it["case"]], ads, run=f"{cp['batch']}-{i:03d}{tail}", arms=arms,
                                   runs_dir=bdir / "rows", budget_s=float(self.cfg["budget_s"]),
                                   runner=self.runner(m), job_root=bdir / "jobs" / f"{i:03d}{tail}", log=None,
                                   case_context=bool(self.cfg.get("case_context", True)))
@@ -1835,6 +1950,12 @@ class AutoLoop:
             self.feed_ladder(cp)
         cp["trials"] = facts = self.trial_facts(cp)
         self.ask_bank_add(cp, facts)
+        if cp.get("pool") and "pool_reassess" not in cp:    # once, also across a crash resume
+            pool = self.pool()
+            ids = [it.get("pool") for it in cp["items"] if it.get("pool")]
+            last = pool.record(cp["rows"], ids, cp["batch"])
+            cp["pool_reassess"] = self.pool_reassess(cp["batch"], last, pool)
+            self.save(cp)
         end = self.now()
         cp["ended"] = _iso(end)
         text = self.report_text(cp, summ, prev)
@@ -1890,6 +2011,10 @@ class AutoLoop:
                                                                         if cp.get("free") else "") + f"; arms {cp['arms']}.",
              f"- Cases: {len(cp['items'])}: " + ", ".join(f"{it['case']['id']} ({it['why']})" for it in cp["items"]) + ".",
              f"- Focus: {', '.join(cp['plan'].get('focus_areas') or []) or 'rotation'}; planned by {cp.get('planned_by')}.",
+             *([f"- Pool: day {cp['pool']['day']}, day seed {cp['pool']['day_seed']}, batch seed "
+                f"{cp['pool']['batch_seed']}; arm orders " + ", ".join(f"{i} {o}" for i, o in
+                                                                       cp['pool']['arm_orders'].items()) + "."]
+               if cp.get("pool") else []),
              trial_line(cp.get("trials") or self.trial_facts(cp)),
              "", "## Results"]
         for a in ("A", "B", "C", "D"):
@@ -1938,6 +2063,8 @@ class AutoLoop:
               f"- Split loop in all: ${self.spent():.2f} (no cap of ours)" +
               (("; claudeapi ledger left: " + ", ".join(f"{k} ${float(v):.2f}" for k, v in sorted(rem.items())))
                if rem else "") + "."]
+        if cp.get("pool_reassess"):
+            L.append(taskpool.report_line(cp["pool_reassess"]))
         L += ["", "## Questions and decisions for you"]
         open_ = self.yes.open_items()
         L += [f"- {d['id']} ({d['kind'].replace('_', ' ')}): {d['what']}."

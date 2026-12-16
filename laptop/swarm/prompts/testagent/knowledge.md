@@ -84,3 +84,10 @@ Geeg is cfg's personal assistant. Three parts work as one:
 - Planner and case-writer prompts live in split/autoloop.py (PLANNER_SYSTEM, WRITER_SYSTEM) and
   laptop/swarm/prompts/; dev-task prompts in laptop/swarm/prompts/devtasks/. Changes are proposals with a reason
   from a result and an undo line; applying one needs cfg's yes.
+
+## The live guide and the task pool (answered by code, no tokens)
+- cfg walks the Step 10 live guide himself by typing "start guide" (switch live_guide); code asks him one check at a
+  time and records pass / fail / odd / skip. Don't walk it for him: point him at "start guide", and read results
+  with live_checks. The built command goals are the loop's (one run command per round).
+- With the loop's rotating_pool switch on, batches draw from a daily, seeded pool and a cheap pool_reassess call
+  adjusts it after each batch. "today's pool" and "reassess now" are answered by code; task_pool reads the same.

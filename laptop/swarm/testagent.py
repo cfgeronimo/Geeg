@@ -20,6 +20,15 @@ folders; the bank, rubrics, targets and prompts are never written. Anything only
 card (request_cfg_yes); only his tap applies it (answer_approval), and the agent learns the answer on its next
 turn through an app note.
 
+Answered by code, no model call (cfg 22:06Z: tokens as low as possible), each behind a switch, off by default:
+  - the Step 10 live guide (settings.json "live_guide": true in this agent's folder; liveguide.py): "start guide",
+    then one check at a time, cfg answers pass / fail <note> / odd <note> / skip; "skip part", "back",
+    "build <id>", "guide summary", "restart guide", "resend loop", "stop guide". Results in live_checks.jsonl,
+    resumable in any chat. The built command goals go to the split loop's inbox instead of to cfg.
+  - the rotating pool's chat words (the split loop's own "rotating_pool" switch; split/taskpool.py): "today's pool"
+    and "reassess now" (one cheap pool_reassess call, its tokens in the answer).
+These turns are stored for the page but never sent to Claude with later turns.
+
 Held-out cases are never listed, read, tried, steered or shown, and their ids are blanked in every text the agent
 reads. Nothing here calls the laptop model, adb or a phone.
 
@@ -76,6 +85,18 @@ PACK_DOCS = (
 # read_doc may open these (relative to the repo); never the bank's case files (list_cases / read_case filter them)
 DOC_ROOTS = ("evalloop", "docs", "laptop/swarm/prompts")
 DOC_SUFFIXES = (".md", ".txt", ".json")
+# this agent's own switches (<root>/settings.json); every one off by default
+SETTINGS = {"live_guide": False, "live_guide_file": ""}
+CODE_MODEL = "code"
+GUIDE_START = re.compile(r"^(please\s+)?(start|begin|resume|continue|open|run)\s+(the\s+)?(step\s*10\s+)?(live\s+)?"
+                         r"(test\s+)?(guide|checks)\W*$|^(step\s*10\s+)?live\s+(guide|checks)\W*$|^guide\W*$", re.I)
+GUIDE_RESTART = re.compile(r"^(restart|reset)\s+(the\s+)?(live\s+)?guide\W*$|^new\s+guide\s+round\W*$", re.I)
+GUIDE_SUMMARY = re.compile(r"^(live\s+)?(guide|checks?|live checks?)\s+(summary|status|results)\W*$", re.I)
+GUIDE_STOP = re.compile(r"^(stop|pause|end|close|leave)\s+(the\s+)?(live\s+)?guide\W*$", re.I)
+GUIDE_BUILD = re.compile(r"^build\s+([0-9a-f]{6,40})\W*$", re.I)
+GUIDE_RESEND = re.compile(r"^resend\s+(the\s+)?loop\W*$", re.I)
+POOL_TODAY = re.compile(r"^(show\s+(me\s+)?)?(today'?s|todays)\s+(task\s+)?pool\W*$|^pool\s+today\W*$", re.I)
+POOL_REASSESS = re.compile(r"^reassess(\s+the)?(\s+pool)?(\s+now)?\W*$", re.I)
 
 
 def default_root() -> Path:
@@ -170,6 +191,7 @@ CREATE TABLE IF NOT EXISTS conversations (id INTEGER PRIMARY KEY, title TEXT, cr
 CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, conv INTEGER, role TEXT, api TEXT, meta TEXT,
     created REAL);
 CREATE INDEX IF NOT EXISTS messages_conv ON messages(conv, id);
+CREATE TABLE IF NOT EXISTS guide_conv (conv INTEGER PRIMARY KEY, active INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS approvals (id TEXT PRIMARY KEY, conv INTEGER, tool_use TEXT, kind TEXT, what TEXT,
     why TEXT, payload TEXT, status TEXT, created REAL, answered REAL, result TEXT, told INTEGER DEFAULT 0);
 """
@@ -217,7 +239,7 @@ class Store:
 
 # ---------- the agent ----------
 class Agent:
-    def __init__(self, root=None, *, api=None, split_root=None, repo=None, bank=None, clock=time):
+    def __init__(self, root=None, *, api=None, split_root=None, repo=None, bank=None, clock=time, settings=None):
         self.root = Path(root) if root else default_root()
         self.root.mkdir(parents=True, exist_ok=True)
         self.store = Store(self.root / "agent.db")
@@ -229,6 +251,20 @@ class Agent:
         self.busy: dict[int, threading.Event] = {}           # conversation -> its cancel event while a turn runs
         self.busy_lock = threading.Lock()
         self.devjobs: dict[str, dict] = {}
+        self._settings = dict(settings or {})
+
+    def settings(self) -> dict:
+        """This agent's switches: SETTINGS, then <root>/settings.json, then what the constructor was given."""
+        try:
+            d = json.loads((self.root / "settings.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            d = {}
+        return {**SETTINGS, **(d if isinstance(d, dict) else {}), **self._settings}
+
+    def split_settings(self) -> dict:
+        autoloop, _, _ = _split()
+        d = autoloop.read_json(self.split_root() / "settings.json", {}) or {}
+        return {**autoloop.SETTINGS, **(d if isinstance(d, dict) else {})}
 
     # ----- wiring -----
     @property
@@ -443,6 +479,18 @@ class Agent:
                                           "This chat is for testing; use made-up names and data."})
                 return {"ok": False, "refused": why}
             first = not self.store.q("SELECT id FROM messages WHERE conv=? LIMIT 1", (cid,))
+            local = self.local_reply(cid, text)
+            if local is not None:                       # answered by code: no model, no tokens
+                self.store.add(cid, "user", [{"type": "text", "text": text}], {"text": text, "local": True})
+                self.store.add(cid, "assistant", [{"type": "text", "text": local}],
+                               {"model": CODE_MODEL, "cost_usd": 0.0, "local": True})
+                if first:
+                    self.rename(cid, _cut(" ".join(text.split()), 60))
+                emit("text", {"text": local})
+                secs = round(time.time() - t0, 1)
+                emit("done", {"model": CODE_MODEL, "label": "Geeg (no model)", "cost_usd": 0.0, "seconds": secs,
+                              "stopped": False})
+                return {"ok": True, "local": True, "model": CODE_MODEL, "cost_usd": 0.0, "seconds": secs}
             notes = self.pending_notes(cid)
             content = [{"type": "text", "text": text}]
             if notes:
@@ -466,6 +514,7 @@ class Agent:
         result, so the history always stays valid."""
         msgs: list[dict] = []
         rows = self.store.rows(cid)
+        rows = [m for m in rows if not m["meta"].get("local")]      # code-answered turns never go to Claude
         for i, m in enumerate(rows):
             role = "assistant" if m["role"] == "assistant" else "user"
             content = m["api"] or []
@@ -565,6 +614,112 @@ class Agent:
             emit(kind, {"text": data.get("text", "")})
         elif kind == "fallback":
             emit("note", {"text": f"Claude handed this answer to {data.get('model') or 'another model'}."})
+
+    # ----- answered by code (live guide, pool words) -----
+    def guide(self):
+        import liveguide
+        f = str(self.settings().get("live_guide_file") or "")
+        checks = liveguide.load_checks(self.repo, Path(f) if f else None) or liveguide.load_checks()
+        return liveguide.Guide(self.root, checks, split_root=self.split_root(), bank=self.bank, clock=self.clock,
+                               screen=self.screen)
+
+    def guide_active(self, cid: int) -> bool:
+        r = self.store.q("SELECT active FROM guide_conv WHERE conv=?", (cid,))
+        return bool(r and r[0]["active"])
+
+    def set_guide_active(self, cid: int, on: bool) -> None:
+        self.store.x("INSERT INTO guide_conv (conv, active) VALUES (?,?) ON CONFLICT(conv) DO UPDATE SET active=?",
+                     (cid, int(on), int(on)))
+
+    def local_reply(self, cid: int, text: str) -> str | None:
+        """The answer when code can give it (switches on), else None (the turn goes to Claude as before)."""
+        t = " ".join(text.split())
+        if self.settings().get("live_guide"):
+            if GUIDE_RESTART.match(t):
+                self.set_guide_active(cid, True)
+                return self.guide().start(restart=True)
+            if GUIDE_START.match(t):
+                self.set_guide_active(cid, True)
+                return self.guide().start()
+            if GUIDE_SUMMARY.match(t):
+                return self.guide().summary()
+            m = GUIDE_BUILD.match(t)
+            if m:
+                self.set_guide_active(cid, True)
+                return self.guide().set_build(m.group(1))
+            if GUIDE_RESEND.match(t):
+                return self.guide().resend()
+            if self.guide_active(cid):
+                if GUIDE_STOP.match(t):
+                    self.set_guide_active(cid, False)
+                    return "Guide paused. Your answers are kept; say *start guide* in any chat to go on."
+                if t.lower() in ("summary", "status", "results"):
+                    return self.guide().summary()
+                g = self.guide()
+                a = __import__("liveguide").parse_answer(t, g.by_id)
+                if a is not None:
+                    if a["verb"] == "back":
+                        return g.back()
+                    if a["verb"] == "skip_part":
+                        return g.skip_part()
+                    if a["verb"] == "show":
+                        return g.prompt()
+                    return g.answer(a["verb"], a["note"], a["check"])
+        if self.split_settings().get("rotating_pool"):
+            if POOL_TODAY.match(t):
+                return self.pool().today_text()
+            if POOL_REASSESS.match(t):
+                return self.pool_reassess_text()
+        return None
+
+    def pool(self):
+        _, _, _ = _split()
+        from split import splitarms, taskpool
+        sr = self.split_root()
+        cases = splitarms.load_cases(self.bank, levels=())
+        seen = {c["id"] for c in cases}
+        if (sr / "cases" / "approved").is_dir():
+            cases += [c for c in splitarms.load_cases(sr / "cases" / "approved", levels=()) if c["id"] not in seen]
+        cfg = self.split_settings()
+        return taskpool.load(sr / "pool", self.bank, cases=cases, clock=self.clock, evalloop_root=cfg.get("evalloop_root"),
+                             settings={"day_size": cfg.get("pool_day_size"), "no_repeat_days": cfg.get("pool_no_repeat_days"),
+                                       "max_new": cfg.get("pool_max_new")})
+
+    def pool_reassess_text(self) -> str:
+        _, _, models = _split()
+        from split import taskpool
+        cfg = self.split_settings()
+        sr = self.split_root()
+        role = None
+        if cfg.get("pool_reassess_model", True):
+            rf = sr / "roles.json"
+            role = models.role("pool_reassess", rf if rf.exists() else None)
+        r = self.pool().reassess(self.api if role else None, role=role, tag=TAG, batch="chat")
+        ch = r.get("changes") or {}
+        lines = ["Pool reassessed for tomorrow's draw.", taskpool.report_line(r).lstrip("- "),
+                 f"Weights changed: {', '.join(f'{k} {v}' for k, v in sorted(ch.get('weights', {}).items())) or 'none'}; "
+                 f"retired {len(ch.get('retired') or [])}, retest {len(ch.get('retest') or [])}, "
+                 f"new {len(ch.get('added') or [])}."]
+        if ch.get("why"):
+            lines.append(f"Why: {_cut(ch['why'], 200)}")
+        return self.redact("\n".join(lines))
+
+    def t_live_checks(self, **_) -> dict:
+        if not self.settings().get("live_guide"):
+            raise ToolError("the live guide is off (this agent's settings.json: \"live_guide\": true)")
+        g = self.guide()
+        st = g.state()
+        cur = g.current(st)
+        return {"summary": g.summary(st), "current": cur["id"] if cur else None,
+                "how": "cfg walks it himself by typing 'start guide'; answers are recorded by code",
+                "_summary": f"round {st['round']}"}
+
+    def t_task_pool(self, action: str = "today", **_) -> dict:
+        if not self.split_settings().get("rotating_pool"):
+            raise ToolError("the rotating pool is off (the split loop's settings.json: \"rotating_pool\": true)")
+        if action == "reassess":
+            return {"result": self.pool_reassess_text(), "_summary": "pool reassessed"}
+        return {"today": self.pool().today_text(), "_summary": "today's pool"}
 
     # ----- tools -----
     def run_tool(self, cid: int, tid: str, name: str, args: dict, *, bad: bool = False, emit=None) -> dict:
@@ -1046,7 +1201,8 @@ LABELS = {"loop_status": "Checked the test loop", "loop_control": "Changed the t
           "list_cases": "Searched the bank", "read_case": "Read a case", "read_doc": "Read a doc",
           "draft_cases": "Drafted cases", "draft_prompt_change": "Drafted a prompt change",
           "try_case": "Tried a case", "run_devtask": "Started a dev task", "devtask_status": "Checked a dev task",
-          "list_cfg_yes": "Checked what waits for your yes", "request_cfg_yes": "Asked for your yes"}
+          "list_cfg_yes": "Checked what waits for your yes", "request_cfg_yes": "Asked for your yes",
+          "live_checks": "Read the live guide results", "task_pool": "Checked the task pool"}
 
 
 def tool_label(name, args: dict) -> str:
@@ -1127,5 +1283,9 @@ TOOLS = [
      "merge_main, prompt_change. Only his tap applies it; never assume the answer.",
      "input_schema": _schema({"kind": {"type": "string", "enum": list(YES_KINDS)}, "what": S, "why": S,
                               "draft_file": S, "case_ids": ARR_S}, ["kind", "what", "why"])},
+    {"name": "live_checks", "description": "The Step 10 live guide's results so far (cfg walks it by typing 'start "
+     "guide'; code records his answers).", "input_schema": _schema({})},
+    {"name": "task_pool", "description": "The rotating task pool: today's subset, or reassess it now (one cheap call).",
+     "input_schema": _schema({"action": {"type": "string", "enum": ["today", "reassess"]}})},
 ]
 TOOL_NAMES = {t["name"] for t in TOOLS}
