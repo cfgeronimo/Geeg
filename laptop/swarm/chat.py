@@ -25,6 +25,7 @@ import urllib.request
 from pathlib import Path
 
 import cloud
+import crashlog
 import heavy
 import recall as recall_mod
 import coordinator as c
@@ -202,12 +203,44 @@ PAST = re.compile(r"\b(what did (i|we)|did (i|we) (ever |already )?(decide|say|a
                   r"what was (that|the) .{0,40}(i|we) (said|decided|picked|chose|talked))\b", re.I)
 
 
+class Gate:
+    """One answer at a time on one device, with a short rest between answers. This laptop cut out with the laptop
+    model writing (five times on Dec 16, twice with two requests on it at once), so every request to that model goes
+    through one gate: chat, checks, hand-offs, job parts, the routing question, chat summaries and the reflection."""
+
+    def __init__(self, rest=lambda: 0.0, now=time.time, sleep=time.sleep, label: str = ""):
+        self.lock, self.rest, self.now, self.sleep, self.ended, self.label = threading.Lock(), rest, now, sleep, 0.0, label
+        self.busy = False
+
+    def acquire(self):
+        self.lock.acquire()
+        wait = self.ended + float(self.rest() or 0) - self.now()
+        if wait > 0:
+            self.sleep(min(wait, 120))
+        self.busy = True
+        if self.label:
+            crashlog.event(self.label + " starts an answer")
+
+    def release(self):
+        self.ended, self.busy = self.now(), False
+        if self.label:
+            crashlog.event(self.label + " finished")
+        self.lock.release()
+
+    def __enter__(self):
+        self.acquire()
+
+    def __exit__(self, *exc):
+        self.release()
+        return False
+
+
 class Counted:
     """A streamer that counts the answers being written per device, so a picture never starts on top of one."""
 
     def __init__(self, inner):
         self.inner, self.live, self.lock = inner, {}, threading.Lock()
-        self.one_at_a_time: dict[str, threading.Lock] = {}      # url -> a queue of one (the laptop model: no two answers at once)
+        self.one_at_a_time: dict[str, Gate] = {}      # url -> a queue of one (the laptop model: no two answers at once)
 
     def __call__(self, url, *args, **kw):
         gate = self.one_at_a_time.get(url)
@@ -927,6 +960,9 @@ class ChatEngine:
         n_ctx = self.ctx_for(w)
         max_tokens = min(max_tokens, max(96, n_ctx // 3))
         msgs, _ = fit_messages(msgs, n_ctx - max_tokens - 96)
+        gate = self.streamer.one_at_a_time.get(c.worker_url(w))      # the laptop model writes one answer at a time
+        if gate is not None:
+            gate.acquire()
         try:
             r = self.post(c.worker_url(w) + "/v1/chat/completions", w.get("token"),
                           {"messages": one_system(msgs), "max_tokens": max_tokens, "chat_template_kwargs": {"enable_thinking": False}},
@@ -934,6 +970,9 @@ class ChatEngine:
             return r["choices"][0]["message"]["content"]
         except (OSError, ValueError, KeyError, IndexError, TypeError):
             return None
+        finally:
+            if gate is not None:
+                gate.release()
 
     def maybe_summarize(self, cid: int):
         conv = self.mind.conversation(cid)

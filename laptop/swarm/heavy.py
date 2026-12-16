@@ -81,6 +81,7 @@ def take(what: str, who: str = ME, now: float | None = None, p: Path | None = No
             fd = os.open(str(p), os.O_CREAT | os.O_EXCL | os.O_WRONLY)      # two takers at once: only one creates it
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(body)
+            _event(f"heavy lock taken by {who}: {what}")
         else:
             p.write_text(body, encoding="utf-8")
         return True
@@ -95,9 +96,18 @@ def release(who: str = ME, p: Path | None = None) -> bool:
         return False
     try:
         p.unlink()
+        _event(f"heavy lock given back by {who}")
     except OSError:
         pass
     return True
+
+
+def _event(text: str):
+    try:
+        import crashlog
+        crashlog.event(text)
+    except Exception:      # the trace is never a reason for the lock to fail
+        pass
 
 
 def other(who: str = ME, now: float | None = None, p: Path | None = None) -> dict | None:

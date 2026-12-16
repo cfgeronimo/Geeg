@@ -40,6 +40,7 @@ Tokens: GEEG_SWARM_TOKEN opens everything. GEEG_PHONE_TOKEN (optional, for the N
 """
 from __future__ import annotations
 
+import contextlib
 import hmac
 import json
 import os
@@ -66,6 +67,7 @@ import prompts
 import products
 import l1ctl
 import heavy
+import crashlog
 import ctxsend
 from imagegen import Images
 from memsync import Sync
@@ -92,6 +94,7 @@ PRODUCT_TYPES = {".md": "text/markdown; charset=utf-8", ".html": "text/html; cha
                  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
 HANDOFF = "laptop app hand-off"      # the heavy lock's holder name while a hand-off from the phone runs
+L1_REST_S = 10              # the pause between two answers of the laptop model (knob l1_rest_s)
 V1_QUEUE_S = 45             # how long a hand-off waits for its turn and for the heavy lock
 V1_QUEUE_CALL_S = 8         # the same in a live call, where cfg is listening to silence
 V1_JOB_WAIT_S = 140         # how long an N30 hand-off waits for a swarm job before the brain answers alone
@@ -235,32 +238,39 @@ def phone_state(store: c.Store, learner: Learner, now: float | None = None) -> l
             for w in store.workers() if re.fullmatch(r"P\d+", w["id"])]
 
 
-def ask_l1(store: c.Store, fetch=c.http_json):
+NO_GATE = contextlib.nullcontext()
+
+
+def ask_l1(store: c.Store, fetch=c.http_json, gate=None):
     """The triage's short question to the laptop model: thinking off, 80 tokens, a JSON schema. None when L1 is down."""
     def ask(prompt: str, schema: dict):
         w = next((w for w in store.workers(with_token=True) if w["id"] == "L1"), None)
         if not w or not c.is_available(w, time.time()):
             return None
-        r = fetch(c.worker_url(w) + "/v1/chat/completions", w.get("token"),
-                  {"messages": [{"role": "user", "content": prompt}], "max_tokens": 80, "temperature": 0,
-                   "chat_template_kwargs": {"enable_thinking": False},
-                   "response_format": {"type": "json_schema", "json_schema": {"name": "triage", "strict": True, "schema": schema}}},
-                  timeout=20)
+        if gate is not None and gate.busy:
+            return None      # the laptop model is writing: the routing rules decide, nothing is added on top of it
+        with gate or NO_GATE:
+            r = fetch(c.worker_url(w) + "/v1/chat/completions", w.get("token"),
+                      {"messages": [{"role": "user", "content": prompt}], "max_tokens": 80, "temperature": 0,
+                       "chat_template_kwargs": {"enable_thinking": False},
+                       "response_format": {"type": "json_schema", "json_schema": {"name": "triage", "strict": True, "schema": schema}}},
+                      timeout=20)
         return json.loads(r["choices"][0]["message"]["content"])
     return ask
 
 
-def reflect_l1(store: c.Store, fetch=c.http_json):
+def reflect_l1(store: c.Store, fetch=c.http_json, gate=None):
     """The nightly reflection's one longer question to the laptop model: thinking off, a JSON schema. None when L1 is down."""
     def ask(prompt: str, schema: dict, max_tokens: int = 500):
         w = next((w for w in store.workers(with_token=True) if w["id"] == "L1"), None)
         if not w or not c.is_available(w, time.time()):
             return None
-        r = fetch(c.worker_url(w) + "/v1/chat/completions", w.get("token"),
-                  {"messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens, "temperature": 0.2,
-                   "chat_template_kwargs": {"enable_thinking": False},
-                   "response_format": {"type": "json_schema", "json_schema": {"name": "reflection", "strict": True, "schema": schema}}},
-                  timeout=180)
+        with gate or NO_GATE:
+            r = fetch(c.worker_url(w) + "/v1/chat/completions", w.get("token"),
+                      {"messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens, "temperature": 0.2,
+                       "chat_template_kwargs": {"enable_thinking": False},
+                       "response_format": {"type": "json_schema", "json_schema": {"name": "reflection", "strict": True, "schema": schema}}},
+                      timeout=180)
         return json.loads(r["choices"][0]["message"]["content"])
     return ask
 
@@ -1176,18 +1186,27 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             end = time.time() + (V1_QUEUE_CALL_S if call else V1_QUEUE_S)
             if not v1_turn.acquire(timeout=max(0.1, end - time.time())):
                 return self.send(503, {"error": {"message": "geeg: the laptop is busy with another question"}})
-            local = False
+            held = [True, False]      # our turn, the heavy lock
+
+            def done():               # given back before the answer is written, so the next one never finds it taken
+                if held[1]:
+                    held[1] = False
+                    heavy.release(HANDOFF)
+                if held[0]:
+                    held[0] = False
+                    v1_turn.release()
             try:
                 while True:
-                    local = heavy.room() is None and heavy.take("phone hand-off", HANDOFF)
-                    if local or time.time() >= end:
+                    held[1] = heavy.room() is None and heavy.take("phone hand-off", HANDOFF)
+                    if held[1] or time.time() >= end:
                         break
                     time.sleep(0.5)
-                return self.chat_turn(b, msgs, local)
+                send = self.send
+                self.send = lambda *a, **k: (done(), send(*a, **k))[1]
+                self.v1_done = done
+                return self.chat_turn(b, msgs, held[1])
             finally:
-                if local:
-                    heavy.release(HANDOFF)
-                v1_turn.release()
+                done()
 
         def chat_turn(self, b: dict, msgs: list, local: bool):
             model = str(b.get("model") or "geeg-auto")
@@ -1294,6 +1313,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             else:
                 label = f"swarm ({model})"
             if b.get("stream"):
+                self.v1_done()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
@@ -1491,7 +1511,9 @@ def main() -> int:
     if os.environ.get("GEEG_HEAT", "1") == "1":
         threading.Thread(target=c.loop, args=(lambda: heat_once(store, learner), HEAT_EVERY_S, stop), daemon=True).start()
     threading.Thread(target=c.loop, args=(lambda: gpu_once(store, learner), 10, stop), daemon=True).start()
-    triage = Triage(store.db, store.lock, classify, [k for k in MIN_MODEL_B if k.isupper()], ask_l1(store), _KIND_RULES,
+    # this laptop shut off with the laptop model writing: every request to that model takes turns, with a short rest between
+    l1_gate = chat.Gate(lambda: learner.knob("l1_rest_s", L1_REST_S), label="laptop model")
+    triage = Triage(store.db, store.lock, classify, [k for k in MIN_MODEL_B if k.isupper()], ask_l1(store, gate=l1_gate), _KIND_RULES,
                     lambda kind: kind in (learner.knobs.get("swarm_off") or [])
                     or learner.swarm_loses("research" if kind == "LONG_RESEARCH" else kind))
     hub = Hub(store.db, store.lock, triage, lambda: phone_state(store, learner), lambda kind, d: learner.fits(kind, d))
@@ -1499,12 +1521,21 @@ def main() -> int:
     hub.media_parse = media_mod.parse      # films, music and HomeHub commands are a tool, not a question for a model
     engine.jobs, engine.triage, engine.hub = jobs, triage, hub
     engine.ladder = Ladder(learner)
-    # this laptop shut off with two answers being written at once: requests to the laptop model take turns
     l1_row = next((w for w in store.workers() if w["id"] == LAPTOP_ID), None)
     if l1_row is not None:
-        disp.l1_gate = engine.streamer.one_at_a_time[c.worker_url(l1_row)] = threading.Lock()
+        disp.l1_gate = engine.streamer.one_at_a_time[c.worker_url(l1_row)] = l1_gate
+    _hub_log = hub.log
+
+    def hub_log(source, text, decision=None, **f):      # the trace knows the last request, cut short, before any model starts on it
+        short = f"{source} {(decision or {}).get('kind') or ''}: {' '.join(str(text or '').split())[:80]}"
+        crashlog.note("last", short)
+        crashlog.event("request " + short)
+        return _hub_log(source, text, decision, **f)
+    hub.log = hub_log
+    crashlog.start(lambda: {"l1_writing": str(sum(engine.streamer.live.values()) + (1 if l1_gate.busy else 0)) if l1_gate.busy or any(engine.streamer.live.values()) else "",
+                            "busy": " ".join(sorted(store.busy_workers()))}, stop)
     l1w = {"id": "L1"}
-    engine.reflection = Reflection(mind, hub, engine.sync, reflect_l1(store),
+    engine.reflection = Reflection(mind, hub, engine.sync, reflect_l1(store, gate=l1_gate),
                                    idle=lambda: not store.busy_workers() and not learner.too_hot(l1w) and "L1" not in learner.held)
 
     # the meaning index: synced memory, the phone's chats and cfg's old chats, searched by meaning. The small embedding
@@ -1548,6 +1579,7 @@ def main() -> int:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    crashlog.event("service stop")
     stop.set()
     return 0
 
