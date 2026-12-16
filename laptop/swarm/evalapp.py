@@ -63,9 +63,19 @@ SPEED = {"P4": 0.6}
 LONG_AREAS = ("coding", "complexity")
 
 
-def split_by_area(items: list[dict], phones: list[str]) -> dict[str, list[dict]]:
+def batch_no(run_id: str) -> int:
+    """The batch number in a run name ("20261216-b2" -> 2); 0 when there is none."""
+    m = re.search(r"-b(\d+)(?:$|-)", run_id or "")
+    return int(m.group(1)) if m else 0
+
+
+def split_by_area(items: list[dict], phones: list[str], rotate: int = 0) -> dict[str, list[dict]]:
     """Whole areas to a phone where possible (biggest first onto the least loaded, by speed), so answers of one
-    area come from one device."""
+    area come from one device. rotate (the batch number) shifts which phone wins a tie, so the areas move to the
+    next phone each batch and over a few batches every model phone covers every area (P4 still no long areas)."""
+    if phones:
+        k = rotate % len(phones)
+        phones = list(phones[k:]) + list(phones[:k])
     by: dict[str, list[dict]] = {}
     for it in items:
         by.setdefault(it.get("area") or "chat", []).append(it)
@@ -437,7 +447,7 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
              and (p.get("batt_level") or 0) >= 20]
     left_out = [{"phone": p["id"], "why": tf.eligible(p) or "battery under 20%"} for p in listed
                 if (p["id"] in phones or p["id"] in nonmodel) and p not in free and p not in small]
-    shares = split_by_area(items, [p["id"] for p in free])
+    shares = split_by_area(items, [p["id"] for p in free], rotate=batch_no(run_id))
     byid = {p["id"]: p for p in free}
     states: dict[str, dict] = {}
     pack = make_pack(pack_items) if pack_items else None
@@ -557,6 +567,8 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
             [{k: r.get(k) for k in ("phone", "id", "kind", "pass", "skipped", "ms", "error")} for r in app_rows], indent=1) + "\n")
     (root / "runs" / run_id / "run.json").write_text(json.dumps(
         {"run": run_id, "model": model.name, "phones": sorted(states), "sets": list(sets), **(meta or {}),
+         "shards": {"rotation": batch_no(run_id),
+                    **{p: sorted({i.get("area") or "chat" for i in v}) for p, v in shares.items()}},
          "phone_log": phonelog.run_window(set(states) | {p["id"] for p in small}, t_run0)}, indent=1) + "\n")
     held = {p: st.get("memory_items") for p, st in states.items() if st.get("memory_items") is not None}
     if pack and held:  # what the app says it holds, not what was asked for; the smallest if phones differ

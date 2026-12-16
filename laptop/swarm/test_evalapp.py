@@ -353,3 +353,23 @@ class FirstWordLimitTest(EvalAppTest):
         self.assertNotEqual(r["cause"], "slow")
         self.assertIn("first word", r["note"])
         self.assertIsNone(r["error"])
+
+
+class RotateTest(unittest.TestCase):
+    def test_areas_move_each_batch_and_p4_keeps_off_long(self):
+        import evalapp as ea
+        self.assertEqual((ea.batch_no("20261216-b2"), ea.batch_no("20261216-b12-x"), ea.batch_no("20261216-01")), (2, 12, 0))
+        areas = ("tasks", "memory", "chat", "personality", "complexity", "coding")
+        items = [{"id": f"{a}-{i}", "area": a} for a in areas for i in range(12)]
+        phones = ["P1", "P2", "P3", "P4", "P7"]
+        seen = {p: set() for p in phones}
+        for b in range(5):
+            s = ea.split_by_area(items, phones, rotate=b)
+            self.assertEqual(s, ea.split_by_area(items, phones, rotate=b))        # deterministic
+            self.assertFalse({i["area"] for i in s.get("P4", [])} & set(ea.LONG_AREAS))
+            for p, v in s.items():
+                seen[p] |= {i["area"] for i in v}
+            self.assertEqual(sum(len(v) for v in s.values()), len(items))
+        self.assertNotEqual(ea.split_by_area(items, phones, 1), ea.split_by_area(items, phones, 2))
+        for p in ("P1", "P2", "P3", "P7"):
+            self.assertGreaterEqual(len(seen[p]), 3, (p, seen[p]))
