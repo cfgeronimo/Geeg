@@ -116,6 +116,36 @@ class SafeAndMeasurableTest {
     }
 
     @Test
+    fun filmRequestsGoToTheLinkedLaptopAndMusicStaysOnThePhone() = runTest {
+        val played = mutableListOf<String>()
+        val spotify = object : Tool {
+            override val name = "spotify.play"
+            override val group = ToolGroup.MEDIA
+            override val description = "Plays music in Spotify."
+            override val params = listOf(Param("query", Param.Type.TEXT, "what to play"))
+            override suspend fun run(args: Map<String, String>): ToolResult {
+                played += args["query"].orEmpty()
+                return ToolResult.done("Playing ${args["query"]} on Spotify.")
+            }
+        }
+        val runner = ToolRunner(ToolRegistry(listOf(spotify)), ToolRules()) { _, _ -> """{"tool":"spotify.play","args":{"query":"movie"}}""" }
+        val sent = mutableListOf<String>()
+        runner.media = { sent += it; "Playing Heat on the Apple TV." }
+
+        val movie = runner.handle("play a movie")
+        assertEquals("Playing Heat on the Apple TV.", (movie as ToolRunner.Outcome.Cancelled).spoken)
+        assertEquals(listOf("play a movie"), sent)
+        assertTrue(runner.handle("play Hey Jude") is ToolRunner.Outcome.Ran)
+        assertEquals(listOf("play a movie"), sent)
+        assertEquals(listOf("Hey Jude"), played)
+
+        // Laptop not linked or not answering: the honest phone reply, still not Spotify.
+        runner.media = { null }
+        assertEquals(ToolRunner.VIDEO_REPLY, (runner.handle("play a movie") as ToolRunner.Outcome.Cancelled).spoken)
+        assertEquals(listOf("Hey Jude"), played)
+    }
+
+    @Test
     fun playAMovieIsNotSentToSpotify() {
         val rules = ToolRules()
         listOf("play a movie", "play the movie Heat", "play the next episode", "play Heat on the tv")
