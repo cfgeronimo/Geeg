@@ -700,10 +700,13 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
         only: list[str] | None = None, shard_timeout: float = 900, laptop_rerun=run_python_on_laptop,
         python_files: list[str] | None = None, token: str = "", laptop_alone: float | None = None,
         farm: Path = FARM, pause: float = 10.0, python: bool = False, tar_maker=make_tarball,
-        write: bool = True) -> dict:
+        write: bool = True, feed=None) -> dict:
     """One farm run. Python shards only with python=True (their tarball goes through the same content scan as
     the APKs). Whatever happens, the test apps are uninstalled, the phones released and a report written."""
     started = time.time()
+    if feed is None:
+        from feed import NoFeed
+        feed = NoFeed()
     apkh = {"app": sha256(apk), "test": sha256(test_apk)}
     allowed: list = []
     shards: list[Shard] = []
@@ -749,7 +752,14 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
         byid = {p["id"]: p for p in phones}
 
         def android(sh: Shard, ph: dict, tests: list[str]) -> None:
+            feed.line(ph["id"], "start", of=len(tests), text=f"farm shard {sh.index}: {len(tests)} tests")
+            t0 = time.time()
             out = phones_api.run_android(ph, tests, token, shard_timeout)
+            fin_ = finished_names(out)
+            bad = [x for x in parse_raw(out)[2]]
+            feed.line(ph["id"], "log", text=f"{len(fin_)}/{len(tests)} finished, failed: {', '.join(bad) or 'none'}",
+                      ms=int((time.time() - t0) * 1000))
+            feed.done(ph["id"], n=len(fin_), of=len(tests), ok=not bad)
             sh.tripped += list(getattr(phones_api, "tripped", []) or [])
             _, n, failed, skipped = parse_raw(out)
             fin = finished_names(out)
@@ -1044,7 +1054,8 @@ def main(argv: list[str]) -> int:
             only, left = one_of_each_kind(Phones().list(), {k: v.get("model", "")
                                                            for k, v in provision.load_workers().items()})
         rep = run(o.commit, tree, Phones(), o.apk, o.test_apk, only,
-                  o.shard_timeout, python_files=lst, token=token, laptop_alone=alone, python=o.python, write=False)
+                  o.shard_timeout, python_files=lst, token=token, laptop_alone=alone, python=o.python, write=False,
+                  feed=__import__("feed").Feed("farm", o.commit[:12]))
         rep["left_out"] = (rep.get("left_out") or []) + [{"phone": k, "why": "no healthy phone of this kind"}
                                                          for k in left]
         rep = with_regression(rep, Phones())

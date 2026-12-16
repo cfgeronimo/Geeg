@@ -74,11 +74,21 @@ def ask(text: str, post, get, token, url: str, clock=time.time) -> tuple[str | N
 
 
 def run(run_id: str, cases: list[dict], post, get, token: str, url: str, root: Path = ef.ROOT, sh=ef._sh,
-        push: bool = True, sleep=time.sleep, free=lock_free, log=print, test_phone=None) -> dict:
+        push: bool = True, sleep=time.sleep, free=lock_free, log=print, test_phone=None, feed=None) -> dict:
     import evalbrain
     import privacy
+    from feed import NoFeed, steer
+    feed = feed or NoFeed()
     rows, busy, stopped = [], 0, None
+    feed.line("L1", "start", run=run_id, of=len(cases), model=DEFAULT_MODEL)
     for i, c in enumerate(cases):
+        s = steer(feed, "L1", c["id"], run_id)
+        if s == "stop":
+            stopped = "stopped by cfg"
+            break
+        if s == "skip":
+            feed.line("L1", "answer", run=run_id, case=c["id"], ok=False, n=i + 1, of=len(cases), text="skipped by cfg")
+            continue
         waited = 0
         while not free():
             if waited >= LOCK_WAIT_S:
@@ -90,6 +100,7 @@ def run(run_id: str, cases: list[dict], post, get, token: str, url: str, root: P
             break
         if privacy.screen(c["say"]):
             continue
+        feed.line("L1", "case", run=run_id, case=c["id"], text=c["say"])
         t = time.time()
         got, model, problem = ask(c["say"], post, get, token, url)
         secs = time.time() - t
@@ -114,8 +125,13 @@ def run(run_id: str, cases: list[dict], post, get, token: str, url: str, root: P
                      "fixed": fixed, "cause": cause or None, "error": err,
                      "model": (model or DEFAULT_MODEL).removesuffix(".gguf"), "device": DEVICE})
         log(f"L1 {c['id']}: {fixed} {round(secs, 1)} s")
+        feed.line("L1", "answer", run=run_id, case=c["id"], text=text or err or "", ok=fixed == "pass",
+                  ms=int(secs * 1000), n=i + 1, of=len(cases), model=model)
         if i < len(cases) - 1:
             sleep(REST_S)
+    if stopped:
+        feed.line("L1", "error", run=run_id, text=stopped)
+    feed.done("L1", run=run_id, n=len(rows), of=len(cases))
     ef.write_results(run_id, rows, root)
     sh([sys.executable, "evalbrain.py", "packet", "--run", run_id], HERE)
     if push:

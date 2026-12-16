@@ -86,11 +86,11 @@ class Feed:
                 except Exception:  # noqa: BLE001  a feed problem never touches the run
                     pass
 
-    def ask(self, device: str) -> dict:
+    def ask(self, device: str, run: str | None = None) -> dict:
         """Between cases: {} to carry on, {"stop": True}, or {"skip": "<case>"}. Errors mean carry on."""
         try:
             out = self.http("GET", f"{self.base}/devices/{device}/feed/ask?"
-                            + urllib.parse.urlencode({"run": self.run}), None, self.tok)
+                            + urllib.parse.urlencode({"run": run or self.run}), None, self.tok)
             return out if isinstance(out, dict) else {}
         except Exception:  # noqa: BLE001
             return {}
@@ -107,3 +107,16 @@ class NoFeed:
     def done(self, *a, **k): pass
     def ask(self, *a, **k): return {}
     def close(self, *a, **k): pass
+
+
+def steer(feed, device: str, case_id: str, run: str | None = None) -> str | None:
+    """Ask between cases. -> "stop", "skip" (this case), or None to carry on."""
+    try:
+        a = feed.ask(device, run) if run else feed.ask(device)
+    except Exception:  # noqa: BLE001
+        return None
+    if a.get("stop"):
+        return "stop"
+    if a.get("skip") and a.get("skip") == case_id:
+        return "skip"
+    return None

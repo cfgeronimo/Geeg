@@ -138,11 +138,13 @@ class Worker:
 
 
 def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] | None, push_lock, log,
-               root: Path, sh, push: bool, day: str) -> list[dict]:
+               root: Path, sh, push: bool, day: str, feed=None) -> list[dict]:
     """All models for one phone; the phone always ends on the model it started with."""
     import evalbrain
     import privacy
     import evalapp
+    from feed import NoFeed, steer
+    feed = feed or NoFeed()
     lines = []
     start = wk.serving()
     have = wk.has()
@@ -157,7 +159,20 @@ def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] 
             g0 = wk.guards()
             if not wk.ready():
                 stopped = "server did not come up with this model"
-            for c in cases if not stopped else []:
+            feed.line(wk.id, "start", run=run_id, of=len(cases), model=model.removesuffix(".gguf"))
+            for n, c in enumerate(cases if not stopped else [], 1):
+                s = steer(feed, wk.id, c["id"], run_id)
+                if s == "stop":
+                    stopped = "stopped by cfg"
+                    break
+                if s == "skip":
+                    rows.append({"case": c["id"], "trial": 1, "phone": wk.id, "answer": None, "ms": 0, "fixed": "open",
+                                 "cause": None, "error": "skipped by cfg", "model": model.removesuffix(".gguf"),
+                                 "device": f"{name} {ram_gb}GB"})
+                    feed.line(wk.id, "answer", run=run_id, case=c["id"], ok=False, n=n, of=len(cases),
+                              text="skipped by cfg")
+                    continue
+                feed.line(wk.id, "case", run=run_id, case=c["id"], text=c["say"])
                 try:
                     got, secs = wk.chat(c["say"])
                     err = None
@@ -172,12 +187,17 @@ def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] 
                 rows.append({"case": c["id"], "trial": 1, "phone": wk.id, "answer": got or None,
                              "ms": int(secs * 1000), "fixed": fixed, "cause": cause or None, "error": err,
                              "model": model.removesuffix(".gguf"), "device": f"{name} {ram_gb}GB"})
+                feed.line(wk.id, "answer", run=run_id, case=c["id"], text=got or err or "", ok=fixed == "pass",
+                          ms=int(secs * 1000), n=n, of=len(cases))
                 if secs >= LIMIT_S:
                     stopped = "an answer took over 180 s"
                     break
                 if wk.guards() > g0:
                     stopped = "memory guard tripped"
                     break
+            if stopped:
+                feed.line(wk.id, "error", run=run_id, text=stopped)
+            feed.done(wk.id, run=run_id, n=len(rows), of=len(cases))
             ef.write_results(run_id, rows, root)
             with GIT:  # phones run side by side; one git or packet step at a time
                 sh([sys.executable, "evalbrain.py", "packet", "--run", run_id], HERE)
@@ -207,7 +227,8 @@ def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] 
 
 
 def run(phones: list[tuple[str, dict]], cases: list[dict], models: list[str] | None = None, make=Worker,
-        root: Path = ef.ROOT, sh=ef._sh, push: bool = True, log=print, farm: Path | None = None) -> list[dict]:
+        root: Path = ef.ROOT, sh=ef._sh, push: bool = True, log=print, farm: Path | None = None,
+        feed=None) -> list[dict]:
     import testfarm as tf
     farm = farm or tf.FARM
     day = time.strftime("%Y%m%d")
@@ -220,7 +241,7 @@ def run(phones: list[tuple[str, dict]], cases: list[dict], models: list[str] | N
             for wid, w in phones[i:i + MAX_SIDE_BY_SIDE]:
                 def go(wid=wid, w=w):
                     out.extend(bake_phone(make(wid, w), int(w.get("ram_gb") or 4), w.get("model") or wid, cases,
-                                          models, push_lock, log, root, sh, push, day))
+                                          models, push_lock, log, root, sh, push, day, feed))
                 ths.append(threading.Thread(target=go, daemon=True))
             for t in ths:
                 t.start()

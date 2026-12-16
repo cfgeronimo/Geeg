@@ -69,6 +69,8 @@ def main(argv: list[str], app=None, bake=None, laptop=None, log=print, root: Pat
     sets = tuple(o.sets.split(","))
     meta = {"build": o.build}
     day = time.strftime("%Y%m%d")
+    from feed import Feed, NoFeed
+    feed = NoFeed() if app or bake or laptop else Feed("eval" if o.via == "app" else "bake", f"{day}-{o.via}")
     if o.via == "app":
         names = [SERVING] if o.models == "serving" else list(APP_MODELS) if o.models == "all" else o.models.split(",")
         missing = [n for n in names if n not in APP_MODELS or not find_model(n)]
@@ -81,7 +83,7 @@ def main(argv: list[str], app=None, bake=None, laptop=None, log=print, root: Pat
 
             def app(run_id, model, **kw):
                 with heavy(f"eval loop run {run_id} (farm build, model on the phones)"):
-                    return evalapp.run(run_id, o.apk, o.test_apk, model, **kw)
+                    return evalapp.run(run_id, o.apk, o.test_apk, model, feed=Feed("eval", run_id), **kw)
         for run_id, name in zip(next_ids(day, names, root), names):
             out = app(run_id, find_model(name), phones=tuple(p for p in phones if p != "P8" or "P8" in o.phones),
                       sets=sets, meta=meta, push=not o.no_push)
@@ -96,7 +98,7 @@ def main(argv: list[str], app=None, bake=None, laptop=None, log=print, root: Pat
         pick = [(w, ws[w]) for w in phones if w in ws and ws[w]["serial"] != "de55e241"]
         cases = wb.single_turn(ef.load_bank(root), sets)
         for r in (bake or wb.run)(pick, cases, None if o.models in ("all", "serving") else o.models.split(","),
-                                  push=not o.no_push, log=lambda m: None):
+                                  push=not o.no_push, log=lambda m: None, **({} if bake else {"feed": feed})):
             log(json.dumps(r))
         return 0
     import laptopbake as lb
@@ -104,7 +106,9 @@ def main(argv: list[str], app=None, bake=None, laptop=None, log=print, root: Pat
         import teacher
         laptop = lambda run_id, cases, **kw: lb.run(run_id, cases, teacher._post, teacher._get,  # noqa: E731
                                                     teacher._helm_token(), teacher.HANDOFF_URL, **kw)
-    log(json.dumps(laptop(f"{day}-bake-L1", lb.slice50(ef.load_bank(root)), push=not o.no_push)))
+    kw = {} if isinstance(feed, NoFeed) else {"feed": feed}
+    log(json.dumps(laptop(f"{day}-bake-L1", lb.slice50(ef.load_bank(root)), push=not o.no_push, **kw)))
+    feed.close()
     return 0
 
 
