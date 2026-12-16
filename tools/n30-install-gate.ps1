@@ -1,10 +1,13 @@
 # Finish plan step 8: the live N30 gets a build only when the worker-phone test farm passed for
-# that exact commit. Run before tools/n30-backup.ps1 and the install; exit code 0 means go.
+# that exact commit and a verified backup is under 12 hours old. Run tools/n30-backup.ps1 first
+# (it skips when the newest backup is under 12 hours old), then this, then the install; exit 0 means go.
 #   powershell -NoProfile -File tools\n30-install-gate.ps1 [-Commit <full sha>] [-FarmApk <path to app-farm.apk>]
 param(
     [string]$Commit = (git rev-parse HEAD).Trim(),
     [string]$FarmApk = "app\build\outputs\apk\farm\app-farm.apk",
-    [string]$Reports = "C:\Geeg\farm\reports"
+    [string]$Reports = "C:\Geeg\farm\reports",
+    [string]$Backups = "D:\Geeg\backups\n30",
+    [double]$MaxBackupHours = 12
 )
 $ErrorActionPreference = "Stop"
 $file = Join-Path $Reports "$Commit.json"
@@ -46,5 +49,42 @@ $hash = (Get-FileHash $FarmApk -Algorithm SHA256).Hash.ToLower()
 if ($report.apk_sha256.app.ToLower() -ne $hash) {
     Write-Output "GATE CLOSED: the farm tested a different farm APK than the one built here"; exit 1
 }
+# Backup (cfg, Dec 16 23:30Z: back up at most once every 12 hours): any verified backup in
+# $Backups younger than $MaxBackupHours counts, and the gate names the one it used. When a database
+# version changes between the installed commit (installed.txt) and $Commit, the backup must also
+# be newer than that install, so the data from just before the migration is saved.
+function Backup-Time([string]$dir) {
+    $v = Join-Path $dir "VERIFIED"
+    $t = [datetime]::MinValue
+    if ([datetime]::TryParse(((Get-Content $v -TotalCount 1) -replace '^﻿', '').Trim(), [ref]$t)) { return $t }
+    return (Get-Item $v).LastWriteTime
+}
+function Schema-Lines([string]$rev) {
+    $out = & git -C (Split-Path $PSScriptRoot) grep -h -E "SQLiteOpenHelper\(" $rev -- app/src/main 2>$null
+    return (@($out) | ForEach-Object { ($_ -replace '\s+', ' ').Trim() } | Sort-Object) -join "`n"
+}
+$verified = @(Get-ChildItem $Backups -Directory -ErrorAction SilentlyContinue |
+    Where-Object { Test-Path (Join-Path $_.FullName "VERIFIED") } |
+    ForEach-Object { [pscustomobject]@{ Name = $_.Name; At = (Backup-Time $_.FullName) } } |
+    Sort-Object At -Descending)
+if ($verified.Count -eq 0) { Write-Output "GATE CLOSED: no verified backup in $Backups; run tools\n30-backup.ps1 -Target $Commit"; exit 1 }
+$latest = $verified[0]
+$age = ((Get-Date) - $latest.At).TotalHours
+if ($age -ge $MaxBackupHours) {
+    Write-Output ("GATE CLOSED: the newest verified backup ($($latest.Name)) is {0:N1} h old (limit $MaxBackupHours h); run tools\n30-backup.ps1 -Target $Commit" -f $age); exit 1
+}
+$installedFile = Join-Path $Backups "installed.txt"
+if (Test-Path $installedFile) {
+    $parts = (Get-Content $installedFile -TotalCount 1) -split '\s+'
+    $before = Schema-Lines $parts[0]; $after = Schema-Lines $Commit
+    $installedAt = [datetime]::MinValue
+    if (-not $before -or -not $after) { Write-Output "GATE CLOSED: could not read the database versions at $($parts[0]) or $Commit"; exit 1 }
+    if ($before -ne $after) {
+        if ($parts.Count -lt 2 -or -not [datetime]::TryParse($parts[1], [ref]$installedAt) -or $latest.At -le $installedAt) {
+            Write-Output "GATE CLOSED: a database version changes between $($parts[0]) and $Commit, and no verified backup was taken since that install; run tools\n30-backup.ps1 -Target $Commit"; exit 1
+        }
+    }
+}
+Write-Output ("Backup used: $($latest.Name), verified $($latest.At.ToString('s')), {0:N1} h old" -f $age)
 Write-Output "GATE OPEN: farm green for $Commit ($(@($report.shards).Count) shards, $ran android tests)"
 exit 0
