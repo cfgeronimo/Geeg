@@ -644,16 +644,19 @@ def gate(root: Path) -> dict:
     return {"stable": streak >= STABLE_RUNS, "streak": streak, "needed": STABLE_RUNS, "runs": verdicts[-STABLE_RUNS:]}
 
 
-def picks(root: Path, min_cases: int = 8) -> dict:
+def picks(root: Path, min_cases: int = 8, match: str | None = None) -> dict:
     """The bake-off table: for each device and area, every model's pass rate and median seconds over all runs, and
     the pick (best pass rate; within 3 points the faster one wins). Result lines carry "model" and "phone"; the
     device is workers.json's device name when "device" is given, else the phone. Unjudged open answers are left out,
-    so a pick is only as good as what has been judged. A pick here is a proposal: a serving model changes only on
+    so a pick is only as good as what has been judged. `match` keeps only runs whose name contains it (a bake-off's
+    own runs, so batch runs on other case sets don't mix in). No pick when every model scored 0. A pick here is a proposal: a serving model changes only on
     cfg's yes."""
     cases, seen = bank(root), cache(root)
     rub = rubrics(root)
     cell = defaultdict(lambda: {"ok": 0, "n": 0, "ms": []})
     for run_dir in sorted((root / "runs").glob("*/")):
+        if match and match not in run_dir.name:
+            continue
         for r in lines(run_dir / "results.jsonl"):
             c = cases.get(r.get("case"))
             if not c or r.get("error") or not r.get("model") or r.get("simulated"):
@@ -678,7 +681,7 @@ def picks(root: Path, min_cases: int = 8) -> dict:
     for (dev, area), models in sorted(table.items()):
         ok = {m: v for m, v in models.items() if v["n"] >= min_cases}
         pick = None
-        if ok:
+        if ok and max(v["rate"] for v in ok.values()) > 0:
             best = max(v["rate"] for v in ok.values())
             near = {m: v for m, v in ok.items() if v["rate"] >= best - 0.03}
             pick = min(near, key=lambda m: (near[m]["median_s"] is None, near[m]["median_s"] or 0, -near[m]["rate"], m))
@@ -766,7 +769,7 @@ def main(argv=None) -> int:
             print(json.dumps(row))
         return 0
     out = {"packet": lambda: packet(root, a.run), "verdicts": lambda: take_verdicts(root, a.run),
-           "score": lambda: score(root, a.run), "gate": lambda: gate(root), "picks": lambda: picks(root)}[a.cmd]()
+           "score": lambda: score(root, a.run), "gate": lambda: gate(root), "picks": lambda: picks(root, match=a.run)}[a.cmd]()
     print(json.dumps(out, indent=1, sort_keys=True))
     return 0 if a.cmd != "gate" or out["stable"] else 1
 
