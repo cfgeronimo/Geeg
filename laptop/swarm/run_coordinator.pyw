@@ -20,6 +20,14 @@ env = dict(os.environ, GEEG_SWARM_HOST="127.0.0.1", GEEG_SWARM_PORT="8771",
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 BELOW_NORMAL = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
 lock = ROOT / "coordinator-8771.pid"
+# once per start (logon): put back what a power cut left behind (dead locks and holds, forwards, test apps, pause
+# files, stopped worker loops); result in C:\Geeg\recover.json. Hidden, and the coordinator does not wait for it.
+try:
+    with open(ROOT / "recover.log", "a", encoding="utf-8") as rlog:
+        subprocess.Popen([sys.executable, str(HERE / "recover.py")], cwd=HERE, stdout=rlog, stderr=subprocess.STDOUT,
+                         creationflags=NO_WINDOW | BELOW_NORMAL)
+except OSError:
+    pass
 backoff = 5
 while True:
     with open(ROOT / "coordinator-8771.log", "a", encoding="utf-8") as log:
