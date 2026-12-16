@@ -145,9 +145,26 @@ def llm_post(body: dict, timeout: float = 900, wait_s: float = 600) -> dict:
             return post(CONF["llm"] + "/v1/chat/completions", body, CONF["token"], timeout=timeout)
         except urllib.error.URLError as e:
             # down (memory guard, cooling) or 503 while the model loads: wait; any other HTTP error is real
+            if isinstance(e, urllib.error.HTTPError) and e.code == 400 and shrink(body):
+                continue  # too long for this phone's context (2k on the small ones): cut the middle and retry
             if (isinstance(e, urllib.error.HTTPError) and e.code != 503) or time.time() > end:
                 raise
             time.sleep(20)
+
+
+def shrink(body: dict) -> bool:
+    """Shorten the longest message by cutting its middle (keeps the instructions at the start and the question at
+    the end). Gives up when nothing long is left, so a real bad request still fails."""
+    msgs = body.get("messages") or []
+    big = max(msgs, key=lambda m: len(m.get("content") or "") if isinstance(m.get("content"), str) else 0, default=None)
+    t = big.get("content") if big else None
+    if not isinstance(t, str) or len(t) < 1200:
+        return False
+    keep = int(len(t) * 0.6) // 2
+    big["content"] = t[:keep] + "\n[...]\n" + t[-keep:]
+    if body.get("max_tokens", 0) > 700:
+        body["max_tokens"] = 700
+    return True
 
 
 class Preempted(Exception):
@@ -219,15 +236,34 @@ def web_search(run: Run, q: str, n: int = 5) -> list[dict]:
     if not out:  # DuckDuckGo may answer with a bot check: use Wikipedia's public search API instead
         run.tool("web_search_fallback", "wikipedia")
         try:
-            d = json.loads(fetch("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
-                {"action": "query", "list": "search", "srsearch": q, "srlimit": n, "format": "json"})))
-            for r in d.get("query", {}).get("search", []):
+            hits = []
+            for qq in wiki_queries(q):  # a whole sentence finds nothing there: try its key words
+                d = json.loads(fetch("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
+                    {"action": "query", "list": "search", "srsearch": qq, "srlimit": n, "format": "json"})))
+                hits = d.get("query", {}).get("search", [])
+                if hits:
+                    break
+            for r in hits:
                 t = r.get("title", "")
                 out.append({"title": t, "url": "https://en.wikipedia.org/wiki/" + urllib.parse.quote(t.replace(" ", "_")),
                             "snippet": strip_html(r.get("snippet", ""))})
         except Exception as e:
             run.tool("web_search_failed", str(e)[:200])
     return out
+
+
+WIKI_STOP = set("""a an the of to in on for and or by with from at as is are was were be been it its this that
+these those what which who whom when where why how many much year years find then write python script compute
+computes computing how before after did does do announce announced release released first number tell me give""".split())
+
+
+def wiki_queries(q: str) -> list[str]:
+    """The sentence, then its key words (names, model numbers), then the most specific of those."""
+    words = [w for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-\.]*", q) if w.lower() not in WIKI_STOP
+             and not re.fullmatch(r"(19|20)\d\d", w)]
+    key = [w for w in words if any(c.isdigit() for c in w) or w[:1].isupper()]
+    out = [q, " ".join(words), " ".join(key), " ".join(sorted(key, key=lambda w: -sum(c.isdigit() for c in w))[:2])]
+    return [x for i, x in enumerate(out) if x.strip() and x not in out[:i]]
 
 
 def best_window(txt: str, q: str, limit: int) -> str:
