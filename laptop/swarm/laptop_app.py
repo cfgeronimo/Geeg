@@ -1557,6 +1557,10 @@ def main() -> int:
     threading.Thread(target=c.loop, args=(lambda: gpu_once(store, learner), 10, stop), daemon=True).start()
     # this laptop shut off with the laptop model writing: every request to that model takes turns, with a short rest between
     l1_gate = chat.Gate(lambda: learner.knob("l1_rest_s", L1_REST_S), label="laptop model")
+    def foreign_heavy():      # a build or a test run by another program; the app's own hand-offs and benchmarks hold the lock themselves
+        h = heavy.holder()
+        return h if h and h.get("who") not in (heavy.ME, HANDOFF, "bench") else None
+    l1_gate.hold = foreign_heavy
     triage = Triage(store.db, store.lock, classify, [k for k in MIN_MODEL_B if k.isupper()], ask_l1(store, gate=l1_gate), _KIND_RULES,
                     lambda kind: kind in (learner.knobs.get("swarm_off") or [])
                     or learner.swarm_loses("research" if kind == "LONG_RESEARCH" else kind))

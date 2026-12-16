@@ -900,5 +900,34 @@ class RecallHttpTest(unittest.TestCase):
         self.assertEqual(self.call("/mind/recall", tok=PHONE)[0], 401)          # the index page is the Desktop's
         self.assertEqual(self.call("/mind/recall")[1]["chunks"], {"n30": 1})
 
+class GateHoldTest(unittest.TestCase):
+    def test_the_model_takes_no_work_beside_somebody_elses_heavy_job(self):
+        import chat, heavy, os, tempfile
+        from pathlib import Path
+        os.environ["GEEG_HEAVY_LOCK"] = str(Path(tempfile.mkdtemp()) / "heavy.lock")
+        self.addCleanup(os.environ.pop, "GEEG_HEAVY_LOCK", None)
+        flag = heavy.path().parent / "l1.writing"
+        t, held, slept = [0.0], [{"who": "n30-thread", "what": "gradle"}] * 3, []
+
+        def sleep(s):
+            slept.append(s)
+            t[0] += s
+            if held:
+                held.pop()
+        g = chat.Gate(now=lambda: t[0], sleep=sleep)
+        g.hold = lambda: held[0] if held else None
+        with g:
+            self.assertEqual(slept, [2, 2, 2])
+            self.assertTrue(flag.exists())                   # a build can see the model is writing
+        self.assertFalse(flag.exists())
+        held.extend([{"who": "x", "what": "a long job"}] * 500)      # a job that does not end: the model says it is resting
+        with self.assertRaises(chat.Busy):
+            g.acquire()
+        self.assertFalse(flag.exists())
+        held.clear()
+        with g:                                              # and the gate is free again afterwards
+            pass
+
+
 if __name__ == "__main__":
     unittest.main()

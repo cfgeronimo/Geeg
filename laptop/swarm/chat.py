@@ -209,6 +209,10 @@ PAST = re.compile(r"\b(what did (i|we)|did (i|we) (ever |already )?(decide|say|a
                   r"what was (that|the) .{0,40}(i|we) (said|decided|picked|chose|talked))\b", re.I)
 
 
+class Busy(OSError):
+    """The laptop model takes no work right now (another program's heavy job is running)."""
+
+
 class Gate:
     """One answer at a time on one device, with a short rest between answers. This laptop cut out with the laptop
     model writing (five times on Dec 16, twice with two requests on it at once), so every request to that model goes
@@ -217,17 +221,47 @@ class Gate:
     def __init__(self, rest=lambda: 0.0, now=time.time, sleep=time.sleep, label: str = ""):
         self.lock, self.rest, self.now, self.sleep, self.ended, self.label = threading.Lock(), rest, now, sleep, 0.0, label
         self.busy = False
+        self.hold, self.hold_s = None, 60.0      # hold() -> another program's heavy job (a build, a test run), or None
 
     def acquire(self):
         self.lock.acquire()
         wait = self.ended + float(self.rest() or 0) - self.now()
         if wait > 0:
             self.sleep(min(wait, 120))
+        # the cut of Dec 16 00:50 came with the model answering a chat while a phone build held the heavy lock: while
+        # another program's heavy job runs the model takes no new work, of any kind. It waits a while, then says so.
+        t0, told = self.now(), False
+        while True:
+            h = self.hold() if self.hold else None
+            if not h:
+                self._flag(True)
+                h = self.hold() if self.hold else None      # a build that started in that instant: step back
+                if not h:
+                    break
+                self._flag(False)
+            if self.label and not told:
+                told = True
+                crashlog.event(f"{self.label} waits for {h.get('who')}: {h.get('what')}")
+            if self.now() - t0 >= self.hold_s:
+                self.lock.release()
+                raise Busy(f"The laptop model is resting while {h.get('who')} runs {h.get('what') or 'a heavy job'}. Try again in a minute.")
+            self.sleep(2)
         self.busy = True
         if self.label:
             crashlog.event(self.label + " starts an answer")
 
+    def _flag(self, on: bool):
+        """C:\\Geeg\\l1.writing exists while the model writes, so a build can wait for it (up to a minute) before it starts."""
+        if self.hold is None:
+            return
+        try:
+            f = heavy.path().parent / "l1.writing"
+            f.write_text(json.dumps({"who": self.label, "at": int(self.now())})) if on else f.unlink(missing_ok=True)
+        except OSError:
+            pass
+
     def release(self):
+        self._flag(False)
         self.ended, self.busy = self.now(), False
         if self.label:
             crashlog.event(self.label + " finished")
