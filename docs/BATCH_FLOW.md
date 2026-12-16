@@ -38,6 +38,8 @@ Claude never counts.
    - Models are tried on each device, then a picks card goes to cfg.
    - A swap or download is a **[cfg]** step.
    - The bake-off is never interrupted for a batch.
+   - When a bake-off runs before a batch (as for batch 2, cfg 14:13Z), the quick check in step 8
+     uses the models cfg picks from it.
 5. **Build.** Owner: N30.
    - JVM tests, lint and the build must be green.
    - The farm build ships no starter memory or persona about cfg. The build fails if it does.
@@ -73,8 +75,13 @@ Claude never counts.
     - Nothing else heavy runs while it holds the lock, and N30 builds go first in the queue.
 13. **Run.** Owners: Runner for the phones, Laptop for its own cases, N30 for live checks if the
     batch installed a build.
-    - All 8 phones run, at tier 2, with the memory pack.
-    - The laptop runs its batch_laptop.py cases.
+    - All 8 phones run at the batch's memory tier, with the memory pack. A tier goes up only once
+      the batch below it is stable, and a batch never tests below the live N30's own tier (tier 1
+      now, at 47 items).
+    - The laptop part gets its own slot. After the phone run, or in one of its 10-minute gaps, the
+      runner releases the lock and starts `python batch_laptop.py --batch N --run <run>`. The laptop
+      app then takes the lock itself for its jobs. The laptop cases can't run while another program
+      holds the lock: batch_laptop.py waits up to 15 minutes, then marks them "not run".
 14. **Watch the phones.** Owner: Runner.
     - Each phone keeps a running log at C:\Geeg\workers\\<ID>\phone.log.
     - A phone pauses at 85 °C CPU or 45 °C battery, and is skipped while its charge is low.
@@ -82,8 +89,10 @@ Claude never counts.
       written down.
     - There are no heat experiments.
 15. **Protect the laptop.** Owner: Runner.
-    - The 9B model is used only through the app's gate: 400 tokens, thinking off, a 25 s cut and a
-      60 s rest.
+    - The 9B model is used only through the app's gate, one job at a time. Background work (tests,
+      jobs, practice) gets 400 tokens, thinking off, a 25 s cut and a 60 s rest. cfg's own live
+      hand-offs use the same gate without the 400 cut, and if another program holds the lock they
+      go to Claude at once instead of waiting.
     - No big file copies go over USB.
     - Pictures stay off, and no film starts on cfg's TV.
     - After a power cut: stop, note the time, restart adb, and go on from the last finished case.
@@ -103,22 +112,31 @@ Claude never counts.
     - Per-phone log summary (phonelog.py) and token totals (swarmtokens.py).
     - The run is pushed, then the grading packet (`evalbrain packet`).
     - Recorded call results are copied in if they exist.
+    - The laptop's outputs: evalloop/runs/<run>-laptop/results.jsonl, in the swarm's format and
+      committed by the laptop session, which sends Swarm the path; results/batch<N>_laptop_device.json,
+      the laptop's line for docs/devices/laptop.md; and the report text, also in the Discord outbox.
     - The run name goes to Grader and Swarm.
 19. **Grade.** Owner: Grader.
-    - Code checks decide what they can.
+    - Code checks decide what they can, and only the open answers in the packet are judged.
+      Cached verdicts are never judged twice.
     - Opus judges the must-pass, safety, confirm, and level 4–5 cases from the start.
     - Sonnet judges the rest. Opus then re-judges Sonnet's 2s and unknowns, plus 1 answer in 10 as
       an audit. Agreement must stay at 0.9 or higher.
     - Verdicts go to `evalbrain verdicts` and `score`. runs/\<run>/grading.json says who judged
       what, the tokens per judge, the flips and the audit agreement.
+    - Laptop and call cases are scored with `--cases laptop/cases.jsonl` and
+      `--cases calls/noise.jsonl`.
     - The grader pushes the run and sends the run name to Swarm. That starts step 20.
 20. **Diagnose.** Owners: Swarm, Laptop and N30, each for its own part.
     - Each owner sorts the failures by type and level, then proposes fixes.
+    - Held-out failures are only counted. They are never named, never sent to a fixing thread and
+      never turned into cases (also for steps 22 and 25).
 21. **Update the device files.** Owner: Manager.
     - docs/devices/ gets one update per device: P1 to P8, the N30 and the laptop.
     - Each update covers state, tasking, knowledge (pass rate) and intuition (first-try pass rate)
       per task.
-22. **Owner reports.** Owners: Swarm (`evalbrain report`), Laptop (batch_laptop.py) and N30.
+22. **Owner reports.** Owners: Swarm (`evalbrain report --run <run> --prev <last run>`; never
+    `score` an old run, since that rescores it against today's bank), Laptop (batch_laptop.py) and N30.
     - Each uses the layout in AGENTS.md rule 10 and sends it to the manager.
 23. **One batch report to cfg.** Owner: Manager.
     - The sections, in order:
@@ -149,5 +167,6 @@ Claude never counts.
 
 | When | Batch | Change | Why | Undo |
 |---|---|---|---|---|
+| 2026-12-16 15:02Z | before batch 2 | Steps 4, 13, 15, 18, 19, 20, 22 corrected: memory tier, laptop slot and outputs, live hand-off limits, held-out failures counted only, report command | Swarm and Laptop corrections | Restore the 14:58Z version |
 | 2026-12-16 14:58Z | before batch 2 | Step 19 corrected: Opus judges hard cases from the start, Sonnet the rest | Grader's correction | Restore the first version's step 19 |
 | 2026-12-16 14:55Z | before batch 2 | First version, built from how batch 1 ran and cfg's rules so far | cfg 14:45Z: "write down exactly what will happen before, during and after testing" | Delete this file and the line in AGENTS.md rule 10 |
