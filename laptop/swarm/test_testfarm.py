@@ -297,6 +297,61 @@ class FarmTest(unittest.TestCase):
         finally:
             hl.LOCK, hl.WAIT, hl.BEAT_S = old
 
+    def test_a_dead_holder_frees_the_lock_and_the_hold_at_once(self):
+        import os
+        import heavylock as hl
+        old = hl.LOCK
+        hl.LOCK = Path(self.tmp.name) / "heavy.lock"
+        try:
+            now = time.time()
+            me = hl.started(os.getpid())
+            hl.LOCK.write_text(json.dumps({"who": "x", "what": "y", "at": now, "pid": os.getpid(), "started": me}))
+            self.assertTrue(hl.held())                                           # alive: held
+            self.assertFalse(hl.held(proc=lambda pid: None))                     # dead pid: free at once
+            self.assertFalse(hl.held(proc=lambda pid: me + 600))                 # pid reused by another program
+            self.assertFalse(hl.held(boot=lambda n: now + 60))                   # written before the last boot
+            hl.LOCK.write_text(json.dumps({"who": "x", "what": "y", "at": now}))  # no pid: the 45 minutes rule
+            self.assertTrue(hl.held(proc=lambda pid: None))
+            d = json.loads(hl.LOCK.read_text())
+            d["at"] = now - 46 * 60
+            hl.LOCK.write_text(json.dumps(d))
+            self.assertFalse(hl.held())
+        finally:
+            hl.LOCK = old
+        tf.hold(["P1"], self.farm)
+        self.assertEqual(tf.held(self.farm / "hold.json"), {"P1"})
+        d = json.loads((self.farm / "hold.json").read_text())
+        d["pid"] = 999999                                                        # a process that is gone
+        (self.farm / "hold.json").write_text(json.dumps(d))
+        self.assertEqual(tf.held(self.farm / "hold.json"), set())
+
+    def test_our_lock_rule_agrees_with_the_laptop_apps_heavy_py(self):
+        import importlib.util
+        import os
+        import subprocess
+        src = Path(r"C:\projects\Geeg-laptop\laptop\swarm\heavy.py")
+        if not src.exists():
+            self.skipTest("the laptop app's heavy.py is not on this machine")
+        spec = importlib.util.spec_from_file_location("laptop_heavy", src)
+        lh = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lh)
+        import heavylock as hl
+        now = time.time()
+        me = hl.started(os.getpid())
+        p = Path(self.tmp.name) / "heavy.lock"
+        old = hl.LOCK
+        hl.LOCK = p
+        try:
+            for d, proc, boot in (({"pid": os.getpid(), "started": me}, hl.started, hl.boot_time),
+                                  ({"pid": 999999}, hl.started, hl.boot_time),
+                                  ({"pid": os.getpid(), "started": me - 600}, hl.started, hl.boot_time),
+                                  ({}, hl.started, lambda n: now + 60)):
+                p.write_text(json.dumps({"who": "x", "what": "y", "at": now, **d}))
+                theirs = lh.holder(now=now, p=p, boot=boot, proc=proc) is not None
+                self.assertEqual(hl.held(boot=boot, proc=proc), theirs, d)
+        finally:
+            hl.LOCK = old
+
     def test_gate_refuses_a_different_apk_and_a_missing_report(self):
         rep = self.go(FakePhones([phone(1)]))
         self.assertTrue(rep["green"])

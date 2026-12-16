@@ -41,15 +41,11 @@ def slice50(cases: list[dict]) -> list[dict]:
     return out
 
 
-def lock_free(path: Path = Path(r"C:\Geeg\heavy.lock"), wait: Path = Path(r"C:\Geeg\heavy.wait")) -> bool:
-    now = time.time()
-    try:
-        if path.exists() and now - json.loads(path.read_text()).get("at", path.stat().st_mtime) < 45 * 60:
-            return False
-    except (ValueError, OSError):
-        if path.exists() and now - path.stat().st_mtime < 45 * 60:
-            return False
-    return not (wait.exists() and now - wait.stat().st_mtime < 15 * 60)
+def lock_free() -> bool:
+    """Nobody holds heavy.lock (same rule as the laptop app: dead holders and pre-boot locks are free) and nobody
+    else is waiting for it."""
+    import heavylock
+    return not heavylock.held() and not heavylock.others_waiting("swarm-thread")
 
 
 def ask(text: str, post, get, token, url: str, clock=time.time) -> tuple[str | None, str | None, str | None]:

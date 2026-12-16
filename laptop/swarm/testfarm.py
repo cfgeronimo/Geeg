@@ -444,16 +444,22 @@ def gate(commit: str, apk: str | None = None, test_apk: str | None = None, farm:
 def hold(ids: list[str], farm: Path = FARM) -> None:
     farm.mkdir(parents=True, exist_ok=True)
     tmp = farm / "hold.tmp"
-    tmp.write_text(json.dumps({"ids": sorted(ids), "at": time.time()}), encoding="utf-8")
+    from heavylock import me
+    tmp.write_text(json.dumps({"ids": sorted(ids), "at": time.time(), **me()}), encoding="utf-8")
     os.replace(tmp, farm / "hold.json")
 
 
-def held(path: Path = HOLD, ttl: float = 3600) -> set[str]:
-    """Phones the farm has now (the coordinator skips them). A stale file (farm died) is ignored after an hour."""
+def held(path: Path = HOLD, ttl: float = 3 * 3600) -> set[str]:
+    """Phones the farm has now (the coordinator skips them). Free again at once when the holder's process is gone
+    or the file was written before the laptop's last boot (heavylock's rule); after 3 hours in any case."""
+    from heavylock import dead
     try:
         d = json.loads(path.read_text(encoding="utf-8"))
-        return set(d.get("ids") or []) if time.time() - float(d.get("at") or 0) < ttl else set()
-    except (OSError, ValueError):
+        at = float(d.get("at") or 0)
+        if time.time() - at >= ttl or dead(d, at):
+            return set()
+        return set(d.get("ids") or [])
+    except (OSError, ValueError, TypeError):
         return set()
 
 

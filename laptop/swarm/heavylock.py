@@ -7,8 +7,10 @@ teaching), after the laptop hard-reset three times on 2026-12-16 with several jo
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import json
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -53,14 +55,80 @@ def others_waiting(who: str) -> bool:
         return False
 
 
-def held() -> bool:
-    """A lock younger than 45 minutes (by its "at" field, else the file time) is held."""
+BOOT_SLACK_S, START_SLACK_S = 10, 5
+
+
+def boot_time(now: float | None = None) -> float | None:
+    """When this machine last started (epoch seconds), or None. Same rule as the laptop app's heavy.py (281b144)."""
+    now = now or time.time()
+    try:
+        if sys.platform == "win32":
+            ctypes.windll.kernel32.GetTickCount64.restype = ctypes.c_ulonglong
+            return now - ctypes.windll.kernel32.GetTickCount64() / 1000
+        return now - float(Path("/proc/uptime").read_text().split()[0])
+    except (OSError, ValueError, AttributeError, IndexError):
+        return None
+
+
+def started(pid: int) -> float | None:
+    """When process `pid` started (epoch seconds); None when there is no such process."""
+    try:
+        if sys.platform == "win32":
+            k = ctypes.windll.kernel32
+            k.OpenProcess.restype = ctypes.c_void_p
+            h = k.OpenProcess(0x1000, False, int(pid))
+            if not h:
+                return None
+            try:
+                code = ctypes.c_ulong()
+                if not k.GetExitCodeProcess(ctypes.c_void_p(h), ctypes.byref(code)) or code.value != 259:
+                    return None
+                t = [ctypes.c_ulonglong() for _ in range(4)]
+                if not k.GetProcessTimes(ctypes.c_void_p(h), *[ctypes.byref(x) for x in t]):
+                    return None
+                return t[0].value / 1e7 - 11644473600
+            finally:
+                k.CloseHandle(ctypes.c_void_p(h))
+        stat = Path(f"/proc/{int(pid)}/stat").read_text()
+        ticks = float(stat.rsplit(")", 1)[1].split()[19])
+        return time.time() - float(Path("/proc/uptime").read_text().split()[0]) + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, AttributeError, IndexError, TypeError):
+        return None
+
+
+def me() -> dict:
+    """pid and started for a lock or hold this process writes."""
+    s = started(os.getpid())
+    return {"pid": os.getpid(), **({"started": round(s, 1)} if s else {})}
+
+
+def dead(d: dict, at: float, now: float | None = None, boot=boot_time, proc=started) -> str | None:
+    """Why a lock's holder is surely gone (written before the last boot, process gone, pid reused), or None."""
+    now = now or time.time()
+    b = boot(now)
+    if b is not None and at < b - BOOT_SLACK_S:
+        return "it was written before the laptop last started"
+    pid = d.get("pid")
+    if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
+        st = proc(pid)
+        if st is None:
+            return f"its process {pid} is gone"
+        if isinstance(d.get("started"), (int, float)) and abs(st - d["started"]) > START_SLACK_S:
+            return f"process {pid} is now another program"
+    return None
+
+
+def held(boot=boot_time, proc=started) -> bool:
+    """Held: under 45 minutes old (by "at", else the file time) and its holder not surely gone."""
     try:
         try:
-            at = float(json.loads(LOCK.read_text(encoding="utf-8")).get("at"))
+            d = json.loads(LOCK.read_text(encoding="utf-8-sig"))
+            d = d if isinstance(d, dict) else {}
+            at = float(d.get("at"))
         except (ValueError, TypeError, AttributeError):
-            at = LOCK.stat().st_mtime
-        return time.time() - at < STALE_S
+            d, at = {}, LOCK.stat().st_mtime
+        now = time.time()
+        return now - at < STALE_S and dead(d, at, now, boot, proc) is None
     except OSError:
         return False
 
@@ -88,7 +156,7 @@ def heavy(what: str, who: str = "swarm-thread", wait_s: float = 120, log=print):
         except (OSError, ValueError):
             pass
     # the laptop app's format (80d51ba): {"who", "what", "at": unix seconds}
-    LOCK.write_text(json.dumps({"who": who, "what": what, "at": int(time.time()), "pid": os.getpid()}))
+    LOCK.write_text(json.dumps({"who": who, "what": what, "at": int(time.time()), **me()}))
     try:
         with _beating(who):
             yield
@@ -108,7 +176,7 @@ def try_heavy(what: str, who: str = "swarm-thread"):
         yield False
         return
     LOCK.parent.mkdir(parents=True, exist_ok=True)
-    LOCK.write_text(json.dumps({"who": who, "what": what, "at": int(time.time()), "pid": os.getpid()}))
+    LOCK.write_text(json.dumps({"who": who, "what": what, "at": int(time.time()), **me()}))
     try:
         with _beating(who):
             yield True
