@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -310,9 +312,15 @@ private fun MessageList(
     val sending = state.sending
     val streaming = state.streaming
     val listState = rememberLazyListState()
-    LaunchedEffect(items.size, sending, streaming.length / 80, state.stalled) {
+    // A new row jumps to the end; while words stream in, the list follows the newest line,
+    // unless cfg has scrolled up to read.
+    LaunchedEffect(items.size, sending) {
         val rows = items.size + if (sending) 1 else 0
-        if (rows > 0) listState.animateScrollToItem(rows - 1)
+        if (rows > 0) listState.scrollToEnd(rows - 1, animate = true)
+    }
+    LaunchedEffect(streaming.length / 40, state.stalled, state.step) {
+        val rows = items.size + if (sending) 1 else 0
+        if (rows > 0 && listState.nearEnd()) listState.scrollToEnd(rows - 1, animate = true)
     }
     val continuable = canContinue(items)
     val lastAnswerId = (items.lastOrNull() as? ChatItem.Answer)?.takeIf { !sending }?.id
@@ -339,7 +347,8 @@ private fun MessageList(
                     if (streaming.isNotEmpty()) {
                         SelectionContainer { Text(text = streaming, style = GeegText.Assistant) }
                     }
-                    if (streaming.isEmpty() || state.stalled) {
+                    // Hidden only once the words are coming (a Continue shows its step under the kept text).
+                    if (streaming.isEmpty() || state.step != app.geeg.providers.Steps.WRITING || state.stalled) {
                         ThinkingRow(step = state.step, since = state.workingSince)
                     }
                     if (state.stalled) StuckRow(onRetryStuck, onStop)
@@ -347,6 +356,23 @@ private fun MessageList(
             }
         }
     }
+}
+
+/** True when the end of the list is on screen or close below it (cfg is not reading further up). */
+private fun androidx.compose.foundation.lazy.LazyListState.nearEnd(): Boolean {
+    val info = layoutInfo
+    val last = info.visibleItemsInfo.lastOrNull() ?: return true
+    if (last.index < info.totalItemsCount - 1) return false
+    return last.offset + last.size - info.viewportEndOffset < info.viewportSize.height
+}
+
+/** Scrolls so the bottom of row [index] sits at the bottom of the screen (a tall answer shows its newest words). */
+private suspend fun androidx.compose.foundation.lazy.LazyListState.scrollToEnd(index: Int, animate: Boolean) {
+    if (layoutInfo.visibleItemsInfo.none { it.index == index }) scrollToItem(index)
+    val row = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } ?: return
+    val distance = (row.offset + row.size + layoutInfo.afterContentPadding - layoutInfo.viewportEndOffset).toFloat()
+    if (distance <= 0f) return
+    if (animate) animateScrollBy(distance) else scrollBy(distance)
 }
 
 /** Shown when nothing has moved for a while: say so, and offer Retry and Stop. */
