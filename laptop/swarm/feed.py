@@ -109,14 +109,22 @@ class NoFeed:
     def close(self, *a, **k): pass
 
 
-def steer(feed, device: str, case_id: str, run: str | None = None) -> str | None:
-    """Ask between cases. -> "stop", "skip" (this case), or None to carry on."""
+def steer(feed, device: str, case_id: str, run: str | None = None, skips: set | None = None) -> str | None:
+    """Ask between cases. -> "stop", "skip" (this case), or None to carry on. Skips said for later cases are
+    kept in `skips` (the runner's own set) until their case comes up."""
     try:
         a = feed.ask(device, run) if run else feed.ask(device)
     except Exception:  # noqa: BLE001
-        return None
+        a = {}
     if a.get("stop"):
         return "stop"
-    if a.get("skip") and a.get("skip") == case_id:
+    sk = a.get("skip")
+    for x in (sk if isinstance(sk, list) else [sk] if sk else []):
+        if skips is not None:
+            skips.add(x)
+        elif x == case_id:
+            return "skip"
+    if skips is not None and case_id in skips:
+        skips.discard(case_id)
         return "skip"
     return None

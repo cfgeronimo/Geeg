@@ -310,6 +310,8 @@ class FarmTest(unittest.TestCase):
             self.assertFalse(hl.held(proc=lambda pid: None))                     # dead pid: free at once
             self.assertFalse(hl.held(proc=lambda pid: me + 600))                 # pid reused by another program
             self.assertFalse(hl.held(boot=lambda n: now + 60))                   # written before the last boot
+            self.assertTrue(hl.mine({"pid": os.getpid(), "started": me}))
+            self.assertFalse(hl.mine({"pid": os.getpid(), "started": me - 600}))   # a reused pid is not "ours"
             hl.LOCK.write_text(json.dumps({"who": "x", "what": "y", "at": now}))  # no pid: the 45 minutes rule
             self.assertTrue(hl.held(proc=lambda pid: None))
             d = json.loads(hl.LOCK.read_text())

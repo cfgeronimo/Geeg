@@ -81,8 +81,9 @@ def run(run_id: str, cases: list[dict], post, get, token: str, url: str, root: P
     feed = feed or NoFeed()
     rows, busy, stopped = [], 0, None
     feed.line("L1", "start", run=run_id, of=len(cases), model=DEFAULT_MODEL)
+    skips: set = set()
     for i, c in enumerate(cases):
-        s = steer(feed, "L1", c["id"], run_id)
+        s = steer(feed, "L1", c["id"], run_id, skips)
         if s == "stop":
             stopped = "stopped by cfg"
             break

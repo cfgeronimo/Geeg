@@ -27,7 +27,7 @@ def _beat(stop: threading.Event, who: str, every: float = BEAT_S) -> None:
     while not stop.wait(every):
         try:
             d = json.loads(LOCK.read_text(encoding="utf-8"))
-            if d.get("pid") == os.getpid() and d.get("who") == who:
+            if mine(d) and d.get("who") == who:
                 d["at"] = int(time.time())
                 LOCK.write_text(json.dumps(d))
         except (OSError, ValueError, AttributeError):
@@ -96,6 +96,14 @@ def started(pid: int) -> float | None:
         return None
 
 
+def mine(d: dict) -> bool:
+    """This lock was written by this very process: same pid and (when both are known) the same start time."""
+    if d.get("pid") != os.getpid():
+        return False
+    s, st = started(os.getpid()), d.get("started")
+    return not (isinstance(st, (int, float)) and s and abs(s - st) > START_SLACK_S)
+
+
 def me() -> dict:
     """pid and started for a lock or hold this process writes."""
     s = started(os.getpid())
@@ -137,7 +145,7 @@ def held(boot=boot_time, proc=started) -> bool:
 def heavy(what: str, who: str = "swarm-thread", wait_s: float = 120, log=print):
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     try:  # already ours (a laptop rerun inside a farm run): no second take, no deadlock
-        if json.loads(LOCK.read_text()).get("pid") == os.getpid():
+        if mine(json.loads(LOCK.read_text(encoding="utf-8-sig"))):
             yield
             return
     except (OSError, ValueError, AttributeError):
@@ -163,7 +171,7 @@ def heavy(what: str, who: str = "swarm-thread", wait_s: float = 120, log=print):
     finally:
         try:
             d = json.loads(LOCK.read_text())
-            if d.get("pid") == os.getpid() and d.get("who") == who:
+            if mine(d) and d.get("who") == who:
                 LOCK.unlink()
         except (OSError, ValueError):
             pass
@@ -183,7 +191,7 @@ def try_heavy(what: str, who: str = "swarm-thread"):
     finally:
         try:
             d = json.loads(LOCK.read_text())
-            if d.get("pid") == os.getpid() and d.get("who") == who:
+            if mine(d) and d.get("who") == who:
                 LOCK.unlink()
         except (OSError, ValueError):
             pass

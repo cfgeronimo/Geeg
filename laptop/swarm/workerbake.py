@@ -168,8 +168,9 @@ def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] 
             if not wk.ready():
                 stopped = "server did not come up with this model"
             feed.line(wk.id, "start", run=run_id, of=len(cases), model=model.removesuffix(".gguf"))
+            skips: set = set()
             for n, c in enumerate(cases if not stopped else [], 1):
-                s = steer(feed, wk.id, c["id"], run_id)
+                s = steer(feed, wk.id, c["id"], run_id, skips)
                 if s == "stop":
                     stopped = "stopped by cfg"
                     break

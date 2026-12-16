@@ -53,6 +53,12 @@ class FeedTest(unittest.TestCase):
         self.assertEqual(feed.steer(F({"skip": "c1"}), "P1", "c1"), "skip")
         self.assertIsNone(feed.steer(F({"skip": "c2"}), "P1", "c1"))
         self.assertIsNone(feed.steer(F({}), "P1", "c1"))
+        sk = set()
+        self.assertIsNone(feed.steer(F({"skip": ["c3", "c4"]}), "P1", "c1", None, sk))   # later cases: kept
+        self.assertIsNone(feed.steer(F({}), "P1", "c2", None, sk))
+        self.assertEqual(feed.steer(F({}), "P1", "c3", None, sk), "skip")
+        self.assertEqual(feed.steer(F({}), "P1", "c4", None, sk), "skip")
+        self.assertEqual(sk, set())
 
 
 if __name__ == "__main__":
