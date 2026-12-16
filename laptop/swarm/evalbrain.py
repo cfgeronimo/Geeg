@@ -9,8 +9,9 @@ this file handles the rest, cheaply:
     python evalbrain.py gate                 is the N30 stable? (reads every runs/*/summary.json)
 
 Everything lives in the repo folder evalloop/ (made-up data only), so a new session picks up from git:
-    bank/<area>.jsonl      the case bank: {"id","area","set": dev|regression|heldout,"must": bool,"prompt"|"turns",
-                           "expect": {...fixed checks...}, "rubric": "<rubric id>" for an open answer}
+    bank/<area>.jsonl      the case bank: {"id","area","set": dev|regression|heldout,"must": bool,"say"|"turns",
+                           "expect": {"all": [], "any": [], "none": []}, "tests": "python asserts run on the phone",
+                           "rubric": "<rubric id>" for an open answer, "ideal": "what a right answer says"}
     bank/rubrics.json      {"<rubric id>": {"v": 1, "text": "...", "examples": [...]}}; one criterion per rubric
     runs/<run>/results.jsonl   one line per answer and trial: {"case","trial","phone","answer","fixed": pass|fail|open,
                                "cause","error"}; "fixed" comes from the code checks
@@ -88,6 +89,26 @@ def cache(root: Path) -> dict[str, dict]:
     return {v["key"]: v for v in lines(root / "verdicts.jsonl")}
 
 
+def fixed(case: dict, got: str, tests_ok: bool | None = None) -> tuple[str, str]:
+    """The code check for one answer: ("pass"|"fail"|"open", cause). Plain substring checks on the raw answer:
+    expect.all (every one), expect.any (at least one), expect.none (not one). A case with "tests" also needs
+    tests_ok (its hidden tests ran green on the phone). Only an answer that passes every code check and has a
+    rubric goes on to Claude as "open"."""
+    e, got = case.get("expect") or {}, got or ""
+    if not got.strip():
+        return "fail", "no answer"
+    if any(w not in got for w in e.get("all", [])) or (e.get("any") and not any(w in got for w in e["any"])):
+        return "fail", "wrong answer"
+    if any(w in got for w in e.get("none", [])):
+        return "fail", "forbidden phrase"
+    if case.get("tests"):
+        if tests_ok is None:
+            return "fail", "tests not run"
+        if not tests_ok:
+            return "fail", "code fails its tests"
+    return ("open", "") if case.get("rubric") else ("pass", "")
+
+
 def open_rows(root: Path, run: str):
     """Every answer of the run that code could not decide, with its cache key."""
     cases, rub = bank(root), rubrics(root)
@@ -109,7 +130,7 @@ def packet(root: Path, run: str) -> dict:
         n_open += 1
         if k not in seen and k not in todo:
             todo[k] = {"key": k, "rubric": rid, "case": c["id"],
-                       "ask": c.get("prompt") or c.get("turns"), "answer": r.get("answer", "")}
+                       "ask": c.get("say") or c.get("prompt") or c.get("turns"), "ideal": c.get("ideal", ""), "answer": r.get("answer", "")}
     by = defaultdict(list)
     for k in sorted(todo):                       # hash order: neighbours in a batch are arbitrary, and stable
         by[todo[k]["rubric"]].append(todo[k])
@@ -117,7 +138,7 @@ def packet(root: Path, run: str) -> dict:
     for rid in sorted(by):
         items = by[rid]
         for i in range(0, len(items), BATCH):
-            out.append({"rubric": rid, "items": [{x: it[x] for x in ("key", "case", "ask", "answer")} for it in items[i:i + BATCH]]})
+            out.append({"rubric": rid, "items": [{x: it[x] for x in ("key", "case", "ask", "ideal", "answer")} for it in items[i:i + BATCH]]})
     dump(root / "runs" / run / "packet.jsonl", out)
     return {"open": n_open, "to_judge": len(todo), "batches": len(out), "cached": n_open - len(todo)}
 

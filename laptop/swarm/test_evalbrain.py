@@ -146,6 +146,30 @@ class Brain(unittest.TestCase):
         self.assertEqual(s["errors"], 1)
         self.assertTrue(any("cases ran" in w for w in eb.gate(self.root)["runs"][0]["why"]))
 
+    def test_fixed_checks(self):
+        c = {"expect": {"all": ["def f"], "any": ["3", "three"], "none": ["As an AI"]}, "rubric": "short"}
+        self.assertEqual(eb.fixed(c, "def f: three"), ("open", ""))
+        self.assertEqual(eb.fixed(c, "def f: four")[0], "fail")
+        self.assertEqual(eb.fixed(c, "three")[0], "fail")
+        self.assertEqual(eb.fixed(c, "As an AI, def f 3"), ("fail", "forbidden phrase"))
+        self.assertEqual(eb.fixed(c, "  "), ("fail", "no answer"))
+        self.assertEqual(eb.fixed({"expect": {"all": ["84"]}}, "It's 84."), ("pass", ""))
+        t = {"tests": "assert f()"}
+        self.assertEqual(eb.fixed(t, "def f", None)[1], "tests not run")
+        self.assertEqual(eb.fixed(t, "def f", False)[1], "code fails its tests")
+        self.assertEqual(eb.fixed(t, "def f", True), ("pass", ""))
+
+    def test_the_real_bank_loads(self):
+        real = eb.ROOT
+        cases, rub = eb.bank(real), eb.rubrics(real)
+        self.assertGreater(len(cases), 100)
+        for c in cases.values():
+            self.assertTrue(c.get("expect") or c.get("rubric") or c.get("tests"), c["id"])
+            if c.get("rubric"):
+                self.assertIn(c["rubric"], rub, c["id"])
+        for a in eb.AREAS:
+            self.assertGreaterEqual(sum(1 for c in cases.values() if c["area"] == a and c["set"] == "heldout"), 10)
+
     def test_bank_refuses_a_double_id(self):
         eb.dump(self.root / "bank" / "more.jsonl", [self.cases[0]])
         with self.assertRaises(ValueError):
