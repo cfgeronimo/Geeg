@@ -1171,6 +1171,8 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                     want_worker = how.get("target")
                     b = {**b, "phones_first": True}
                 b = {**b, "swarm": swarm, "needs_approval": b.get("needs_approval") or how["needs_confirm"]}
+            if b.get("worker") == LAPTOP_ID:      # asked for the laptop model by name (the swarm's teacher): queued for it,
+                want_worker = LAPTOP_ID           # so it passes the one gate, the heavy lock and the rests like every other answer
             hid = hub.log(str(b.get("source") or source), text, how if how and "route" in how else
                           {"route": "swarm" if b.get("swarm") else "direct", "kind": kind, "why": "as asked"}) if hub else 0
             if b.get("swarm"):

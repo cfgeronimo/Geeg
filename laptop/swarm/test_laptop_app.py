@@ -482,6 +482,13 @@ class HttpTest(unittest.TestCase):
         code, v = self.call("/triage?text=delete+my+old+photos", tok=PHONE)
         self.assertEqual((code, v["mode"], v["needs_confirm"]), (200, "direct", True))
 
+    def test_a_handoff_can_name_the_laptop_model_and_is_queued_for_it(self):
+        code, v = self.call("/handoff", {"text": "grade this made-up answer: 2 + 2 = 4", "worker": "L1", "source": "teacher"})
+        self.assertEqual(code, 201)
+        self.assertEqual(self.s.get(int(v["id"][1:]))["want_worker"], "L1")
+        code, v = self.call("/handoff", {"text": "grade this made-up answer: 2 + 2 = 5", "worker": "P3"})
+        self.assertIsNone(self.s.get(int(v["id"][1:]))["want_worker"])      # a phone cannot be named this way
+
     def test_handoff_round_trip_and_feedback(self):
         code, v = self.call("/handoff", {"text": "think through my budget step by step"}, tok=PHONE)
         self.assertEqual(code, 201)
