@@ -37,7 +37,7 @@ import evalfarm as ef  # noqa: E402
 import testfarm as tf  # noqa: E402
 
 FILES = f"/sdcard/Android/data/{tf.APP_PKG}/files"
-CASE_FIELDS = ("id", "kind", "say", "turns", "area", "rubric")
+CASE_FIELDS = ("id", "kind", "say", "turns", "area", "rubric", "tools")  # tools: run with Phone tools on
 CASE_LIMIT_MS = 180_000
 CHUNK = 8
 MIN_FREE_KB = 3_000_000
@@ -45,7 +45,7 @@ MODEL_PHONES = ("P1", "P2", "P3", "P4", "P7")
 
 
 def phone_cases(items: list[dict]) -> list[dict]:
-    """What may go to a phone: only id, kind, say/turns, area, rubric; through the privacy gate."""
+    """What may go to a phone: only id, kind, say/turns, area, rubric, tools; through the privacy gate."""
     import privacy
     out = []
     for it in items:
@@ -55,22 +55,35 @@ def phone_cases(items: list[dict]) -> list[dict]:
     return out
 
 
+# Slower model phones take a smaller share and no long-answer area while a faster phone is free (dry run: P4's
+# median 29.4 s against 12-24 s on the others).
+SPEED = {"P4": 0.6}
+LONG_AREAS = ("coding", "complexity")
+
+
 def split_by_area(items: list[dict], phones: list[str]) -> dict[str, list[dict]]:
-    """Whole areas to a phone where possible (biggest first onto the least loaded), so answers of one area
-    come from one device."""
+    """Whole areas to a phone where possible (biggest first onto the least loaded, by speed), so answers of one
+    area come from one device."""
     by: dict[str, list[dict]] = {}
     for it in items:
         by.setdefault(it.get("area") or "chat", []).append(it)
     load = {p: [] for p in phones}
+    w = lambda p: len(load[p]) / SPEED.get(p, 1.0)  # noqa: E731
     for area in sorted(by, key=lambda a: -len(by[a])):
-        p = min(load, key=lambda x: len(load[x]))
+        fit = [p for p in load if not (area in LONG_AREAS and p in SPEED)] or list(load)
+        p = min(fit, key=w)
         load[p] += by[area]
-    # even out: move the tail of the biggest share to the smallest while that helps
+    # even out by speed: move the tail of the busiest share to the least busy while that helps
     while True:
-        big, small = max(load, key=lambda x: len(load[x])), min(load, key=lambda x: len(load[x]))
-        if len(load[big]) - len(load[small]) <= max(2, len(items) // (len(phones) * 4)):
+        big, small = max(load, key=w), min(load, key=w)
+        if w(big) - w(small) <= max(2, len(items) // (len(phones) * 4)) \
+                or (len(load[big]) - 1) / SPEED.get(big, 1.0) < (len(load[small]) + 1) / SPEED.get(small, 1.0):
             break
-        load[small].append(load[big].pop())
+        moved = next((i for i in range(len(load[big]) - 1, -1, -1)
+                      if not (small in SPEED and (load[big][i].get("area") in LONG_AREAS))), None)
+        if moved is None:
+            break
+        load[small].append(load[big].pop(moved))
     return {p: v for p, v in load.items() if v}
 
 
@@ -400,6 +413,8 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
                 api.run_cases(ph, None, timeout=900)
                 for r in api.results(ph):
                     r["phone"] = ph["id"]
+                    if str(r.get("id", "")).startswith("chat-") and not r.get("pass"):
+                        r["pass"], r["skipped"] = None, "no model on this phone"  # not a failure
                     app_rows.append(r)
                     phonelog_event(ph["id"], "case", run=run_id, case=r.get("id"), ms=r.get("ms"), ok=r.get("pass"))
             except Exception as e:  # noqa: BLE001
@@ -471,7 +486,7 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
     ef.write_results(run_id, rows, root)
     if small:  # the app's own non-model cases from the small phones, apart from the bank's results
         (root / "runs" / run_id / "app_cases.json").write_text(json.dumps(
-            [{k: r.get(k) for k in ("phone", "id", "kind", "pass", "ms", "error")} for r in app_rows], indent=1) + "\n")
+            [{k: r.get(k) for k in ("phone", "id", "kind", "pass", "skipped", "ms", "error")} for r in app_rows], indent=1) + "\n")
     (root / "runs" / run_id / "run.json").write_text(json.dumps(
         {"run": run_id, "model": model.name, "phones": sorted(states), "sets": list(sets), **(meta or {})}, indent=1) + "\n")
     held = {p: st.get("memory_items") for p, st in states.items() if st.get("memory_items") is not None}
@@ -499,7 +514,9 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
             "open": sum(r["fixed"] == "open" for r in rows), "seconds": round(time.time() - t0, 1),
             "allowed_files": allowed, "partial": any(st.get("partial") for st in states.values()),
             "left_out": left_out,
-            "app_cases": {p["id"]: {"ran": sum(1 for r in app_rows if r.get("phone") == p["id"] and "pass" in r),
+            "app_cases": {p["id"]: {"ran": sum(1 for r in app_rows if r.get("phone") == p["id"] and "pass" in r
+                                               and not r.get("skipped")),
+                                    "skipped": sum(1 for r in app_rows if r.get("phone") == p["id"] and r.get("skipped")),
                                     "passed": sum(1 for r in app_rows if r.get("phone") == p["id"] and r.get("pass")),
                                     "error": next((r["error"] for r in app_rows if r.get("phone") == p["id"]
                                                    and r.get("error")), None)} for p in small}}

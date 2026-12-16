@@ -110,7 +110,7 @@ class EvalAppTest(unittest.TestCase):
         out = ea.run("r1", str(self.apk), str(self.tapk), self.model, api=A(), tfp=fake, root=self.root,
                      sh=lambda c, cwd: 0, farm=Path(self.tmp.name) / "farm", log=lambda m: None,
                      phones=("P1", "P7"), nonmodel=("P5",), apk_fast=str(fast))
-        self.assertEqual(out["app_cases"]["P5"], {"ran": 2, "passed": 1, "error": None})
+        self.assertEqual(out["app_cases"]["P5"], {"ran": 2, "skipped": 0, "passed": 1, "error": None})
         self.assertEqual(fake.got, {"P1": self.apk.name, "P5": "fast.apk", "P7": "fast.apk"})
         self.assertTrue((self.root / "runs" / "r1" / "app_cases.json").exists())
         self.assertNotIn("P5", {r["phone"] for r in self.rows()})
@@ -226,3 +226,17 @@ class MemoryPackTest(EvalAppTest):
                                                         "secret": 1}, {"category": "CONTACT", "text": "x"}])
         self.assertEqual([json.loads(l) for l in p.read_text().splitlines()],
                          [{"category": "FACT", "text": "The made-up shed code is 1"}])
+
+
+class SplitAndFieldsTest(unittest.TestCase):
+    def test_slow_phone_gets_a_smaller_share_and_no_long_area(self):
+        items = [{"id": f"{a}{i}", "area": a} for a, n in (("coding", 30), ("complexity", 40), ("chat", 35),
+                                                            ("tasks", 50), ("personality", 35)) for i in range(n)]
+        out = ea.split_by_area(items, ["P1", "P2", "P3", "P4", "P7"])
+        self.assertFalse({i["area"] for i in out["P4"]} & set(ea.LONG_AREAS))
+        self.assertLess(len(out["P4"]), min(len(v) for p, v in out.items() if p != "P4"))
+        self.assertEqual(sum(len(v) for v in out.values()), len(items))
+
+    def test_tools_field_reaches_the_phone(self):
+        got = ea.phone_cases([{"id": "c", "kind": "chat", "say": "made-up", "tools": True, "expect": {"all": ["x"]}}])
+        self.assertEqual(got, [{"id": "c", "kind": "chat", "say": "made-up", "tools": True}])
