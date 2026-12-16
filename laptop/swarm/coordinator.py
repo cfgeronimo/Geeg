@@ -604,9 +604,8 @@ def app_tokens(token: str, root: Path = GEEG_ROOT) -> list[str]:
     /jobs, /check and the rest as a client. Never printed."""
     out = [token]
     try:
-        t = str(json.loads((root / "laptop.json").read_text(encoding="utf-8")).get("token") or "")
-        if len(t) >= 24:
-            out.append(t)
+        conf = json.loads((root / "laptop.json").read_text(encoding="utf-8"))
+        out += [str(conf[k]) for k in ("token", "swarm_token") if len(str(conf.get(k) or "")) >= 24]
     except (OSError, ValueError):
         pass
     return out
