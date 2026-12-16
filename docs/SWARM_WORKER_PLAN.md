@@ -62,7 +62,22 @@ Built after the bake-off. Nothing here touches the phones or the laptop until th
 4. Idle self-test, teacher reports and new cases.
 5. Tune loop: the scorecard keeps what helps; a weekly summary to cfg.
 
-## Questions for cfg
+## cfg's answers (Dec 16 19:25Z)
+1. Web goes through the laptop proxy: free, and "always secured and have no room for error misclicking or redirecting
+   to the wrong page". The proxy design:
+   - read-only GET over https only; no POST, forms, cookies, logins or scripts; no file types that run (apk, exe, sh,
+     scripts, archives): text, html, json and pdf only, size-capped;
+   - a worker may fetch only a URL that the search step returned or one on a docs allowlist (python.org, docs of the
+     libraries in the wheel cache, wikipedia, MDN, readthedocs, pypi, github raw/docs); no URLs the model makes up;
+   - every redirect hop is checked again against the same rules, and a redirect to another site is refused unless that
+     site is also allowed; at most 3 hops;
+   - the host's resolved address is checked each time, so nothing reaches the home network, the laptop's own ports, the
+     N30 or another phone;
+   - every request is logged per phone (URL, status, bytes, why allowed); refusals are logged too.
+2. Reports go to Opus through the capped teacher route.
+3. No data cap at home. On the hotspot, 50 MB a day per phone until cfg says otherwise.
+
+## Questions for cfg (answered above)
 1. Web route for workers: (a) through a laptop proxy with logging and a daily data cap (recommended); (b) straight from
    each phone's Wi-Fi.
 2. Stronger model that gets the reports: (a) Claude Opus through the existing capped teacher route (recommended);
