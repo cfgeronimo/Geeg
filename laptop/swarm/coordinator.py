@@ -599,7 +599,22 @@ class Dispatcher:
 
 # ---------- HTTP API ----------
 
+def app_tokens(token: str, root: Path = GEEG_ROOT) -> list[str]:
+    """The coordinator's own token, plus the laptop app's ("token" in C:\\Geeg\\laptop.json) so the app can call
+    /jobs, /check and the rest as a client. Never printed."""
+    out = [token]
+    try:
+        t = str(json.loads((root / "laptop.json").read_text(encoding="utf-8")).get("token") or "")
+        if len(t) >= 24:
+            out.append(t)
+    except (OSError, ValueError):
+        pass
+    return out
+
+
 def make_handler(store: Store, token: str, hub: AgentHub | None = None):
+    tokens = app_tokens(token)
+
     class H(BaseHTTPRequestHandler):
         server_version = "geeg-swarm"
 
@@ -615,8 +630,8 @@ def make_handler(store: Store, token: str, hub: AgentHub | None = None):
             self.wfile.write(b)
 
         def authed(self) -> bool:
-            got = self.headers.get("Authorization", "")
-            if hmac.compare_digest(got.encode(), f"Bearer {token}".encode()):
+            got = self.headers.get("Authorization", "").encode()
+            if any(hmac.compare_digest(got, f"Bearer {t}".encode()) for t in tokens):
                 return True
             self.send(401, {"error": "unauthorized"})
             return False

@@ -67,6 +67,7 @@ CREATE INDEX IF NOT EXISTS agent_tasks_state ON agent_tasks(state);
 
 # A job reaches a worker phone as a task-scoped packet: the task, one playbook section and task files. Nothing
 # personal (memory items, contacts, mail, N30 keys) ever goes to a worker; only these fields pass.
+# (extra "expect" stays on the laptop: the phone never sees the answer)
 PACKET_EXTRA = ("hidden_tests", "template", "suite", "playbook", "files", "memory", "memory_off", "hint", "check", "context", "max_tokens")
 MEMORY_KINDS = {"coding": ("fix", "pattern", "failed", "lesson", "note"),
                 "research": ("source", "finding", "question", "lesson"),
@@ -78,6 +79,29 @@ PERSONAL_TAGS = {"personal", "private", "contact", "contacts", "mail", "email", 
 def is_personal(item) -> bool:
     tags = item.get("tags") if isinstance(item, dict) else None
     return bool(tags) and bool({str(t).lower() for t in tags} & PERSONAL_TAGS)
+
+
+def number_after(label: str, text: str):
+    lines = [l for l in text.splitlines() if label.lower() in l.lower()]
+    m = re.search(r"-?\d[\d,]*\.?\d*", lines[-1].split(":", 1)[-1]) if lines else None
+    return float(m.group(0).replace(",", "")) if m else None
+
+
+def expect_for(kind: str, sp: dict) -> dict:
+    if kind == "multistep":
+        return {"answer": sp["answer"], "label": "Script result", "must_contain": sp.get("must_contain", []),
+                "need_url": True}
+    return {"answer": sp["answer"], "label": "ANSWER"}
+
+
+def grade_expected(exp: dict, text: str) -> bool:
+    """{"answer": number, "label": "ANSWER"|"Script result", "must_contain": [...], "need_url": bool}"""
+    got = number_after(exp.get("label", "ANSWER"), text)
+    if got is None and exp.get("label") == "Script result":
+        got = number_after("RESULT", text)
+    ok = got is not None and abs(got - float(exp["answer"])) < 1e-6
+    ok = ok and all(s in text for s in exp.get("must_contain", []))
+    return ok and (not exp.get("need_url") or "http" in text)
 
 
 def in_window(hours: str, now: float) -> bool:
@@ -325,6 +349,8 @@ class AgentHub:
             extra = {"suite": sp["name"]}
             if sp.get("hidden"):
                 extra["hidden_tests"] = sp["hidden"]
+            if "answer" in sp:
+                extra["expect"] = expect_for(kind, sp)
             out.append(self.submit({"type": kind, "prompt": sp["prompt"], "worker": w["id"], "lane": "practice",
                                     "extra": extra})["id"])
         return out
@@ -393,6 +419,11 @@ class AgentHub:
         tid = int(body.get("task") or 0)
         now = time.time()
         self.last_done[w["id"]] = now
+        with self.lock:
+            ex = self.db.execute("SELECT extra FROM agent_tasks WHERE id=?", (tid,)).fetchone()
+        exp = json.loads(ex[0] or "{}").get("expect") if ex else None
+        if isinstance(exp, dict):  # a known answer (suite, practice): graded here by code, not by the phone
+            body = dict(body, verified=grade_expected(exp, str(body.get("result", ""))))
         with self.lock:
             r = self.db.execute("SELECT * FROM agent_tasks WHERE id=? AND worker=?", (tid, w["id"])).fetchone()
             if not r:

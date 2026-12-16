@@ -11,8 +11,18 @@ import sys
 db = sqlite3.connect(os.environ.get("GEEG_SWARM_DB", r"C:\Geeg\agent-test.db"))
 lo = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 0
 hi = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2].isdigit() else 10 ** 9
-rows = db.execute("SELECT want_worker, type, state, verified FROM agent_tasks WHERE id BETWEEN ? AND ? "
-                  "AND extra LIKE '%\"suite\"%'", (lo, hi)).fetchall()
+from pathlib import Path
+from run_suite import grade  # the suite's own grading: hidden tests, the ANSWER number, the script result
+SPECS = {sp["name"]: (k, sp) for k, v in json.loads((Path(__file__).parent / "suite.json").read_text()).items()
+         if isinstance(v, list) for sp in v}
+rows = []
+for w, t, st, v, ex, res in db.execute(
+        "SELECT want_worker, type, state, verified, extra, result FROM agent_tasks WHERE id BETWEEN ? AND ? "
+        "AND extra LIKE '%\"suite\"%'", (lo, hi)).fetchall():
+    k, sp = SPECS.get(json.loads(ex or "{}").get("suite"), (t, None))
+    if sp and st in ("done", "failed"):
+        v = grade(k, sp, {"verified": v, "result": json.loads(res) if res else {}})[0]
+    rows.append((w, t, st, v))
 out = {}
 for w, t, st, v in rows:
     d = out.setdefault(w, {k: [0, 0, 0] for k in ("coding", "reasoning", "multistep")})

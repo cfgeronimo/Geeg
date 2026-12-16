@@ -85,6 +85,10 @@ def main(argv: list[str]) -> int:
                 extra = {"suite": spec["name"]}
                 if nomem:
                     extra["memory_off"] = True
+                if "answer" in spec:  # graded on the laptop by code, so it counts toward proven kinds
+                    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+                    from agent_hub import expect_for
+                    extra["expect"] = expect_for(kind, spec)
                 if kind == "coding":
                     extra["hidden_tests"] = spec["hidden"]
                     extra["template"] = "write-test-fix"
