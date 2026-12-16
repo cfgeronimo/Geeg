@@ -17,11 +17,15 @@ say **"yes"** to go ahead or **"no"** to cancel. The question lapses after 60 se
 | To do this | Say or do | Also works | Status |
 |---|---|---|---|
 | Start a call | Open Geeg, tap the call button | | Checked |
-| Start hands-free | "Hey Geeg" (wake word switch on) | | Tonight |
-| Start from anywhere | Long-press the power button | | Tonight |
+| Start hands-free | "Hey Geeg" | | Off (cfg's choice, Dec 16): the small wake model doesn't hear "Geeg" in cfg's voice. Use the power button. |
+| Start from anywhere | Long-press the power button | The assist gesture | Checked (Geeg is the phone's assistant app) |
 | End the call | "Bye" | "Goodbye", "talk to you later" | Checked |
 | Pause listening | Tap Pause on the call screen | | Built |
 | Stop an answer | Tap Stop, then Continue or Try again | | Checked |
+
+To switch the power button back to Google Assistant: Android Settings → Apps → Default apps →
+Digital assistant app → Google. (From the laptop: `adb shell cmd role add-role-holder
+android.app.role.ASSISTANT com.google.android.googlequicksearchbox 0`.)
 
 ## Time, timers, alarms
 | To do this | Say | Also works | Status |
@@ -29,7 +33,7 @@ say **"yes"** to go ahead or **"no"** to cancel. The question lapses after 60 se
 | Time | "What time is it" | "What time is it in Tokyo" | Built |
 | Date | "What day is it" | "What's the date" | Built |
 | Countdown | "How many days until Christmas" | | Built |
-| Timer | "Set a timer for 10 minutes" | "10 minute timer", "…called pasta" | Built |
+| Timer | "Set a timer for 10 minutes" | "10 minute timer", "…called pasta" | Checked |
 | Alarm | "Set an alarm for 7 am" | "Wake me up at 6:30" | Built |
 | See alarms | "Show my alarms" | | Built |
 
@@ -51,8 +55,8 @@ say **"yes"** to go ahead or **"no"** to cancel. The question lapses after 60 se
 ## Movies, shows and the media server (through the laptop)
 | To do this | Say | Also works | Status |
 |---|---|---|---|
-| Is it up | "Is the media server up" | | Tonight |
-| Pick up where you left off | "What was I watching" | | Tonight |
+| Is it up | "Is the media server up" | | Checked |
+| Pick up where you left off | "What was I watching" | | Checked |
 | Play on the Apple TV | "Play the movie Alien" | "Play the next episode" | Tonight (needs the laptop on) |
 | Control it | "Pause the movie" | "Resume the movie", "Skip ahead", "Go back a bit" | Tonight |
 
@@ -61,7 +65,7 @@ Without the laptop, Geeg says it can't play movies yet and points you to Moonfin
 ## Phone settings and apps
 | To do this | Say | Also works | Status |
 |---|---|---|---|
-| Wi-Fi, Bluetooth, flashlight, do not disturb, airplane mode | "Turn on Wi-Fi" | "Flashlight off", "Turn off Bluetooth" | Built |
+| Wi-Fi, Bluetooth, flashlight, do not disturb, airplane mode | "Turn on Wi-Fi" | "Flashlight off", "Turn off Bluetooth" | Checked (Wi-Fi) |
 | Brightness / volume | "Set brightness to 20 percent" | "Volume up", "Mute" | Checked |
 | Open or close an app | "Open Spotify" | "Launch Maps", "Close Chrome" | Built |
 | Battery, storage, connection | "Battery" | "How much storage left", "Am I online" | Built |
@@ -85,6 +89,7 @@ Without the laptop, Geeg says it can't play movies yet and points you to Moonfin
 | Remind you later | "Remind me to take out the trash when I'm home" | "Next time we talk, remind me to order the brackets" | Checked |
 | What Geeg knows | "What do you know about me" | "Show my preferences", "List my lessons" | Built |
 | Who Geeg is | "Who are you" | | Checked |
+| See how Geeg is doing | Tap ⋮ → Memory → Diagnostics | Model, last answer, laptop link, memory, last backup, storage, RAM, tool runs | Checked |
 
 ## Projects and routines
 | To do this | Say | Also works | Status |
@@ -101,7 +106,7 @@ Without the laptop, Geeg says it can't play movies yet and points you to Moonfin
 ## Look things up
 | To do this | Say | Also works | Status |
 |---|---|---|---|
-| Weather | "What's the weather" | "Weather tomorrow in Seattle", "Will it rain tomorrow" | Built |
+| Weather | "What's the weather" | "Weather tomorrow in Seattle", "Will it rain tomorrow" | Checked |
 | Calendar | "What's on my calendar today" | "What do I have tomorrow" | Built |
 | Web search | "Look up best NAS for media" | "Search for …", "Google …" | Built |
 | Pokémon GO events | "Pokémon GO events" | "Any pogo events today" | Built |
@@ -114,8 +119,8 @@ Without the laptop, Geeg says it can't play movies yet and points you to Moonfin
 | Find or open a file | "Find the file called lease" | "Open the document named lease" | Built |
 | Read a photo | "Read my last screenshot" | "What does the latest photo say" | Built |
 | Read the screen | "Read my screen" | "What's on the screen" | Built |
-| What can be tapped | "What can I tap" | "List the buttons" | Tonight |
-| Tap, type, scroll | "Tap Settings" | "Type hello into the search box", "Scroll down", "Go back", "Home screen" | Tonight |
+| What can be tapped | "What can I tap" | "List the buttons" | Built (works over another app, in a call; needs a live call to check) |
+| Tap, type, scroll | "Tap Settings" | "Type hello into the search box", "Scroll down", "Go back", "Home screen" | Built (needs a live call to check) |
 | Run a Termux script | "Run my backup script" | | Built |
 | Clipboard | "Read my clipboard" | "Copy call the plumber" | Built |
 
