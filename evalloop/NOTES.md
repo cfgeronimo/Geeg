@@ -20,6 +20,8 @@
 - Grading v2: 0-4 scores, fail tags, levels 1-5, memory area (GRADING.md). Bank 223 cases. Batch 1 waits for the coordinator's go; the run that started as b1 is a dry run.
 - "[new chat]" is supported from the next farm APKs (N30 thread, 11:32Z): new chat id, memory kept. Caveat: the app's in-process small-talk cue survives a new chat, so memory-d09 and memory-h06 (fact given in small talk) may pass from that cue and not from memory; read their answers with that in mind.
 
+- Memory tiers: farm build 673f559 takes -e memory_pack <file>.jsonl ({"category","text"}; setup line "_memory_pack" in farm_results.jsonl with the count). Loaded once per pack name + line count; uninstall between tiers for a clean store. Live N30 memory: 47 items (Dec 16 03:21 PT), so tier 1 is the floor today and tier 2 starts at 51. The N30 count comes with each N30 report.
+
 ## Next
 1. First full run on farm build c3181f4 (cases pushed with -e cases <file>.jsonl, answers in farm_results.jsonl "got").
    Model file goes in /sdcard/Android/data/app.geeg.test/files/models/ (the live N30 runs Gemma 4 E2B i1-Q4_0;
