@@ -258,9 +258,15 @@ def pick_apk(ph, apk, apk_fast, tfp) -> str:
     return apk_fast if apk_fast and hasattr(tfp, "fast") and tfp.fast(ph) else apk
 
 
+import heavylock as _hl
+
+LOCK = _hl.NoBrief()   # set by run(): heavy.lock only around the steps that load the laptop or USB
+
+
 def prepare(ph, apk, test_apk, model: Path, api, tfp, apk_fast=None) -> str | None:
     """Install, stop the worker server, check RAM and storage, place the model. None when ready, else why not."""
-    tfp.install(ph, pick_apk(ph, apk, apk_fast, tfp), test_apk)
+    with LOCK.step(f"install {ph['id']}"):
+        tfp.install(ph, pick_apk(ph, apk, apk_fast, tfp), test_apk)
     api.stop_worker(ph)
     if api.free_kb(ph) < MIN_FREE_KB:
         return "not enough free RAM for the model"
@@ -310,7 +316,8 @@ def play(ph, items, api, tfp, run_id, log, feed=None, model: str | None = None, 
     pid = ph["id"]
     st = {"phone": pid, "rows": [], "stopped": None, "partial": False, "memory_items": None}
     if pack:
-        api.push_file(ph, pack, FILES, pack.name)
+        with LOCK.step(f"memory pack to {pid}"):
+            api.push_file(ph, pack, FILES, pack.name)
     name = f"cases-{run_id}-{pid}.jsonl"
     cases_file = Path(tempfile.gettempdir()) / name
     todo, n = list(items), 0
@@ -343,10 +350,13 @@ def play(ph, items, api, tfp, run_id, log, feed=None, model: str | None = None, 
             for it in part:
                 feed.line(pid, "case", case=it["id"], text=it.get("say") or "\n---\n".join(it.get("turns") or []))
             cases_file.write_text("".join(json.dumps(c) + "\n" for c in phone_cases(part)), encoding="utf-8")
-            api.push_file(ph, cases_file, FILES, name)
+            with LOCK.step(f"cases to {pid}"):
+                api.push_file(ph, cases_file, FILES, name)
             api.run_cases(ph, name, timeout=CASE_LIMIT_MS / 1000 * len(part) + 120, model=model,
                           **({"memory_pack": pack.name} if pack else {}))
-            got, m = pack_setup(api.results(ph))
+            with LOCK.step(f"results from {pid}"):
+                raw = api.results(ph)
+            got, m = pack_setup(raw)
             if m is not None:
                 st["memory_items"] = m
                 feed.line(pid, "setup", text=f"memory pack: {m} items in memory")
@@ -393,7 +403,7 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
         sets: tuple[str, ...] = ("dev", "regression", "heldout"), meta: dict | None = None,
         limit: int | None = None, case_files: list[Path] | None = None, only_ids: list[str] | None = None,
         feed=None, apk_fast: str | None = None, nonmodel: tuple[str, ...] = (), tier: int | None = 1,
-        pack_items: int = 0) -> dict:
+        pack_items: int = 0, lock=None) -> dict:
     """pack_items > 0: preload evalbrain's made-up memory pack of that size (tier 2+; install fresh per tier) and
     write meta.json memory_items from what the app reports it holds."""
     allowed: list = []
@@ -421,15 +431,20 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
     byid = {p["id"]: p for p in free}
     states: dict[str, dict] = {}
     pack = make_pack(pack_items) if pack_items else None
+    global LOCK
+    LOCK = lock or _hl.NoBrief()
     tf.hold(list(shares) + [p["id"] for p in small], farm)
     t0 = time.time()
     app_rows: list[dict] = []
     try:
         def builtin(ph):  # phones without room for the model: the app's own non-model cases
             try:
-                tfp.install(ph, pick_apk(ph, apk, apk_fast, tfp), test_apk)
+                with LOCK.step(f"install {ph['id']}"):
+                    tfp.install(ph, pick_apk(ph, apk, apk_fast, tfp), test_apk)
                 api.run_cases(ph, None, timeout=900)
-                for r in api.results(ph):
+                with LOCK.step(f"results from {ph['id']}"):
+                    got_small = api.results(ph)
+                for r in got_small:
                     r["phone"] = ph["id"]
                     if str(r.get("id", "")).startswith("chat-") and not r.get("pass"):
                         r["pass"], r["skipped"] = None, "no model on this phone"  # not a failure
@@ -464,13 +479,15 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
         clean = {}
         for p in small:
             try:
-                clean[p["id"]] = api.cleanup(p)
+                with LOCK.step(f"cleanup {p['id']}"):
+                    clean[p["id"]] = api.cleanup(p)
             except Exception:  # noqa: BLE001
                 clean[p["id"]] = False
         for pid in shares:
             ph = byid[pid]
             try:
-                clean[pid] = api.cleanup(ph)
+                with LOCK.step(f"cleanup {pid}"):
+                    clean[pid] = api.cleanup(ph)
             finally:
                 api.start_worker(ph)
         tf.hold([], farm)
@@ -553,9 +570,8 @@ def main(argv: list[str]) -> int:
     a.add_argument("--phones", default=",".join(MODEL_PHONES))
     a.add_argument("--no-push", action="store_true")
     o = a.parse_args(argv)
-    from heavylock import heavy
-    with heavy(f"eval loop run {o.run} (farm build, model on the phones)"):
-        out = run(o.run, o.apk, o.test_apk, Path(o.model), phones=tuple(o.phones.split(",")), push=not o.no_push)
+    out = run(o.run, o.apk, o.test_apk, Path(o.model), phones=tuple(o.phones.split(",")), push=not o.no_push,
+              lock=_hl.Brief(f"eval loop run {o.run}"))
     print(json.dumps(out))
     return 0
 

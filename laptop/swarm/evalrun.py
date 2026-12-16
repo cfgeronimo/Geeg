@@ -7,7 +7,7 @@ via app (default): the farm build on the phones (evalapp), once per model; run i
 via workers: the worker servers' own llama-server (workerbake), library models that fit each phone
 via laptop: the laptop model through the laptop app's /handoff (laptopbake), 50-case slice
 Each run: replay, code checks, privacy gate on every answer, packet, commit and push of evalloop/runs/<run>/.
-heavy.lock for app runs, holds and cleanup inside try/finally. "serving" = the file the live N30 serves.
+heavy.lock only around installs, pushes, pulls and cleanup (heavylock.Brief); holds and cleanup in try/finally. "serving" = the file the live N30 serves.
 Prints one line per run.
 """
 from __future__ import annotations
@@ -90,12 +90,12 @@ def main(argv: list[str], app=None, bake=None, laptop=None, log=print, root: Pat
             names = [n for n in names if n not in missing]
         if app is None:
             import evalapp
-            from heavylock import heavy
+            from heavylock import Brief
 
-            def app(run_id, model, **kw):
-                with heavy(f"eval loop run {run_id} (farm build, model on the phones)"):
-                    return evalapp.run(run_id, o.apk, o.test_apk, model, feed=Feed("eval", run_id), apk_fast=o.apk_fast,
-                                       nonmodel=tuple(x for x in o.small.split(",") if x), **kw)
+            def app(run_id, model, **kw):  # heavy.lock only for installs, pushes, pulls and cleanup (AGENTS.md rule 2)
+                return evalapp.run(run_id, o.apk, o.test_apk, model, feed=Feed("eval", run_id), apk_fast=o.apk_fast,
+                                   nonmodel=tuple(x for x in o.small.split(",") if x),
+                                   lock=Brief(f"eval loop run {run_id}"), **kw)
         for run_id, name in zip(next_ids(day, names, root), names):
             out = app(run_id, find_model(name), phones=tuple(p for p in phones if p not in o.small.split(",") and (p != "P8" or "P8" in o.phones)),
                       sets=sets, meta=meta, push=not o.no_push)

@@ -25,6 +25,7 @@ and its APK hashes match the files about to be installed).
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -44,6 +45,14 @@ FARM = ROOT / "farm"
 HOLD = FARM / "hold.json"
 N30_SERIALS = {"de55e241"}            # the live assistant phone: never a test device
 APP_PKG, TEST_PKG = "app.geeg.test", "app.geeg.test.test"
+
+
+class _NoLock:
+    def step(self, what):
+        return contextlib.nullcontext()
+
+
+LOCK = _NoLock()  # main() sets a heavylock.Brief: heavy.lock only for the steps that load the laptop or USB
 RUNNER = f"{TEST_PKG}/androidx.test.runner.AndroidJUnitRunner"
 N30_RESULTS = f"/sdcard/Android/data/{APP_PKG}/files/farm_results.jsonl"
 SANDBOX_PORT = 8779
@@ -763,7 +772,9 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
                     phones_api.sweep(p)
             for p in list(adev):  # one phone at a time, with a pause: no burst of parallel installs on the hub
                 arm[p["id"]] = "fast" if apk_fast and hasattr(phones_api, "fast") and phones_api.fast(p) else "plain"
-                if phones_api.install(p, apk_fast if arm[p["id"]] == "fast" else apk, test_apk) is False:
+                with LOCK.step(f"install {p['id']}"):
+                    ok_ = phones_api.install(p, apk_fast if arm[p["id"]] == "fast" else apk, test_apk)
+                if ok_ is False:
                     adev.remove(p)
                     left_out.append({"phone": p["id"], "why": "install failed"})
                     try:
@@ -810,8 +821,9 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
                 sh.fallback = "SIGILL on the fast build: reinstalled plain and reran"
                 phonelog_event = __import__("phonelog").event
                 phonelog_event(ph["id"], "crash", why="SIGILL (fast build)", run=f"farm-{commit[:12]}")
-                phones_api.uninstall(ph)
-                phones_api.install(ph, apk, test_apk)
+                with LOCK.step(f"reinstall {ph['id']} (plain)"):
+                    phones_api.uninstall(ph)
+                    phones_api.install(ph, apk, test_apk)
                 out = phones_api.run_android(ph, tests, token, shard_timeout)
             fin_ = finished_names(out)
             bad = [x for x in parse_raw(out)[2]]
@@ -940,7 +952,8 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
     finally:
         for p in adev:  # one at a time again; nothing of the farm stays on a phone
             try:
-                phones_api.uninstall(p)
+                with LOCK.step(f"uninstall {p['id']}"):
+                    phones_api.uninstall(p)
             except Exception:  # noqa: BLE001
                 pass
         hold([], farm)
@@ -1115,8 +1128,10 @@ def main(argv: list[str]) -> int:
         t0 = time.time()
         run_python_on_laptop(tree, lst, 3600)
         alone = round(time.time() - t0, 1)
-    from heavylock import heavy
-    lock = heavy(f"test farm run {o.commit[:12]}")   # a farm run is a heavy job: the whole run holds the lock
+    import heavylock
+    global LOCK  # heavy.lock only around installs and uninstalls; the phones' own test runs hold nothing (AGENTS.md 2)
+    LOCK = heavylock.Brief(f"test farm run {o.commit[:12]}")
+    lock = contextlib.nullcontext()
     lock.__enter__()
     rep = report(o.commit, [], time.time(), {}, alone)
     try:

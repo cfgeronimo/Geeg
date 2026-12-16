@@ -195,3 +195,70 @@ def try_heavy(what: str, who: str = "swarm-thread"):
                 LOCK.unlink()
         except (OSError, ValueError):
             pass
+
+
+class Brief:
+    """heavy.lock only for the steps that load the laptop or USB (installs, pushes, result pulls, cleanup): a step
+    takes the lock, steps that start while it is held join that hold (one adb step at a time, so never two
+    installs at once), and when the last one ends the lock is given back. A hold is not joined after `cap_s`
+    (about 10 min). Between holds the lock stays free at least `gap_s` (60 s), and longer while heavy.wait shows
+    another job waiting (heavy() lets it go first). The phones answering on their own hold nothing."""
+
+    def __init__(self, what: str, who: str = "swarm-thread", gap_s: float = 60, cap_s: float = 600,
+                 wait_s: float = 20, log=print, clock=time.time, sleep=time.sleep, take=None):
+        self.what, self.who, self.gap_s, self.cap_s, self.wait_s = what, who, gap_s, cap_s, wait_s
+        self.log, self.clock, self.sleep = log, clock, sleep
+        self.take = take or (lambda w: heavy(w, self.who, self.wait_s, self.log))
+        self.cv = threading.Condition()
+        self.step_lock = threading.Lock()
+        self.users, self.since, self.last_free, self.cm, self.closing = 0, 0.0, 0.0, None, False
+        self.holds: list[tuple[float, float]] = []  # (taken, given back), for tests and the run log
+
+    def _acquire(self, what: str) -> None:
+        with self.cv:
+            while True:
+                if self.cm is not None and not self.closing and self.clock() - self.since < self.cap_s:
+                    self.users += 1
+                    return
+                if self.cm is None and not self.closing:
+                    break
+                self.cv.wait(1)
+            self.closing = True  # we are taking it: others wait for us
+        lag = self.gap_s - (self.clock() - self.last_free) if self.last_free else 0
+        if lag > 0:
+            self.sleep(lag)
+        cm = self.take(f"{self.what}: {what}")
+        cm.__enter__()
+        with self.cv:
+            self.cm, self.since, self.users, self.closing = cm, self.clock(), 1, False
+            self.cv.notify_all()
+
+    def _release(self) -> None:
+        with self.cv:
+            self.users -= 1
+            if self.users:
+                return
+            cm, self.cm, self.closing = self.cm, None, True
+        try:
+            cm.__exit__(None, None, None)
+        finally:
+            with self.cv:
+                self.last_free = self.clock()
+                self.holds.append((self.since, self.last_free))
+                self.closing = False
+                self.cv.notify_all()
+
+    @contextlib.contextmanager
+    def step(self, what: str):
+        self._acquire(what)
+        try:
+            with self.step_lock:
+                yield
+        finally:
+            self._release()
+
+
+class NoBrief:
+    @contextlib.contextmanager
+    def step(self, what: str):
+        yield
