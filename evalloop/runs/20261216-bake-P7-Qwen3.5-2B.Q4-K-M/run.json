@@ -1,0 +1,17 @@
+{
+ "run": "20261216-bake-P7-Qwen3.5-2B.Q4-K-M",
+ "model": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M.gguf",
+ "phones": [
+  "P7"
+ ],
+ "via": "worker server",
+ "phone_log": {
+  "P7": {
+   "crashes": 0,
+   "adb_drops": 0,
+   "guard_pauses": 0,
+   "memory_stops": 0,
+   "sigill": 0
+  }
+ }
+}
