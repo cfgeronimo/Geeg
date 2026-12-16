@@ -41,6 +41,8 @@ class FakeModel(BaseHTTPRequestHandler):
 
 class AgentStep2(unittest.TestCase):
     def setUp(self):
+        import importlib
+        importlib.reload(agent)   # other test files patch agent's functions in place; start from the real code
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         t = Path(self.tmp.name)
