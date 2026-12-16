@@ -88,6 +88,34 @@ class SafeAndMeasurableTest {
     }
 
     @Test
+    fun aVideoRequestGetsAnHonestAnswerEvenWhenTheModelPicksSpotify() = runTest {
+        // On the N30 (Dec 16) the rule skipped "play a movie" but the model-picked tool was
+        // spotify.play again: "Playing movie on Spotify." and Spotify opened.
+        val played = mutableListOf<String>()
+        val spotify = object : Tool {
+            override val name = "spotify.play"
+            override val group = ToolGroup.MEDIA
+            override val description = "Plays music in Spotify."
+            override val params = listOf(Param("query", Param.Type.TEXT, "what to play"))
+            override suspend fun run(args: Map<String, String>): ToolResult {
+                played += args["query"].orEmpty()
+                return ToolResult.done("Playing ${args["query"]} on Spotify.")
+            }
+        }
+        val runner = ToolRunner(ToolRegistry(listOf(spotify)), ToolRules()) { _, _ -> """{"tool":"spotify.play","args":{"query":"movie"}}""" }
+        listOf("play a movie", "Play the next episode", "can you put on a movie", "watch a film on the tv").forEach {
+            val outcome = runner.handle(it)
+            assertTrue("$it -> $outcome", outcome is ToolRunner.Outcome.Cancelled)
+            assertEquals(ToolRunner.VIDEO_REPLY, (outcome as ToolRunner.Outcome.Cancelled).spoken)
+        }
+        assertTrue(played.isEmpty())
+        // Music still plays, and "on spotify" is cfg's call.
+        assertTrue(runner.handle("play Hey Jude") is ToolRunner.Outcome.Ran)
+        assertTrue(runner.handle("play the movie soundtrack on spotify") is ToolRunner.Outcome.Ran)
+        assertEquals(listOf("Hey Jude", "the movie soundtrack"), played)
+    }
+
+    @Test
     fun playAMovieIsNotSentToSpotify() {
         val rules = ToolRules()
         listOf("play a movie", "play the movie Heat", "play the next episode", "play Heat on the tv")

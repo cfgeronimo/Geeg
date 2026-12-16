@@ -55,6 +55,24 @@ class RoutingTableTest {
         for ((phrase, expected) in cases) assertEquals(phrase, expected, tool(phrase))
     }
 
+    /** On the N30 (Dec 16) "write a note that the beach day is Saturday" ran a date tool ("day"). */
+    @Test fun writingANoteSavesTheNote() {
+        val cases = mapOf(
+            "write a note that the beach day is Saturday" to "the beach day is Saturday",
+            "take a note: buy sunscreen" to "buy sunscreen",
+            "make a note saying call the plumber" to "call the plumber",
+            "write down that the code is 4412" to "the code is 4412",
+            "add a note about the gate code" to "about the gate code",
+        )
+        for ((phrase, text) in cases) {
+            val call = rules.matches(phrase).firstOrNull { it.tool in names }
+            assertEquals(phrase, "note.save", call?.tool)
+            assertEquals(phrase, text, call?.args?.get("text"))
+        }
+        // Writing something else is still the chat model's job.
+        assertEquals(null, tool("write a short plan for a beach day"))
+    }
+
     @Test fun chatStaysChat() {
         for (p in listOf("tell me a story", "why is the sky blue", "who won the world cup in 2010", "hey how are you")) {
             assertEquals(p, null, tool(p))

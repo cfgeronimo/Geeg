@@ -94,6 +94,10 @@ class ToolRules {
         rule("""^(clear|dismiss) (all )?(my )?notifications$""") { ToolCall("notifications.clear") },
         rule("""^reply (saying |with )?(.+)$""") { ToolCall("notifications.reply", mapOf("message" to it.groupValues[2])) },
         rule("""^(remember|note) (that )?(.+)$""") { ToolCall("note.save", mapOf("text" to it.groupValues[3])) },
+        // "write a note that X": without this, a word like "day" in X can send it to a date tool.
+        rule("""^(?:(?:write|take|make|add|jot)(?: down)?(?: me)? a (?:quick |short )?note(?::\s*| that | saying | )|write down (?:that )?)(.+)$""") {
+            ToolCall("note.save", mapOf("text" to it.groupValues[1]))
+        },
         rule("""^what did i (tell you|say) about (.+?)\??$|^(find|show) (my )?notes?( about (.+))?$""") {
             val q = it.groupValues[2].ifBlank { it.groupValues[6] }
             ToolCall("note.find", listOfNotNull(q.takeIf(String::isNotBlank)?.let { x -> "query" to x }).toMap())

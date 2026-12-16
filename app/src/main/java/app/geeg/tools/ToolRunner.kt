@@ -46,7 +46,10 @@ class ToolRunner(
             }
         }
         app.geeg.providers.step(app.geeg.providers.Steps.TOOLS)
-        val call = rules.matches(request).firstNotNullOfOrNull(registry::check) ?: (if (useModel && !notATool(request)) viaModel(request) else null) ?: return Outcome.NotATool
+        val ruled = rules.matches(request).firstNotNullOfOrNull(registry::check)
+        // No tool plays video yet; the model would pick Spotify ("Playing movie on Spotify").
+        if (ruled == null && asksForVideo(request)) return Outcome.Cancelled(VIDEO_REPLY)
+        val call = ruled ?: (if (useModel && !notATool(request)) viaModel(request) else null) ?: return Outcome.NotATool
         return gate(call, request)
     }
 
@@ -146,6 +149,17 @@ class ToolRunner(
             """^(?:hey |ok |okay )?(?:geeg,? )?(?:please |can you |could you |would you )*(?:(?:write|draft|compose|outline|brainstorm|plan|summari[sz]e|explain|describe|rewrite|proofread)\b(?! (?:(?:me|down) )?(?:a |an |the |my )?(?:quick |short |new )?(?:note|text|message|sms|email|mail|reminder|timer|alarm|event|appointment|screen|photo|picture|screenshot)\b)|(?:give|make|tell) me (?:a |an |some )?(?:short |quick |brief |good )?(?:plan|outline|summary|story|poem|essay|joke|ideas?)\b)""",
             RegexOption.IGNORE_CASE,
         )
+
+        /** "play a movie", "put on the next episode", "watch a film on the tv" (but not "… on spotify"). */
+        private val VIDEO = Regex(
+            """^(?:hey |ok |okay )?(?:geeg,? )?(?:please |can you |could you |would you )*(?:play|put on|watch|start)\b(?!.*\bon spotify\b).*(?:\b(?:movie|film|episode|tv show|series|video)s?\b|\bon (?:the )?(?:tv|apple tv|jellyfin|moonfin)\b)""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** Said when cfg asks for a movie or show: no Geeg tool can play video yet. */
+        const val VIDEO_REPLY = "I can't play movies or shows yet. Open Moonfin on the Apple TV to pick one."
+
+        fun asksForVideo(request: String): Boolean = VIDEO.containsMatchIn(request.trim())
 
         /** True when the request should never reach a model-picked tool. */
         fun notATool(request: String): Boolean = request.trim().let { SMALL_TALK.containsMatchIn(it) || COMPOSE.containsMatchIn(it) }
