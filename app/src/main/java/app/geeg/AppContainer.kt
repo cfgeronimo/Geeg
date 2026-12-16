@@ -57,7 +57,17 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     private val keys = StoredKeys(apiKeyStore)
 
     /** Runs Geeg's fixed commands through the laptop hub. */
-    val commandRunner = HubCommandRunner(homeNetwork, token = { keys.keyFor(Provider.LAPTOP) })
+    private val hubRunner = HubCommandRunner(homeNetwork, token = { keys.keyFor(Provider.LAPTOP) })
+
+    /** Media and home commands on the Geeg Laptop app (when hand-off is on and linked). */
+    val laptopCommands = app.geeg.laptop.LaptopCommands { body ->
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            postToLaptop("/commands", body, app.geeg.laptop.LaptopCommands.READ_TIMEOUT_MS)?.let { it.code to it.body }
+        }
+    }
+
+    /** Fixed commands: the laptop app when linked, otherwise the old hub. */
+    val commandRunner = app.geeg.commands.CommandRunner { command -> laptopCommands.named(command) ?: hubRunner.run(command) }
 
     private val phoneEngine = LlamaEngine()
 
@@ -113,7 +123,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     }
 
     /** POSTs JSON to the linked laptop app over the route that works (Wi-Fi address, then USB). Null when none answers. */
-    private fun postToLaptop(path: String, body: String): app.geeg.mind.MemorySync.Reply? {
+    private fun postToLaptop(path: String, body: String, readTimeoutMs: Int = 20_000): app.geeg.mind.MemorySync.Reply? {
         val link = handoff.active() ?: return null
         for (url in handoff.routes(link)) {
             if (url != app.geeg.laptop.Handoff.USB_URL && !homeNetwork.onWifi()) continue
@@ -122,7 +132,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
                 try {
                     c.requestMethod = "POST"
                     c.connectTimeout = 3_000
-                    c.readTimeout = 20_000
+                    c.readTimeout = readTimeoutMs
                     c.doOutput = true
                     c.setRequestProperty("Authorization", "Bearer ${link.token.value}")
                     c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -204,7 +214,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         fallback = { conversation, pick -> router.send(conversation, pick) },
         notes = filedNotes,
         onFailed = { request, tool, said -> mindLayer.toolFailed(request, tool, said) },
-    )
+    ).also { it.runner.media = { said -> laptopCommands.said(said) } }
 
     /** Speech files for the live voice call. */
     val callModels = CallModels(File(appContext.getExternalFilesDir(null), "call"))

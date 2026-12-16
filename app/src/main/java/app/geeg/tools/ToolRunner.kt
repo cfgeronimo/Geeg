@@ -31,6 +31,9 @@ class ToolRunner(
         data object NotATool : Outcome
     }
 
+    /** Set by the app: sends a film, show or media-server request to the linked laptop app; null answer = not handled. */
+    var media: (suspend (String) -> String?)? = null
+
     private var pending: ToolCall? = null
     private var pendingSince = 0L
 
@@ -47,7 +50,11 @@ class ToolRunner(
         }
         app.geeg.providers.step(app.geeg.providers.Steps.TOOLS)
         val ruled = rules.matches(request).firstNotNullOfOrNull(registry::check)
-        // No tool plays video yet; the model would pick Spotify ("Playing movie on Spotify").
+        // Films, shows and the media server belong to the laptop app when it is linked (its own words come back).
+        if (ruled == null && (asksForVideo(request) || app.geeg.laptop.LaptopCommands.isMedia(request))) {
+            media?.invoke(request.trim())?.let { return Outcome.Cancelled(it) }
+        }
+        // No phone tool plays video; the model would pick Spotify ("Playing movie on Spotify").
         if (ruled == null && asksForVideo(request)) return Outcome.Cancelled(VIDEO_REPLY)
         val call = ruled ?: (if (useModel && !notATool(request)) viaModel(request) else null) ?: return Outcome.NotATool
         return gate(call, request)
