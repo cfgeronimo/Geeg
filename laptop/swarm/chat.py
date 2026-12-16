@@ -195,8 +195,12 @@ class Counted:
 
     def __init__(self, inner):
         self.inner, self.live, self.lock = inner, {}, threading.Lock()
+        self.one_at_a_time: dict[str, threading.Lock] = {}      # url -> a queue of one (the laptop model: no two answers at once)
 
     def __call__(self, url, *args, **kw):
+        gate = self.one_at_a_time.get(url)
+        if gate is not None:
+            gate.acquire()
         with self.lock:
             self.live[url] = self.live.get(url, 0) + 1
         try:
@@ -204,6 +208,8 @@ class Counted:
         finally:
             with self.lock:
                 self.live[url] -= 1
+            if gate is not None:
+                gate.release()
 
     def __getattr__(self, name):
         return getattr(self.inner, name)

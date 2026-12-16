@@ -354,6 +354,7 @@ class LearningDispatcher(c.Dispatcher):
         self.store.transition(tid, "awaiting_verification" if t["verify"] else "completed", "Claude", expect={"running"},
                               result=result, error=None)
 
+    l1_gate = None       # a lock shared with the chat, so a queued task and a chat answer never overlap on the laptop model
     ctx_jobs = None      # ctxsend.Sender: job parts for phones go through the swarm coordinator's POST /jobs when the knob is on
 
     CTX_KIND = {"code": "code", "CODE_OR_BUILD": "code", "research": "research", "LONG_RESEARCH": "research", "summarize": "summary",
@@ -410,10 +411,15 @@ class LearningDispatcher(c.Dispatcher):
                 req["thinking"] = True
         t = {**t, "request": chat.fit_request(req, n_ctx)}
         self._tl.extra = {k: t["request"][k] for k in ("response_format",) if k in t["request"]}
+        gate = self.l1_gate if w["id"] == LAPTOP_ID else None      # the laptop model writes one answer at a time
+        if gate is not None:
+            gate.acquire()
         try:
             super().run(t, w)
         finally:
             self._tl.extra = None
+            if gate is not None:
+                gate.release()
         after = self.store.get(t["id"]) or {}
         kind = t["request"].get("kind") or DEFAULT_KIND
         model = w.get("model")
@@ -810,12 +816,20 @@ def with_cue(msgs: list[dict], g) -> list[dict]:
     return out
 
 
-def with_memory(msgs: list[dict], mind, text: str) -> list[dict]:
+def with_memory(msgs: list[dict], mind, text: str, recall=None, recall_good: float = 0.35) -> list[dict]:
     """For a hand-off answered by Claude or the laptop model: the few synced memory items this turn needs, added
     inside the newest user message (as with_cue). Never used for a worker phone or a hosted model."""
     if mind is None or not text:
         return msgs
     hits = [m for m in mind.search(text, limit=4) if m.get("score", 0) >= 0.45]
+    if recall is not None:      # by meaning too: synced memory and past chats that share no words with the question
+        try:
+            seen = {m["text"][:80] for m in hits}
+            for h in recall.search(text, 3):
+                if h["score"] >= recall_good and h["text"][:80] not in seen:
+                    hits.append({"text": h["text"][:500]})
+        except Exception:
+            pass
     i = max((k for k, m in enumerate(msgs) if isinstance(m, dict) and m.get("role") == "user"), default=None)
     if not hits or i is None or not isinstance(msgs[i].get("content"), str):
         return msgs
@@ -1195,7 +1209,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                 lkind = g["kind"] if g.get("kind") in MIN_MODEL_B else kind
                 if diff >= 1:
                     try:
-                        lr = engine.climb(text, lkind, with_persona(with_memory(with_cue(msgs, g), mind, text), vault), None, diff, None,
+                        lr = engine.climb(text, lkind, with_persona(with_memory(with_cue(msgs, g), mind, text, getattr(engine, "recall", None)), vault), None, diff, None,
                                           lambda ev, dd: None, threading.Event(), 20 if g.get("call") else 60, mt)
                     except Exception as e:
                         print("ladder:", str(e)[:200], flush=True)
@@ -1208,7 +1222,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             if v is None and model == "geeg-auto" and helm is not None and helm.ready():
                 # Claude at the helm (cfg, 2026-12-16): the N30's hand-offs go to it first, local models are the fallback
                 try:
-                    r = helm.complete(with_persona(with_memory(with_cue(msgs, b.get("geeg")), mind, text), vault), max(mt, 1024))
+                    r = helm.complete(with_persona(with_memory(with_cue(msgs, b.get("geeg")), mind, text, getattr(engine, "recall", None)), vault), max(mt, 1024))
                     v = {"id": "h0", "state": "completed", "progress": "completed", "worker": "Claude",
                          "text": r["text"], "error": None, "final": True, "helm_model": r["model"]}
                 except Exception as e:
@@ -1222,7 +1236,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             else:
                 l1 = next((w for w in store.workers() if w["id"] == LAPTOP_ID and c.is_available(w, time.time())), None)
                 # the cue and cfg's memory go to the laptop model only, never to a worker phone
-                cued = with_memory(with_cue(msgs, b.get("geeg")), mind, text) if l1 and model == "geeg-auto" else msgs
+                cued = with_memory(with_cue(msgs, b.get("geeg")), mind, text, getattr(engine, "recall", None)) if l1 and model == "geeg-auto" else msgs
                 req = {"messages": with_persona(cued, vault), "kind": kind, "max_tokens": mt}
                 for k in ("temperature", "top_p", "stop"):
                     if k in b:
@@ -1455,6 +1469,10 @@ def main() -> int:
     hub.media_parse = media_mod.parse      # films, music and HomeHub commands are a tool, not a question for a model
     engine.jobs, engine.triage, engine.hub = jobs, triage, hub
     engine.ladder = Ladder(learner)
+    # this laptop shut off with two answers being written at once: requests to the laptop model take turns
+    l1_row = next((w for w in store.workers() if w["id"] == LAPTOP_ID), None)
+    if l1_row is not None:
+        disp.l1_gate = engine.streamer.one_at_a_time[c.worker_url(l1_row)] = threading.Lock()
     l1w = {"id": "L1"}
     engine.reflection = Reflection(mind, hub, engine.sync, reflect_l1(store),
                                    idle=lambda: not store.busy_workers() and not learner.too_hot(l1w) and "L1" not in learner.held)
