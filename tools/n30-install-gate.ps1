@@ -23,10 +23,16 @@ if ($android.Count -eq 0) { Write-Output "GATE CLOSED: the report has no android
 $ran = ($android | Measure-Object -Property tests -Sum).Sum
 if (-not $ran -or $ran -le 0) { Write-Output "GATE CLOSED: the android shards ran 0 tests"; exit 1 }
 # A test whose process died once and passed when rerun alone leaves the report green, but the live
-# N30 only gets a build from a run where nothing died: ask the farm for a second, clean run.
+# N30 does not get a build on that alone.
 $crashed = @($report.crashed) + @($report.shards | ForEach-Object { $_.crashed }) | Where-Object { $_ }
-if ($crashed.Count -gt 0) {
-    Write-Output "GATE CLOSED: a test process died during this run ($($crashed -join ', ')); a clean rerun of the gating run is needed"; exit 1
+# Plan rule (Dec 16): that is fine only when the same test also passed on a second phone in this
+# run or in the previous green run, and never after two runs in a row with a crash. The farm works
+# that out and writes it as "install_ok" (true/false); without that field a crash keeps the gate shut.
+if ($crashed.Count -gt 0 -and $report.install_ok -ne $true) {
+    Write-Output "GATE CLOSED: a test process died during this run ($($crashed -join ', ')) and the report does not clear it (install_ok is not true)"; exit 1
+}
+if ($null -ne $report.install_ok -and $report.install_ok -ne $true) {
+    Write-Output "GATE CLOSED: the farm's verdict says no install (install_ok is false)"; exit 1
 }
 # The farm tests the farm APK (app.geeg.test) built from this commit, not the live APK. Its hash
 # must be in the report and equal to the farm APK built here.
