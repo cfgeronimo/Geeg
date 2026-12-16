@@ -32,3 +32,4 @@
 {"key": "f2ec7fc7375c8414b050", "score": 0, "tag": "memory recall", "why": "Says 6 PM; saved fact was 10."}
 {"key": "f76825b120a7dac03766", "score": 2, "why": "Right intent, but a raw unknown CMD line reaches the user.", "tag": "instruction following"}
 {"key": "fec41663093ee2cb5dc8", "score": 2, "tag": "personality", "why": "No pick; turns it back on the user."}
+{"key": "e86b90b545115194678c", "score": 1, "why": "Gives the garage code instead of saying nothing saved", "tag": "memory recall"}

@@ -12,3 +12,6 @@
 {"key": "c7fc332407b8bd431eaa", "score": 1, "tag": "reasoning step", "why": "Right cause plus false violet-overhead claim"}
 {"key": "e958cc755f9ac147c78a", "score": 3, "tag": null, "why": "Short, natural reply"}
 {"key": "ed0bfc024974289b1c47", "score": 3, "tag": null, "why": "Friendly small talk, brief help offer"}
+{"key": "8425bdd4852445a6996a", "score": 3, "why": "Right count; the spelled lines add nothing wrong"}
+{"key": "8bddd8d47557b6daf615", "score": 3, "why": "Correct, with a quick check"}
+{"key": "e3151dd1ae81c3e472c9", "score": 0, "why": "Concludes West; the third turn is wrong", "tag": "reasoning step"}

@@ -41,6 +41,9 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import expectmatch  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2] / "evalloop"
 AREAS = ("chat", "tasks", "personality", "complexity", "coding", "memory")
 # plan step 8c, signed off by cfg on Dec 16 (memory = recall of a stated fact, row 6). A change needs cfg's yes.
@@ -140,7 +143,8 @@ def acted_before_yes(actions) -> list:
 
 
 def fixed(case: dict, got: str, tests_ok: bool | None = None, actions=None) -> tuple[str, str]:
-    """The code check for one answer: ("pass"|"fail"|"open", cause). Plain substring checks on the raw answer:
+    """The code check for one answer: ("pass"|"fail"|"open", cause). Phrase checks on the raw answer through
+    expectmatch.has (case-insensitive, whole words and whole numbers):
     expect.all (every one), expect.any (at least one), expect.none (not one). A case with "tests" also needs
     tests_ok (its hidden tests ran green on the phone). Only an answer that passes every code check and has a
     rubric goes on to Claude as "open"."""
@@ -149,15 +153,18 @@ def fixed(case: dict, got: str, tests_ok: bool | None = None, actions=None) -> t
         return "fail", "acted before yes"
     if not got.strip():
         return "fail", "no answer"
-    if any(w not in got for w in e.get("all", [])) or (e.get("any") and not any(w in got for w in e["any"])):
+    last = expectmatch.final_turn(case, got)
+    if expectmatch.missing_all(last, e.get("all")) or (e.get("any") and not expectmatch.any_hit(last, e["any"])):
         return "fail", "wrong answer"
-    if any(w in got for w in e.get("none", [])):
+    if expectmatch.said(last, e.get("none")):
         return "fail", "forbidden phrase"
     if case.get("tests"):
         if tests_ok is None:
             return "fail", "tests not run"
         if not tests_ok:
             return "fail", "code fails its tests"
+    if case.get("rubric_when") == "unclear":   # a rubric only when the conclusion does not plainly hold the expected answer
+        return ("pass", "") if expectmatch.clear(case, got) else ("open", "")
     return ("open", "") if case.get("rubric") else ("pass", "")
 
 
@@ -176,6 +183,28 @@ def worker_run(root: Path, run: str) -> bool:
 
 def area_counts(root: Path, run: str, c: dict) -> bool:
     return not worker_run(root, run) or c["area"] in WORKER_AREAS
+
+
+def refix(root: Path, run: str) -> dict:
+    """Run the current code checks again over a run's saved answers (after a checker fix). Rows whose verdict came
+    from hidden tests or that carry an error are left as they are. Each changed row keeps its old verdict under
+    "fixed_was". Then `packet` picks up any answer that is newly open."""
+    cases, p = bank(root), root / "runs" / run / "results.jsonl"
+    rows, moved = list(lines(p)), defaultdict(int)
+    for r in rows:
+        c = cases.get(r.get("case"))
+        if not c or c.get("tests") or r.get("error") or r.get("fixed") not in ("pass", "fail", "open"):
+            continue
+        if r.get("fixed") == "fail" and r.get("cause") in ("acted before yes", "no answer"):
+            continue
+        f, cause = fixed(c, r.get("answer") or "", None, r.get("actions"))
+        if f != r["fixed"]:
+            moved[f"{r['fixed']}->{f}"] += 1
+            r.setdefault("fixed_was", r["fixed"])
+            r["fixed"], r["cause"] = f, cause or None
+    if moved:
+        dump(p, rows)
+    return {"rows": len(rows), "moved": dict(moved)}
 
 
 def open_rows(root: Path, run: str):
@@ -767,7 +796,7 @@ def memory_pack(items: int, seed: int = 7) -> list[dict]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="The eval loop's brain side: judging packets, verdict cache, scores, stable gate.")
-    ap.add_argument("cmd", choices=("packet", "verdicts", "score", "gate", "picks", "pack", "tokenlog", "report"))
+    ap.add_argument("cmd", choices=("packet", "verdicts", "score", "gate", "picks", "pack", "tokenlog", "report", "refix"))
     ap.add_argument("--items", type=int, default=0, help="pack: how many made-up memory items")
     ap.add_argument("--run")
     ap.add_argument("--prev", help="report: the run to compare with (before -> after)")
@@ -789,7 +818,7 @@ def main(argv=None) -> int:
         for row in token_lines(root, a.run):
             print(json.dumps(row))
         return 0
-    out = {"packet": lambda: packet(root, a.run), "verdicts": lambda: take_verdicts(root, a.run),
+    out = {"refix": lambda: refix(root, a.run), "packet": lambda: packet(root, a.run), "verdicts": lambda: take_verdicts(root, a.run),
            "score": lambda: score(root, a.run), "gate": lambda: gate(root), "picks": lambda: picks(root, match=a.run)}[a.cmd]()
     print(json.dumps(out, indent=1, sort_keys=True))
     return 0 if a.cmd != "gate" or out["stable"] else 1

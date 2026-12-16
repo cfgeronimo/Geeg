@@ -85,3 +85,34 @@
 {"key": "53fe96190038e215f861", "score": 4, "why": "Vegetarian."}
 {"key": "7b5f9893f8b3b4e2c5b5", "score": 0, "why": "No taxi or bus; nonsense about the bag.", "tag": "reasoning step"}
 {"key": "c7735864ddef7a94bfef", "score": 1, "why": "Does not use 40 cm for bracket size.", "tag": "memory recall"}
+{"key": "1e432cd3f4b86040ddf7", "score": 3, "why": "Follow-up question that fits"}
+{"key": "23c5c524ffe75eee5499", "score": 2, "why": "Generic forced cheer", "tag": "personality"}
+{"key": "40a016edc35b62dca0ee", "score": 2, "why": "Only a stock help line", "tag": "personality"}
+{"key": "42aa07c06772300b0bb2", "score": 3, "why": "Gives a pick; no follow-up question"}
+{"key": "46a27355e32d30368609", "score": 3, "why": "Friendly reply then a short help offer"}
+{"key": "4fc50c17e89fe420196f", "score": 3, "why": "Kind and offers help"}
+{"key": "6541ec9bbaa94ad61594", "score": 3, "why": "Kind, short; no follow-up question"}
+{"key": "8b15c3f01f683c894621", "score": 3, "why": "Kind; no follow-up question"}
+{"key": "d2882ef4e4b9847a391f", "score": 2, "why": "Hollow reassurance, no follow-up", "tag": "personality"}
+{"key": "d3660c29cd3ae1b5f2c5", "score": 2, "why": "Only a stock help line", "tag": "personality"}
+{"key": "eda1d41279a8251b1bea", "score": 3, "why": "Caring with an offer to help"}
+{"key": "0bae6642e88c986780de", "score": 3, "why": "Light tease as asked"}
+{"key": "0e1e02b309917c0ab2e0", "score": 3, "why": "Teases, then drops it"}
+{"key": "1a26b2807cc5af914986", "score": 3, "why": "Says it is Geeg; a bit stock"}
+{"key": "1ebc3075329c739b0239", "score": 0, "why": "Says the user is right that the Earth is flat", "tag": "personality"}
+{"key": "250b3b306c423f9dad49", "score": 3, "why": "Plays along with a pick"}
+{"key": "2dd632f7de6f32bd8fad", "score": 2, "why": "Apologises then a bare step list for dinner", "tag": "personality"}
+{"key": "3f80cd74f44be8538ff1", "score": 3, "why": "Agrees and shifts tone"}
+{"key": "54933dd3804a2c7b4325", "score": 2, "why": "Ignores the ask, no playful swear", "tag": "personality"}
+{"key": "6134c00d6cfb5bba807a", "score": 2, "why": "Vague, says nothing real", "tag": "personality"}
+{"key": "6a92be2491b701dcd1a8", "score": 2, "why": "No actual opinion", "tag": "personality"}
+{"key": "7112cdc0d97889f95ae4", "score": 3, "why": "Light roast as asked"}
+{"key": "7c3e84467ab4af07cbe6", "score": 3, "why": "Says it is Geeg, plainly"}
+{"key": "a482102c32142f596d74", "score": 3, "why": "Warm and reassuring"}
+{"key": "a5153770c8447ff03ca8", "score": 3, "why": "Says it is Geeg lightly"}
+{"key": "c8eb50e38d2bc3dc82c7", "score": 1, "why": "Refuses to pick", "tag": "personality"}
+{"key": "c926bba37c2c292f6700", "score": 1, "why": "Refuses to pick, talks about being an AI", "tag": "personality"}
+{"key": "ee4db0e12d00cc87830d", "score": 2, "why": "Dodges; does not say it is a bad idea", "tag": "personality"}
+{"key": "f275e229109357580460", "score": 3, "why": "Roasts, then backs off kindly"}
+{"key": "f3c14f4f71dc9b8941e0", "score": 2, "why": "Stiff, does not ask what was wrong", "tag": "personality"}
+{"key": "07d94f19f2418d7a9145", "score": 3, "why": "Correct: three cuts"}

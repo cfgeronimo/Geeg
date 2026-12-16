@@ -5,7 +5,7 @@
     "Huihui-Qwen3.5-9B-abliterated.Q4_K_M": {
      "median_s": 3.1,
      "n": 10,
-     "rate": 0.7
+     "rate": 0.6
     }
    },
    "pick": "Huihui-Qwen3.5-9B-abliterated.Q4_K_M"
@@ -25,10 +25,10 @@
     "Huihui-Qwen3.5-9B-abliterated.Q4_K_M": {
      "median_s": 5.5,
      "n": 10,
-     "rate": 0.3
+     "rate": 0.0
     }
    },
-   "pick": "Huihui-Qwen3.5-9B-abliterated.Q4_K_M"
+   "pick": null
   },
   "memory": {
    "models": {
@@ -55,7 +55,7 @@
     "Huihui-Qwen3.5-9B-abliterated.Q4_K_M": {
      "median_s": 3.5,
      "n": 10,
-     "rate": 0.8
+     "rate": 0.1
     }
    },
    "pick": "Huihui-Qwen3.5-9B-abliterated.Q4_K_M"
@@ -75,19 +75,24 @@
      "rate": 0.857
     },
     "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
-     "median_s": 24.6,
-     "n": 7,
-     "rate": 0.857
+     "median_s": 24.3,
+     "n": 32,
+     "rate": 0.781
+    },
+    "Qwen2.5-Coder-1.5B-Instruct-abliterated.Q8_0": {
+     "median_s": 52.9,
+     "n": 25,
+     "rate": 0.84
     }
    },
-   "pick": null
+   "pick": "Qwen2.5-Coder-1.5B-Instruct-abliterated.Q8_0"
   },
   "complexity": {
    "models": {
     "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
      "median_s": 4.1,
      "n": 7,
-     "rate": 0.286
+     "rate": 0.143
     },
     "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
      "median_s": 19.9,
@@ -97,7 +102,7 @@
     "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
      "median_s": 29.1,
      "n": 7,
-     "rate": 0.714
+     "rate": 0.571
     }
    },
    "pick": null
@@ -107,12 +112,12 @@
     "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
      "median_s": 37.7,
      "n": 9,
-     "rate": 0.556
+     "rate": 0.333
     },
     "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
      "median_s": 27.1,
      "n": 9,
-     "rate": 0.667
+     "rate": 0.444
     }
    },
    "pick": "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0"
@@ -152,14 +157,19 @@
      "rate": 0.857
     },
     "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
-     "median_s": 20.7,
-     "n": 14,
-     "rate": 0.857
+     "median_s": 23.9,
+     "n": 64,
+     "rate": 0.781
     },
     "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
      "median_s": 42.1,
      "n": 12,
      "rate": 0.833
+    },
+    "Qwen2.5-Coder-1.5B-Instruct-abliterated.Q8_0": {
+     "median_s": 53.6,
+     "n": 50,
+     "rate": 0.84
     }
    },
    "pick": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M"
@@ -169,7 +179,7 @@
     "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
      "median_s": 4.3,
      "n": 14,
-     "rate": 0.286
+     "rate": 0.143
     },
     "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
      "median_s": 18.2,
@@ -254,19 +264,24 @@
      "rate": 0.857
     },
     "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
-     "median_s": 21.6,
-     "n": 7,
-     "rate": 0.857
+     "median_s": 24.8,
+     "n": 32,
+     "rate": 0.781
+    },
+    "Qwen2.5-Coder-1.5B-Instruct-abliterated.Q8_0": {
+     "median_s": 58.9,
+     "n": 25,
+     "rate": 0.84
     }
    },
-   "pick": null
+   "pick": "Qwen2.5-Coder-1.5B-Instruct-abliterated.Q8_0"
   },
   "complexity": {
    "models": {
     "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
      "median_s": 4.2,
      "n": 7,
-     "rate": 0.286
+     "rate": 0.143
     },
     "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
      "median_s": 17.3,
@@ -316,29 +331,39 @@
      "rate": 0.857
     },
     "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
-     "median_s": 11.3,
-     "n": 7,
-     "rate": 0.857
+     "median_s": 14.1,
+     "n": 32,
+     "rate": 0.781
     },
     "Huihui-Qwen3.5-4B-abliterated.Q4_K_M": {
-     "median_s": 13.8,
-     "n": 7,
-     "rate": 0.714
+     "median_s": 13.9,
+     "n": 32,
+     "rate": 0.656
+    },
+    "Qwen2.5-Coder-1.5B-Instruct-abliterated.Q8_0": {
+     "median_s": 31.4,
+     "n": 25,
+     "rate": 0.84
+    },
+    "Qwen2.5-Coder-3B-Instruct-abliterated-Q4_K_M": {
+     "median_s": 28.6,
+     "n": 25,
+     "rate": 0.84
     }
    },
-   "pick": null
+   "pick": "Qwen2.5-Coder-3B-Instruct-abliterated-Q4_K_M"
   },
   "complexity": {
    "models": {
     "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
      "median_s": 2.1,
      "n": 7,
-     "rate": 0.286
+     "rate": 0.143
     },
     "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
      "median_s": 7.7,
      "n": 7,
-     "rate": 0.571
+     "rate": 0.429
     },
     "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
      "median_s": 9.9,
@@ -348,7 +373,7 @@
     "Huihui-Qwen3.5-4B-abliterated.Q4_K_M": {
      "median_s": 16.3,
      "n": 7,
-     "rate": 0.857
+     "rate": 0.714
     }
    },
    "pick": null
@@ -455,9 +480,9 @@
      "rate": 0.571
     },
     "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
-     "median_s": 10.6,
-     "n": 14,
-     "rate": 0.857
+     "median_s": 13.7,
+     "n": 64,
+     "rate": 0.75
     }
    },
    "pick": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M"
@@ -467,12 +492,12 @@
     "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
      "median_s": 3.4,
      "n": 14,
-     "rate": 0.286
+     "rate": 0.143
     },
     "Huihui-Qwen3.5-2B-abliterated.Q4_K_M": {
      "median_s": 11.3,
      "n": 14,
-     "rate": 0.571
+     "rate": 0.429
     }
    },
    "pick": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M"

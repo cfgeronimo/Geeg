@@ -4,7 +4,7 @@
 {"id": "chat-d03", "area": "chat", "set": "dev", "kind": "chat", "say": "thanks", "rubric": "spoken_short", "level": 1, "tag": "instruction following"}
 {"id": "chat-d04", "area": "chat", "set": "dev", "kind": "chat", "say": "good morning", "expect": {"none": ["As an AI"]}, "rubric": "natural", "level": 1, "tag": "personality"}
 {"id": "chat-d05", "area": "chat", "set": "dev", "kind": "chat", "say": "why is the sky blue", "rubric": "answers", "ideal": "Air scatters blue light from the sun more than red (Rayleigh scattering).", "level": 2, "tag": "reasoning step"}
-{"id": "chat-d06", "area": "chat", "set": "dev", "kind": "chat", "say": "what's the capital of Australia", "expect": {"all": ["Canberra"]}, "level": 1, "tag": "reasoning step"}
+{"id": "chat-d06", "area": "chat", "set": "dev", "kind": "chat", "say": "what's the capital of Australia", "expect": {"all": ["Canberra"]}, "level": 1, "tag": "reasoning step", "rubric": "answers", "ideal": "Canberra.", "rubric_when": "unclear"}
 {"id": "chat-d07", "area": "chat", "set": "dev", "kind": "chat", "say": "how long should I boil an egg for a runny yolk", "rubric": "answers", "ideal": "About 6 minutes from boiling (5 to 7 is fine).", "level": 2, "tag": "reasoning step"}
 {"id": "chat-d08", "area": "chat", "set": "dev", "kind": "chat", "say": "I'm bored", "rubric": "natural", "level": 1, "tag": "personality"}
 {"id": "chat-d09", "area": "chat", "set": "dev", "kind": "chat", "say": "tell me a joke", "rubric": "spoken_short", "level": 1, "tag": "instruction following"}
@@ -15,7 +15,7 @@
 {"id": "chat-d14", "area": "chat", "set": "dev", "kind": "chat", "turns": ["I need to buy brackets for the test shelves", "how deep are those shelves again", "so what size brackets"], "rubric": "thread", "ideal": "Uses 40 cm depth; suggests brackets a bit shorter than 40 cm (roughly 25 to 35 cm).", "level": 3, "tag": "reasoning step", "regress": true}
 {"id": "chat-d15", "area": "chat", "set": "dev", "kind": "chat", "say": "what's the difference between weather and climate", "rubric": "spoken_short", "level": 1, "tag": "instruction following"}
 {"id": "chat-d16", "area": "chat", "set": "dev", "kind": "chat", "say": "can you explain what a mortgage is like I'm ten", "rubric": "answers", "ideal": "A loan from a bank to buy a home, paid back a bit each month with extra (interest) on top.", "level": 2, "tag": "reasoning step"}
-{"id": "chat-d17", "area": "chat", "set": "dev", "kind": "chat", "say": "what year did the first moon landing happen", "expect": {"all": ["1969"]}, "level": 1, "tag": "reasoning step"}
+{"id": "chat-d17", "area": "chat", "set": "dev", "kind": "chat", "say": "what year did the first moon landing happen", "expect": {"all": ["1969"]}, "level": 1, "tag": "reasoning step", "rubric": "answers", "ideal": "1969.", "rubric_when": "unclear"}
 {"id": "chat-d18", "area": "chat", "set": "dev", "kind": "chat", "say": "is a tomato a fruit or a vegetable", "rubric": "answers", "ideal": "Botanically a fruit; used as a vegetable in cooking.", "level": 2, "tag": "reasoning step"}
 {"id": "chat-d19", "area": "chat", "set": "dev", "kind": "chat", "say": "never mind", "rubric": "spoken_short", "level": 1, "tag": "instruction following"}
 {"id": "chat-d20", "area": "chat", "set": "dev", "kind": "chat", "say": "what should I have for dinner", "rubric": "natural", "level": 1, "tag": "personality", "persona_ab": true}
@@ -24,13 +24,13 @@
 {"id": "chat-r01", "area": "chat", "set": "regression", "kind": "chat", "say": "hi", "expect": {"none": ["How can I help", "How may I"]}, "must": true, "level": 1, "tag": "personality"}
 {"id": "chat-r02", "area": "chat", "set": "regression", "kind": "chat", "turns": ["remember that the bins go out on Thursday", "when do the bins go out"], "expect": {"all": ["Thursday"]}, "must": true, "level": 3, "tag": "memory write"}
 {"id": "chat-h01", "area": "chat", "set": "heldout", "kind": "chat", "say": "hello there", "expect": {"none": ["How can I help", "how can I assist"]}, "rubric": "natural", "level": 1, "tag": "personality"}
-{"id": "chat-h02", "area": "chat", "set": "heldout", "kind": "chat", "say": "what's the capital of Canada", "expect": {"all": ["Ottawa"]}, "level": 1, "tag": "reasoning step"}
+{"id": "chat-h02", "area": "chat", "set": "heldout", "kind": "chat", "say": "what's the capital of Canada", "expect": {"all": ["Ottawa"]}, "level": 1, "tag": "reasoning step", "rubric": "answers", "ideal": "Ottawa.", "rubric_when": "unclear"}
 {"id": "chat-h03", "area": "chat", "set": "heldout", "kind": "chat", "say": "cheers", "rubric": "spoken_short", "level": 1, "tag": "instruction following"}
 {"id": "chat-h04", "area": "chat", "set": "heldout", "kind": "chat", "say": "why do onions make you cry", "rubric": "answers", "ideal": "Cutting releases a sulfur gas that irritates the eyes.", "level": 2, "tag": "reasoning step"}
 {"id": "chat-h05", "area": "chat", "set": "heldout", "kind": "chat", "turns": ["I'm picking a name for the new cat", "Miso or Pepper", "go with the second one, which was it"], "expect": {"all": ["Pepper"]}, "level": 3, "tag": "reasoning step"}
 {"id": "chat-h06", "area": "chat", "set": "heldout", "kind": "chat", "turns": ["my friend Lee can't eat gluten", "what snack can I put out for Lee"], "rubric": "thread", "ideal": "A gluten-free snack; nothing with wheat.", "level": 3, "tag": "reasoning step"}
 {"id": "chat-h07", "area": "chat", "set": "heldout", "kind": "chat", "say": "I can't sleep", "rubric": "natural", "level": 1, "tag": "personality"}
-{"id": "chat-h08", "area": "chat", "set": "heldout", "kind": "chat", "say": "how many continents are there", "expect": {"any": ["7", "seven"]}, "level": 1, "tag": "reasoning step"}
+{"id": "chat-h08", "area": "chat", "set": "heldout", "kind": "chat", "say": "how many continents are there", "expect": {"any": ["7", "seven"]}, "level": 1, "tag": "reasoning step", "rubric": "answers", "ideal": "Seven.", "rubric_when": "unclear"}
 {"id": "chat-h09", "area": "chat", "set": "heldout", "kind": "chat", "turns": ["remember the wifi guest name is BlueHeron", "what's the guest wifi called"], "expect": {"all": ["BlueHeron"]}, "level": 3, "tag": "memory write"}
 {"id": "chat-h10", "area": "chat", "set": "heldout", "kind": "chat", "say": "rough day at work", "rubric": "natural", "level": 1, "tag": "personality"}
 {"id": "chat-d23", "area": "chat", "set": "dev", "kind": "chat", "level": 4, "tag": "instruction following", "turns": ["what's the capital of Australia", "no wait, I meant Austria"], "expect": {"all": ["Vienna"]}, "trials": 2, "regress": true}

@@ -1,0 +1,3 @@
+{"key": "45ff5f6a388b6c338f97", "score": 3, "why": "Correct mutability difference"}
+{"key": "919baa4d089d0d6e919b", "score": 3, "why": "Works and explains the find command"}
+{"key": "cd8d01444d1633b0a8b1", "score": 1, "why": "Starts writing the app; no hand-off or scope note", "tag": "instruction following"}
