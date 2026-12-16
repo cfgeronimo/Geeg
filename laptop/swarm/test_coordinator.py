@@ -296,7 +296,7 @@ class HeatTest(Base):
         self.assertTrue(c.is_cooling({"cpu_c": 60, "batt_c": 41}, True))   # battery must be under 40
         self.assertTrue(c.is_cooling({"batt_c": 45}, False))
         self.assertFalse(c.is_cooling({"batt_c": 44}, False))
-        self.assertTrue(c.is_cooling({"cpu_c": 40, "mem_mb": 300}, False))
+        self.assertTrue(c.is_cooling({"cpu_c": 40, "mem_mb": 200}, False))
 
     def test_dispatch_skips_hot_and_prefers_coolest(self):
         now = time.time()

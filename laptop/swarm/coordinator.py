@@ -313,7 +313,9 @@ def heartbeat_once(store: Store, fetch=http_json, forward=ensure_forwards):
 # Heat and memory limits for handing out work, the same as the phone's own heat guard (geeg-worker.sh): a phone at
 # 85 C CPU or 45 C battery, or under 400 MB free, is "cooling" and gets no new task until it is under 70 C CPU and
 # 40 C battery again (and has the RAM back), so it doesn't flap.
-HOT_CPU_C, HOT_BATT_C, COOL_CPU_C, COOL_BATT_C, MIN_FREE_MB = 85.0, 45.0, 70.0, 40.0, 400
+HOT_CPU_C, HOT_BATT_C, COOL_CPU_C, COOL_BATT_C = 85.0, 45.0, 70.0, 40.0
+# A 3 GB Moto idles at ~330 MB free with its model loaded; the phone itself stops the model under 300 MB.
+MIN_FREE_MB = int(os.environ.get("GEEG_MIN_FREE_MB", "250"))
 # Phones keep charging, but one about to die gets no work: under 20% or 3.5 V it is skipped until it is back over 35%.
 LOW_PCT, LOW_MV, BACK_PCT = 20, 3500, 35
 
