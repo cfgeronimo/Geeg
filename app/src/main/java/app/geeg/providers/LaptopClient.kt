@@ -43,6 +43,9 @@ class LaptopClient(
             apiKey,
             connectTimeout = connectTimeout,
             ioFailure = { unavailable("Could not reach the laptop") },
+            // The laptop app queues hand-offs itself and answers 503 when it is busy; asking again
+            // would only queue a second copy, so the phone answers by itself instead.
+            maxRetries = if (model.startsWith("geeg-")) 0 else MAX_SDK_RETRIES,
         ) { client ->
             toResult(client.chat().completions().create(params(model, messages, extras)).await(), model)
         }

@@ -57,6 +57,8 @@ class LaptopRecallTest {
         assertEquals("USER", laptop.got[0].getString("role"))
         assertEquals("CALL", laptop.got[2].getString("via"))
         assertEquals(1_000L, laptop.got[0].getLong("at"))
+        // The history number is the first line's time, so a cleared and restarted history shows.
+        assertTrue(laptop.posts.all { it.getLong("history") == 1_000L })
         assertFalse(sync.due())
 
         chats.add(geeg("Hello."), Channel.CALL)

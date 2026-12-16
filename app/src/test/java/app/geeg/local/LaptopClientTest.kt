@@ -108,4 +108,13 @@ class LaptopClientTest {
         client().complete("qwen3.8-27b-abliterated", messages, ApiKey("hub-token-123"))
         assertTrue(!hub.takeRequest().body.readUtf8().contains("\"geeg\""))
     }
+
+    @Test
+    fun aBusyLaptopIsAskedOnceAndThePhoneMovesOn() = runTest {
+        hub.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":{"message":"geeg: the laptop is busy with a benchmark"}}"""))
+        hub.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":{"message":"geeg: the laptop is busy with a benchmark"}}"""))
+        val result = client().complete("geeg-auto", messages, ApiKey("phone-token"))
+        assertEquals(ProviderResult.Failure.Kind.SERVER, (result as ProviderResult.Failure).kind)
+        assertEquals(1, hub.requestCount)
+    }
 }

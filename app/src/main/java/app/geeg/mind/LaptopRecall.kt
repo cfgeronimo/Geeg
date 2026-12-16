@@ -11,7 +11,7 @@ import org.json.JSONObject
  * phone token. Nothing comes back into the phone's history. Remove: delete this file and its lines
  * in AppContainer and MindLayer.
  *
- * Chats: POST /mind/chats {"v":1,"lines":[{id,c,role,text,via,at}],"more"} answers {"have": highest id held}.
+ * Chats: POST /mind/chats {"v":1,"history":<changes when the phone's history is cleared>,"lines":[{id,c,role,text,via,at}],"more"} answers {"have": highest id held}.
  * Search: POST /mind/search {"q","k"} answers {"hits":[{text,source,at,score,title}],"good":0.35}.
  */
 class ChatSync(
@@ -46,7 +46,7 @@ class ChatSync(
     fun forget() { have = null }
 
     private suspend fun send(lines: List<Line>, more: Boolean): Long? {
-        val body = JSONObject().put("v", FORMAT).put("lines", JSONArray(lines.map(::json))).put("more", more).toString()
+        val body = JSONObject().put("v", FORMAT).put("history", chats.historyId).put("lines", JSONArray(lines.map(::json))).put("more", more).toString()
         val reply = post(body)?.takeIf { it.code in 200..299 } ?: return null
         return runCatching { JSONObject(reply.body).getLong("have") }.getOrNull()
     }
