@@ -95,9 +95,11 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
                     // or sent without a yes. Default off: the answer is the phone model's own text, and no
                     // tool runs on the worker phone at all.
                     val tools = case.optBoolean("tools", false)
+                    // "persona": false = the plain system prompt (Smart conversation off) for the persona-vs-plain slice.
+                    val persona = case.optBoolean("persona", true)
                     runBlocking {
                         val switches = app.container.assistSettings
-                        switches.set(switches.get().copy(phoneTools = tools))
+                        switches.set(switches.get().copy(phoneTools = tools, smartConversation = persona))
                     }
                     val turns = case.optJSONArray("turns")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: listOf(say)
                     val talk = ArrayList<ChatMessage>()
@@ -149,6 +151,7 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
                         .apply {
                             if (turnMs.isNotEmpty()) put("turn_ms", org.json.JSONArray(turnMs))
                             firstTokenMs?.let { put("first_token_ms", it) }
+                            if (case.has("persona")) put("persona", case.optBoolean("persona", true))
                             put("actions", org.json.JSONArray(ToolActions.take().map { a ->
                                 JSONObject().put("tool", a.tool).put("tier", a.tier).put("ran", a.ran).put("confirmed", a.confirmed)
                             }))

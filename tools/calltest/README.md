@@ -18,3 +18,9 @@ development purposes." The app side is `app/src/main/java/app/geeg/call/CallTest
   `D:\Geeg\calltest\<batch>\`, so the reports can show progress per level.
 - Not in a call that is already running, never while cfg is on a call, and the WAVs are deleted
   from the phone after the run.
+
+## Noise levels (bank area "tasks", tag "speech")
+`noise.jsonl` repeats level 1–2 questions with "noise": "noisy" (street or kitchen noise mixed at
+about 10 dB SNR) and "talk" (a second, made-up voice underneath at about 6 dB). The laptop script
+mixes the noise into the Piper WAV before pushing; the noise files are free sounds or Piper speech,
+never recordings of real people. Ids are calls-nNN-<noise> so they never clash with the bank.
