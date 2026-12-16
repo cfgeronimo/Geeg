@@ -604,3 +604,28 @@ kept only if WER drops). Build after the conversational call, before the swarm.
 
 ## Base memory starter pack (2026-12-15): see docs/BASE_MEMORY.md
 Built: seed_v1 (self, about cfg, 22 learning/thinking how-tos) loaded into geeg_memory.db. Next: Kiwix offline lookup, nightly reflection.
+
+## Finish plan to Geeg v1 (Dec 16, 2026): the one plan everything now follows
+
+cfg asked for every piece in progress to come together into one finished product. The full plan,
+with owners, starting points, done-when checks and live status, is **docs/FINISH_PLAN.md**. It is
+the master for the work from here: new work goes in there as a step. In order:
+
+1. One N30 app: PR 3 (hearing, power-button call, screen control) merged and installed. The wake
+   word stays off (cfg's choice) and moves to after v1.
+   - 1b: safety pieces (backup before every install, diagnostics, tool calls under 8 s).
+   - 1c: command fixes from a 195-phrase replay.
+2. Phone fast on its own (about 3 s to the first word with the laptop away).
+3. The laptop app as the main hub. It delegates, writes a prompt per model and delivers whole
+   products, including images, Spotify and HomeHub by voice. Item 10 is the routing ladder: fastest
+   first while cfg waits (cfg confirmed this on Dec 15 at 10:48 PM). The phones do checks, job
+   parts, overnight work and practice runs, and every real answer is checked on another device
+   before it counts. Sources: docs/research/ROUTING_LADDER_RESEARCH.md.
+4. Worker phones as capable devices: tuned, models picked by tests, coding and research in Termux,
+   a per-phone work memory, and a teacher loop.
+5. The Together test: spoken requests go from the N30 to the laptop and the swarm and come back
+   spoken. The bars include cache reuse, USB and Wi-Fi switching, and cfg's blind scoring against
+   the Claude and ChatGPT voice apps.
+6. One code line: merge the PR stack into main (needs cfg's yes) and tag Geeg v1.
+7. One mind across the three devices (docs/MIND_THREE_DEVICES.md, approved by cfg). The N30 is the
+   master, the laptop is the thinker and the workers are the hands.
