@@ -107,7 +107,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
 
     /** The read-only Diagnostics tab (finish plan step 1b). */
     val diagnostics by lazy {
-        app.geeg.diag.Diagnostics(
+        app.geeg.diagnostics.Diagnostics(
             model = { kotlinx.coroutines.runBlocking { settingsStore.get(Provider.ON_PHONE).modelId } },
             handoffOn = { handoffOn },
             link = { handoff.state.value },
@@ -125,7 +125,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
                 (appContext.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(info)
                 info.availMem
             },
-            toolLog = { phoneTools.log.recent(app.geeg.diag.Diagnostics.TOOL_RUNS) },
+            toolLog = { phoneTools.log.recent(app.geeg.diagnostics.Diagnostics.TOOL_RUNS) },
         )
     }
 
