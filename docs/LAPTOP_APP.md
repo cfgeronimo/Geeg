@@ -564,3 +564,13 @@ exact line to word: unit conversions ("5 miles to km", "72 F in C"), date arithm
 "what day is March 3, 2027", "the date 3 weeks from now") and counting ("how many r's in strawberry", words in a
 quoted text). The ladder's check then insists that the exact result is in the answer. Only plain requests are taken;
 anything else goes to a model as before.
+
+## Sandbox for the test farm (sandbox.py, plan step 8)
+
+`python sandbox.py list` prints the test files; `python sandbox.py tests [files]` runs each file by itself in its own
+process and prints one JSON line per file (`file`, `ok`, `ran`, `seconds`, `why`); `python sandbox.py serve` starts a
+test copy of the service on `127.0.0.1:18770`. It works the same on the laptop and in Termux on a phone (Python
+3.12, standard library only). The sandbox has its own data folder (`D:\Geeg\testfarm` on the laptop, a temp folder
+elsewhere), its own tokens (in `sandbox.json` there), made-up data, and a stub model that gives a fixed answer; on a
+phone `--model-url` may point at the phone's own llama-server. It refuses the live folders and ports, and it never
+calls the live service, the laptop's models, Claude, a hosted model, adb or the swarm coordinator.
