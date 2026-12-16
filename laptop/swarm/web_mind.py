@@ -12,7 +12,7 @@ All of these are open to the full token and the N30's phone token: it is cfg's o
   GET|POST /mind/projects   GET|POST /mind/projects/<id>   POST /mind/projects/<id>/tasks|decisions {text}
   POST /mind/tasks/<id> {done}   POST /mind/projects/<id>/files?name=<file> (raw body)
   GET  /mind/files/<id>  (download)   POST /mind/files/<id>/delete
-  GET|POST /knobs {min_model_b: {kind: b}, time_weight, hot_c, warm_c}
+  GET|POST /knobs {min_model_b: {kind: b}, time_weight, size_prior, hot_c, warm_c}
   GET|POST /tests/custom {kind, prompt, max_tokens, checks: {all, any, re, json, words}}   POST /tests/custom/<id>/delete
   POST /arena {prompt, kind, workers: [..]}   POST /arena/verdict {kind, winner, others}
 """
@@ -168,12 +168,12 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
                 k = dict(learner.knobs)
                 if isinstance(b.get("min_model_b"), dict):
                     k["min_model_b"] = {kk: float(v) for kk, v in b["min_model_b"].items() if kk in MIN_MODEL_B}
-                for name, lo, hi in (("time_weight", 0, 2), ("hot_c", 60, 110), ("warm_c", 50, 100)):
+                for name, lo, hi in (("time_weight", 0, 2), ("hot_c", 60, 110), ("warm_c", 50, 100), ("size_prior", 0, 4)):
                     if name in b:
                         k[name] = min(hi, max(lo, float(b[name])))
                 learner.knobs = k
                 mind.set_setting("knobs", k)
-            return send(200, {"knobs": learner.knobs, "defaults": {"min_model_b": MIN_MODEL_B, "time_weight": 0.5,
+            return send(200, {"knobs": learner.knobs, "defaults": {"min_model_b": MIN_MODEL_B, "time_weight": 0.5, "size_prior": 1.5,
                                                                     "hot_c": 90.0, "warm_c": 80.0}})
 
         # ---------- custom tests + arena ----------

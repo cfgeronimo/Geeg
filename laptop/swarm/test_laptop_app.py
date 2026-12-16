@@ -314,6 +314,23 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.call(f"/tasks/{t['id']}")[0], 200)
 
 
+class SizePriorTest(unittest.TestCase):
+    def test_bigger_model_starts_ahead_until_feedback_says_otherwise(self):
+        s, l = fresh()
+        big = {"id": "L1", "model": "Huihui-Qwen3.5-9B-abliterated.Q4_K_M.gguf"}
+        small = {"id": "P5", "model": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M.gguf"}
+        self.assertGreater(l.size_prior(big["model"]), l.size_prior(small["model"]))
+        l.knobs = {"time_weight": 0}
+        req = {"prompt": "x", "max_tokens": 64}
+        self.assertGreater(l.score("chat", big, req, sample=False), l.score("chat", small, req, sample=False))
+        for _ in range(12):
+            l.record_quality("chat", big["model"], False)
+            l.record_quality("chat", small["model"], True)
+        self.assertLess(l.score("chat", big, req, sample=False), l.score("chat", small, req, sample=False))
+        l.knobs = {"size_prior": 0}
+        self.assertEqual(l.size_prior(big["model"]), 0)
+
+
 class PhoneLinkTest(unittest.TestCase):
     """The N30 reaches the laptop over USB through `adb reverse`; the service keeps that link alive."""
 

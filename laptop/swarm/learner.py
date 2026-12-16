@@ -22,6 +22,7 @@ score = sampled_quality - TIME_WEIGHT * expected_seconds / (expected_seconds + T
 from __future__ import annotations
 
 import json
+import math
 import random
 import re
 import threading
@@ -180,8 +181,15 @@ class Learner:
         t = t if t is not None else w.get("temp_c")
         return t is not None and t >= self.knob("hot_c", HOT_C)
 
+    def size_prior(self, model: str | None) -> float:
+        b = model_size_b(model)
+        return min(4.0, max(0.0, math.log2(b)) * float(self.knob("size_prior", 1.5))) if b and b > 0 else 0.0
+
     def score(self, kind: str, w: dict, req: dict, sample: bool = True) -> float:
         ok, bad = self.quality(kind, w.get("model"))
+        # before there is feedback, a bigger model is assumed better (a 9B starts ahead of a 2B);
+        # it counts as a few early good results, so real thumbs up/down soon outweigh it
+        ok += self.size_prior(w.get("model"))
         q = self.rng.betavariate(ok + 1, bad + 1) if sample else (ok + 1) / (ok + bad + 2)
         secs = self.expected_seconds(w, req)
         tw = self.knob("time_weight", TIME_WEIGHT)
