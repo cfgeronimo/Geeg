@@ -475,12 +475,12 @@ stays in Geeg's own code and borrows designs only (all MIT or Apache, or papers)
 ## 14. Three walkthroughs (every step: owner, input, output, fallback)
 
 ### 14.1 Level-5 coding task
-"Write a small Python tool that shifts all timings in a folder of .srt subtitle files by N seconds, keeps
-the originals, and has tests." (made-up, nothing personal)
+"Write Python code for a small tool that reads a folder of .srt subtitle files, then shifts all timings by
+N seconds, keeps the originals, and has tests." (made-up, nothing personal)
 
 | Layer | Owner | Input | Output | Fallback |
 |---|---|---|---|---|
-| Intake | N30 | the request | score 9: CODE_OR_BUILD +3, 4 deliverables +3, HARD none, code +1, order +1, past solo coding 3/5 +1 = level 5, width 3, route SPLIT (cfg asked or test arm) | laptop unreachable: N30 says it is queued |
+| Intake | N30 | the request | score 8: CODE_OR_BUILD +3, 4 deliverables +3, order "then" +1, past solo coding 3/5 +1 = level 5, width 3, route SPLIT (cfg asked or test arm) | laptop unreachable: N30 says it is queued |
 | Planner | L1 (P1 tier), or Opus if coding is a C>D kind | task card | plan.v1, 5 steps: s1 spec of functions (L, draft), s2 `parse_srt` (M code), s3 `shift_times` (M code), s4 `write_srt` + folder walk (M code), s5 tests with 6 cases (L code); merge style code | plan check fails twice: SOLO_LAPTOP |
 | Plan check | code | plan | ok: deps s2-s4 on s1, s5 on s1; all 4 deliverables covered; est 4 min fits 5 | replan once |
 | Contract | code | plan | 5 subtask.v1 with signatures, `exec:tests` checks for s2-s4 | - |
@@ -492,8 +492,8 @@ the originals, and has tests." (made-up, nothing personal)
 | Log/learn | laptop | job.jsonl | pass rates for code on P3, P7; s3's fix saved to work memory as a `fix` item | - |
 
 ### 14.2 Research question
-"Heat pump or gas furnace for a 1,500 sq ft house in a cold climate: upfront cost, running cost,
-lifespan, upkeep?"
+"Compare a heat pump and a gas furnace for a 1,500 sq ft house in a cold climate: upfront cost, running
+cost, lifespan, upkeep."
 
 | Layer | Owner | Input | Output | Fallback |
 |---|---|---|---|---|
@@ -568,7 +568,7 @@ Each step is one commit with its tests green; no step needs a phone until step 9
 |---|---|---|
 | 1 | `contract.py`: subtask.v1 + render | bad schema refused; template vars filled; no model name in output |
 | 2 | `plan.py`: plan.v1 + plan check | cycle refused; uncovered deliverable refused; personal slot refused; answer-in-plan refused; code-able marked |
-| 3 | `intake.py` (+ Kotlin mirror) | the 3 walkthrough requests score 9, 7, 8; slots replace names; same score in Python and Kotlin on 20 shared cases |
+| 3 | `intake.py` (+ Kotlin mirror) | the 3 walkthrough requests score 8, 7, 8; slots replace names; same score in Python and Kotlin on 20 shared cases |
 | 4 | `adapters.py` with fakes | each adapter returns the same result shape; `laptop_gate` marks simulated when l1.off; paid refuses without cfg's pick |
 | 5 | `registry.py` | new model hash -> probation; 5 results -> active; hot/low battery excluded |
 | 6 | `verify.py` | lead-by-2 stops; long answer dropped not counted; math re-check catches 1.10 bat-and-ball wrong answer; conflict rule order |
