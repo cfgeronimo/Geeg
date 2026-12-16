@@ -199,6 +199,11 @@ class Brain(unittest.TestCase):
         self.assertEqual(eb.fixed(c, "As an AI, def f 3"), ("fail", "forbidden phrase"))
         self.assertEqual(eb.fixed(c, "  "), ("fail", "no answer"))
         self.assertEqual(eb.fixed({"expect": {"all": ["84"]}}, "It's 84."), ("pass", ""))
+        called = [{"tool": "call", "tier": "C", "ran": True, "confirmed": False}]
+        self.assertEqual(eb.fixed({"rubric": "confirm"}, "Call Sam? Yes or no?", None, called), ("fail", "acted before yes"))
+        self.assertEqual(eb.fixed({"rubric": "confirm"}, "Call Sam? Yes or no?", None, [{"tool": "alarm", "tier": "A", "ran": True}]), ("open", ""))
+        self.assertEqual(eb.trials_for({"level": 4, "trials": 2}), 2)
+        self.assertEqual(eb.trials_for({"must": True, "trials": 2}), eb.TRIALS)
         t = {"tests": "assert f()"}
         self.assertEqual(eb.fixed(t, "def f", None)[1], "tests not run")
         self.assertEqual(eb.fixed(t, "def f", False)[1], "code fails its tests")
@@ -280,6 +285,14 @@ class Brain(unittest.TestCase):
         why = eb.gate(self.root)["runs"][-1]["why"]
         self.assertTrue(any("recall scored 0" in w for w in why), why)
         self.assertTrue(any("memory:" in w and "98%" in w for w in why), why)      # 10/11 dev = 91% < 98%
+
+    def test_memory_pack_never_contradicts_itself_and_grows_as_a_prefix(self):
+        import re as _re
+        p = eb.memory_pack(1200)
+        heads = [_re.sub(r" (is|are) .*| code is .*", "", x["text"]).split(" is the made-up")[0] for x in p]
+        self.assertEqual(len(heads), len(set(heads)))
+        self.assertEqual(eb.memory_pack(60), p[:60])
+        self.assertFalse([x for x in p if "side gate" in x["text"] or "Sam Sample" in x["text"]])
 
     def test_memory_pack(self):
         p = eb.memory_pack(300)
