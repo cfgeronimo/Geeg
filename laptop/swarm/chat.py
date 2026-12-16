@@ -337,7 +337,7 @@ class ChatEngine:
         if rec is not None and PAST.search(text):      # "what did I decide about…": look in the phone's chats and old chats
             steps("Searching past conversations")
             try:
-                hits = [h for h in rec.search(text, 3, ("n30", "import")) if h["score"] >= recall_mod.GOOD]
+                hits = [h for h in rec.search_wide(text, 3, ("n30", "import")) if h["score"] >= recall_mod.GOOD]
             except Exception:
                 hits = []
             if hits:

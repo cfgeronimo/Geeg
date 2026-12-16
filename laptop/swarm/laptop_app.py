@@ -77,6 +77,7 @@ from ladder import Ladder
 import media as media_mod
 from media import Media
 from reflect import Reflection
+import recall as recall_mod
 from recall import Recall, http_rerank
 from mind import http_embed
 from chat import ChatEngine
@@ -863,8 +864,11 @@ def with_memory(msgs: list[dict], mind, text: str, recall=None, recall_good: flo
     hits = [m for m in mind.search(text, limit=4) if m.get("score", 0) >= 0.45]
     if recall is not None:      # by meaning too: synced memory and past chats that share no words with the question
         try:
+            found = recall.search_wide(text, 3)
+            if any(h["score"] >= recall_good for h in found):
+                hits = hits[:2]      # word matches from memory must not crowd out what was found by meaning
             seen = {m["text"][:80] for m in hits}
-            for h in recall.search(text, 3):
+            for h in found:
                 if h["score"] >= recall_good and h["text"][:80] not in seen:
                     when = time.strftime("%Y-%m-%d", time.localtime(h["at"])) if h.get("at") else "undated"
                     # said plainly where it is from: live, Claude answered "I have no record" with the right chat line in front of it
@@ -1314,12 +1318,15 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             else:
                 l1 = next((w for w in store.workers() if w["id"] == LAPTOP_ID and c.is_available(w, time.time())), None)
                 # the cue and cfg's memory go to the laptop model only, never to a worker phone
-                cued = with_memory(with_cue(msgs, b.get("geeg")), mind, text, getattr(engine, "recall", None)) if l1 and model == "geeg-auto" else msgs
+                mine = bool(l1 and model == "geeg-auto")
+                cued = with_memory(with_cue(msgs, b.get("geeg")), mind, text, getattr(engine, "recall", None)) if mine else msgs
                 req = {"messages": with_persona(cued, vault), "kind": kind, "max_tokens": mt}
                 for k in ("temperature", "top_p", "stop"):
                     if k in b:
                         req[k] = b[k]
-                v = handoff_view(store, jobs, public_id("t", store.add_task(req, want_worker=LAPTOP_ID if cued is not msgs else None)))
+                # the phone's own question stays with the laptop model whenever it is up: its messages can carry cfg's
+                # memory, and live a 2B worker phone answered "capital of France" in 22.7 s with the laptop model idle
+                v = handoff_view(store, jobs, public_id("t", store.add_task(req, want_worker=LAPTOP_ID if mine else None)))
             end = time.time() + c.TASK_TIMEOUT_S * 2
             while not v["final"] and v["state"] != "awaiting_verification" and time.time() < end:
                 time.sleep(0.5)

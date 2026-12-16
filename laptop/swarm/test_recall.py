@@ -168,6 +168,17 @@ class RecallTest(unittest.TestCase):
         self.assertEqual(recall.http_rerank("http://x", post=post)("q", ["a", "b"]), [-2.0, 0.9])
         self.assertIsNone(recall.http_rerank("http://x", post=lambda *a: {"results": []})("q", ["a"]))
 
+    def test_a_long_question_still_finds_the_line_for_a_handoff(self):
+        import laptop_app as a
+        self.r.put("n30", "chat2/1", "", "cfg: note that beach day is Saturday\nassistant: Noted, beach day is Saturday.", 5.0)
+        for i in range(4):
+            self.mind.add("NOTE", f"A note about the trip planner app, number {i}: what happened when it asked for a login")
+        q = "What happened when I asked you to note something about the beach day on Saturday?"
+        out = a.with_memory([{"role": "user", "content": q}], self.mind, q, self.r)[-1]["content"]
+        self.assertIn("beach day is Saturday", out)
+        self.assertIn("from a past conversation", out)
+        self.assertLessEqual(out.count("trip planner"), 2)      # word matches do not crowd it out
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -387,6 +387,21 @@ class Recall:
                 top.append(d)
         return self.reranked(query, top[:max(limit, RERANK_POOL)])[:limit]
 
+    def search_wide(self, query: str, limit: int = 5, sources: tuple | None = None) -> list[dict]:
+        """search(), asked twice for a long question: as it was said, and by its key words alone. A long question
+        waters its own meaning down ("what happened when I asked you to note something about ..."); the better score
+        of the two counts (live, Dec 16: 0 hits for the full question, 0.47 for its short form)."""
+        found = self.search(query, limit, sources)
+        short = " ".join(keywords(query))
+        if len(query) < 40 or not short or short.lower() == query.lower().strip(" ?"):
+            return found
+        best = {(h["source"], h["ref"]): h for h in found}
+        for h in self.search(short, limit, sources):
+            k = (h["source"], h["ref"])
+            if k not in best or h["score"] > best[k]["score"]:
+                best[k] = h
+        return sorted(best.values(), key=lambda h: -h["score"])[:limit]
+
     def reranked(self, query: str, hits: list[dict]) -> list[dict]:
         """A small reranker reads the question against each of the best few matches and puts them in order, so the
         phone gets the two that really answer it. The matches keep the scores of the places they move to (the
