@@ -21,6 +21,7 @@ class CallService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        app.geeg.laptop.HandoffMeta.inCall = true
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Voice call", NotificationManager.IMPORTANCE_LOW))
         val open = packageManager.getLaunchIntentForPackage(packageName)?.let {
@@ -47,6 +48,7 @@ class CallService : Service() {
     }
 
     override fun onDestroy() {
+        app.geeg.laptop.HandoffMeta.inCall = false
         lock?.takeIf { it.isHeld }?.release()
         lock = null
         super.onDestroy()

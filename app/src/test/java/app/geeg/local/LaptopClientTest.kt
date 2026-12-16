@@ -74,4 +74,34 @@ class LaptopClientTest {
         assertEquals("P2 qwen3.5-2b-q8", (result as ProviderResult.Success).model)
         assertEquals("Bearer phone-token", hub.takeRequest().getHeader("Authorization"))
     }
+
+    @Test
+    fun handOffsSayTheirKindAndDifficultyAndShowWhoCheckedTheAnswer() = runTest {
+        hub.enqueue(
+            MockResponse().setBody(
+                """{"id":"1","object":"chat.completion","created":1,"model":"L1 qwen3.5-9b",""" +
+                    """"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Done."}}],""" +
+                    """"geeg":{"by":"L1","checked_by":"Claude","pending":false}}""",
+            ),
+        )
+        val result = client().complete("geeg-auto", listOf(ChatMessage(ChatMessage.Role.USER, "write a plan for the garage shelves")), ApiKey("phone-token"))
+
+        assertEquals("L1 qwen3.5-9b, checked by Claude", (result as ProviderResult.Success).model)
+        val body = org.json.JSONObject(hub.takeRequest().body.readUtf8()).getJSONObject("geeg")
+        assertEquals("BIG_THINKING", body.getString("kind"))
+        assertEquals(2, body.getInt("difficulty"))
+        assertEquals(false, body.getBoolean("call"))
+    }
+
+    @Test
+    fun otherModelsGetNoGeegField() = runTest {
+        hub.enqueue(
+            MockResponse().setBody(
+                """{"id":"1","object":"chat.completion","created":1,"model":"q",""" +
+                    """"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Hi."}}]}""",
+            ),
+        )
+        client().complete("qwen3.8-27b-abliterated", messages, ApiKey("hub-token-123"))
+        assertTrue(!hub.takeRequest().body.readUtf8().contains("\"geeg\""))
+    }
 }

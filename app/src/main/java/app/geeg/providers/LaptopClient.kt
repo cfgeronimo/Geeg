@@ -47,6 +47,11 @@ class LaptopClient(
             .model(model)
             .maxTokens(MAX_OUTPUT_TOKENS)
             .addSystemMessage(LOCAL_SYSTEM_PROMPT)
+        // The laptop app sorts hand-offs by kind and difficulty (smallest model first, checked, then up).
+        if (model.startsWith("geeg-")) {
+            val asked = messages.lastOrNull { it.role == ChatMessage.Role.USER }?.text.orEmpty()
+            builder.putAdditionalBodyProperty("geeg", com.openai.core.JsonValue.from(app.geeg.laptop.HandoffMeta.forRequest(asked)))
+        }
         for (message in messages) {
             when (message.role) {
                 ChatMessage.Role.USER -> builder.addUserMessage(message.text)
@@ -62,7 +67,13 @@ class LaptopClient(
         if (text.isBlank()) return emptyFailure(NAME)
         val usage = response.usage().orElse(null)
         // The Geeg Laptop app picks the machine and model for geeg-* names and reports the real one.
-        val answered = if (model.startsWith("geeg-")) response.model().ifBlank { model } else model
+        val answered = if (model.startsWith("geeg-")) {
+            val meta = response._additionalProperties()["geeg"]?.asObject()?.orElse(null)
+            fun field(name: String) = meta?.get(name)?.asString()?.orElse(null)
+            app.geeg.laptop.HandoffMeta.answeredBy(response.model().ifBlank { model }, null, field("checked_by"))
+        } else {
+            model
+        }
         return ProviderResult.Success(text, usage?.promptTokens() ?: 0, usage?.completionTokens() ?: 0, answered)
     }
 
