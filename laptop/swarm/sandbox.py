@@ -3,7 +3,7 @@ worker phone (finish plan step 8, the test farm).
 
     python sandbox.py list                         the test files, one per line (they split cleanly by file)
     python sandbox.py tests [test_x.py ...]        runs each file by itself, one JSON line per file
-    python sandbox.py serve [--model-url URL]      a test copy of the service on 127.0.0.1:18770
+    python sandbox.py serve [--model-url URL]      a test copy of the service on 127.0.0.1:8779
 
 Everything stays apart from the real app: its own port, its own data folder (D:\\Geeg\\testfarm on the laptop, a temp
 folder elsewhere), made-up data only. It never calls the live service (:8770), the laptop model (:8091), the search
@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PORT, STUB_PORT = 18770, 18091
+PORT, STUB_PORT = 8779, 18091      # 8779 is what the phone's test build (app.geeg.test) points at
 LIVE_PORTS = (8770, 8771, 8091, 8092, 8093, 8096, 8080)
 LIVE_ROOTS = (r"c:\geeg", r"d:\geeg")
 DEAD = "http://127.0.0.1:9"          # a port nothing listens on: calls to it fail at once
@@ -122,7 +122,10 @@ def test_files() -> list[str]:
 
 def run_tests(files: list[str], root: Path, timeout: float = 900) -> int:
     """Each file by itself, in its own process: a file never depends on another, so a farm can hand them out."""
-    e, bad = env(root), 0
+    # the tests bring their own temp folders and fakes; they get a clean environment, with no setting and no key of the live app
+    check(root, PORT, None)
+    e, bad = {k: v for k, v in os.environ.items() if k not in PROVIDER_KEYS and not k.startswith("GEEG_")}, 0
+    e.update({"GEEG_SANDBOX": "1", "PYTHONIOENCODING": "utf-8"})
     for name in files or test_files():
         t0 = time.time()
         try:
