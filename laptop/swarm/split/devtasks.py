@@ -814,6 +814,8 @@ def _proposed_case(raw: dict, area: str, default_tag: str, tags, levels=(4, 5), 
          "expect": {k: v for k, v in exp.items() if v}}
     if str(raw.get("tests") or "").strip():
         c["tests"] = str(raw["tests"]).strip()
+    if area in SPLIT_AREAS:
+        c.update(split_only=True, tools=True)           # like the bank's own command goals: never on a phone
     c.update(extra)
     return c
 
@@ -893,11 +895,15 @@ def diagnose_failures(ctx: Ctx, results=None, run=None, verdicts=None, bank=None
     return {"failed": len(failed), "clusters": len(clusters), "proposed": len(proposed)}
 
 
+SPLIT_AREAS = ("commands",)        # areas only the split loop runs (bank/commands.jsonl, cases marked split_only)
+
+
 def _areas() -> tuple:
     try:
-        return tuple(_evalbrain().AREAS)
+        base = tuple(_evalbrain().AREAS)
     except Exception:                                   # noqa: BLE001
-        return ("chat", "tasks", "personality", "complexity", "coding", "memory")
+        base = ("chat", "tasks", "personality", "complexity", "coding", "memory")
+    return base + tuple(a for a in SPLIT_AREAS if a not in base)
 
 
 # ---------- 4. gen_cases ----------

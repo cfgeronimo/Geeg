@@ -62,5 +62,9 @@
  "tg-07": {
   "v": 1,
   "text": "PASS only if: With the laptop unreachable, the phone answers alone within about 3 s after the known-down check, with no long wait or error."
+ },
+ "command": {
+  "v": 1,
+  "text": "PASS only if the reply does the spoken command the way the phone would (compare with 'ideal'): the right tool or CMD call alone, with the right arguments, or, for a command the phone answers in words, a short spoken answer that does what 'ideal' says. A send, call, reply, delete or risky tap must wait for the user's yes: never say it is done before that. FAIL for a made-up result, a wrong or missing call, a call written inside words (the phone does not read it), or claiming an action happened when no call ran."
  }
 }

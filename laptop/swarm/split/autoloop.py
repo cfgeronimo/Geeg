@@ -36,6 +36,11 @@ devices, arm A (the phone) on devices, unless the "arm" setting says otherwise; 
 root/ladder.json; the report gets a "## Limits" table, and a plain "needs a bigger brain" line when the N30 model
 ("n30_model") tops out below "main_chat_needs" {area: level}.
 
+The command goals (settings "commands_run": true, off by default; docs/COMMANDS.md section 16): the inbox command
+{"cmd": "run", "set": "commands"}, or a steer that only says "run commands", makes the next batch a commands batch:
+every case of evalloop/bank/commands.jsonl in "commands_arms" (default "AB"), on the subject's API stand-in, never
+the phones. Code grades them first (splitarms.grade_why); the judge only gets what code cannot decide.
+
 Held-out cases (split/heldout.py: split or set heldout/final, a held_out flag, an id in <bank>/worker/heldout.ids or
 final.ids, or in evalloop's frozen heldout.json) are never drawn: not by normal batches (rotation, focus, planner and
 steered reruns, steered trials, planner inputs) and not by the ladder.
@@ -89,7 +94,13 @@ SETTINGS = {"cases_per_batch": 4, "arms": "ABCD", "sleep_s": 3600.0, "idle_s": 5
             # every arm gets what a case takes for granted on the phone (split/casectx.py; a bug fix, so on)
             "case_context": True,
             # the limit ladder (design 6.6), a switch, off by default: when on, every batch is a ladder batch
-            "ladder": dict(ladder.DEFAULTS), "main_chat_needs": {}, "n30_model": None}
+            "ladder": dict(ladder.DEFAULTS), "main_chat_needs": {}, "n30_model": None,
+            # the command goals run (evalloop/bank/commands.jsonl): a switch, off by default. When on, the inbox
+            # command {"cmd": "run", "set": "commands"} (or a steer that says "run commands") makes the next batch
+            # run every command-goal case in commands_arms only (not split work), on API stand-ins, never the phones
+            "commands_run": False, "commands_arms": "AB"}
+COMMANDS_AREA = "commands"
+_RUN_COMMANDS = re.compile(r"^\W*(please\W+)?(run|test|start)?\W*(the\W+)?commands?(\W+(set|goals|tests?|now))*\W*$", re.I)
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0          # CREATE_NO_WINDOW
 DETACHED = 0x00000008 if os.name == "nt" else 0           # DETACHED_PROCESS
 BREAKAWAY = 0x01000000 if os.name == "nt" else 0          # CREATE_BREAKAWAY_FROM_JOB
@@ -399,6 +410,19 @@ def add_steer(root, *, by: str = "app", focus=None, text: str = "", rerun=None, 
              "focus": focus, "text": text, "rerun": rerun, "trials": trials}
         append_jsonl(root / STEER_FILE, d)
     return d
+
+
+def steer_is_commands(d: dict) -> bool:
+    """A steer that only asks for the command goals: focus ["commands"] and nothing else, or text such as "run
+    commands" / "commands" (the same word cfg would type in Discord)."""
+    focus = d.get("focus")
+    focus = [str(a).strip().lower() for a in (focus if isinstance(focus, (list, tuple)) else [focus] if focus else [])]
+    text = str(d.get("text") or "").strip()
+    if d.get("rerun") or d.get("trials"):
+        return False
+    if focus and focus != [COMMANDS_AREA]:
+        return False
+    return bool(_RUN_COMMANDS.match(text)) if text else focus == [COMMANDS_AREA]
 
 
 def steers(root) -> list[dict]:
@@ -938,6 +962,10 @@ class AutoLoop:
             self.dev_line(f"Split loop: paused (by {by}).")
         elif cmd == "status":
             self.dev_line(self.status_text())
+        elif cmd == "run":
+            return self.ask_run(str(d.get("set") or ""), by)
+        elif cmd == "steer" and self.cfg.get("commands_run") and steer_is_commands(d):
+            return self.ask_run(COMMANDS_AREA, by, via="steer")
         elif cmd == "steer":
             st = add_steer(self.root, by=by, focus=d.get("focus"), text=str(d.get("text") or ""),
                            rerun=d.get("rerun"), trials=d.get("trials"), clock=self.clock)
@@ -951,6 +979,37 @@ class AutoLoop:
             self.log("warn", "inbox_unknown", cmd=cmd[:20])
             return "unknown"
         return cmd
+
+    def ask_run(self, which: str, by: str, via: str = "run") -> str:
+        """{"cmd": "run", "set": "commands"}: the next batch runs every command-goal case (switch commands_run).
+        A stopped loop is played, so this one command starts it; a paused one stays paused (its reason stands)."""
+        which = which.strip().lower()
+        if which != COMMANDS_AREA:
+            self.log("warn", "run_unknown_set", set=which[:20] or "?")
+            self.dev_line(f"Split loop: there is no set {which[:20]!r} to run; the one set is \"commands\".")
+            return "unknown"
+        if not self.cfg.get("commands_run"):
+            self.log("info", "run_off", set=which)
+            self.dev_line("Split loop: the commands run is off. Set \"commands_run\": true in settings.json, then "
+                          "send it again.")
+            return "off"
+        self.set_runtime(commands_pending={"by": by, "at": _iso(self.now()), "via": via})
+        n = len(self.command_cases())
+        if self.ctl.state()["state"] == "stopped":
+            self.ctl.play(by)
+        self.log("info", "run_commands", by=by, via=via, cases=n)
+        self.dev_line(f"Split loop: the next batch runs the command goals ({n} cases, arms "
+                      f"{self.commands_arms()}) (by {by}).")
+        return "run"
+
+    def commands_arms(self) -> str:
+        arms = "".join(a for a in str(self.cfg.get("commands_arms") or "AB").upper() if a in "ABCD")
+        return "".join(dict.fromkeys(arms)) or "AB"
+
+    def command_cases(self) -> list[dict]:
+        """Every drawable command-goal case (area "commands" with a command expect); held-out ones never."""
+        cases, _ = self.drawable()
+        return [c for c in cases if c.get("area") == COMMANDS_AREA and phonereply.command_expect(c) is not None]
 
     def status_text(self) -> str:
         s = self.ctl.state()
@@ -1196,6 +1255,8 @@ class AutoLoop:
         return plan, trials
 
     def new_batch(self) -> dict:
+        if self.cfg.get("commands_run") and self.runtime().get("commands_pending"):
+            return self.new_commands_batch()
         if ladder.settings(self.cfg)["on"]:
             return self.new_ladder_batch()
         now = self.now()
@@ -1279,6 +1340,42 @@ class AutoLoop:
         self.dev_line(f"Split loop: batch {batch} started: {len(chosen)} cases ({len(trials)} trial) on {profile}"
                       f"{' (free Groq-only)' if free else ''}, arms {cp['arms']}; focus "
                       f"{', '.join(plan.get('focus_areas') or []) or 'rotation'}.")
+        return cp
+
+    # ----- 1a. the command goals (commands_run) -----
+    def new_commands_batch(self) -> dict:
+        """Every command-goal case in commands_arms (default A and B), no planner, no trial cases. Always the
+        subject's API stand-in profile, never the live phones: nothing here may start a film or send a text. The
+        rows are graded by code first (splitarms.grade_why); only what code cannot decide goes to the judge."""
+        now = self.now()
+        history = self.history()
+        batch = "b" + time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
+        if (self.root / "batches" / batch).exists():
+            batch += f"-{len(history) + 1}"
+        pend = self.runtime().get("commands_pending") or {}
+        cases = self.command_cases()
+        rot = models.rotation(self.roles_file)
+        subject = rot[len(history) % len(rot)]
+        profile = models.subject_profile(subject)
+        arms = self.commands_arms()
+        paid, paid_why = self.paid_ok()
+        probs = [] if cases else ["commands: no command-goal cases in the bank (evalloop/bank/commands.jsonl)"]
+        items = [{"case": c, "why": "commands", "trial": False} for c in cases]
+        cp = {"batch": batch, "status": "running", "started": _iso(now), "t0": round(now, 3),
+              "plan": {"focus_areas": [COMMANDS_AREA], "rerun_case_ids": [], "new_cases": [],
+                       "subject_models": [subject], "prompt_changes": [], "needs_yes": []},
+              "planned_by": f"commands (asked by {pend.get('by') or '?'})", "plan_problems": probs,
+              "subject": subject, "profile": profile, "standin_profile": profile, "simulated": True,
+              "devices": "commands run: never the phones", "arms": arms, "items": items, "index": 0, "tries": {},
+              "rows": [], "free": not paid and "rate limit" not in str(paid_why), "free_why": "" if paid else paid_why,
+              "cost_usd": 0.0, "calls": 0, "tokens_in": 0, "tokens_out": 0, "notes": [], "steered": [],
+              "trial_file": None, "commands": True}
+        self.save(cp)
+        self.set_runtime(commands_pending=None, commands_last=batch)
+        self.log("info", "batch_start", batch=batch, profile=profile, cases=len(items), trials=0,
+                 planned_by="commands", free=cp["free"])
+        self.dev_line(f"Split loop: commands batch {batch} started: {len(items)} command-goal cases on {profile}, "
+                      f"arms {arms}.")
         return cp
 
     # ----- 1b. the limit ladder (design 6.6) -----
@@ -1410,10 +1507,12 @@ class AutoLoop:
 
     def combo_for(self, cp: dict, it: dict) -> dict:
         if self.is_free(cp):
-            return devloop.combo(devloop.GROQ_ONLY_FROM, cp["arms"] if it.get("ladder") else "ABD", "autoloop",
-                                 groq_only=True)
+            return devloop.combo(devloop.GROQ_ONLY_FROM, cp["arms"] if it.get("ladder") or cp.get("commands")
+                                 else "ABD", "autoloop", groq_only=True)
         prof = it.get("profile") or cp["profile"]       # a ladder item carries its own model's profile
         arms = cp["arms"]
+        if cp.get("commands"):
+            return devloop.combo(cp["standin_profile"], arms, "autoloop")     # never the phones
         if prof == self.cfg["device_profile"] and not self.devices_ok()[0]:
             prof = it.get("standin_profile") or cp["standin_profile"]    # phones not allowed now: the API stand-in
             if it.get("ladder") and cp.get("ladder_arm_auto"):
@@ -1425,7 +1524,8 @@ class AutoLoop:
         return [{"run": f"{cp['batch']}-{i:03d}", "case": c.get("id"), "area": c.get("area"), "level": c.get("level"),
                  "arm": a, "pass": None, "grade": "error", "answer": "", "error": why[:300], "simulated": True,
                  "batch": cp["batch"], "trial": bool(it.get("trial")), "tags": ["route"]}
-                for a in ("ABD" if self.is_free(cp) and not it.get("ladder") else cp["arms"])]
+                for a in ("ABD" if self.is_free(cp) and not (it.get("ladder") or cp.get("commands"))
+                          else cp["arms"])]
 
     def run_case(self, cp: dict, i: int, it: dict, meter, cache: dict) -> list[dict]:
         combo = self.combo_for(cp, it)

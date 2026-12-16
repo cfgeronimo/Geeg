@@ -243,3 +243,23 @@ second or two. The command names are the same fixed list as sections 2 and 5 (`s
   `/commands` and `/v1` paths).
 - **Status:** built on the laptop (Dec 16). "Queue up" and playlists (sections 3 and 4) still need the Spotify
   account link and are not part of this.
+
+## 16. Testing the commands in the split loop (command goals)
+
+cfg starts it; the split loop on the laptop runs it. Not a voice command: a test run of the built command goals
+(`/mnt/project-files/geeg/roadmap/COMMAND_GOALS.md`).
+
+- **Cases:** `evalloop/bank/commands.jsonl`, one case per test phrase of each built goal (`cgNN-a` plain, `-b` casual
+  or misheard, `-c` edge where text can show it). Area `commands`, levels 1 to 3, rubric `command`, made-up data only.
+  Each has `expect`: `{"tool", "cmd", "runs", "says"}` (plus `args` and `not_says` where they matter). Every case is
+  `split_only`: the phone evals (`evalbrain`, `evalfarm`) never load them, so no test starts a film or sends a text.
+  Planned goals have no cases yet. The two tap-only goals (CG97 start a call, CG99 pause and stop) have none either.
+- **Grading:** by code first (`phonereply.check_command`, from the same split the phone makes): the right call and
+  arguments, the right `runs` (`now` or `after_yes`), and no "done" claim for an action that waits for a yes. The row
+  gets grade `code` and `code_why`. Only a worded answer whose key words are not all there goes to the judge, as
+  before.
+- **Start:** set `"commands_run": true` in the loop's `settings.json` once (off by default). Then one inbox file
+  `{"cmd": "run", "set": "commands"}`, or the steer text "run commands" from Discord. The next batch runs every
+  case in arms A and B (`"commands_arms"` changes that), on the API stand-ins, never the phones. A stopped loop is
+  played; a paused one stays paused. The batch after it is an ordinary one again.
+- **Tests:** `test_split_commands.py`.

@@ -245,6 +245,8 @@ def from_store(store: str | Path, run: str) -> tuple[list[dict], list[dict]]:
     cases, raw = [], {}
     for f in sorted((store / "bank").glob("*.jsonl")):
         for c in read_lines(f):
+            if c.get("split_only"):             # command goals: split loop only
+                continue
             raw[c["id"]] = c
             ex = dict(c.get("expect") or {})
             if c.get("rubric"):

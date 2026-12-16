@@ -21,7 +21,12 @@ never reaches the user as raw text when it holds a call the app reads:
 So a "tools" case's reply is one of: a call alone (the tool step's reply), a first-line fixed CMD, or words (the
 chat reply, shown as is). split(answer, tools=..., request=...) -> {"shown", "calls", "leaks"}: what the user sees
 and hears, the call the app takes (with "runs": "now" or "after_yes"), and the call-like lines it does NOT read (they
-stay in "shown": a leak). judge_view(sp, answer) is the labelled text the judge gets. Standard library only.
+stay in "shown": a leak). judge_view(sp, answer) is the labelled text the judge gets.
+
+Command goals (evalloop/bank/commands.jsonl, roadmap/COMMAND_GOALS.md): a case whose "expect" names the call
+({"tool", "cmd", "runs", "says", ...}) is graded first by code from this split, check_command(case, answer):
+right call and args, right runs value, no false "done" claim; None only when code cannot decide (a worded answer
+whose key words are not all there), and then the judge grades it as before. Standard library only.
 """
 from __future__ import annotations
 
@@ -253,3 +258,92 @@ def for_case(case: dict, answer: str) -> tuple[str, dict]:
     request = str(say[-1]) if isinstance(say, list) and say else str(say)
     sp = split(answer or "", tools=bool(case.get("tools")), request=request)
     return judge_view(sp, answer or ""), sp
+
+
+# ---------- command goals: the code check ----------
+CMD_KEYS = ("tool", "cmd", "runs", "says")
+# a worded reply that says a send, call, delete or other after-yes action already happened
+_DONE = re.compile(r"\b(done|sent|texted|messaged|called|calling|dialing|dialling|replied|deleted|removed|forgot|"
+                   r"forgotten|cleared|tapped|paid|installed|i'?ve (sent|texted|called|replied|deleted|removed|"
+                   r"forgotten|tapped|cleared))\b", re.I)
+
+
+def command_expect(case: dict) -> dict | None:
+    """The case's command expect ({"tool", "cmd", "runs", "says"} and optional "args", "not_says"), or None for an
+    ordinary expect (all / any / none strings) or no expect at all."""
+    e = case.get("expect") if isinstance(case, dict) else None
+    if not isinstance(e, dict) or not any(k in e for k in CMD_KEYS):
+        return None
+    return e
+
+
+def _alts(v) -> list[str]:
+    return [str(x).lower() for x in (v if isinstance(v, (list, tuple)) else [v]) if str(x).strip()]
+
+
+def _arg_match(want: str, got: str) -> bool:
+    """A wanted number is the same number (7 is not 17, 0 is not 30); any other wanted text is a substring."""
+    if re.fullmatch(r"\d+", want):
+        g = got.strip()
+        return bool(re.fullmatch(r"[+-]?\d+(\.0+)?", g)) and int(float(g)) == int(want)
+    return want in got
+
+
+def _args_ok(call: dict, want: dict) -> str:
+    """"" when every wanted arg holds one of its strings (case-insensitive substring; a number must be equal), else
+    why not. A CMD line
+    carries its argument as "text", so a wanted name missing there is read from "text"."""
+    a = call.get("args") or {}
+    for k, v in (want or {}).items():
+        got = a.get(k)
+        if got is None and call.get("form") == "cmd":
+            got = a.get("text")
+        if got is None:
+            return f"arg {k} missing"
+        if not any(_arg_match(x, str(got).lower()) for x in _alts(v)):
+            return f"arg {k} is {str(got)[:40]!r}"
+    return ""
+
+
+def check_command(case: dict, answer: str) -> tuple[bool | None, str]:
+    """(pass, why) for a command-goal case, by code from split(): the user's view and the call the phone takes.
+
+    Expect "tool" (a JSON tool name) and/or "cmd" (a first-line CMD name; the JSON tool of the same name counts
+    too): exactly that call, its "args" (if given) present, and "runs" (now / after_yes) as the phone's gate
+    decides. Both null: no call at all, and a call-like line the phone does not read is a fail; then "not_says"
+    words in the shown text fail, "says" words all there pass, anything else is None (the judge decides).
+    An after_yes goal answered in words that claim the action happened is a false "done" claim: fail."""
+    e = command_expect(case) or {}
+    say = case.get("say") or ""
+    request = str(say[-1]) if isinstance(say, list) and say else str(say)
+    sp = split(answer or "", tools=bool(case.get("tools")), request=request)
+    names = [n for n in (e.get("tool"), e.get("cmd")) if n]
+    shown = sp["shown"] or ""
+    if not clean(answer or ""):
+        return False, "no answer"
+    if names:
+        if not sp["calls"]:
+            if e.get("runs") == "after_yes" and _DONE.search(shown):
+                return False, "false done claim: no call was taken and nothing ran"
+            return False, "no call taken" + (" (a call-like line the phone does not read)" if sp["leaks"] else "")
+        c = sp["calls"][0]
+        if c["tool"] not in names:
+            return False, f"wrong call {c['tool']}, wanted {' or '.join(names)}"
+        why = _args_ok(c, e.get("args") or {})
+        if why:
+            return False, why
+        if e.get("runs") and c["runs"] != e["runs"]:
+            return False, f"runs {c['runs']}, wanted {e['runs']}"
+        return True, f"{c['tool']} {c['runs']}"
+    if sp["calls"]:
+        return False, f"a call ({sp['calls'][0]['tool']}) where the goal has none"
+    if sp["leaks"]:
+        return False, "a call-like line the phone does not read"
+    low = shown.lower()
+    bad = [w for w in _alts(e.get("not_says")) if w in low]
+    if bad:
+        return False, f"says {bad[0]!r}"
+    says = _alts(e.get("says"))
+    if says and all(w in low for w in says):
+        return True, "key words said"
+    return None, "words: left to the judge"

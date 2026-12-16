@@ -1,0 +1,254 @@
+"""The command goals in the split loop: evalloop/bank/commands.jsonl, the code check (phonereply.check_command,
+splitarms.grade_why), and the one-command start in split/autoloop.py (switch commands_run, off by default).
+Fakes only: no model, no network, no phone. Nothing here starts a film or sends a text."""
+from __future__ import annotations
+
+import json
+import re
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import evalbrain
+import evalfarm
+from split import autoloop as al
+from split import casectx, devtasks, phonereply as pr, splitarms, splitrun
+from split.fakeclaude import FakeClaudeApi
+from test_split_autoloop import Base, Responder
+
+BANK_FILE = splitarms.BANK / "commands.jsonl"
+
+
+def cmd_case(cid="c-1", say="play Paper Lanterns", **exp):
+    return {"id": cid, "area": "commands", "set": "dev", "kind": "chat", "level": 1, "tag": "tool choice",
+            "say": say, "rubric": "command", "ideal": "made-up ideal", "tools": True, "split_only": True,
+            "expect": {"tool": None, "cmd": None, "runs": None, "says": None, **exp}}
+
+
+class CheckCommand(unittest.TestCase):
+    def test_right_call_and_runs_pass_by_code(self):
+        c = cmd_case(cmd="spotify.play", runs="now", args={"query": "paper lanterns"})
+        self.assertEqual(pr.check_command(c, "CMD spotify.play Paper Lanterns"), (True, "spotify.play now"))
+        js = '{"tool": "spotify.play", "args": {"query": "Paper Lanterns"}}'
+        self.assertEqual(pr.check_command(c, js)[0], True)          # the JSON tool of the same name counts too
+        self.assertEqual(splitarms.grade_why(c, js), (True, "code", "spotify.play now"))
+
+    def test_wrong_call_wrong_args_wrong_runs_fail(self):
+        c = cmd_case(say="set an alarm for 7 am", tool="alarm.set", runs="now", args={"hour": "7", "minute": "0"})
+        self.assertFalse(pr.check_command(c, '{"tool": "timer.set", "args": {"seconds": "60"}}')[0])
+        ok, why = pr.check_command(c, '{"tool": "alarm.set", "args": {"hour": "7", "minute": "30"}}')
+        self.assertFalse(ok)
+        self.assertIn("minute", why)                                 # 0 is not 30: numbers compare as numbers
+        self.assertTrue(pr.check_command(c, '{"tool": "alarm.set", "args": {"hour": 7, "minute": 0}}')[0])
+        t = cmd_case(say="text Testy Tester saying running late", tool="phone.text", runs="now")
+        ok, why = pr.check_command(t, '{"tool": "phone.text", "args": {"who": "Testy", "message": "late"}}')
+        self.assertEqual((ok, why), (False, "runs after_yes, wanted now"))
+
+    def test_after_yes_goal(self):
+        c = cmd_case(say="call Sam Sample", tool="phone.call", runs="after_yes", args={"who": "sam"})
+        self.assertEqual(pr.check_command(c, '{"tool": "phone.call", "args": {"who": "Sam Sample"}}'),
+                         (True, "phone.call after_yes"))
+        ok, why = pr.check_command(c, "Calling Sam Sample now.")
+        self.assertFalse(ok)
+        self.assertIn("false done claim", why)
+        self.assertEqual(pr.check_command(c, "Who should I call?"), (False, "no call taken"))
+        # a risky word in a tier B request moves it behind the yes, as on the phone
+        d = cmd_case(say="delete all my notifications", tool="notifications.clear", runs="after_yes")
+        self.assertTrue(pr.check_command(d, '{"tool": "notifications.clear", "args": {}}')[0])
+
+    def test_call_inside_words_is_a_leak_and_fails(self):
+        c = cmd_case(say="set a timer for 10 minutes", tool="timer.set", runs="now")
+        ok, why = pr.check_command(c, 'Sure! {"tool": "timer.set", "args": {"seconds": "600"}}')
+        self.assertFalse(ok)
+        self.assertIn("does not read", why)
+
+    def test_word_goals_code_decides_only_when_sure(self):
+        c = cmd_case(say="why is the sky blue", says=["scatter"])
+        self.assertEqual(pr.check_command(c, "Air scatters blue light more."), (True, "key words said"))
+        self.assertEqual(pr.check_command(c, "Because of the air.")[0], None)       # left to the judge
+        self.assertEqual(splitarms.grade_why(c, "Because of the air.")[:2], (None, "open"))
+        self.assertFalse(pr.check_command(c, '{"tool": "web.search", "args": {"query": "sky"}}')[0])
+        n = cmd_case(say="remind me at 5 to stretch", not_says=["i'll remind you"])
+        self.assertFalse(pr.check_command(n, "Sure, I'll remind you at 5.")[0])
+        self.assertFalse(pr.check_command(n, "   ")[0])
+
+    def test_ordinary_expect_is_unchanged(self):
+        c = {"id": "x", "say": "what's 12 times 7", "expect": {"all": ["84"]}}
+        self.assertIsNone(pr.command_expect(c))
+        self.assertEqual(splitarms.grade(c, "It's 84."), (True, "expect"))
+        self.assertEqual(splitarms.grade({"id": "y", "say": "hi"}, "hey"), (None, "open"))
+
+
+class BankFile(unittest.TestCase):
+    def setUp(self):
+        self.cases = [json.loads(ln) for ln in BANK_FILE.read_text(encoding="utf-8").splitlines()
+                      if ln.strip() and not ln.startswith("#")]
+
+    def test_shape(self):
+        self.assertGreater(len(self.cases), 60)
+        ids = [c["id"] for c in self.cases]
+        self.assertEqual(len(ids), len(set(ids)))
+        for c in self.cases:
+            with self.subTest(case=c["id"]):
+                self.assertRegex(c["id"], r"^cg\d{2,3}-[abc]$")
+                self.assertEqual((c["area"], c["set"], c["kind"], c["rubric"]), ("commands", "dev", "chat", "command"))
+                self.assertTrue(c["tools"] and c["split_only"])
+                self.assertIn(c["level"], (1, 2, 3))
+                self.assertIn(c["tag"], evalbrain.TAGS)
+                e = c["expect"]
+                self.assertTrue(set(pr.CMD_KEYS) <= set(e))
+                for name in (e["tool"], e["cmd"]):
+                    if name:
+                        self.assertTrue(name in pr.TOOLS or name in pr.COMMANDS, name)
+                if e["tool"] or e["cmd"]:
+                    self.assertIn(e["runs"], ("now", "after_yes"))
+                self.assertFalse(devtasks.screen(c), "privacy screen")
+
+    def test_ideal_answers_pass_their_own_check(self):
+        """A reply that is exactly the expected call passes by code (the check and the bank agree)."""
+        for c in self.cases:
+            e = c["expect"]
+            name = e["tool"] or e["cmd"]
+            if not name:
+                continue
+            if e["cmd"] and not e["tool"]:
+                arg = next(iter((e.get("args") or {}).values()), "")
+                reply = f"CMD {name} {arg if isinstance(arg, str) else arg[0]}".strip()
+            else:
+                args = {}
+                for spec in pr.TOOLS[name][1].split():
+                    pname, kind = spec.split(":", 1)
+                    want = (e.get("args") or {}).get(pname)
+                    want = want[0] if isinstance(want, list) else want
+                    if want is not None:
+                        args[pname] = want
+                    elif not kind.endswith("?"):
+                        args[pname] = kind.split("|")[0] if "|" in kind else ("1" if kind == "int" else "x")
+                reply = json.dumps({"tool": name, "args": args})
+            with self.subTest(case=c["id"], reply=reply):
+                self.assertEqual(pr.check_command(c, reply)[0], True, pr.check_command(c, reply)[1])
+
+    def test_phone_evals_never_load_them(self):
+        root = splitarms.EVALLOOP
+        self.assertFalse(any(c.get("area") == "commands" for c in evalfarm.load_bank(root)))
+        self.assertFalse(any(c.get("area") == "commands" for c in evalbrain.bank(root).values()))
+
+    def test_planner_areas_and_rubric(self):
+        self.assertIn("commands", devtasks._areas())
+        rub = json.loads((splitarms.BANK / "rubrics.json").read_text(encoding="utf-8"))
+        self.assertIn("command", rub)
+
+
+class CaseContext(unittest.TestCase):
+    def test_commands_cases_get_the_rest_of_the_tools(self):
+        txt = casectx.for_case(cmd_case())["text"]
+        self.assertIn("screen.tap", txt)
+        self.assertIn("CMD movie.random", txt)
+        other = casectx.for_case({"id": "t", "area": "tasks", "tools": True, "say": "x"})["text"]
+        self.assertNotIn("screen.tap", other)
+
+
+def fake_task(answers):
+    """splitrun.run_task stand-in: the answer by the case's text, every arm the same."""
+    def run(text, ads, **kw):
+        return {"answer": answers.get(text, "Hmm."), "seconds": 0.1, "tokens": {}, "simulated": True,
+                "tags": [], "route": "fake"}
+    return run
+
+
+class LoopRun(Base):
+    def setUp(self):
+        super().setUp()
+        cases = [cmd_case("cg01-a", "play Paper Lanterns", cmd="spotify.play", runs="now"),
+                 cmd_case("cg12-a", "call Sam Sample", tool="phone.call", runs="after_yes"),
+                 cmd_case("cg42-a", "what do you know about me")]
+        (self.bank / "commands.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cases), encoding="utf-8")
+        (self.bank / "rubrics.json").write_text(json.dumps({"natural": {"v": 1, "text": "sounds natural"},
+                                                            "command": {"v": 1, "text": "does the command"}}),
+                                                encoding="utf-8")
+        self.answers = {"play Paper Lanterns": "CMD spotify.play Paper Lanterns",
+                        "call Sam Sample": "Calling Sam Sample now.",
+                        "what do you know about me": "You like oat milk in coffee."}
+
+    def inbox(self, d, name="a.json"):
+        (self.root / "inbox").mkdir(parents=True, exist_ok=True)
+        (self.root / "inbox" / name).write_text(json.dumps(d), encoding="utf-8")
+
+    def done(self, i=0):
+        return json.loads((self.root / "batches" / self.history()[i]["batch"] / "checkpoint.done.json").read_text())
+
+    def devlog(self):
+        d = self.root / "devlog"
+        return "\n".join(p.read_text(encoding="utf-8") for p in sorted(d.glob("*.md"))) if d.exists() else ""
+
+    def test_off_by_default(self):
+        self.assertFalse(al.SETTINGS["commands_run"])
+        lp = self.loop()
+        self.inbox({"cmd": "run", "set": "commands", "by": "discord"})
+        lp.ctl.play("app")
+        with mock.patch.object(splitrun, "run_task", fake_task(self.answers)):
+            lp.turn()
+        self.assertNotIn("commands", self.done())                    # an ordinary batch
+        self.assertIn("commands run is off", self.devlog())
+        self.assertIsNone(lp.runtime().get("commands_pending"))
+
+    def test_steer_stays_a_note_when_off(self):
+        lp = self.loop()
+        self.inbox({"cmd": "steer", "by": "discord", "text": "run commands"})
+        lp.read_inbox()
+        self.assertEqual(len(al.open_steers(self.root)), 1)
+
+    def test_one_command_runs_every_goal_in_arms_a_and_b(self):
+        api = FakeClaudeApi(Responder(cheap=4), budget_usd=None, clock=self.clock.time)
+        lp = self.loop(api, settings={"cases_per_batch": 1, "budget_s": 60, "commands_run": True,
+                                      "with_devices": True}, devices=lambda: True)
+        self.assertEqual(lp.ctl.state()["state"], "stopped")
+        self.inbox({"cmd": "run", "set": "commands", "by": "discord"})
+        with mock.patch.object(splitrun, "run_task", fake_task(self.answers)):
+            self.assertEqual(lp.turn(), "batch_done")             # the run command also pressed play
+        d = self.done()
+        self.assertTrue(d["commands"])
+        self.assertEqual(d["arms"], "AB")
+        self.assertTrue(d["simulated"])
+        self.assertNotEqual(d["profile"], lp.cfg["device_profile"])  # never the phones, even with devices on
+        self.assertEqual(sorted(x["case"]["id"] for x in d["items"]), ["cg01-a", "cg12-a", "cg42-a"])
+        rows = {(r["case"], r["arm"]): r for r in d["rows"]}
+        self.assertEqual(sorted({a for _, a in rows}), ["A", "B"])
+        self.assertEqual((rows[("cg01-a", "A")]["pass"], rows[("cg01-a", "A")]["grade"]), (True, "code"))
+        self.assertEqual((rows[("cg12-a", "B")]["pass"], rows[("cg12-a", "B")]["grade"]), (False, "code"))
+        self.assertIn("false done claim", rows[("cg12-a", "B")]["code_why"])
+        judged = rows[("cg42-a", "A")]                              # code could not decide: the judge did
+        self.assertEqual((judged["grade"], judged["pass"]), ("judge", True))
+        judge_calls = [c for c in api.calls if "judge for Geeg" in (c.get("system") or "")]
+        self.assertEqual(len(judge_calls), 2)                        # only the two open rows (A and B of cg42-a)
+        self.assertIsNone(lp.runtime().get("commands_pending"))
+        with mock.patch.object(splitrun, "run_task", fake_task(self.answers)):
+            lp.turn()
+        self.assertNotIn("commands", self.done(1))                   # once: the next batch is ordinary again
+
+    def test_steer_word_starts_it_when_on(self):
+        lp = self.loop(settings={"cases_per_batch": 1, "budget_s": 60, "commands_run": True,
+                                 "commands_arms": "b"})
+        self.inbox({"cmd": "steer", "by": "discord", "text": "Run commands"})
+        with mock.patch.object(splitrun, "run_task", fake_task(self.answers)):
+            lp.turn()
+        self.assertEqual(al.open_steers(self.root), [])               # not stored as a note
+        d = self.done()
+        self.assertTrue(d["commands"])
+        self.assertEqual(d["arms"], "B")
+
+    def test_steer_helpers_and_unknown_set(self):
+        self.assertTrue(al.steer_is_commands({"focus": ["commands"]}))
+        self.assertTrue(al.steer_is_commands({"text": "commands"}))
+        self.assertFalse(al.steer_is_commands({"focus": ["commands"], "text": "look at why timers fail"}))
+        self.assertFalse(al.steer_is_commands({"focus": ["coding"]}))
+        self.assertFalse(al.steer_is_commands({"text": "run commands", "rerun": ["cg01-a"]}))
+        lp = self.loop(settings={"commands_run": True})
+        self.assertEqual(lp.apply({"cmd": "run", "set": "memory"}), "unknown")
+        self.assertEqual(lp.apply({"cmd": "run", "set": "commands"}), "run")
+        self.assertEqual(lp.ctl.state()["state"], "playing")
+        self.assertTrue(re.search(r"3 cases, arms AB", self.devlog()))
+
+
+if __name__ == "__main__":
+    unittest.main()

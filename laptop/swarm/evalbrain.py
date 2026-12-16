@@ -96,6 +96,8 @@ def bank(root: Path) -> dict[str, dict]:
     cases = {}
     for f in sorted((root / "bank").glob("*.jsonl")) + list(EXTRA_CASES):
         for c in lines(f):
+            if c.get("split_only"):     # command goals (bank/commands.jsonl): the split loop's code check only
+                continue
             if c["id"] in cases:
                 raise ValueError(f"case id twice in the bank: {c['id']}")
             if c.get("area") not in AREAS or c.get("set") not in ("dev", "regression", "heldout"):
