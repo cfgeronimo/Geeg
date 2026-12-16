@@ -26,6 +26,7 @@ from pathlib import Path
 
 import cloud
 import heavy
+import recall as recall_mod
 import coordinator as c
 import ladder as ladder_mod
 import media as media_mod
@@ -184,6 +185,11 @@ WIDE = re.compile(r"\b(wide|landscape|banner|desktop wallpaper|16:9|panoram\w+)\
 TALL = re.compile(r"\b(tall|portrait|poster|phone wallpaper|lock ?screen|9:16|vertical)\b", re.I)
 
 
+PAST = re.compile(r"\b(what did (i|we)|did (i|we) (ever |already )?(decide|say|agree|talk|plan|choose|pick|settle)|when did (i|we)|"
+                  r"last time (i|we)|remember when|we (talked|spoke|discussed)|i (told|said|mentioned|asked) (you|about)|"
+                  r"what was (that|the) .{0,40}(i|we) (said|decided|picked|chose|talked))\b", re.I)
+
+
 class Counted:
     """A streamer that counts the answers being written per device, so a picture never starts on top of one."""
 
@@ -263,6 +269,17 @@ class ChatEngine:
             lines.append(f"- [{m['category'].lower()}] {m['text']} (geeg://memory/{m['id']})")
         if lines:
             parts.append("What you know (memory):\n" + "\n".join(lines))
+        rec = getattr(self, "recall", None)
+        if rec is not None and PAST.search(text):      # "what did I decide about…": look in the phone's chats and old chats
+            steps("Searching past conversations")
+            try:
+                hits = [h for h in rec.search(text, 3, ("n30", "import")) if h["score"] >= recall_mod.GOOD]
+            except Exception:
+                hits = []
+            if hits:
+                used["recalled"] += len(hits)
+                parts.append("From cfg's past conversations (use what answers the question, say when it was if a date is given):\n" + "\n".join(
+                    f"- ({time.strftime('%Y-%m-%d', time.localtime(h['at'])) if h['at'] else 'undated'}) {h['text'][:600]}" for h in hits))
         pid = conv.get("project")
         if pid:
             p = self.mind.project(pid)
@@ -758,7 +775,7 @@ class ChatEngine:
             r["reply"] = head
         else:
             r["reply"] = (f"I couldn't finish this {kind} properly after {r['tries']} tries (last by {r['by']}). What is still wrong:\n\n"
-                          + "\n".join("- " + p.splitlines()[0][:200] for p in r["problems"])
+                          + "\n".join("- " + products.gist(p) for p in r["problems"])
                           + (f"\n\nThe unfinished draft is saved: {links}" if links else ""))
         return r
 

@@ -26,6 +26,7 @@ import time
 import urllib.parse
 
 import cloud
+import recall as recall_mod
 import l1ctl
 import media as media_mod
 import coordinator as c
@@ -226,6 +227,28 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
                 return send(200, sync.status())
             code, out = sync.apply(b)
             return send(code, out)
+        rec = ctx.get("recall")
+        if rec is not None and parts[:1] == ["mind"] and parts[1:] in (["chats"], ["search"], ["recall"]):
+            if parts[1] == "chats" and method == "POST":      # the phone's chat history, read only, for the meaning index
+                if b.get("v") != 1 or not isinstance(b.get("lines"), list):
+                    return send(400, {"error": "v 1 and lines are needed"})
+                return send(200, {"have": rec.take_lines(b["lines"])})
+            if parts[1] == "chats":
+                return send(200, {"have": rec.have_lines()})
+            if parts[1] == "search" and method == "POST":     # search by meaning: memory, phone chats and old chats
+                k = max(1, min(_int(b.get("k")) or 5, 10))
+                label = {"memory": "memory", "n30": "chat", "import": "old_chat"}
+                hits = [{"text": h["text"][:700], "source": label[h["source"]], "at": int(h["at"] * 1000) if h["at"] else None,
+                         "score": max(0.0, min(1.0, h["score"])), "title": h["title"]} for h in rec.search(str(b.get("q") or ""), k)]
+                return send(200, {"hits": hits, "good": recall_mod.GOOD})
+            if parts[1] == "recall":                          # the Desktop's view: what is indexed; POST indexes now
+                if not h.gate(False):
+                    return
+                if method == "POST":
+                    rec.sync_memory()
+                    out = {"imports": rec.import_folder(ctx["imports"]) if ctx.get("imports") else None, "vectors": rec.embed_pending(int(b.get("limit") or 400), 0.1)}
+                    return send(200, dict(out, status=rec.status()))
+                return send(200, rec.status())
         refl = ctx.get("reflection")
         if parts == ["mind", "reflect"] and refl is not None:   # the nightly reflection: when it last ran; POST runs it now
             if method == "POST":

@@ -1,0 +1,128 @@
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+import recall
+from mind import Mind
+
+TOPICS = {"money": [1, 0, 0], "budget": [1, 0, 0], "spend": [1, 0, 0], "savings": [1, 0, 0], "dollars": [1, 0, 0],
+          "dog": [0, 1, 0], "puppy": [0, 1, 0], "vet": [0, 1, 0], "pet": [0, 1, 0],
+          "trip": [0, 0, 1], "flight": [0, 0, 1], "japan": [0, 0, 1], "travel": [0, 0, 1], "holiday": [0, 0, 1]}
+
+
+def fake_embed(texts):
+    """Three made-up meanings, so words that never match can still be close."""
+    out = []
+    for t in texts:
+        v = [0.01, 0.01, 0.01]
+        for w, d in TOPICS.items():
+            if w in t.lower():
+                v = [a + b for a, b in zip(v, d)]
+        out.append(v)
+    return out
+
+
+class RecallTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ["GEEG_HEAVY_LOCK"] = str(Path(self.tmp.name) / "heavy.lock")
+        self.mind = Mind(self.tmp.name)
+        self.r = recall.Recall(self.mind, fake_embed)
+
+    def tearDown(self):
+        os.environ.pop("GEEG_HEAVY_LOCK", None)
+        self.mind.db.close()
+        self.tmp.cleanup()
+
+    def test_chunks_keep_whole_sentences_and_cut_long_runs(self):
+        text = "First thought here. " * 80
+        cs = recall.chunks(text, 300)
+        self.assertTrue(all(len(c) <= 300 for c in cs))
+        self.assertTrue(all(c.endswith(".") for c in cs))
+        self.assertEqual(" ".join(cs), text.strip())
+        self.assertTrue(all(len(c) <= 100 for c in recall.chunks("x" * 950, 100)))
+        self.assertEqual(recall.chunks(""), [])
+
+    def test_meaning_finds_it_without_the_words(self):
+        self.r.put("n30", "c1/0", "Weekend", "cfg: let's cap what we spend on eating out at 200 dollars a month\nassistant: Noted.")
+        self.r.put("n30", "c2/0", "Rex", "cfg: the puppy goes to the vet on Friday\nassistant: Ok.")
+        self.assertEqual(self.r.embed_pending()["left"], 0)
+        got = self.r.search("what did I decide about my budget")
+        self.assertEqual(got[0]["ref"], "c1/0")
+        self.assertEqual(got[0]["by"], "meaning")
+        self.assertEqual(self.r.search("pet appointment")[0]["ref"], "c2/0")
+
+    def test_words_still_work_when_the_embedding_model_is_down(self):
+        r = recall.Recall(self.mind, None)
+        r.put("import", "old/1/0", "Garage", "cfg: the shelves should be 16 inches deep")
+        self.assertEqual(r.embed_pending()["why"], "no embedding model is set up")
+        got = r.search("how deep are the shelves")
+        self.assertEqual((got[0]["ref"], got[0]["by"]), ("old/1/0", "words"))
+
+    def test_put_again_is_free_and_a_change_replaces(self):
+        self.assertEqual(self.r.put("n30", "c1/0", "t", "the trip to Japan is in May"), 1)
+        self.assertEqual(self.r.put("n30", "c1/0", "t", "the trip to Japan is in May"), 0)
+        self.assertEqual(self.r.put("n30", "c1/0", "t", "the trip to Japan moved to June"), 1)
+        self.assertEqual(len(self.r.search("Japan", sources=("n30",))), 1)
+        self.assertIn("June", self.r.search("Japan")[0]["text"])
+
+    def test_synced_memory_follows_saves_and_forgets(self):
+        m = self.mind.add("FACT", "cfg's savings goal is 5,000 dollars by June")
+        self.assertEqual(self.r.sync_memory(), 1)
+        self.assertEqual(self.r.sync_memory(), 0)
+        self.r.embed_pending()
+        self.assertEqual(self.r.search("budget target")[0]["source"], "memory")
+        self.mind.x("UPDATE memory SET forgotten=1 WHERE id=?", (m["id"],))
+        self.r.sync_memory()
+        self.assertEqual(self.r.search("budget target"), [])
+
+    def test_reads_claude_and_chatgpt_exports(self):
+        d = Path(self.tmp.name) / "imports"
+        (d / "claude").mkdir(parents=True)
+        (d / "chatgpt").mkdir()
+        (d / "claude" / "conversations.json").write_text(json.dumps([{"uuid": "a1", "name": "Holiday", "chat_messages": [
+            {"sender": "human", "text": "Should the Japan trip be in May?", "created_at": "2025-03-01T10:00:00Z"},
+            {"sender": "assistant", "text": "May is good: mild weather."},
+            {"sender": "human", "text": "Ok, May it is."}]}]))
+        (d / "chatgpt" / "conversations.json").write_text(json.dumps([{"id": "g1", "title": "Dog", "mapping": {
+            "n1": {"message": {"author": {"role": "user"}, "content": {"parts": ["Which vet for the puppy?"]}, "create_time": 1.0}},
+            "n2": {"message": {"author": {"role": "assistant"}, "content": {"parts": ["Try the one on Main St."]}, "create_time": 2.0}},
+            "n0": {"message": None}}}]))
+        self.assertEqual(self.r.import_folder(d), {"files": 2, "exchanges": 3, "new": 3})
+        self.assertEqual(self.r.import_folder(d)["new"], 0)
+        self.r.embed_pending()
+        self.assertEqual(self.r.search("holiday plans")[0]["title"], "Holiday")
+        self.assertIn("Main St", self.r.search("pet doctor")[0]["text"])
+
+    def test_indexing_waits_for_the_heavy_turn(self):
+        import heavy
+        self.r.put("n30", "c1/0", "t", "the trip to Japan is in May")
+        heavy.take("build", "n30")
+        self.assertIn("busy", self.r.embed_pending()["why"])
+        heavy.release("n30")
+        self.assertEqual(self.r.embed_pending()["done"], 1)
+        self.assertIsNone(heavy.holder())
+
+    def test_phone_history_lines_become_exchanges(self):
+        lines = [{"id": 1, "c": 1, "role": "USER", "text": "how much should we spend on the holiday", "via": "CHAT", "at": 1000},
+                 {"id": 2, "c": 1, "role": "ASSISTANT", "text": "You said 2,000 dollars.", "via": "CHAT", "at": 2000},
+                 {"id": 3, "c": 1, "role": "USER", "text": "book the vet for the puppy", "via": "CALL", "at": 3000},
+                 {"id": 4, "c": 2, "role": "USER", "text": "flight to Japan in May", "via": "CHAT", "at": 4000}]
+        self.assertEqual(self.r.take_lines(lines[:3]), 3)
+        self.assertEqual(self.r.take_lines(lines[2:] + [{"id": 5, "c": 1, "role": "ASSISTANT", "text": "Booked for Friday.", "at": 5000}]), 5)
+        self.assertEqual(self.r.status()["chunks"], {"n30": 3})
+        self.r.embed_pending()
+        hit = self.r.search("pet doctor")[0]
+        self.assertEqual(hit["ref"], "chat1/3")
+        self.assertIn("Booked for Friday", hit["text"])          # the answer joined its question when it arrived later
+
+    def test_ingest_from_the_phone(self):
+        n = self.r.ingest([{"ref": "p/1", "title": "x", "text": "we spend too much", "at": 5}, {"ref": 3, "text": "bad"}, {"ref": "p/2", "text": " "}])
+        self.assertEqual(n, 1)
+        self.assertEqual(self.r.status()["chunks"], {"n30": 1})
+
+
+if __name__ == "__main__":
+    unittest.main()

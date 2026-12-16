@@ -73,6 +73,8 @@ from ladder import Ladder
 import media as media_mod
 from media import Media
 from reflect import Reflection
+from recall import Recall
+from mind import http_embed
 from chat import ChatEngine
 from helm import Helm
 from relay import Relays
@@ -788,7 +790,8 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
     helm = getattr(engine, "helm", None)
     mctx = {"mind": mind, "engine": engine, "learner": learner, "store": store, "tests": tests, "helm": helm,
             "relays": getattr(engine, "relays", None), "sync": getattr(engine, "sync", None), "hub": hub,
-            "reflection": getattr(engine, "reflection", None)}
+            "reflection": getattr(engine, "reflection", None),
+            "recall": getattr(engine, "recall", None), "imports": getattr(engine, "imports", None)}
     Base = c.make_handler(store, token)
     cloud_lock = threading.Lock()   # one paid request at a time
     page = (HERE / "desktop.html").read_bytes() if (HERE / "desktop.html").exists() else b"<h1>Geeg</h1>"
@@ -1410,6 +1413,23 @@ def main() -> int:
     l1w = {"id": "L1"}
     engine.reflection = Reflection(mind, hub, engine.sync, reflect_l1(store),
                                    idle=lambda: not store.busy_workers() and not learner.too_hot(l1w) and "L1" not in learner.held)
+
+    # the meaning index: synced memory, the phone's chats and cfg's old chats, searched by meaning. The small embedding
+    # model is its own llama-server on the CPU (GEEG_EMBED_URL, default 127.0.0.1:8092); without it search is by words.
+    engine.recall = Recall(mind, http_embed(os.environ.get("GEEG_EMBED_URL") or "http://127.0.0.1:8092"))
+    engine.imports = str(Path(vault.root) / "imports") if vault is not None else None
+
+    def recall_tick():
+        rec = engine.recall
+        rec.sync_memory()
+        if engine.imports:
+            rec.import_folder(engine.imports)
+        if rec.pending() and not store.busy_workers() and not learner.reserved():      # only while the laptop is quiet
+            r = rec.embed_pending(200, 0.2)
+            if r.get("done"):
+                print(time.strftime("%H:%M:%S"), "memory index:", r, flush=True)
+    if os.environ.get("GEEG_RECALL", "1") == "1":
+        threading.Thread(target=c.loop, args=(recall_tick, 300, stop), daemon=True).start()
 
     def reflect_tick():
         r = engine.reflection.run()

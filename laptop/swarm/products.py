@@ -356,6 +356,16 @@ def write(kind: str, text: str, request: str, folder: Path, run=subprocess.run, 
     return files, summary, problems
 
 
+def gist(problem: str) -> str:
+    """One line for the reply: the first line, plus the line of a test run that says what broke."""
+    lines = [ln.strip() for ln in problem.splitlines() if ln.strip()]
+    if not lines:
+        return "it failed its check"
+    tell = next((ln for ln in lines[1:] if re.match(r"\w+(Error|Exception)\b", ln)), "") \
+        or next((ln for ln in lines[1:] if re.match(r"(FAILED|FAIL:|ERROR:)", ln)), "")
+    return (lines[0][:200] + (" " + tell[:200] if tell else "")).strip()
+
+
 def new_folder(root: str | Path, request: str) -> Path:
     return Path(root) / "products" / f"{time.strftime('%Y%m%d-%H%M%S')}-{slug(request)}"
 
@@ -402,6 +412,7 @@ def make(kind: str, request: str, ladder: list, root: str | Path, redo: int = 1,
                 return {"ok": True, "kind": kind, "dir": str(folder), "files": files, "summary": summary, "tries": tries, "by": label,
                         "problems": [], "text": text}
             feedback = "\n".join("- " + p for p in problems)
-    return {"ok": False, "kind": kind, "dir": str(folder), "files": sorted(str(f.relative_to(folder)) for f in folder.rglob("*") if f.is_file())
+    return {"ok": False, "kind": kind, "dir": str(folder), "files": sorted(f.relative_to(folder).as_posix() for f in folder.rglob("*")
+                                                                          if f.is_file() and "__pycache__" not in f.parts)
             if folder.exists() else [], "summary": "", "tries": tries, "by": label, "problems": problems,
             "text": text}

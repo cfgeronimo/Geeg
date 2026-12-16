@@ -1,0 +1,309 @@
+"""Meaning index on the laptop (finish plan 7.7): find things cfg said or decided without the exact words.
+
+One index over three kinds of text:
+  memory   the N30's synced memory items (the read copy in mind.db)
+  n30      the N30's past conversations, sent in by the phone (POST /mind/recall/ingest)
+  import   cfg's old Claude and ChatGPT exports, read from D:\\Geeg\\imports
+
+Each text is cut into chunks, kept in mind.db with a keyword index (FTS5) and a vector from a small embedding
+model that runs on the CPU only (llama-server --embedding with no GPU layers, GEEG_EMBED_URL). Search mixes the
+two, so it still works by keyword when the embedding server is down. Indexing is heavy work and takes the laptop's
+one heavy turn. Nothing here ever goes to a worker phone or a cloud model.
+"""
+from __future__ import annotations
+
+import array
+import hashlib
+import json
+import math
+import re
+import time
+from pathlib import Path
+
+import heavy
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS recall_doc (id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, ref TEXT NOT NULL, part INTEGER DEFAULT 0,
+  title TEXT DEFAULT '', text TEXT NOT NULL, at REAL, hash TEXT NOT NULL, vec BLOB, UNIQUE(source, ref, part));
+CREATE INDEX IF NOT EXISTS recall_doc_hash ON recall_doc(hash);
+CREATE TABLE IF NOT EXISTS recall_line (id INTEGER PRIMARY KEY, c INTEGER, role TEXT, text TEXT, via TEXT, at REAL);
+CREATE VIRTUAL TABLE IF NOT EXISTS recall_fts USING fts5(title, text, content='recall_doc', content_rowid='id', tokenize='porter unicode61');
+CREATE TRIGGER IF NOT EXISTS recall_ai AFTER INSERT ON recall_doc BEGIN
+  INSERT INTO recall_fts(rowid, title, text) VALUES (new.id, new.title, new.text); END;
+CREATE TRIGGER IF NOT EXISTS recall_ad AFTER DELETE ON recall_doc BEGIN
+  INSERT INTO recall_fts(recall_fts, rowid, title, text) VALUES ('delete', old.id, old.title, old.text); END;
+"""
+SOURCES = ("memory", "n30", "import")
+CHUNK = 900                  # characters; about 220 tokens, well inside a small embedding model's window
+DIMS = 256                   # vectors are cut to their first 256 numbers (Matryoshka models keep their meaning there)
+BATCH = 16
+MIN_COS = 0.30
+GOOD = 0.35                  # a search score at or above this is a real match; below it is a guess
+QUERY_PREFIX = "task: search result | query: "
+DOC_PREFIX = "title: {title} | text: "
+STOP = set("a an and are as at be but by did do for from had has have how i if in is it me my of on or our so that the this to was we "
+           "were what when where which who why will with you your about".split())
+_dot = getattr(math, "sumprod", None) or (lambda a, b: sum(x * y for x, y in zip(a, b)))
+
+
+def chunks(text: str, size: int = CHUNK) -> list[str]:
+    """Cut at paragraph, then sentence ends, so a chunk reads as a whole thought."""
+    text = re.sub(r"[ \t]+", " ", (text or "").replace("\r\n", "\n")).strip()
+    if len(text) <= size:
+        return [text] if text else []
+    out, cur = [], ""
+    for piece in re.split(r"(?<=[.!?])\s+|\n{2,}", text):
+        piece = piece.strip()
+        while len(piece) > size:                       # one very long run: cut it hard
+            out.append((cur + " " + piece[:size - len(cur) - 1]).strip() if cur else piece[:size])
+            piece, cur = piece[len(out[-1]) - (len(cur) + 1 if cur else 0):], ""
+        if cur and len(cur) + len(piece) + 1 > size:
+            out.append(cur)
+            cur = piece
+        else:
+            cur = (cur + " " + piece).strip()
+    if cur:
+        out.append(cur)
+    return out
+
+
+def norm(v: list[float]) -> array.array:
+    v = list(v)[:DIMS]
+    n = math.sqrt(sum(x * x for x in v)) or 1.0
+    return array.array("f", (x / n for x in v))
+
+
+def keywords(q: str) -> list[str]:
+    return [w for w in re.findall(r"[a-z0-9']{2,}", q.lower()) if w not in STOP][:12]
+
+
+# ---------- readers for cfg's old chats ----------
+def read_export(path: Path) -> list[dict]:
+    """A Claude or ChatGPT export file (conversations.json) -> [{"ref", "title", "text", "at"}], one per exchange."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    out = []
+    for conv in data if isinstance(data, list) else []:
+        if not isinstance(conv, dict):
+            continue
+        cid = str(conv.get("uuid") or conv.get("id") or conv.get("conversation_id") or hashlib.sha1(json.dumps(conv)[:2000].encode()).hexdigest()[:16])
+        title = str(conv.get("name") or conv.get("title") or "")[:120]
+        turns = []
+        if isinstance(conv.get("chat_messages"), list):                       # Claude
+            for m in conv["chat_messages"]:
+                text = m.get("text") or " ".join(str(c.get("text") or "") for c in m.get("content") or [] if isinstance(c, dict))
+                turns.append(("cfg" if m.get("sender") == "human" else "assistant", text, _when(m.get("created_at"))))
+        elif isinstance(conv.get("mapping"), dict):                           # ChatGPT
+            nodes = [n.get("message") for n in conv["mapping"].values() if isinstance(n, dict) and n.get("message")]
+            for m in sorted(nodes, key=lambda m: m.get("create_time") or 0):
+                role = (m.get("author") or {}).get("role")
+                parts = (m.get("content") or {}).get("parts") or []
+                text = " ".join(p for p in parts if isinstance(p, str))
+                if role in ("user", "assistant") and text.strip():
+                    turns.append(("cfg" if role == "user" else "assistant", text, m.get("create_time")))
+        pair, n = [], 0
+        for who, text, at in turns:
+            if not (text or "").strip():
+                continue
+            if who == "cfg" and pair:
+                out.append(_exchange(path, cid, n, title, pair))
+                pair, n = [], n + 1
+            pair.append((who, text.strip(), at))
+        if pair:
+            out.append(_exchange(path, cid, n, title, pair))
+    return out
+
+
+def _when(s) -> float | None:
+    if isinstance(s, (int, float)):
+        return float(s)
+    try:
+        return time.mktime(time.strptime(str(s)[:19], "%Y-%m-%dT%H:%M:%S"))
+    except (ValueError, TypeError):
+        return None
+
+
+def _exchange(path: Path, cid: str, n: int, title: str, pair: list) -> dict:
+    text = "\n".join(f"{who}: {t[:4000]}" for who, t, _ in pair)
+    return {"ref": f"{Path(path).parent.name}/{cid}/{n}", "title": title, "text": text, "at": next((a for _, _, a in pair if a), None)}
+
+
+# ---------- the index ----------
+class Recall:
+    def __init__(self, mind, embed=None, now=time.time):
+        """embed(texts) -> [[float]] or None when the embedding server is down."""
+        self.mind, self.embed, self.now = mind, embed, now
+        with mind.lock:
+            mind.db.executescript(SCHEMA)
+        self._vecs = None            # [(id, array)] kept in memory; dropped when the index changes
+
+    # ----- putting text in -----
+    def put(self, source: str, ref: str, title: str, text: str, at: float | None = None) -> int:
+        """Stores one text as chunks (replacing what that ref held when it changed). -> chunks written; 0 = unchanged."""
+        assert source in SOURCES
+        parts = chunks(text)
+        h = hashlib.sha256((title + "\n" + text).encode("utf-8", "replace")).hexdigest()[:24]
+        have = self.mind.q("SELECT hash FROM recall_doc WHERE source=? AND ref=? LIMIT 1", (source, ref))
+        if have and have[0]["hash"] == h:
+            return 0
+        self.mind.x("DELETE FROM recall_doc WHERE source=? AND ref=?", (source, ref))
+        for i, p in enumerate(parts):
+            self.mind.x("INSERT INTO recall_doc(source, ref, part, title, text, at, hash) VALUES(?,?,?,?,?,?,?)",
+                        (source, ref, i, title[:200], p, at, h))
+        self._vecs = None
+        return len(parts)
+
+    def remove(self, source: str, ref: str):
+        self.mind.x("DELETE FROM recall_doc WHERE source=? AND ref=?", (source, ref))
+        self._vecs = None
+
+    def sync_memory(self) -> int:
+        """The synced memory items are in the index too, so one search covers everything. -> texts changed."""
+        n, live = 0, set()
+        for m in self.mind.q("SELECT id, category, text, updated FROM memory WHERE forgotten=0"):
+            live.add(str(m["id"]))
+            n += 1 if self.put("memory", str(m["id"]), m["category"].lower(), m["text"], m["updated"]) else 0
+        for r in self.mind.q("SELECT DISTINCT ref FROM recall_doc WHERE source='memory'"):
+            if r["ref"] not in live:
+                self.remove("memory", r["ref"])
+                n += 1
+        return n
+
+    def import_folder(self, folder: str | Path) -> dict:
+        """Reads every conversations.json under the imports folder. -> {"files", "exchanges", "new"}"""
+        folder, files, total, new = Path(folder), 0, 0, 0
+        if not folder.is_dir():
+            return {"files": 0, "exchanges": 0, "new": 0}
+        for f in sorted(folder.rglob("*.json")):
+            docs = read_export(f)
+            files += 1 if docs else 0
+            for d in docs:
+                total += 1
+                new += 1 if self.put("import", d["ref"], d["title"], d["text"], d["at"]) else 0
+        return {"files": files, "exchanges": total, "new": new}
+
+    def ingest(self, docs: list) -> int:
+        """Past conversations sent by the N30: [{"ref", "title", "text", "at"}] (a ref sent again replaces itself)."""
+        n = 0
+        for d in docs[:500]:
+            if isinstance(d, dict) and isinstance(d.get("ref"), str) and isinstance(d.get("text"), str) and d["text"].strip():
+                at = d.get("at") if isinstance(d.get("at"), (int, float)) else None
+                n += 1 if self.put("n30", d["ref"][:120], str(d.get("title") or "")[:200], d["text"][:40000], at) else 0
+        return n
+
+    def take_lines(self, lines: list) -> int:
+        """The N30's chat history, as it sends it: [{"id" rising, "c" chat number, "role" USER|ASSISTANT, "text", "via", "at" ms}].
+        Lines are kept as they are and each chat touched is cut again into exchanges (cfg's line and the answers to it).
+        -> the highest line id held."""
+        touched = set()
+        for ln in lines[:200]:
+            if not (isinstance(ln, dict) and isinstance(ln.get("id"), int) and isinstance(ln.get("text"), str)):
+                continue
+            c_no = ln.get("c") if isinstance(ln.get("c"), int) else 0
+            role = "cfg" if str(ln.get("role") or "").upper() == "USER" else "assistant"
+            at = ln.get("at") / 1000 if isinstance(ln.get("at"), (int, float)) else None
+            self.mind.x("INSERT OR REPLACE INTO recall_line(id, c, role, text, via, at) VALUES(?,?,?,?,?,?)",
+                        (ln["id"], c_no, role, ln["text"][:8000], str(ln.get("via") or "")[:8], at))
+            touched.add(c_no)
+        for c_no in touched:
+            rows = self.mind.q("SELECT id, role, text, at FROM recall_line WHERE c=? ORDER BY id", (c_no,))
+            group = []
+            for r in rows + [None]:
+                if group and (r is None or r["role"] == "cfg"):
+                    text = "\n".join(f"{g['role']}: {g['text']}" for g in group)
+                    self.put("n30", f"chat{c_no}/{group[0]['id']}", "", text, group[0]["at"])
+                    group = []
+                if r is not None:
+                    group.append(r)
+        return self.have_lines()
+
+    def have_lines(self) -> int:
+        return self.mind.q("SELECT COALESCE(MAX(id), 0) AS n FROM recall_line")[0]["n"]
+
+    # ----- vectors -----
+    def pending(self) -> int:
+        return self.mind.q("SELECT COUNT(*) AS n FROM recall_doc WHERE vec IS NULL")[0]["n"]
+
+    def embed_pending(self, limit: int = 400, rest: float = 0.0, sleep=time.sleep) -> dict:
+        """Gives vectors to chunks that have none, in small batches. Heavy: it takes the laptop's one heavy turn.
+        -> {"done", "left", "why"?}"""
+        if self.embed is None:
+            return {"done": 0, "left": self.pending(), "why": "no embedding model is set up"}
+        done = 0
+        with heavy.Turn("memory index") as turn:
+            if not turn:
+                return {"done": 0, "left": self.pending(), "why": "the laptop is busy with another heavy job, or short of memory"}
+            while done < limit:
+                rows = self.mind.q("SELECT id, title, text FROM recall_doc WHERE vec IS NULL ORDER BY id LIMIT ?", (BATCH,))
+                if not rows:
+                    break
+                vs = self.embed([DOC_PREFIX.format(title=r["title"] or "none") + r["text"] for r in rows])
+                if not vs or len(vs) != len(rows):
+                    return {"done": done, "left": self.pending(), "why": "the embedding model did not answer"}
+                for r, v in zip(rows, vs):
+                    self.mind.x("UPDATE recall_doc SET vec=? WHERE id=?", (norm(v).tobytes(), r["id"]))
+                done += len(rows)
+                heavy.take("memory index")           # keep the lock fresh on a long run
+                if rest:
+                    sleep(rest)
+        self._vecs = None
+        return {"done": done, "left": self.pending()}
+
+    def _vectors(self) -> list:
+        if self._vecs is None:
+            vs = []
+            for r in self.mind.q("SELECT id, vec FROM recall_doc WHERE vec IS NOT NULL"):
+                a = array.array("f")
+                a.frombytes(r["vec"])
+                vs.append((r["id"], a))
+            self._vecs = vs
+        return self._vecs
+
+    # ----- finding -----
+    def search(self, query: str, limit: int = 5, sources: tuple | None = None) -> list[dict]:
+        """[{source, ref, title, text, at, score, by}] best first. by: "meaning", "words" or "both"."""
+        query = (query or "").strip()
+        if not query:
+            return []
+        scores: dict[int, dict] = {}
+        ws = keywords(query)
+        if ws:
+            match = " OR ".join(f'"{w}"' for w in ws)
+            rows = self.mind.q("SELECT rowid AS id, bm25(recall_fts, 2.0, 1.0) AS bm FROM recall_fts WHERE recall_fts MATCH ? ORDER BY bm LIMIT 40", (match,))
+            top = max((-r["bm"] for r in rows), default=0) or 1
+            for r in rows:
+                scores[r["id"]] = {"kw": -r["bm"] / top}
+        qv = None
+        if self.embed is not None:
+            v = self.embed([QUERY_PREFIX + query])
+            qv = norm(v[0]) if v else None
+        if qv is not None:
+            best = sorted(((_dot(qv, a), i) for i, a in self._vectors() if len(a) == len(qv)), reverse=True)[:40]
+            for cos, i in best:
+                if cos >= MIN_COS:
+                    scores.setdefault(i, {})["cos"] = cos
+        if not scores:
+            return []
+        ids = list(scores)
+        rows = {r["id"]: r for r in self.mind.q(f"SELECT id, source, ref, part, title, text, at FROM recall_doc WHERE id IN ({','.join('?' * len(ids))})", ids)}
+        out = []
+        for i, s in scores.items():
+            r = rows.get(i)
+            if not r or (sources and r["source"] not in sources):
+                continue
+            score = 0.6 * s.get("cos", 0) + 0.4 * s.get("kw", 0) if qv is not None else s.get("kw", 0)
+            out.append({"source": r["source"], "ref": r["ref"], "title": r["title"], "text": r["text"], "at": r["at"], "score": round(score, 3),
+                        "by": "both" if "cos" in s and "kw" in s else "meaning" if "cos" in s else "words"})
+        out.sort(key=lambda d: -d["score"])
+        seen, top = set(), []
+        for d in out:                                  # one chunk per text is enough
+            if (d["source"], d["ref"]) not in seen:
+                seen.add((d["source"], d["ref"]))
+                top.append(d)
+        return top[:limit]
+
+    def status(self) -> dict:
+        by = {r["source"]: r["n"] for r in self.mind.q("SELECT source, COUNT(*) AS n FROM recall_doc GROUP BY source")}
+        return {"chunks": by, "without_vectors": self.pending(), "embedding": self.embed is not None}

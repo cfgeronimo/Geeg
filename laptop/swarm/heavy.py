@@ -21,7 +21,7 @@ ME = "laptop app"
 def path() -> Path:
     if os.environ.get("GEEG_HEAVY_LOCK"):
         return Path(os.environ["GEEG_HEAVY_LOCK"])
-    if sys.platform == "win32":
+    if sys.platform == "win32" and "unittest" not in sys.modules:      # a test run never touches the real lock
         return Path(r"C:\Geeg\heavy.lock")
     import tempfile
     return Path(tempfile.gettempdir()) / f"geeg-heavy-{os.getpid()}.lock"      # tests and other systems: one per process

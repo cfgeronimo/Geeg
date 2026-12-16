@@ -842,5 +842,39 @@ class LearnerTimesTest(unittest.TestCase):
             l.record_baseline("code", "swarm", 99.0, 9.0)
         self.assertFalse(l.swarm_loses("code"))             # slower but better: it keeps going to the swarm
 
+
+class RecallHttpTest(unittest.TestCase):
+    """The phone sends its chat lines and searches by meaning with its own token."""
+
+    def setUp(self):
+        from recall import Recall
+        self.s, self.l = fresh()
+        root = tempfile.mkdtemp()
+        v, self.m = Vault(root), Mind(root)
+        eng = ChatEngine(self.m, v, self.l, self.s, a.classify, streamer=FakeStream("", "hi los"))
+        eng.recall = Recall(self.m, None)
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), a.make_app_handler(
+            self.s, self.l, a.Jobs(self.s, self.l), TOKEN, PHONE, v, None, None, self.m, eng))
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    call = HttpTest.call
+
+    def test_lines_in_then_found(self):
+        lines = [{"id": 1, "c": 1, "role": "USER", "text": "the shelves should be 16 inches deep", "via": "CHAT", "at": 1700000000000},
+                 {"id": 2, "c": 1, "role": "ASSISTANT", "text": "Noted for the garage.", "via": "CHAT", "at": 1700000001000}]
+        self.assertEqual(self.call("/mind/chats", {"v": 1, "lines": lines, "more": False}, tok=PHONE), (200, {"have": 2}))
+        self.assertEqual(self.call("/mind/chats", {"lines": lines}, tok=PHONE)[0], 400)
+        code, out = self.call("/mind/search", {"q": "how deep are the shelves", "k": 5}, tok=PHONE)
+        self.assertEqual(code, 200)
+        self.assertEqual((out["hits"][0]["source"], out["hits"][0]["at"]), ("chat", 1700000000000))
+        self.assertIn("16 inches", out["hits"][0]["text"])
+        self.assertEqual(self.call("/mind/recall", tok=PHONE)[0], 401)          # the index page is the Desktop's
+        self.assertEqual(self.call("/mind/recall")[1]["chunks"], {"n30": 1})
+
 if __name__ == "__main__":
     unittest.main()

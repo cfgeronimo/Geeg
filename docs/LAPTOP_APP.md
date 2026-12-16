@@ -466,3 +466,19 @@ A picture is also not started while the laptop model is writing an answer. While
 a line every 10 s to `C:\Geeg\heavy_log.csv` (time, who, what, GPU °C, watts, load, VRAM, free RAM), flushed to
 disk, so the last lines before a sudden power-off show what was running. Pictures are switched off for now
 (cfg, Dec 16); the models stay on disk.
+
+## Search by meaning (`recall.py`)
+
+One index in `mind.db` over the synced memory, the N30's chats and cfg's old Claude and ChatGPT exports
+(`conversations.json` files under `D:\Geeg\imports`). Text is cut into chunks of about 900 characters; each has
+a keyword index and a 256-number vector from a small embedding model that runs as its own llama-server on the
+CPU only (`GEEG_EMBED_URL`, default `http://127.0.0.1:8092`, started with `--embedding` and no GPU layers).
+Without that server, search still works by words. Indexing runs every five minutes while the laptop is quiet and
+takes the heavy lock. None of this text goes to a worker phone or a cloud model.
+
+- `POST /mind/chats` (phone token): `{"v": 1, "lines": [{id, c, role, text, via, at}], "more"}` answers
+  `{"have": highest id held}`. The laptop only reads the lines.
+- `POST /mind/search` (phone token): `{"q", "k"}` answers `{"hits": [{text, source: memory|chat|old_chat, at (ms),
+  score 0-1, title}], "good": 0.35}`. A score under `good` is a guess.
+- `GET /mind/recall` shows what is indexed; `POST /mind/recall` indexes now (Desktop only).
+- In the laptop chat, a question about the past ("what did I decide about…") also searches the chats.
