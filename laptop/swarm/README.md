@@ -82,6 +82,46 @@ Pokémon GO, its fake-GPS app, regibot and the LSPosed (Vector) manager app are 
 location is off (cfg's pick, 2026-12-15); `undo.sh` has the lines to bring them back. The LSPosed
 Magisk module itself is untouched; `hidemocklocation` was left enabled (not on the card).
 
+## Coding and research environment on each worker (Termux, 2026-12-16)
+
+Each phone has Termux 0.118.3 and Termux:Boot 0.8.1 (official GitHub releases, SHA-256 checked in
+`worker-agent/deploy.py`), with python, git, clang, cmake, nodejs, rust, openssh, tmux, ripgrep, jq, curl, w3m and the
+pip packages trafilatura, ddgs, smolagents (aider-chat if it builds). Setup runs on the little cores at lowest
+priority so it doesn't slow the model server. All from `worker-agent/`:
+
+    py deploy.py install P3      # install both apps, start Termux once so it unpacks
+    py deploy.py setup P3        # packages + pip, log in ~/geeg/setup.log on the phone
+    py deploy.py agent P3        # worker agent, sshd (key only, 127.0.0.1), boot start, adb links
+    py deploy.py status P3
+
+- SSH over USB: `ssh -p 1902N -i C:\Geeg\ssh\geeg_workers 127.0.0.1` (N = phone number). Passwords are refused.
+- The agent (`agent.py`) asks the coordinator for work at `/agent/next`, runs it in `~/work/<task>` and reports to
+  `/agent/result`. Tools: web_search (ddgs, then Wikipedia's search API), read_page, run_python, shell, git, and a
+  root shell that is logged. Every run is logged on the phone in `~/geeg/log.db` and on the laptop (`agent_hub.py`),
+  and archived as JSONL in `D:\Geeg\archive`. A research answer is verified when it cites 2+ sources it was given
+  (with no sources it fails rather than answer from memory); code is verified when its asserts pass.
+- The scorecard (`GET /agent/scorecard`) ranks templates per phone, task type and model by verified rate, then speed,
+  and tries another one 1 time in 10.
+- Started at boot by Magisk (`/data/adb/service.d/geeg-agent.sh`) because OnePlus blocks Termux autostart after a
+  low-memory kill. Off switch: `touch ~/geeg/agent.disable` in Termux.
+- Play Protect: installs over USB are no longer scanned on P1–P8 (`verifier_verify_adb_installs 0`,
+  `package_verifier_include_adb 0`, cfg's decision 2026-12-16; undo lines in each `undo.sh`). Android 14+ (the
+  Motos) also needs `--bypass-low-target-sdk-block`, which deploy.py adds.
+- The agent endpoints are in this `coordinator.py`. The laptop app (`laptop_app.py`, port 8770) builds on its own copy
+  of coordinator.py and does not have them yet; until it does, the agents point at a coordinator on another port
+  (`GEEG_SWARM_PORT`, 8771 in the tests).
+
+Undo on a phone: `rm /data/adb/service.d/geeg-agent.sh`, `pm uninstall com.termux.boot`, `pm uninstall com.termux`,
+`magisk --sqlite "DELETE FROM policies WHERE uid=<termux uid>"`, `dumpsys deviceidle whitelist -com.termux`,
+`adb forward --remove tcp:1902N`, and the two settings lines at the top of `undo.sh`.
+
+## Heat- and memory-aware routing
+
+The coordinator reads each phone's hottest thermal zone, battery temperature and free RAM over USB every 30 s. A
+phone over 85 °C CPU, 42 °C battery or under 400 MB free is "cooling" and gets no new task until it is 10 °C under
+those limits (and has the RAM back). New tasks go to the coolest free phone, then the one with the most RAM. On the
+phone itself the worker's memory guard stops the model server for 5 min if free RAM stays under 300 MB for 30 s.
+
 ## Coordinator
 
 ```powershell

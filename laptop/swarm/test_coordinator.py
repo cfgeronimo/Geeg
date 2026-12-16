@@ -281,5 +281,41 @@ class ForwardTest(unittest.TestCase):
                                            run=lambda *a, **k: 1 / 0), [])
 
 
+class HeatTest(Base):
+    def test_parse_vitals_units(self):
+        self.assertEqual(c.parse_vitals("45300 312 812000\n"), {"cpu_c": 45.3, "batt_c": 31.2, "mem_mb": 792})
+        self.assertEqual(c.parse_vitals("452 300 100")["cpu_c"], 45.2)  # tenths
+        self.assertEqual(c.parse_vitals(""), {})
+
+    def test_cooling_has_hysteresis(self):
+        self.assertTrue(c.is_cooling({"cpu_c": 86}, False))
+        self.assertFalse(c.is_cooling({"cpu_c": 80}, False))
+        self.assertTrue(c.is_cooling({"cpu_c": 80}, True))     # must drop ~10 degrees first
+        self.assertFalse(c.is_cooling({"cpu_c": 74}, True))
+        self.assertTrue(c.is_cooling({"batt_c": 43}, False))
+        self.assertTrue(c.is_cooling({"cpu_c": 40, "mem_mb": 300}, False))
+
+    def test_dispatch_skips_hot_and_prefers_coolest(self):
+        now = time.time()
+        for wid, cpu in (("P1", 90.0), ("P2", 60.0), ("P3", 50.0)):
+            self.store.upsert_worker({"id": wid, "serial": wid, "ip": "127.0.0.1", "token": "t", "ram_gb": 6})
+            self.store.mark_seen(wid, True, now=now)
+            self.store.set_vitals(wid, {"cpu_c": cpu, "batt_c": 30.0, "mem_mb": 2000}, now=now)
+        self.assertEqual(c.vitals_once(self.store, read=lambda s: {"cpu_c": 90.0 if s == "P1" else 50.0}),
+                         {"P1": True, "P2": False, "P3": False})
+        self.store.set_vitals("P2", {"cpu_c": 60.0, "mem_mb": 2000}, now=now)
+        d = c.Dispatcher(self.store, fetch=lambda *a, **k: (_ for _ in ()).throw(OSError("no")))
+        d.run = lambda t, w: None
+        tid = self.store.add_task({"prompt": "x"})
+        d.tick(now)
+        self.assertEqual(self.store.get(tid)["worker"], "P3")
+        tid2 = self.store.add_task({"prompt": "y"})
+        d.tick(now)
+        self.assertEqual(self.store.get(tid2)["worker"], "P2")  # P1 is hot, P3 busy
+        tid3 = self.store.add_task({"prompt": "z"})
+        d.tick(now)
+        self.assertEqual(self.store.get(tid3)["state"], "queued")
+
+
 if __name__ == "__main__":
     unittest.main()

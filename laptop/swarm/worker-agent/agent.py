@@ -90,19 +90,44 @@ def web_search(run: Run, q: str, n: int = 5) -> list[dict]:
         out.append({"title": strip_html(m.group(2)), "url": url, "snippet": strip_html(m.group(3))})
         if len(out) >= n:
             break
+    if not out:  # DuckDuckGo may answer with a bot check: use Wikipedia's public search API instead
+        run.tool("web_search_fallback", "wikipedia")
+        try:
+            d = json.loads(fetch("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
+                {"action": "query", "list": "search", "srsearch": q, "srlimit": n, "format": "json"})))
+            for r in d.get("query", {}).get("search", []):
+                t = r.get("title", "")
+                out.append({"title": t, "url": "https://en.wikipedia.org/wiki/" + urllib.parse.quote(t.replace(" ", "_")),
+                            "snippet": strip_html(r.get("snippet", ""))})
+        except Exception as e:
+            run.tool("web_search_failed", str(e)[:200])
     return out
 
 
-def read_page(run: Run, url: str, limit: int = 1800) -> str:
+def best_window(txt: str, q: str, limit: int) -> str:
+    """The part of a long page that mentions the query words most, so the answer isn't cut off."""
+    if len(txt) <= limit or not q:
+        return txt[:limit]
+    words = {w for w in re.findall(r"[a-z0-9]{3,}", q.lower())}
+    low, best, at = txt.lower(), -1.0, 0
+    weight = {w: 1 / (1 + low.count(w)) for w in words}  # rare words (like a model number) count most
+    for i in range(0, len(txt) - limit + 1, limit // 4):
+        n = sum(weight[w] * min(low.count(w, i, i + limit), 3) for w in words)
+        if n > best:
+            best, at = n, i
+    return txt[at:at + limit]
+
+
+def read_page(run: Run, url: str, limit: int = 1800, q: str = "") -> str:
     run.tool("read_page", url)
     try:
         import trafilatura  # type: ignore
         txt = trafilatura.extract(trafilatura.fetch_url(url) or "") or ""
         if txt:
-            return txt[:limit]
+            return best_window(txt, q, limit)
     except Exception:
         pass
-    return strip_html(fetch(url))[:limit]
+    return best_window(strip_html(fetch(url)), q, limit)
 
 
 def shell(run: Run, cmd: str, cwd: Path, timeout: int = 120, root: bool = False) -> tuple[int, str]:
@@ -137,18 +162,24 @@ def research(run: Run, task: dict) -> dict:
             if len(sources) >= 3:
                 break
             try:
-                txt = read_page(run, h["url"])
+                txt = read_page(run, h["url"], q=query + " " + q)
                 if len(txt) > 200:
                     sources.append({"title": h["title"], "url": h["url"], "text": txt})
             except Exception as e:
                 run.tool("read_page_failed", f"{h['url']} {e}"[:200])
     if not sources:  # snippets-cite, or every page failed
         sources = [{"title": h["title"], "url": h["url"], "text": h["snippet"]} for h in hits[:5] if h["snippet"]]
+    if not sources:  # never let the model answer from memory and invent citations
+        return {"ok": False, "verified": False, "result": f"no search results for: {query}", "sources": [],
+                "check": "0 sources"}
+    for src in sources:  # drop the page's own footnote marks like [ 53 ] so they aren't mistaken for ours
+        src["text"] = re.sub(r"\[\s*(\d+|[a-z]|citation needed|edit)\s*\]", "", src["text"])
     ctx = "\n\n".join(f"[{i}] {s['title']} ({s['url']})\n{s['text']}" for i, s in enumerate(sources, 1))
     ans = run.llm([{"role": "system", "content": "You answer from the given sources only. Cite them inline as [1], [2]. "
                     "Be concise: 5-10 sentences. End with a 'Sources:' list of the numbers and URLs you used."},
                    {"role": "user", "content": f"Task: {q}\n\nSources:\n{ctx}"}], max_tokens=600)
-    cited = {int(n) for n in re.findall(r"\[(\d+)\]", ans) if 0 < int(n) <= len(sources)}
+    body = re.split(r"(?im)^\W*sources\W*$|\bSources:", ans)[0]  # the list at the end is not a citation
+    cited = {int(n) for n in re.findall(r"\[(\d+)\]", body) if 0 < int(n) <= len(sources)}
     return {"ok": bool(ans.strip()), "verified": len(cited) >= 2, "result": ans,
             "sources": [{"n": i, "title": s["title"], "url": s["url"]} for i, s in enumerate(sources, 1)],
             "check": f"{len(cited)} of {len(sources)} sources cited"}
@@ -161,6 +192,7 @@ def coding(run: Run, task: dict, cwd: Path) -> dict:
     sys_msg = ("You write one complete Python 3 script. It must include tests: plain `assert` statements "
                "that run when the script runs, and print 'ALL TESTS PASSED' at the end. Standard library only. "
                "Keep it short: under 50 lines, at most 6 asserts, no long docstrings. "
+               "Assert only small cases you can check by hand (short inputs, short expected values); never type long expected lists. "
                "Reply with one ```python code block and nothing else.")
     msgs = [{"role": "system", "content": sys_msg}, {"role": "user", "content": task["prompt"]}]
     tries = 3 if task["template"] == "write-test-fix" else 1
@@ -169,11 +201,13 @@ def coding(run: Run, task: dict, cwd: Path) -> dict:
         reply = run.llm(msgs, max_tokens=800, temperature=0.2)
         m = CODE_RE.search(reply)
         code = (m.group(1) if m else re.sub(r"^\s*```(?:python|py)?\s*\n?|```\s*$", "", reply)).strip()
+        if "ALL TESTS PASSED" not in code:  # small models forget it; it only prints if every assert above passed
+            code += '\nprint("ALL TESTS PASSED")\n'
         rc, out = run_python(run, code, cwd)
         if rc == 0 and "ALL TESTS PASSED" in out:
             break
         msgs += [{"role": "assistant", "content": reply},
-                 {"role": "user", "content": f"It failed (exit {rc}). Output:\n{out[-1500:]}\nFix it. Same rules."}]
+                 {"role": "user", "content": f"It failed (exit {rc}). Output:\n{out[-1500:]}\nFix it: the code, or the test if its expected value is wrong. Same rules."}]
     passed = rc == 0 and "ALL TESTS PASSED" in out and "assert" in code
     return {"ok": rc == 0, "verified": passed, "result": f"exit {rc}\n{out[-2000:]}",
             "files": [{"name": "main.py", "text": code[:20000]}], "check": "tests ran and passed" if passed else "tests failed"}

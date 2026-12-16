@@ -75,7 +75,8 @@ ACTIONS = {  # action -> (allowed from, to)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workers (
   id TEXT PRIMARY KEY, serial TEXT, ip TEXT, port INTEGER, token TEXT, ram_gb INTEGER,
-  model TEXT, last_seen REAL, healthy INTEGER DEFAULT 0, last_error TEXT);
+  model TEXT, last_seen REAL, healthy INTEGER DEFAULT 0, last_error TEXT,
+  cpu_c REAL, batt_c REAL, mem_mb INTEGER, cooling INTEGER DEFAULT 0, vitals_at REAL);
 CREATE TABLE IF NOT EXISTS tasks (
   id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, updated REAL, state TEXT NOT NULL,
   request TEXT NOT NULL, want_worker TEXT, worker TEXT, attempts INTEGER DEFAULT 0,
@@ -97,6 +98,11 @@ class Store:
         with self.lock:
             self.db.execute("PRAGMA journal_mode=WAL")
             self.db.executescript(SCHEMA)
+            have = {r[1] for r in self.db.execute("PRAGMA table_info(workers)")}
+            for col, typ in (("cpu_c", "REAL"), ("batt_c", "REAL"), ("mem_mb", "INTEGER"),
+                             ("cooling", "INTEGER DEFAULT 0"), ("vitals_at", "REAL")):
+                if col not in have:  # databases made before heat-aware routing
+                    self.db.execute(f"ALTER TABLE workers ADD COLUMN {col} {typ}")
 
     # ---- workers ----
     def upsert_worker(self, w: dict):
@@ -123,6 +129,15 @@ class Store:
                 self.db.execute("UPDATE workers SET last_seen=?, healthy=1, last_error=NULL WHERE id=?", (now, wid))
             else:
                 self.db.execute("UPDATE workers SET healthy=0, last_error=? WHERE id=?", (err, wid))
+
+    def set_vitals(self, wid: str, v: dict, now: float | None = None):
+        """Store a phone's temperatures and free RAM, and work out whether it must cool down first."""
+        with self.lock:
+            row = self.db.execute("SELECT cooling FROM workers WHERE id=?", (wid,)).fetchone()
+            cooling = is_cooling(v, bool(row and row["cooling"]))
+            self.db.execute("UPDATE workers SET cpu_c=?, batt_c=?, mem_mb=?, cooling=?, vitals_at=? WHERE id=?",
+                            (v.get("cpu_c"), v.get("batt_c"), v.get("mem_mb"), int(cooling), now or time.time(), wid))
+        return cooling
 
     # ---- tasks ----
     def add_task(self, request: dict, want_worker: str | None = None, max_attempts: int = 3,
@@ -284,8 +299,61 @@ def heartbeat_once(store: Store, fetch=http_json, forward=ensure_forwards):
             store.mark_seen(w["id"], False, str(e)[:200])
 
 
+# Heat and memory limits for handing out work. A phone over a limit is "cooling": it gets no new task until
+# it is COOL_DROP_C under the temperature limits again (and has the free RAM back), so it doesn't flap.
+HOT_CPU_C, HOT_BATT_C, MIN_FREE_MB, COOL_DROP_C = 85.0, 42.0, 400, 10.0
+VITALS_EVERY_S = 30
+VITALS_CMD = ("M=0; for z in /sys/class/thermal/thermal_zone*/temp; do v=$(cat $z 2>/dev/null); "
+              "[ -n \"$v\" ] && [ \"$v\" -gt \"$M\" ] 2>/dev/null && M=$v; done; "
+              "echo $M $(cat /sys/class/power_supply/battery/temp) "
+              "$(sed -n 's/^MemAvailable: *\\([0-9]*\\).*/\\1/p' /proc/meminfo)")
+
+
+def is_cooling(v: dict, was_cooling: bool) -> bool:
+    cpu, batt, mem = v.get("cpu_c"), v.get("batt_c"), v.get("mem_mb")
+    drop = COOL_DROP_C if was_cooling else 0.0
+    hot = (cpu is not None and cpu > HOT_CPU_C - drop) or (batt is not None and batt > HOT_BATT_C - drop)
+    return hot or (mem is not None and mem < MIN_FREE_MB)
+
+
+def parse_vitals(out: str) -> dict:
+    """`cpu_raw batt_raw memavail_kb` -> degrees C and MB. Kernels give m°C, d°C or °C."""
+    def deg(x: int) -> float:
+        return x / 1000 if x > 1000 else x / 10 if x > 150 else float(x)
+    parts = [int(p) for p in out.split() if p.lstrip("-").isdigit()]
+    v = {}
+    if len(parts) > 0 and parts[0] > 0:
+        v["cpu_c"] = round(deg(parts[0]), 1)
+    if len(parts) > 1:
+        v["batt_c"] = round(parts[1] / 10, 1)  # the battery driver always gives tenths of a degree
+    if len(parts) > 2:
+        v["mem_mb"] = parts[2] // 1024
+    return v
+
+
+def read_vitals(serial: str, run=subprocess.run) -> dict:
+    r = run([ADB, "-s", serial, "shell", VITALS_CMD], capture_output=True, text=True, timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return parse_vitals(r.stdout) if r.returncode == 0 else {}
+
+
+def vitals_once(store, read=read_vitals) -> dict:
+    out = {}
+    for w in store.workers():
+        if not w.get("serial"):
+            continue
+        try:
+            v = read(w["serial"])
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if v:
+            out[w["id"]] = store.set_vitals(w["id"], v)
+    return out
+
+
 def is_available(w: dict, now: float) -> bool:
-    return bool(w["healthy"]) and w["last_seen"] is not None and now - w["last_seen"] < STALE_S
+    return (bool(w["healthy"]) and w["last_seen"] is not None and now - w["last_seen"] < STALE_S
+            and not w.get("cooling"))
 
 
 def build_chat_request(req: dict) -> dict:
@@ -315,7 +383,9 @@ class Dispatcher:
                     and (not t["want_worker"] or wid == t["want_worker"])]
             if not free:
                 continue
-            w = max(free, key=lambda w: w["ram_gb"] or 0) if not t["want_worker"] else free[0]
+            # coolest first (unknown counts as warm), then the most RAM
+            w = min(free, key=lambda w: (w.get("cpu_c") if w.get("cpu_c") is not None else 70.0,
+                                         -(w["ram_gb"] or 0))) if not t["want_worker"] else free[0]
             if not self.store.transition(t["id"], "assigned", w["id"], expect={"queued"}, worker=w["id"]):
                 continue
             busy.add(w["id"])
@@ -480,6 +550,7 @@ def main() -> int:
     stop = threading.Event()
     disp = Dispatcher(store)
     threading.Thread(target=loop, args=(lambda: heartbeat_once(store), HEARTBEAT_S, stop), daemon=True).start()
+    threading.Thread(target=loop, args=(lambda: vitals_once(store), VITALS_EVERY_S, stop), daemon=True).start()
     threading.Thread(target=loop, args=(disp.tick, 1, stop), daemon=True).start()
     hub = AgentHub(store.db, store.lock, lambda: store.workers(with_token=True))
     srv = ThreadingHTTPServer((HOST, PORT), make_handler(store, token, hub))

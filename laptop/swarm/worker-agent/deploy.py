@@ -61,7 +61,10 @@ def cmd_install(wid: str, w: dict) -> dict:
         if hashlib.sha256(f.read_bytes()).hexdigest() != sha:
             raise RuntimeError(f"{name}: sha256 mismatch")
         p.sh(s, "input keyevent KEYCODE_WAKEUP", check=False)  # Play Protect only checks with the screen on
-        out[name] = p.adb(s, "install", "-r", str(f), check=False, timeout=300).strip().splitlines()[-1]
+        # Android 14+ blocks apps that target an old SDK (Termux targets 28) unless asked not to
+        sdk = int(p.sh(s, "getprop ro.build.version.sdk", check=False).strip() or 0)
+        extra = ["--bypass-low-target-sdk-block"] if sdk >= 34 else []
+        out[name] = p.adb(s, "install", "-r", *extra, str(f), check=False, timeout=300).strip().splitlines()[-1]
     p.sh(s, "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; am start -n com.termux/.app.TermuxActivity", check=False)
     for _ in range(30):  # first start unpacks the bootstrap
         time.sleep(3)
@@ -112,6 +115,9 @@ def cmd_agent(wid: str, w: dict) -> dict:
     p.adb(s, "reverse", f"tcp:{COORD_PORT}", f"tcp:{COORD_PORT}", check=False)
     p.adb(s, "forward", f"tcp:{19020 + int(wid[1:])}", "tcp:8022", check=False)
     p.su(s, f"pkill -u {u} -f [g]eeg/agent.py", check=False)
+    p.adb(s, "push", str(HERE / "geeg-agent.sh"), "/data/local/tmp/geeg-agent.sh")
+    p.su(s, "cat /data/local/tmp/geeg-agent.sh > /data/adb/service.d/geeg-agent.sh && rm /data/local/tmp/geeg-agent.sh && "
+            "chmod 755 /data/adb/service.d/geeg-agent.sh")
     tx(s, "geeg/start-geeg.sh", background=True)
     return {"id": wid, "agent": "started", "ssh": f"ssh -p {19020 + int(wid[1:])} -i {SSH_KEY} 127.0.0.1"}
 
