@@ -73,12 +73,29 @@ class TriageTest(unittest.TestCase):
         self.assertEqual((again["by"], again["mode"]), ("cache", "swarm"))
         self.assertEqual(len(calls), 1)               # a cache hit makes no model call
 
+    def test_what_the_laptop_model_really_answered(self):
+        """Seen live on the 9B: it counted 3 parts but said direct and called it a script."""
+        text = ("research and compare the Pixel 4a, the OnePlus 5T and the Moto G 5G 2024 as small model workers, with battery "
+                "life, heat and speed for each of them, and say which one to buy more of")
+        t = self.make(lambda p, s: {"kind": "SMALL_SCRIPT", "mode": "direct", "needs_web": False, "needs_confirm": False, "est_parts": 3})
+        v = t.decide(text)
+        self.assertEqual((v["kind"], v["mode"], v["needs_confirm"]), ("LONG_RESEARCH", "swarm", False))   # "buy" in a question asks for nothing
+        calls = []
+        t = self.make(lambda p, s: calls.append(p) or {"kind": "BIG_THINKING", "mode": "direct", "needs_web": False,
+                                                       "needs_confirm": False, "est_parts": 1})
+        v = t.decide("I have three things going on this week and I am not sure which should come first, can you help me decide "
+                     "what to do about the car, the dentist and the tax form")
+        self.assertEqual((len(calls), v["by"], v["kind"], v["mode"], v["needs_web"]), (1, "model", "BIG_THINKING", "direct", False))
+        self.assertTrue(t.decide("write it up and then email it to my brother")["needs_confirm"])
+        self.assertTrue(t.decide("Delete my old photos")["needs_confirm"])
+        self.assertFalse(t.decide("how do I delete a git branch")["needs_confirm"])
+
     def test_swarm_needs_two_parts_a_fitting_kind_and_a_kind_that_is_not_l1_only(self):
         long = "compare these options for each of us and " + "y" * 150
         one = self.make(lambda p, s: {"kind": "LONG_RESEARCH", "mode": "swarm", "needs_web": False, "needs_confirm": False, "est_parts": 1})
         self.assertEqual(one.decide(long)["mode"], "direct")
         code = self.make(lambda p, s: {"kind": "CODE_OR_BUILD", "mode": "swarm", "needs_web": False, "needs_confirm": False, "est_parts": 4})
-        self.assertEqual(code.decide(long)["mode"], "direct")
+        self.assertEqual(code.decide("debug the repo and " + long)["mode"], "direct")      # code is not a swarm kind
         lost = self.make(lambda p, s: {"kind": "LONG_RESEARCH", "mode": "swarm", "needs_web": False, "needs_confirm": False, "est_parts": 3},
                          l1_only=lambda kind: kind == "LONG_RESEARCH")
         self.assertEqual(lost.decide(long)["mode"], "direct")

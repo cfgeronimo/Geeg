@@ -16,9 +16,13 @@ import time
 
 SWARM_KINDS = ("LONG_RESEARCH", "BIG_THINKING")
 # The N30's tier C rule: these ask first.
-CONFIRM = re.compile(r"\b(call|phone|dial|text|sms|message|e-?mail|send|delete|remove|erase|wipe|pay|buy|order|purchase|"
+# Only when the request asks for the action itself ("delete my…", "…and then email it"), not when a question
+# merely mentions one ("which one should I buy").
+CONFIRM = re.compile(r"(^|[.;!?]\s*|\b(and|then|please|can you|could you|go ahead and)\s+)"
+                     r"(call|phone|dial|text|sms|message|e-?mail|send|delete|remove|erase|wipe|pay|buy|order|purchase|"
                      r"transfer|install|uninstall)\b", re.I)
-WEB = re.compile(r"\b(today|tonight|latest|news|current|right now|price of|weather|score|this week|search (the )?web|look up)\b", re.I)
+WEB = re.compile(r"\b(today|tonight|latest|news|current|right now|price of|weather|score|search (the )?web|look up)\b", re.I)
+SURE_LEN = 80
 MANY = re.compile(r"\b(compare|versus|vs\.?|each of|for each|all of these|these (\w+ )?(articles|files|documents|options)|"
                   r"pros and cons of .+ and |summari[sz]e (these|all|each))\b", re.I)
 SCHEMA = {"type": "object", "additionalProperties": False,
@@ -57,7 +61,7 @@ class Triage:
     def sure(self, text: str) -> bool:
         """A short message that matches at most one kind rule and has no sign of several parts."""
         hits = sum(1 for _, pat in self.rules if re.search(pat, text, re.I))
-        return len(text) <= 160 and hits <= 1 and not MANY.search(text)
+        return len(text) <= SURE_LEN and hits <= 1 and not MANY.search(text)
 
     def _finish(self, v: dict, by: str) -> dict:
         if v["mode"] == "swarm" and (v["est_parts"] < 2 or v["kind"] not in SWARM_KINDS or self.l1_only(v["kind"])):
@@ -85,11 +89,16 @@ class Triage:
                 got = None
         if not isinstance(got, dict) or got.get("mode") not in ("direct", "swarm"):
             return self._finish(rule, "fallback")
-        v = {"kind": got.get("kind") if got.get("kind") in self.kinds else rule["kind"], "mode": got["mode"],
+        # the rules name the kind when they matched something; the model's kind only fills in when they did not
+        named = any(re.search(pat, text, re.I) for _, pat in self.rules)
+        parts = max(1, min(6, int(got.get("est_parts") or 1)))
+        v = {"kind": rule["kind"] if named or got.get("kind") not in self.kinds else got["kind"],
+             # the small model counts parts better than it names the mode: several parts on a compare-style request is a swarm job
+             "mode": "swarm" if got["mode"] == "swarm" or (parts >= 2 and MANY.search(text)) else "direct",
              "needs_web": bool(got.get("needs_web")) or rule["needs_web"],
              # the rules win on "ask first": a model saying no must not skip a confirmation
              "needs_confirm": bool(got.get("needs_confirm")) or rule["needs_confirm"],
-             "est_parts": max(1, min(6, int(got.get("est_parts") or 1)))}
+             "est_parts": parts}
         with self.lock:
             self.db.execute("INSERT OR REPLACE INTO triage (key, verdict, at) VALUES (?,?,?)", (key, json.dumps(v), time.time()))
         return self._finish(v, "model")
