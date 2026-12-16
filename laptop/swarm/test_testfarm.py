@@ -278,6 +278,24 @@ class FarmTest(unittest.TestCase):
         finally:
             hl.LOCK, hl.WAIT = old
 
+    def test_a_long_hold_keeps_its_lock_fresh(self):
+        import heavylock as hl
+        old = hl.LOCK, hl.WAIT, hl.BEAT_S
+        hl.LOCK, hl.WAIT, hl.BEAT_S = Path(self.tmp.name) / "heavy.lock", Path(self.tmp.name) / "heavy.wait", 0.05
+        try:
+            with hl.heavy("eval run", log=lambda m: None):
+                d = json.loads(hl.LOCK.read_text())
+                d["at"] -= 46 * 60                      # as if the run had held it for 46 minutes
+                hl.LOCK.write_text(json.dumps(d))
+                self.assertFalse(hl.held())
+                time.sleep(0.3)
+                d2 = json.loads(hl.LOCK.read_text())
+                self.assertTrue(hl.held())              # refreshed: waiters still see it as held
+                self.assertEqual((d2["who"], d2["what"], d2["pid"]), (d["who"], d["what"], d["pid"]))
+            self.assertFalse(hl.LOCK.exists())
+        finally:
+            hl.LOCK, hl.WAIT, hl.BEAT_S = old
+
     def test_gate_refuses_a_different_apk_and_a_missing_report(self):
         rep = self.go(FakePhones([phone(1)]))
         self.assertTrue(rep["green"])

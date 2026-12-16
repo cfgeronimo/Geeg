@@ -117,7 +117,7 @@ class AppPhones:
 
     def push_file(self, ph, local: Path, remote_dir: str, name: str) -> None:
         s = ph["serial"]
-        self.p.adb(s, "shell", f"am start -W -n {tf.APP_PKG}/app.geeg.MainActivity >/dev/null 2>&1; "
+        self.p.adb(s, "shell", f"monkey -p {tf.APP_PKG} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 3; "
                                f"am force-stop {tf.APP_PKG}", check=False)  # makes the app's files folder
         self.p.adb(s, "push", str(local), f"/data/local/tmp/{name}", check=False, timeout=1800)
         own = self._owner(ph)
@@ -125,9 +125,14 @@ class AppPhones:
                      f"chown -R {own} {FILES} && restorecon -R {FILES}", check=False, timeout=300)
 
     def run_cases(self, ph, name: str, timeout: float) -> str:
-        return str(self.p.adb(ph["serial"], "shell", "am", "instrument", "-w", "-r", "-e", "class",
-                              "app.geeg.farm.FarmReplayTest", "-e", "cases", name, tf.RUNNER,
-                              check=False, timeout=timeout))
+        out = str(self.p.adb(ph["serial"], "shell", "am", "instrument", "-w", "-r", "-e", "class",
+                             "app.geeg.farm.FarmReplayTest", "-e", "cases", name, tf.RUNNER,
+                             check=False, timeout=timeout))
+        log = tf.FARM / "evalapp" / f"{ph['id']}.log"   # the runner's own words, for when a phone gives no answers
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("a", encoding="utf-8") as f:
+            f.write(f"--- {time.strftime('%H:%M:%S')} {name}\n{out[-4000:]}\n")
+        return out
 
     def results(self, ph) -> list[dict]:
         out = str(self.p.su(ph["serial"], f"cat {FILES}/farm_results.jsonl 2>/dev/null; "
@@ -217,14 +222,15 @@ def play(ph, items, api, tfp, run_id, log) -> dict:
 
 def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, phones=MODEL_PHONES,
         root: Path = ef.ROOT, sh=ef._sh, push: bool = True, farm: Path = tf.FARM, log=print,
-        sets: tuple[str, ...] = ("dev", "regression", "heldout"), meta: dict | None = None) -> dict:
+        sets: tuple[str, ...] = ("dev", "regression", "heldout"), meta: dict | None = None,
+        limit: int | None = None) -> dict:
     allowed: list = []
     bad = tf.scan_apk(apk, allowed) + tf.scan_apk(test_apk, allowed)
     if bad:
         return {"refused": bad}
     api, tfp = api or AppPhones(), tfp or tf.Phones()
     cases = {c["id"]: c for c in ef.load_bank(root) if c.get("set", "dev") in sets}
-    items = ef.trials(list(cases.values()))
+    items = ef.trials(list(cases.values())[:limit] if limit else list(cases.values()))
     free = [p for p in tfp.list() if p["id"] in phones and tf.eligible(p) in (None, "busy")
             and (p.get("batt_level") or 0) >= 20]
     shares = split_by_area(items, [p["id"] for p in free])

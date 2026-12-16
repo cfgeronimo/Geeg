@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -16,6 +17,30 @@ LOCK = Path(os.environ.get("GEEG_ROOT", r"C:\Geeg")) / "heavy.lock"
 STALE_S = 45 * 60
 WAIT = LOCK.with_name("heavy.wait")
 WAIT_STALE_S = 15 * 60
+BEAT_S = 4 * 60
+
+
+def _beat(stop: threading.Event, who: str, every: float = BEAT_S) -> None:
+    """Keep a long hold from looking left behind: rewrite "at" (same who, what, pid) every few minutes."""
+    while not stop.wait(every):
+        try:
+            d = json.loads(LOCK.read_text(encoding="utf-8"))
+            if d.get("pid") == os.getpid() and d.get("who") == who:
+                d["at"] = int(time.time())
+                LOCK.write_text(json.dumps(d))
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
+@contextlib.contextmanager
+def _beating(who: str):
+    stop = threading.Event()
+    t = threading.Thread(target=_beat, args=(stop, who, BEAT_S), daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        stop.set()
 
 
 def others_waiting(who: str) -> bool:
@@ -64,7 +89,8 @@ def heavy(what: str, who: str = "swarm-thread", wait_s: float = 120, log=print):
     # the laptop app's format (80d51ba): {"who", "what", "at": unix seconds}
     LOCK.write_text(json.dumps({"who": who, "what": what, "at": int(time.time()), "pid": os.getpid()}))
     try:
-        yield
+        with _beating(who):
+            yield
     finally:
         try:
             d = json.loads(LOCK.read_text())
@@ -83,7 +109,8 @@ def try_heavy(what: str, who: str = "swarm-thread"):
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     LOCK.write_text(json.dumps({"who": who, "what": what, "at": int(time.time()), "pid": os.getpid()}))
     try:
-        yield True
+        with _beating(who):
+            yield True
     finally:
         try:
             d = json.loads(LOCK.read_text())
