@@ -440,7 +440,7 @@ class RelayTest(unittest.TestCase):
         url, headers, body = self.sent[0]
         self.assertEqual(url, "https://api.groq.com/openai/v1/chat/completions")
         self.assertEqual(headers["Authorization"], "Bearer gsk_test_000000000000abcd")
-        self.assertEqual(body, {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 9, "model": "openai/gpt-oss-120b"})
+        self.assertEqual(body, {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 1009, "model": "openai/gpt-oss-120b"})
         with self.assertRaises(urllib.error.HTTPError) as e:      # a stranger on the laptop can't use the key
             c.http_json(base + "/v1/chat/completions", "wrong", {"messages": []})
         self.assertEqual(e.exception.code, 401)

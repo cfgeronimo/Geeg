@@ -163,6 +163,10 @@ class Relays:
             return 429, {}, json.dumps({"error": {"message": f"today's cap of {p['daily']} requests for {p['label']} is used up"}}).encode()
         out = {k: v for k, v in body.items() if k not in DROP}
         out["model"] = p["model"]
+        # hosted models often reason before they answer and that counts against max_tokens:
+        # leave room, or short requests come back empty
+        if out.get("max_tokens"):
+            out["max_tokens"] = int(out["max_tokens"]) + int(p.get("headroom", 1000))
         req = urllib.request.Request(p["url"] + "/chat/completions", data=json.dumps(out).encode(), method="POST",
                                      headers={"Authorization": f"Bearer {p['key']}", "Content-Type": "application/json",
                                               "User-Agent": "geeg-laptop"})
