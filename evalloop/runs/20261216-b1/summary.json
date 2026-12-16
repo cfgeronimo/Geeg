@@ -2,9 +2,9 @@
  "by_level": {
   "chat": {
    "1": [
-    12,
-    12,
-    39
+    6,
+    6,
+    20
    ],
    "2": [
     4,
@@ -110,9 +110,9 @@
   },
   "personality": {
    "1": [
-    10,
-    12,
-    38
+    7,
+    9,
+    29
    ],
    "2": [
     2,
@@ -163,8 +163,8 @@
    ]
   }
  },
- "cases_in_bank": 225,
- "cases_run": 216,
+ "cases_in_bank": 245,
+ "cases_run": 204,
  "causes": {
   "instruction following": 9,
   "memory recall": 13,
@@ -536,6 +536,12 @@
    ]
   }
  ],
+ "first_word": {
+  "median_ms_by_phone": {},
+  "not_measured": 233,
+  "quick_median_ms": null,
+  "quick_within_3s": null
+ },
  "level_reached": {
   "chat": 2,
   "coding": 2,
@@ -549,23 +555,28 @@
  "memory_tier": 1,
  "memory_zero_scores": [],
  "must_failed": [
+  "chat-d22",
   "chat-r01",
+  "memory-d20",
+  "tasks-d23",
+  "tasks-d24",
+  "tasks-d27",
   "tasks-r01",
   "tasks-r02"
  ],
  "per": {
   "chat": {
    "dev": [
-    20,
-    26
+    14,
+    20
    ],
    "heldout": [
-    10,
-    12
+    8,
+    10
    ],
    "regression": [
     1,
-    2
+    8
    ]
   },
   "coding": {
@@ -579,7 +590,7 @@
    ],
    "regression": [
     1,
-    1
+    4
    ]
   },
   "complexity": {
@@ -593,7 +604,7 @@
    ],
    "regression": [
     0,
-    0
+    8
    ]
   },
   "memory": {
@@ -607,21 +618,21 @@
    ],
    "regression": [
     2,
-    2
+    9
    ]
   },
   "personality": {
    "dev": [
-    13,
-    22
+    10,
+    19
    ],
    "heldout": [
-    5,
-    11
+    4,
+    10
    ],
    "regression": [
     2,
-    2
+    11
    ]
   },
   "tasks": {
@@ -635,9 +646,19 @@
    ],
    "regression": [
     3,
-    5
+    14
    ]
   }
+ },
+ "persona_ab": {
+  "persona_off": [
+   0,
+   0
+  ],
+  "persona_on": [
+   1,
+   6
+  ]
  },
  "run": "20261216-b1",
  "tag_level": {
@@ -689,8 +710,8 @@
   "by_phone": {},
   "claude_judge": {
    "how": "chars/4 of packet + rubrics in, verdicts out; excludes the judge's own reading and reasoning (a floor)",
-   "in_est": 7234,
-   "out_est": 1922
+   "in_est": 7274,
+   "out_est": 1901
   },
   "lines_measured": 0,
   "not_measured": 233,
@@ -701,5 +722,5 @@
   },
   "top_cases": []
  },
- "unjudged": 0
+ "unjudged": 12
 }
