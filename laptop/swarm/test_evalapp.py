@@ -288,3 +288,42 @@ class Batch2FieldsTest(EvalAppTest):
         rows = self.rows()
         self.assertTrue(rows and all(r["first_token_ms"] == 900 and r["actions"] for r in rows))
         self.assertTrue(seen and all(a == [{"tool": "made_up", "confirmed": True}] for a in seen))
+
+
+class PersonaAndGapsTest(EvalAppTest):
+    def setUp(self):
+        super().setUp()
+        bank = [dict(c) for c in BANK]
+        bank[1]["persona_ab"] = True                     # chat-d02
+        (self.root / "bank" / "all.jsonl").write_text("".join(json.dumps(c) + "\n" for c in bank))
+
+    def run_json(self):
+        return json.loads((self.root / "runs" / "r1" / "run.json").read_text())
+
+    def test_persona_ab_off_by_default_and_noted(self):
+        api = Api()
+        self.go(api)
+        self.assertNotIn(False, {r.get("persona", True) for r in self.rows()})
+        self.assertIn("skipped", self.run_json()["persona_ab"])
+        self.assertFalse(any("persona" in json.loads(l) for _, _, n, b in api.pushed if n.startswith("cases-")
+                             for l in b.splitlines()))
+
+    def test_persona_ab_second_run_with_persona_false(self):
+        class A(Api):
+            def results(self, ph):
+                out = []
+                for c in self.pending.pop(ph["id"], []):
+                    out.append({"id": c["id"], "kind": "chat", "pass": True, "got": GOT[c["id"].split("~")[0]], "ms": 900})
+                return out
+        api = A()
+        self.go(api, persona_ab=True)
+        off = [r for r in self.rows() if r.get("persona") is False]
+        self.assertEqual([r["case"] for r in off], ["chat-d02"])
+        pushed = [json.loads(l) for _, _, n, b in api.pushed if n.startswith("cases-") for l in b.splitlines()]
+        self.assertIn(False, [c.get("persona") for c in pushed])
+
+    def test_a_try_that_never_ran_is_a_failure_row(self):
+        api = Api(empty={"P2"})
+        self.go(api)
+        gaps = [r for r in self.rows() if r["cause"] == "no answer"]
+        self.assertTrue(gaps and all(r["fixed"] == "fail" and r["error"].startswith("no answer") for r in gaps))
