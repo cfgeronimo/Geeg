@@ -32,7 +32,7 @@ import coordinator as c
 from learner import MIN_MODEL_B, model_key
 from mind import CATEGORIES
 
-PREFIXES = ("mind", "chat", "knobs", "models", "arena", "devices", "helm", "providers", "laptop", "image", "media", "commands")
+PREFIXES = ("mind", "chat", "knobs", "models", "arena", "devices", "helm", "providers", "laptop", "image", "media", "commands", "check")
 
 
 def wants(parts: list[str]) -> bool:
@@ -78,6 +78,13 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
                 return send(200, helm.set(b.get("on") if "on" in b else None, b.get("model"),
                                            b.get("args") if isinstance(b.get("args"), list) else None, b.get("handover_at")))
             return send(200, helm.status())
+        if parts == ["check"] and method == "POST":      # is this answer good? cheap checks, then a local judge
+            if not h.gate(False):
+                return
+            if not isinstance(b.get("question"), str) or not isinstance(b.get("answer"), str):
+                return send(400, {"error": "question and answer are needed"})
+            return send(200, engine.check(b["question"], b["answer"], b.get("exact") if isinstance(b.get("exact"), str) else None,
+                                          str(b.get("by") or "L1")))
         if parts == ["helm", "complete"] and method == "POST":
             # Background helpers on this laptop (the workers' teacher) borrow Claude here: work-only text, no persona,
             # no memory. They come last: a daily cap per caller, and nothing once the plan's usage passes 60%.

@@ -618,6 +618,18 @@ class ChatEngine:
         r["top_label"] = rungs[-1]["label"]
         return r
 
+    def check(self, question: str, answer: str, exact: str | None = None, by: str = "L1") -> dict:
+        """The ladder's check on its own, for the checker benchmark and for other devices: the cheap checks, then a
+        judge (the laptop model, or a named phone). -> {"pass": true|false|None, "why", "by"}; None is never a pass."""
+        why = ladder_mod.cheap_check(question, answer, exact)
+        if why:
+            return {"pass": False, "why": why, "by": "rules"}
+        w = self.target(by if by and by != "auto" else "L1")
+        if w is None:
+            return {"pass": None, "why": "no checker is up", "by": None}
+        verdict, jwhy = ladder_mod.judge(self.worker_ask(w, threading.Event()), question, answer)
+        return {"pass": verdict, "why": jwhy, "by": w["id"]}
+
     def _practice_quietly(self, question: str, kind: str, bare: list[dict]):
         try:
             self.practice(question, kind, bare)

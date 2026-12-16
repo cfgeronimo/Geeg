@@ -450,3 +450,7 @@ from a fixed list of ten traits). Nothing is changed on the laptop: each one goe
 the memory sync (`kind` "memory" with category LESSON, or `kind` "trait" with text like `brevity +0.1`), and the
 N30 accepts or drops it within its own limits. Only the local model is used. A quiet day (fewer than five events)
 is skipped. `GET /mind/reflect` shows the last run; `POST /mind/reflect` runs it now. `GEEG_REFLECT=0` turns it off.
+
+`POST /check` (`{question, answer, exact?, by?}`) runs the same check on its own and answers `{pass, why, by}`;
+`pass` null means no verdict and is never a pass. `checkbench.py` sends 30 seeded right and wrong answers through
+it and reports the catch rate and the false-fail rate against the bar (80% caught, at most 10% false fails).
