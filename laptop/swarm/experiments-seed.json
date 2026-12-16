@@ -1,0 +1,19 @@
+{
+  "note": "Loaded once into an empty experiments table. Current picks (results/first-bench.md) plus candidates. Downloading or loading a model is still a separate step on the laptop (phase 19) and model swaps need cfg's yes.",
+  "trials": [
+    {"kind": "BIG_THINKING", "worker": "L1", "model": "Huihui-Qwen3.5-9B-abliterated.Q4_K_M", "note": "current fast laptop model"},
+    {"kind": "BIG_THINKING", "worker": "L1", "model": "Huihui-Qwen3.5-27B-abliterated.Q3_K_M", "note": "in C:\\Models\\library; GPU+RAM, slow"},
+    {"kind": "BIG_THINKING", "worker": "L1", "model": "Huihui-Qwen3.8-27B-abliterated.Q3_K_M", "note": "newer (huihui-ai, Dec 2026); not downloaded"},
+    {"kind": "CODE_OR_BUILD", "worker": "L1", "model": "Huihui-Qwen3.5-9B-abliterated.Q4_K_M", "note": "current"},
+    {"kind": "CODE_OR_BUILD", "worker": "L1", "model": "Huihui-Qwen3.8-27B-abliterated.Q3_K_M", "note": "candidate"},
+    {"kind": "merge", "worker": "L1", "model": "Huihui-Qwen3.5-9B-abliterated.Q4_K_M", "note": "current"},
+    {"kind": "research", "model": "Huihui-Qwen3.5-2B-abliterated.Q8_0", "note": "OnePlus pick"},
+    {"kind": "research", "model": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M", "note": "Moto pick"},
+    {"kind": "research", "worker": "P7", "model": "Huihui-Qwen3.5-4B-abliterated.IQ4_XS", "note": "Pixel 4 pick"},
+    {"kind": "research", "worker": "P1", "model": "Huihui-Qwen3.5-4B-abliterated.Q4_K_M", "note": "8 GB phone, same file as the N30"},
+    {"kind": "check", "model": "Huihui-Qwen3.5-0.8B-abliterated.Q8_0", "note": "tiny checker"},
+    {"kind": "check", "model": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M", "note": "bigger checker"},
+    {"kind": "extract", "model": "Huihui-Qwen3.5-0.8B-abliterated.Q8_0", "note": ""},
+    {"kind": "extract", "model": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M", "note": ""}
+  ]
+}
