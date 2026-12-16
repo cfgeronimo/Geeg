@@ -112,7 +112,7 @@ def ctx_for(w: dict, fetch, cache: dict) -> int:
 def fit_request(req: dict, n_ctx: int) -> dict:
     """A swarm task's request trimmed to the worker's window (used for /v1 and jobs)."""
     msgs = req.get("messages") or [{"role": "user", "content": req.get("prompt", "")}]
-    out = max(96, min(int(req.get("max_tokens", 256)), n_ctx // 3))
+    out = min(int(req.get("max_tokens", 256)), max(96, n_ctx // 3))
     fitted, cut = fit_messages(msgs, n_ctx - out - 96)
     if not cut and out == int(req.get("max_tokens", 256)):
         return req
@@ -300,7 +300,7 @@ class ChatEngine:
 
                 n_ctx = self.ctx_for(w)
                 want_out = int(opts.get("max_tokens", 3000 if think else 1200))
-                out_tokens = max(128, min(want_out, n_ctx // 3))
+                out_tokens = min(want_out, max(128, n_ctx // 3))
                 msgs, trimmed = fit_messages(msgs, n_ctx - out_tokens - 96)
                 if trimmed:
                     meta["trimmed"] = trimmed
@@ -332,7 +332,7 @@ class ChatEngine:
         if not w:
             return None
         n_ctx = self.ctx_for(w)
-        max_tokens = max(96, min(max_tokens, n_ctx // 3))
+        max_tokens = min(max_tokens, max(96, n_ctx // 3))
         msgs, _ = fit_messages(msgs, n_ctx - max_tokens - 96)
         try:
             r = self.post(c.worker_url(w) + "/v1/chat/completions", w.get("token"),
