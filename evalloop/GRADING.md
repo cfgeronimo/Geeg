@@ -34,6 +34,21 @@ level just above the level reached, so testing climbs as the assistant improves.
 "[new chat]" as a turn starts a fresh conversation that keeps memory, so recall is tested from memory and not
 from the chat. Facts are made up and unique per case, so cases don't disturb each other.
 
+## Memory tiers: stricter as memory grows (cfg, Dec 16 3:34 AM PT)
+The tier is set by how many made-up memory items the test app holds when a batch starts. The runner preloads a
+made-up pack (`evalbrain.py pack --items N`) to reach the tier being tested and writes runs/<run>/meta.json.
+| Tier | Memory items | Memory pass bar | Cases added at this tier |
+|---|---|---|---|
+| 1 | up to 50 | 95% | stated facts, recalled in a new chat |
+| 2 | 51 to 250 | 97% | near-miss distractors: the same kind of fact for another person, place or thing |
+| 3 | 251 to 1,000 | 98% | updated facts (newest wins), facts from many chats ago, two facts joined across chats |
+| 4 | over 1,000 | 99% | conflicting or same-name facts, forgotten facts stay gone, time-relative facts |
+A batch runs its tier's cases and every lower tier's. From tier 3 a memory answer that scores 0 (a made-up or
+wrong recall) stops the batch counting towards stable on its own. Must-not-break memory cases stay 3 of 3 at
+every tier. Each report shows the tier, the item count and the bar. The batches climb a tier once the memory area
+has passed its bar for 3 batches in a row, and they never test below the tier of the live N30's own memory size
+(the N30 thread reports only the count, never the content).
+
 ## Diagnosis (after each batch)
 1. Group failures by tag and level (summary.json "tag_level").
 2. Read the answers in each group; write one line per group in failures.jsonl:

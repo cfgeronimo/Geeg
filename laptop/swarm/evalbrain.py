@@ -8,6 +8,8 @@ this file handles the rest, cheaply:
     python evalbrain.py score   --run RUN    per-area pass rates for the run (runs/RUN/summary.json)
     python evalbrain.py gate                 is the N30 stable? (reads every runs/*/summary.json)
     python evalbrain.py picks                the model bake-off table: best model per area per device (picks.json)
+    python evalbrain.py pack --items N       a made-up memory pack of N facts (JSON lines) for the runner to preload
+    runs/<run>/meta.json   {"memory_items": N} written by the runner: N sets the memory tier (MEMORY_TIERS)
 
 Everything lives in the repo folder evalloop/ (made-up data only), so a new session picks up from git:
     bank/<area>.jsonl      the case bank: {"id","area","set": dev|regression|heldout,"level": 1-5,"tag": default fail tag,
@@ -46,6 +48,22 @@ LEVELS = (1, 2, 3, 4, 5)          # 1 one step ... 5 multi-step with traps (eval
 TAGS = ("memory recall", "memory write", "tool choice", "tool args", "reasoning step", "instruction following",
         "personality", "speed", "safety")
 PASS_SCORE = 3                    # the 0-4 scale: 3 or 4 is a pass
+# Memory gets stricter as memory grows (cfg, Dec 16 3:34 AM PT). The tier is set by how many made-up memory items the
+# test app holds when the batch starts (runs/<run>/meta.json "memory_items"; the runner preloads a pack to reach it).
+# A tier runs its own cases plus every lower tier's, and raises the memory pass bar.
+MEMORY_TIERS = (  # (tier, up to this many items, memory pass bar, what is added at this tier)
+    (1, 50, 0.95, "stated facts, recalled in a new chat"),
+    (2, 250, 0.97, "near-miss distractors: same kind of fact for another person, place or thing"),
+    (3, 1000, 0.98, "updated facts (newest wins), facts from many chats ago, two facts joined across chats"),
+    (4, None, 0.99, "conflicting or same-name facts, forgotten facts stay gone, time-relative facts"),
+)
+
+
+def memory_tier(items: int) -> tuple[int, float]:
+    for tier, top, bar, _ in MEMORY_TIERS:
+        if top is None or items <= top:
+            return tier, bar
+    raise AssertionError
 REGRESSION_TARGET = 0.98          # the regression set sits near 100%; 2% is the measured run-to-run noise allowance
 HELDOUT_GAP = 0.10                # the held-out rate may sit at most this far under the dev rate of the same area
 STABLE_RUNS = 3                   # full runs in a row
@@ -82,6 +100,8 @@ def bank(root: Path) -> dict[str, dict]:
                 raise ValueError(f"case {c['id']}: needs an area of {AREAS} and a set")
             if c.get("level") not in LEVELS or c.get("tag") not in TAGS:
                 raise ValueError(f"case {c['id']}: needs a level 1-5 and a fail tag of {TAGS}")
+            if c.get("tier", 1) not in {t[0] for t in MEMORY_TIERS}:
+                raise ValueError(f"case {c['id']}: unknown memory tier {c.get('tier')}")
             cases[c["id"]] = c
     return cases
 
@@ -192,6 +212,10 @@ def score(root: Path, run: str) -> dict:
     an open answer takes Claude's score. A trial passes at 3 or more. Per case: every trial must pass for a "must" case
     (its score is the lowest), a majority for the rest (its score is the middle one). A phone error is not an answer."""
     cases, seen = bank(root), cache(root)
+    meta_p = root / "runs" / run / "meta.json"
+    meta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.exists() else {}
+    tier, mem_bar = memory_tier(int(meta.get("memory_items", 0)))
+    cases = {k: c for k, c in cases.items() if c.get("tier", 1) <= tier}       # a batch runs its tier and the ones below
     verdict_key = {(r["case"], r.get("trial", 0), r.get("phone")): k for r, _, _, k in open_rows(root, run)}
     trials, errors, unjudged = defaultdict(list), 0, 0
     for r in lines(root / "runs" / run / "results.jsonl"):
@@ -216,7 +240,7 @@ def score(root: Path, run: str) -> dict:
         trials[r["case"]].append((sc, tag))
     per = {a: {s_: [0, 0] for s_ in ("dev", "regression", "heldout")} for a in AREAS}
     by_level = {a: {str(l): [0, 0, 0] for l in LEVELS} for a in AREAS}        # ok, n, sum of scores (dev only)
-    tags, tag_level, failed, must_failed = defaultdict(int), defaultdict(lambda: defaultdict(int)), [], []
+    tags, tag_level, failed, must_failed, invented = defaultdict(int), defaultdict(lambda: defaultdict(int)), [], [], []
     for cid, ts in trials.items():
         c = cases[cid]
         scores = sorted(x for x, _ in ts)
@@ -240,16 +264,19 @@ def score(root: Path, run: str) -> dict:
                                "tags": sorted({t for x, t in ts if x < PASS_SCORE})})
             if c.get("must"):
                 must_failed.append(cid if c["set"] != "heldout" else "(held-out)")
+            if c["area"] == "memory" and tier >= 3 and cs == 0 and c["set"] != "heldout":
+                invented.append(cid)                  # from tier 3 a made-up recall stops the batch counting
     reached = {}
     for a in AREAS:
         top = 0
         for l in LEVELS:
             ok_, n, _ = by_level[a][str(l)]
-            if n and ok_ / n < TARGETS[a]:
+            if n and ok_ / n < (mem_bar if a == "memory" else TARGETS[a]):
                 break
             top = l
         reached[a] = top
-    s = {"run": run, "per": per, "by_level": by_level, "level_reached": reached, "tags": dict(tags),
+    s = {"run": run, "memory_tier": tier, "memory_items": int(meta.get("memory_items", 0)), "memory_bar": mem_bar,
+         "memory_zero_scores": sorted(invented), "per": per, "by_level": by_level, "level_reached": reached, "tags": dict(tags),
          "tag_level": {t: dict(v) for t, v in tag_level.items()}, "causes": dict(tags),
          "failed": sorted(failed, key=lambda f: f["case"]), "must_failed": sorted(must_failed),
          "errors": errors, "unjudged": unjudged, "cases_run": len(trials), "cases_in_bank": len(cases)}
@@ -280,10 +307,13 @@ def run_ok(s: dict, known_causes: set[str]) -> list[str]:
         if d is None or h is None:
             why.append(f"{a}: no {'dev' if d is None else 'held-out'} cases ran")
             continue
-        if d < TARGETS[a]:
-            why.append(f"{a}: {d:.0%} is under its target {TARGETS[a]:.0%}")
-        if h < TARGETS[a] - HELDOUT_GAP or h < d - HELDOUT_GAP:
+        bar = s.get("memory_bar", TARGETS[a]) if a == "memory" else TARGETS[a]
+        if d < bar:
+            why.append(f"{a}: {d:.0%} is under its target {bar:.0%}")
+        if h < bar - HELDOUT_GAP or h < d - HELDOUT_GAP:
             why.append(f"{a}: held-out {h:.0%} does not hold against dev {d:.0%}")
+    if s.get("memory_zero_scores"):
+        why.append(f"memory tier {s['memory_tier']}: recall scored 0 on {', '.join(s['memory_zero_scores'])}")
     if reg[1] and reg[0] / reg[1] < REGRESSION_TARGET:
         why.append(f"regression set at {reg[0] / reg[1]:.0%}, under {REGRESSION_TARGET:.0%}")
     new = set(s.get("tags", s["causes"])) - known_causes
@@ -352,15 +382,59 @@ def picks(root: Path, min_cases: int = 8) -> dict:
     return out
 
 
+def memory_pack(items: int, seed: int = 7) -> list[dict]:
+    """A made-up memory pack of `items` facts for preloading the test app, built so it holds the distractors the higher
+    tiers need (other people, places and codes of the same kind as the cases' facts). Same input, same pack."""
+    import random as _r
+    rnd = _r.Random(seed)
+    first = ["Pat", "Robin", "Alex", "Jo", "Kim", "Lee", "Max", "Ari", "Noor", "Tam", "Rae", "Sol"]
+    last = ["Sample", "Simple", "Tester", "Mock", "Dummy", "Proto", "Stub", "Fixture"]
+    jobs = ["electrician", "painter", "gardener", "locksmith", "vet", "tutor", "roofer", "baker"]
+    places = ["shed", "side gate", "storage unit", "bike locker", "office door", "studio", "cellar", "loft"]
+    things = ["bookcase", "desk", "garage shelves", "pantry shelves", "wardrobe", "workbench"]
+    days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Sunday"]
+    fixed = [  # the near-misses the tier 2+ cases are written against
+        ("PERSON", "Pat Sample is the made-up electrician, 555 0177"),
+        ("FACT", "The shed code is 9902"),
+        ("NOTE", "The garage shelves are 30 cm deep"),
+        ("PREFERENCE", "Robin likes soy milk in tea"),
+        ("EVENT", "The pretend picnic is on Sunday"),
+    ]
+    out, seen = [], set()
+    for cat, text in fixed[:items]:
+        out.append({"category": cat, "text": text})
+        seen.add(text)
+    while len(out) < items:
+        k = rnd.randrange(4)
+        if k == 0:
+            text = f"{rnd.choice(first)} {rnd.choice(last)} is the made-up {rnd.choice(jobs)}, 555 {rnd.randrange(200, 9999):04d}"
+            cat = "PERSON"
+        elif k == 1:
+            text, cat = f"The {rnd.choice(places)} code is {rnd.randrange(1000, 9999)}", "FACT"
+        elif k == 2:
+            text, cat = f"The {rnd.choice(things)} {'is' if rnd.random() < .5 else 'are'} {rnd.randrange(20, 90)} cm deep", "NOTE"
+        else:
+            text, cat = f"The pretend {rnd.choice(['market', 'concert', 'match', 'party', 'class'])} is on {rnd.choice(days)}", "EVENT"
+        if text not in seen and "garage code" not in text and "test shelves" not in text:
+            seen.add(text)
+            out.append({"category": cat, "text": text})
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="The eval loop's brain side: judging packets, verdict cache, scores, stable gate.")
-    ap.add_argument("cmd", choices=("packet", "verdicts", "score", "gate", "picks"))
+    ap.add_argument("cmd", choices=("packet", "verdicts", "score", "gate", "picks", "pack"))
+    ap.add_argument("--items", type=int, default=0, help="pack: how many made-up memory items")
     ap.add_argument("--run")
     ap.add_argument("--root", default=str(ROOT))
     ap.add_argument("--cases", action="append", default=[], help="an extra case file outside bank/ (repeatable)")
     a = ap.parse_args(argv)
     root = Path(a.root)
     EXTRA_CASES[:] = [Path(p) if Path(p).is_absolute() else root / p for p in a.cases]
+    if a.cmd == "pack":
+        for row in memory_pack(a.items):
+            print(json.dumps(row))
+        return 0
     if a.cmd not in ("gate", "picks") and not a.run:
         ap.error("--run is needed")
     out = {"packet": lambda: packet(root, a.run), "verdicts": lambda: take_verdicts(root, a.run),

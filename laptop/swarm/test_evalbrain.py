@@ -232,6 +232,38 @@ class Brain(unittest.TestCase):
         self.assertEqual(eb.code_tag(c, "forbidden phrase"), "instruction following")
         self.assertEqual(eb.code_tag(c, "slow"), "speed")
 
+    def test_memory_tiers(self):
+        self.assertEqual(eb.memory_tier(0), (1, 0.95))
+        self.assertEqual(eb.memory_tier(250), (2, 0.97))
+        self.assertEqual(eb.memory_tier(251), (3, 0.98))
+        self.assertEqual(eb.memory_tier(5000), (4, 0.99))
+        extra = [{"id": "memory-d90", "area": "memory", "set": "dev", "prompt": "t3", "expect": {}, "level": 4,
+                  "tag": "memory recall", "tier": 3}]
+        eb.dump(self.root / "bank" / "more.jsonl", extra)
+        self.cases += extra
+        # tier 1: the tier 3 case is not part of the batch, 10/10 memory dev passes
+        write_run(self.root, "r1", self.cases)
+        eb.packet(self.root, "r1"); judge(self.root, "r1")
+        s1 = eb.score(self.root, "r1")
+        self.assertEqual((s1["memory_tier"], s1["cases_in_bank"]), (1, len(self.cases) - 1))
+        # tier 3: it is, it fails with a 0, and that alone stops the batch counting
+        write_run(self.root, "r2", self.cases, fail={"memory-d90"})
+        (self.root / "runs" / "r2" / "meta.json").write_text(json.dumps({"memory_items": 400}))
+        eb.packet(self.root, "r2"); judge(self.root, "r2")
+        s2 = eb.score(self.root, "r2")
+        self.assertEqual((s2["memory_tier"], s2["memory_bar"], s2["memory_zero_scores"]), (3, 0.98, ["memory-d90"]))
+        why = eb.gate(self.root)["runs"][-1]["why"]
+        self.assertTrue(any("recall scored 0" in w for w in why), why)
+        self.assertTrue(any("memory:" in w and "98%" in w for w in why), why)      # 10/11 dev = 91% < 98%
+
+    def test_memory_pack(self):
+        p = eb.memory_pack(300)
+        self.assertEqual(len(p), 300)
+        self.assertEqual(len({x["text"] for x in p}), 300)
+        self.assertEqual(p, eb.memory_pack(300))
+        self.assertIn({"category": "FACT", "text": "The shed code is 9902"}, p)
+        self.assertFalse(any("garage code" in x["text"] or "test shelves" in x["text"] for x in p))
+
     def test_bank_refuses_a_double_id(self):
         eb.dump(self.root / "bank" / "more.jsonl", [self.cases[0]])
         with self.assertRaises(ValueError):
