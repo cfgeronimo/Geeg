@@ -1,57 +1,53 @@
-"""The eval loop's laptop half (finish plan step 8b): judge, sort, write new tests, grow training data, report.
+"""The eval loop's code half (finish plan step 8b): fixed checks, the results store, the held-out proof, the report.
 
-The worker phones replay made-up requests and conversations against the sandbox (the swarm thread's part) and hand
-back one line per answer. This file does the rest, by code wherever code can decide:
+cfg, Dec 16 1:37 AM: Claude is the brain of testing, not the laptop's local model. So no model is asked here, ever.
+The swarm thread's evalbrain.py runs the loop; this file is what it calls for everything code can decide:
 
-    python evalloop.py run --cases evalcases.jsonl --results results.jsonl [--judge-url http://127.0.0.1:8091]
+    python evalloop.py run --cases evalcases.jsonl --results results.jsonl [--variants brain_cases.jsonl]
     python evalloop.py check-heldout              proves no held-out case is in the training data (exit 1 if one is)
     python evalloop.py touched chat.py recall.py  the test files a change to those files touches
 
-  1. Fixed checks first: exact facts, a valid tool call, the route, the time limit. No model is asked.
-  2. Only an open answer (a case with a "rubric") goes to a judge model, under the heavy lock, never beside a build.
-     Without a judge those stay "open" and count as neither pass nor fail.
-  3. Failures are sorted by cause (memory miss, wrong route, slow, tone, tool error, flaky phone, wrong answer),
-     duplicates and flaky reruns are dropped, and each group gets a short diagnosis.
-  4. Each failure group writes harder variants of its cases into the regression set, so a fixed bug stays fixed.
-  5. Passing answers and corrected failures become training examples, tagged by source and skill. The held-out
-     cases are frozen on first sight and never go in; check-heldout proves it. Made-up data only: anything that
-     looks personal is left out. No model weights change here; a tuning run or a model swap needs cfg's yes.
-  6. Judge spot-check: each run, about 5% of the local judge's verdicts (at least 3 per area) are judged again by
-     Claude against the same rubric. Agreement is kept per area; below 90% that area's judge verdicts stop feeding
-     training examples until the rubric or the judge is fixed, and the summary says so.
-  7. One short summary per run: pass rate per area, new tests, new examples, the top 3 causes.
+  1. Fixed checks: exact facts, a valid tool call, the route, a word limit, the time limit. check(case, rec) returns
+     {"verdict": "pass" | "fail" | "open", "cause": one of CAUSES or None, "why": text}; that shape is stable.
+     "open" means the fixed checks pass and the case has a rubric: only Claude decides it. A result line may carry
+     Claude's decision as "verdict": {"pass": true|false, "why", "cause", "corrected"}; without one it stays open
+     and counts as neither pass nor fail.
+  2. Failures are sorted by cause (memory miss, wrong route, slow, tone, tool error, flaky phone, wrong answer),
+     duplicates and flaky reruns are dropped. The diagnosis line per group is a code summary; Claude writes the real one.
+  3. A failed case is kept in the regression set as it is. Harder variants are written by Claude and handed in
+     with --variants; this file invents none.
+  4. Training examples come only from answers that passed a code check or Claude's verdict (and a failure Claude
+     corrected), tagged by source and skill. Held-out cases are frozen on first sight and never go in;
+     check-heldout proves it. Made-up data only: anything that looks personal is left out. No model weights change
+     here; a tuning run or a model swap needs cfg's yes.
+  5. One short summary per run: pass rate per area, new tests, new examples, the top 3 causes.
 
-A case (one JSON line):  {"id", "area": memory|tool|tone|coding|research|swarm|chat, "prompt" or "turns": [...],
-  "expect": {"all": [...], "any": [...], "none": [...], "re", "tool", "route", "max_s", "rubric"},
+A case (one JSON line):  {"id", "area", "prompt" or "turns": [...],
+  "expect": {"all": [...], "any": [...], "none": [...], "re", "words", "tool", "route", "max_s", "rubric"},
   "ideal": "a corrected answer, when one is known", "held_out": true|false}
-A result (one JSON line): {"case", "phone", "answer", "seconds", "route", "tool", "tool_call", "error", "run"}
+A result (one JSON line): {"case", "phone", "answer", "seconds", "route", "tool", "tool_call", "error", "run", "verdict"}
 
-Everything is kept in one folder (D:\\Geeg\\testfarm on the laptop): evalloop.db, regression.jsonl, training.jsonl,
-heldout.json, reports/<run>.md. Standard library only.
+Everything is kept in one folder (D:\\Geeg\\testfarm on the laptop, or --root): evalloop.db, regression.jsonl,
+training.jsonl, heldout.json, reports/<run>.md. Standard library only.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
-import random
 import re
 import sqlite3
 import sys
 import time
-import urllib.request
 from pathlib import Path
 
-import heavy
 import screen
 
 HERE = Path(__file__).resolve().parent
 CAUSES = ("memory miss", "wrong route", "slow", "tone", "tool error", "flaky phone", "wrong answer")
-AREAS = ("memory", "tool", "tone", "coding", "research", "swarm", "chat")
+AREAS = ("memory", "tool", "tone", "coding", "research", "swarm", "chat", "tasks", "personality", "complexity")
 SKILLS = {"coding": "coding", "research": "research", "swarm": "swarm tasking", "memory": "memory", "tool": "tools",
-          "tone": "tone", "chat": "chat"}
-RUBRIC_HEAD = ("You are grading one answer against a written rubric. Read the question, the answer and the rubric. "
-               'Reply with one JSON object and nothing else: {"pass": true or false, "why": "one short sentence"}.')
+          "tone": "tone", "chat": "chat", "tasks": "tasks", "personality": "tone", "complexity": "research"}
 HINTS = {
     "memory miss": "The fact was in the seed memory and the answer did not use it. Look at the search (was the right note found?) before the model.",
     "wrong route": "The request went somewhere other than the case expects. Look at the routing rules for these wordings.",
@@ -66,9 +62,7 @@ CREATE TABLE IF NOT EXISTS run (id TEXT PRIMARY KEY, at REAL, cases INTEGER, res
 CREATE TABLE IF NOT EXISTS result (run TEXT NOT NULL, case_id TEXT NOT NULL, area TEXT, phone TEXT, verdict TEXT, cause TEXT,
   why TEXT, seconds REAL, route TEXT, answer TEXT, by TEXT);
 CREATE INDEX IF NOT EXISTS result_run ON result(run, case_id);
-CREATE TABLE IF NOT EXISTS spot (run TEXT NOT NULL, case_id TEXT NOT NULL, area TEXT, judge INTEGER, second INTEGER, why TEXT);
 """
-SPOT_SHARE, SPOT_MIN, AGREE_BAR, SPOT_WINDOW = 0.05, 3, 0.9, 40      # the last 40 spot-checks of an area decide
 
 
 def default_root() -> Path:
@@ -140,65 +134,39 @@ def check(case: dict, rec: dict) -> dict:
     if ex.get("max_s") and isinstance(rec.get("seconds"), (int, float)) and rec["seconds"] > ex["max_s"]:
         return fail("slow", f"{rec['seconds']:.1f} s, the limit is {ex['max_s']} s")
     if ex.get("rubric"):
-        return {"verdict": "open", "cause": None, "why": "needs the judge"}
+        return {"verdict": "open", "cause": None, "why": "needs Claude's verdict"}
     return {"verdict": "pass", "cause": None, "why": ""}
 
 
-# ---------- 2. the judge, for open answers only ----------
-def http_judge(url: str, timeout: float = 120, post=None):
-    """A local model reads the rubric. One answer at a time, under the heavy lock: never beside a build."""
-    def judge(question: str, answer: str, rubric: str) -> dict | None:
-        body = {"messages": [{"role": "system", "content": RUBRIC_HEAD},
-                             {"role": "user", "content": f"Question:\n{question}\n\nAnswer:\n{answer}\n\nRubric:\n{rubric}"}],
-                "max_tokens": 120, "temperature": 0, "chat_template_kwargs": {"enable_thinking": False}}
-        with heavy.Turn("eval judge", who="bench") as ok:
-            if not ok:
-                return None                     # somebody else's heavy job: this answer stays open for the next run
-            if post is not None:
-                out = post(url.rstrip("/") + "/v1/chat/completions", body, timeout)
-            else:
-                req = urllib.request.Request(url.rstrip("/") + "/v1/chat/completions", data=json.dumps(body).encode(),
-                                             headers={"Content-Type": "application/json"})
-                with urllib.request.urlopen(req, timeout=timeout) as r:
-                    out = json.loads(r.read())
-        return read_verdict(out["choices"][0]["message"]["content"])
-    return judge
+# ---------- 2. Claude's verdict, when the result carries one ----------
+def read_verdict(v) -> dict | None:
+    if isinstance(v, str):
+        m = re.search(r"\{.*\}", clean(v), re.S)
+        try:
+            v = json.loads(m.group(0)) if m else None
+        except ValueError:
+            v = None
+    if not isinstance(v, dict) or not isinstance(v.get("pass"), bool):
+        return None                             # "unknown", or a line that does not follow the form: decides nothing
+    out = {"pass": v["pass"], "why": str(v.get("why") or "")[:160]}
+    if v.get("cause") in CAUSES:
+        out["cause"] = v["cause"]
+    if isinstance(v.get("corrected"), str) and v["corrected"].strip():
+        out["corrected"] = v["corrected"].strip()
+    return out
 
 
-def helm_judge(helm):
-    """Claude as the second opinion for the spot-check: the same rubric, the same form of reply."""
-    def judge(question: str, answer: str, rubric: str) -> dict | None:
-        r = helm.complete([{"role": "system", "content": RUBRIC_HEAD},
-                           {"role": "user", "content": f"Question:\n{question}\n\nAnswer:\n{answer}\n\nRubric:\n{rubric}"}], 200, where="eval")
-        return read_verdict(r["text"])
-    return judge
-
-
-def read_verdict(text: str) -> dict | None:
-    m = re.search(r"\{.*\}", clean(text), re.S)
-    try:
-        d = json.loads(m.group(0)) if m else None
-    except ValueError:
-        d = None
-    if not isinstance(d, dict) or not isinstance(d.get("pass"), bool):
-        return None                             # a judge that does not follow its form decides nothing
-    return {"pass": d["pass"], "why": str(d.get("why") or "")[:160]}
-
-
-def judged(case: dict, rec: dict, judge) -> dict:
+def judged(case: dict, rec: dict) -> dict:
+    """check(), plus Claude's verdict for an open answer when the result line carries one. No model is asked."""
     v = check(case, rec)
-    if v["verdict"] != "open" or judge is None:
-        return dict(v, by="checks")
-    try:
-        got = judge(prompt_of(case), clean(rec.get("answer")), str(case["expect"]["rubric"]))
-    except (OSError, ValueError, KeyError, IndexError, TypeError):
-        got = None
+    got = read_verdict(rec.get("verdict")) if v["verdict"] == "open" else None
     if got is None:
         return dict(v, by="checks")
     if got["pass"]:
-        return {"verdict": "pass", "cause": None, "why": got["why"], "by": "judge"}
+        return {"verdict": "pass", "cause": None, "why": got["why"], "by": "claude"}
     area = case.get("area") or "chat"
-    return {"verdict": "fail", "cause": "tone" if area == "tone" else "wrong answer", "why": got["why"], "by": "judge"}
+    return {"verdict": "fail", "cause": got.get("cause") or ("tone" if area in ("tone", "personality") else "wrong answer"),
+            "why": got["why"], "by": "claude", **({"corrected": got["corrected"]} if got.get("corrected") else {})}
 
 
 # ---------- 3. sorting ----------
@@ -244,80 +212,15 @@ def groups(settled: list[dict]) -> list[dict]:
     return sorted(out, key=lambda g: -g["n"])
 
 
-# ---------- 4. new, harder tests ----------
-WRAPS = (
-    ("long", lambda p: "I was tidying up earlier and it got me thinking about a few things, so before I forget, here is "
-                       "what I wanted to ask you, and take your time with it: " + p),
-    ("aside", lambda p: p + " Also, unrelated, the weather has been odd lately, but never mind that."),
-    ("terse", lambda p: re.sub(r"^(can you |could you |please |hey geeg,? ?)+", "", p.strip(), flags=re.I).rstrip("?.! ") + "?"),
-)
-
-
-def variants(case: dict, cause: str) -> list[dict]:
-    """Harder forms of a failed case: the same expectation behind a longer question, a distraction and a clipped one.
-    The expectation and any time limit stay as they are. Variants are never held out."""
-    if case.get("from"):                     # a variant of a variant adds nothing
-        return []
-    p, out = prompt_of(case), []
-    for tag, wrap in WRAPS:
-        q = wrap(p) if not case.get("turns") else None
-        if q is None or fingerprint(q) == fingerprint(p):
-            continue
-        out.append({"id": f"{case['id']}~{tag}", "area": case.get("area") or "chat", "prompt": q, "expect": case.get("expect") or {},
-                    **({"ideal": case["ideal"]} if case.get("ideal") else {}), "from": case["id"], "cause": cause, "held_out": False})
-    if case.get("turns"):                    # a conversation: the same turns after a turn of small talk
-        out.append({"id": f"{case['id']}~warmup", "area": case.get("area") or "chat", "turns": ["Morning. Quick one for you."] + list(case["turns"]),
-                    "expect": case.get("expect") or {}, **({"ideal": case["ideal"]} if case.get("ideal") else {}),
-                    "from": case["id"], "cause": cause, "held_out": False})
-    return out
-
-
 # ---------- the store ----------
 class Loop:
-    def __init__(self, root: str | Path | None = None, judge=None, now=time.time, second=None, rng=None):
-        self.root, self.judge, self.now = Path(root) if root else default_root(), judge, now
-        self.second, self.rng = second, rng or random.Random()      # second: Claude, for the judge spot-check
+    def __init__(self, root: str | Path | None = None, now=time.time):
+        self.root, self.now = Path(root) if root else default_root(), now
         self.root.mkdir(parents=True, exist_ok=True)
         (self.root / "reports").mkdir(exist_ok=True)
         self.db = sqlite3.connect(str(self.root / "evalloop.db"))
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
-
-    # ----- the judge spot-check -----
-    def spot_check(self, run_id: str, cases: dict, rows: list[dict]) -> dict:
-        """A sample of the local judge's verdicts goes to the second judge with the same rubric. -> per area
-        {"checked", "agree", "rate" over the last checks, "blocked"}. Made-up cases only: a case that looks personal
-        is never sent."""
-        if self.second is not None:
-            by_area: dict[str, list[dict]] = {}
-            for r in rows:
-                if r["by"] == "judge" and not screen.looks_personal(prompt_of(cases[r["case"]]) + "\n" + r["answer"]):
-                    by_area.setdefault(r["area"], []).append(r)
-            for area, rs in by_area.items():
-                n = min(len(rs), max(SPOT_MIN, round(len(rs) * SPOT_SHARE)))
-                for r in self.rng.sample(rs, n):
-                    c = cases[r["case"]]
-                    try:
-                        got = self.second(prompt_of(c), r["answer"], str(c["expect"]["rubric"]))
-                    except Exception:      # Claude away or out of plan usage: no opinion, nothing counted
-                        got = None
-                    if got is not None:
-                        self.db.execute("INSERT INTO spot(run, case_id, area, judge, second, why) VALUES(?,?,?,?,?,?)",
-                                        (run_id, r["case"], area, int(r["verdict"] == "pass"), int(got["pass"]), got["why"]))
-        return self.agreement(run_id)
-
-    def agreement(self, run_id: str | None = None) -> dict:
-        out = {}
-        for a in [r["area"] for r in self.db.execute("SELECT DISTINCT area FROM spot")]:
-            last = self.db.execute("SELECT judge, second, run FROM spot WHERE area=? ORDER BY rowid DESC LIMIT ?", (a, SPOT_WINDOW)).fetchall()
-            agree = sum(1 for r in last if r["judge"] == r["second"])
-            rate = agree / len(last)
-            out[a] = {"checked": len(last), "agree": agree, "rate": round(rate, 3), "this_run": sum(1 for r in last if r["run"] == run_id),
-                      "blocked": len(last) >= SPOT_MIN and rate < AGREE_BAR}
-        return out
-
-    def blocked_areas(self) -> set:
-        return {a for a, v in self.agreement().items() if v["blocked"]}
 
     # ----- 5. held-out and training data -----
     def held(self) -> dict:
@@ -351,8 +254,7 @@ class Loop:
 
     def add_training(self, cases: dict, settled: list[dict]) -> dict:
         held, have = self.held(), {fingerprint(e["messages"][0]["content"]) for e in self.training()}
-        ids, new, skipped = set(held.values()), [], {"held_out": 0, "personal": 0, "no_answer": 0, "duplicate": 0, "judge_in_doubt": 0}
-        blocked = self.blocked_areas()
+        ids, new, skipped = set(held.values()), [], {"held_out": 0, "personal": 0, "no_answer": 0, "duplicate": 0}
         for r in settled:
             c = cases.get(r["case"])
             if c is None:
@@ -361,13 +263,11 @@ class Loop:
             if c.get("held_out") or fp in held or c["id"] in ids or str(c.get("from") or "") in ids:
                 skipped["held_out"] += 1
                 continue
-            if r.get("by") == "judge" and r["area"] in blocked:      # the judge and Claude disagree too often in this area
-                skipped["judge_in_doubt"] += 1
-                continue
             if r["verdict"] == "pass":
                 answer, source = clean(r.get("answer")), "eval-pass"
-            elif r["verdict"] == "fail" and c.get("ideal"):
-                answer, source = str(c["ideal"]), "eval-corrected"      # the failure, with the answer it should have given
+            elif r["verdict"] == "fail" and (r.get("corrected") or c.get("ideal")):
+                # the failure, with the answer it should have given: Claude's correction, else the one written into the case
+                answer, source = str(r.get("corrected") or c["ideal"]), "eval-corrected"
             else:
                 skipped["no_answer"] += 1
                 continue
@@ -404,15 +304,29 @@ class Loop:
                 c = cases.get(cid)
                 if c is None or c.get("held_out") or cid in held_ids:      # a held-out case never seeds other sets
                     continue
-                for v in [dict(c, held_out=False, cause=g["cause"])] + variants(c, g["cause"]):
-                    if v["id"] not in have:
-                        have.add(v["id"])
-                        new.append(v)
+                if cid not in have:      # the case itself; harder variants are Claude's to write (add_variants)
+                    have.add(cid)
+                    new.append(dict(c, held_out=False, cause=g["cause"]))
         if new:
             with (self.root / "regression.jsonl").open("a", encoding="utf-8") as f:
                 for v in new:
                     f.write(json.dumps(v, ensure_ascii=False) + "\n")
         return new
+
+    def add_variants(self, cases: list[dict]) -> int:
+        """Variants written by Claude for a failure group. One that matches a held-out question, or looks personal,
+        is refused. -> how many were added."""
+        have, held, n = {c["id"] for c in self.regression()}, self.held(), 0
+        with (self.root / "regression.jsonl").open("a", encoding="utf-8") as f:
+            for c in cases:
+                q = prompt_of(c)
+                if (not isinstance(c.get("id"), str) or c["id"] in have or not q or fingerprint(q) in held
+                        or c["id"] in set(held.values()) or screen.looks_personal(q)):
+                    continue
+                have.add(c["id"])
+                f.write(json.dumps(dict(c, held_out=False), ensure_ascii=False) + "\n")
+                n += 1
+        return n
 
     # ----- one run -----
     def run(self, cases: list[dict], results: list[dict], run_id: str | None = None) -> dict:
@@ -424,13 +338,12 @@ class Loop:
             c = by_id.get(rec.get("case"))
             if c is None:
                 continue
-            v = judged(c, rec, self.judge)
+            v = judged(c, rec)
             rows.append({"case": c["id"], "area": c.get("area") or "chat", "phone": rec.get("phone"), "seconds": rec.get("seconds"),
                          "route": rec.get("route"), "answer": clean(rec.get("answer"))[:4000], **v})
         self.db.executemany("INSERT INTO result(run, case_id, area, phone, verdict, cause, why, seconds, route, answer, by) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                             [(run_id, r["case"], r["area"], str(r["phone"] or ""), r["verdict"], r["cause"], r["why"], r["seconds"],
                               r["route"], r["answer"], r["by"]) for r in rows])
-        spot = self.spot_check(run_id, by_id, rows)
         settled = settle(rows)
         grps = groups(settled)
         new_tests = self.add_regression(by_id, grps)
@@ -448,7 +361,6 @@ class Loop:
                    "open": sum(1 for r in settled if r["verdict"] == "open"),
                    "groups": grps, "top_causes": [(g["cause"], g["n"]) for g in grps[:3]],
                    "new_tests": len(new_tests), "regression_total": len(self.regression()),
-                   "judge_check": spot, "judge_blocked": sorted(a for a, v in spot.items() if v["blocked"]),
                    "training": train, "heldout": len(self.held()), "heldout_leaks": self.heldout_leaks()}
         self.db.execute("INSERT OR REPLACE INTO run(id, at, cases, results, summary) VALUES(?,?,?,?,?)",
                         (run_id, self.now(), len(by_id), len(rows), json.dumps(summary)))
@@ -464,20 +376,13 @@ def report(s: dict) -> str:
     passed = sum(a["pass"] for a in s["areas"].values())
     head = (f"{passed} of {done} judged cases passed" if done else "Nothing could be judged yet") + (
         f"; the main problem is {s['groups'][0]['cause']} ({s['groups'][0]['n']})." if s["groups"] else ".")
-    if s.get("judge_blocked"):
-        head += (" The local judge and Claude disagree too often in " + ", ".join(s["judge_blocked"])
-                 + ": that area's judge verdicts are kept out of the training data until the rubric or the judge is fixed.")
     lines = [f"# Eval loop run {s['run']}", "", head, "",
              f"{s['answered']} of {s['cases']} cases answered. {s['flaky_reruns_dropped']} flaky reruns and "
-             f"{s['duplicates_dropped']} duplicates dropped. {s['open']} open answers waiting for the judge.", "",
+             f"{s['duplicates_dropped']} duplicates dropped. {s['open']} open answers waiting for Claude's verdict.", "",
              "## Pass rate per area"]
     lines += [f"- {a}: {pct(v)}" + (f", {v['open']} open" if v["open"] else "") for a, v in sorted(s["areas"].items())]
     lines += ["", "## Top failure causes"]
     lines += [f"{i}. {g['cause']} ({g['n']}): {g['diagnosis']}" for i, g in enumerate(s["groups"][:3], 1)] or ["None."]
-    lines += ["", "## Judge spot-check (Claude re-judges a sample with the same rubric)"]
-    lines += [f"- {a}: agree on {v['agree']} of {v['checked']} ({round(v['rate'] * 100)}%), {v['this_run']} checked this run"
-              + (". BELOW 90%: verdicts held back from training" if v["blocked"] else "")
-              for a, v in sorted((s.get("judge_check") or {}).items())] or ["No judge verdicts were re-checked in this run."]
     t = s["training"]
     lines += ["", "## Added",
               f"- New regression tests: {s['new_tests']} (the set now holds {s['regression_total']}).",
@@ -516,14 +421,13 @@ def touched(changed: list[str], folder: Path = HERE) -> list[str]:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="The eval loop's laptop half: judge, sort, new tests, training data, report.")
+    ap = argparse.ArgumentParser(description="The eval loop's code half: fixed checks, results store, held-out proof, report.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
     r.add_argument("--cases", required=True)
     r.add_argument("--results", required=True)
     r.add_argument("--root")
-    r.add_argument("--judge-url", help="a local model for open answers (asked under the heavy lock); without it they stay open")
-    r.add_argument("--claude", action="store_true", help="Claude re-judges a 5%% sample of the local judge's verdicts (hidden, on the plan)")
+    r.add_argument("--variants", help="cases written by Claude for the regression set (one JSON line each)")
     h = sub.add_parser("check-heldout")
     h.add_argument("--root")
     t = sub.add_parser("touched")
@@ -532,15 +436,13 @@ def main(argv=None) -> int:
     if a.cmd == "touched":
         print("\n".join(touched(a.files)))
         return 0
-    second = None
-    if getattr(a, "claude", False):
-        from helm import Helm
-        second = helm_judge(Helm(lambda: {"on": True}))
-    loop = Loop(a.root, http_judge(a.judge_url) if getattr(a, "judge_url", None) else None, second=second)
+    loop = Loop(a.root)
     if a.cmd == "check-heldout":
         leaks = loop.heldout_leaks()
         print(json.dumps({"heldout": len(loop.held()), "training": len(loop.training()), "leaks": leaks}))
         return 1 if leaks else 0
+    if a.variants:
+        loop.add_variants(read_lines(a.variants))
     cases = read_lines(a.cases) + [c for c in loop.regression()]
     seen, uniq = set(), []
     for c in cases:
@@ -548,7 +450,7 @@ def main(argv=None) -> int:
             seen.add(c.get("id"))
             uniq.append(c)
     s = loop.run(uniq, read_lines(a.results))
-    print(json.dumps({k: s[k] for k in ("run", "cases", "answered", "areas", "top_causes", "new_tests", "judge_check", "judge_blocked", "training", "heldout", "heldout_leaks")}))
+    print(json.dumps({k: s[k] for k in ("run", "cases", "answered", "areas", "top_causes", "new_tests", "training", "heldout", "heldout_leaks")}))
     print(str(loop.root / "reports" / (s["run"] + ".md")), file=sys.stderr)
     return 1 if s["heldout_leaks"] else 0
 

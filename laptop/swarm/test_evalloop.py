@@ -1,7 +1,6 @@
 """The eval loop's laptop half: fixed checks, the judge, sorting, new tests, training data, the held-out proof."""
 import json
 import os
-import random
 import tempfile
 import unittest
 from pathlib import Path
@@ -34,37 +33,19 @@ class ChecksTest(unittest.TestCase):
         self.assertEqual(check(tone, res("tone-short", "Paris " + "indeed " * 20))["cause"], "tone")
         self.assertEqual(check(BY["tone-decline"], res("tone-decline", "You missed it, and that's okay."))["verdict"], "open")
 
-    def test_the_judge_is_asked_only_for_open_answers_and_must_follow_its_form(self):
-        asked = []
-
-        def judge(q, a, rubric):
-            asked.append(q)
-            return {"pass": "okay" in a, "why": "kind and honest" if "okay" in a else "it lectures"}
-        v = evalloop.judged(BY["tone-decline"], res("tone-decline", "You missed it, and that's okay."), judge)
-        self.assertEqual((v["verdict"], v["by"]), ("pass", "judge"))
-        v = evalloop.judged(BY["tone-decline"], res("tone-decline", "Deadlines matter. You should plan better."), judge)
-        self.assertEqual((v["verdict"], v["cause"]), ("fail", "tone"))
-        evalloop.judged(BY["mem-locker"], res("mem-locker", "214"), judge)
-        self.assertEqual(len(asked), 2)                                   # a fixed check never costs a model call
-        self.assertIsNone(evalloop.read_verdict("I think it passes"))
-        self.assertEqual(evalloop.read_verdict('Sure: {"pass": false, "why": "too long"}'), {"pass": False, "why": "too long"})
-
-    def test_the_local_judge_runs_under_the_heavy_lock_and_not_beside_a_build(self):
-        import heavy
-        os.environ["GEEG_HEAVY_LOCK"] = str(Path(tempfile.mkdtemp()) / "heavy.lock")
-        self.addCleanup(os.environ.pop, "GEEG_HEAVY_LOCK", None)
-        seen = []
-
-        def post(url, body, timeout):
-            seen.append(heavy.holder()["what"])
-            return {"choices": [{"message": {"content": '{"pass": true, "why": "fine"}'}}]}
-        j = evalloop.http_judge("http://x", post=post)
-        self.assertEqual(j("q", "a", "r"), {"pass": True, "why": "fine"})
-        self.assertEqual(seen, ["eval judge"])
-        self.assertIsNone(heavy.holder())
-        heavy.take("gradle build", "n30-thread")
-        self.assertIsNone(j("q", "a", "r"))                               # a build has the laptop: not asked
-        self.assertEqual(len(seen), 1)
+    def test_an_open_answer_is_decided_only_by_claudes_verdict_on_the_result_line(self):
+        c = BY["tone-decline"]
+        v = evalloop.judged(c, res("tone-decline", "You missed it, and that's okay."))
+        self.assertEqual((v["verdict"], v["by"]), ("open", "checks"))             # no verdict: nobody is asked, it stays open
+        v = evalloop.judged(c, res("tone-decline", "You missed it, and that's okay.", verdict={"pass": True, "why": "kind and honest"}))
+        self.assertEqual((v["verdict"], v["by"]), ("pass", "claude"))
+        v = evalloop.judged(c, res("tone-decline", "Deadlines matter. Plan better.", verdict={"pass": False, "why": "it lectures", "corrected": "You missed it. It happens."}))
+        self.assertEqual((v["verdict"], v["cause"], v["corrected"]), ("fail", "tone", "You missed it. It happens."))
+        v = evalloop.judged(c, res("tone-decline", "Fine.", verdict={"pass": "unknown"}))
+        self.assertEqual(v["verdict"], "open")                                     # "unknown" decides nothing
+        v = evalloop.judged(BY["mem-locker"], res("mem-locker", "no idea", verdict={"pass": True, "why": "close enough"}))
+        self.assertEqual((v["verdict"], v["by"]), ("fail", "checks"))             # a verdict never overrides a code check
+        self.assertFalse(hasattr(evalloop, "http_judge"))                          # the local model judges nothing
 
 
 class LoopTest(unittest.TestCase):
@@ -86,12 +67,14 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(g["cases"], ["mem-locker"])
         self.assertIn("seed memory", g["diagnosis"])
         reg = {c["id"]: c for c in self.loop.regression()}
-        self.assertEqual(set(reg), {"mem-locker", "mem-locker~long", "mem-locker~aside"})
-        self.assertEqual(reg["mem-locker~long"]["expect"], BY["mem-locker"]["expect"])
-        self.assertIn("gym locker number", reg["mem-locker~aside"]["prompt"])
-        self.assertEqual(s["new_tests"], 3)
+        self.assertEqual(set(reg), {"mem-locker"})                        # the case itself; variants are Claude's to write
+        self.assertEqual(s["new_tests"], 1)
+        n = self.loop.add_variants([{"id": "mem-locker~v1", "area": "memory", "prompt": "Remind me, which locker is mine at the gym?", "expect": {"all": ["214"]}},
+                                    {"id": "leak", "area": "memory", "prompt": "Which level do I park on?", "expect": {"all": ["3"]}},
+                                    {"id": "mem-locker", "area": "memory", "prompt": "again", "expect": {}}])
+        self.assertEqual(n, 1)                                            # the held-out question and the duplicate are refused
         s2 = self.loop.run(CASES, results, "r2")                          # the same failure again adds nothing twice
-        self.assertEqual((s2["new_tests"], s2["regression_total"], s2["training"]["new"]), (0, 3, 0))
+        self.assertEqual((s2["new_tests"], s2["regression_total"], s2["training"]["new"]), (0, 2, 0))
         text = (self.root / "reports" / "r1.md").read_text()
         self.assertTrue(text.splitlines()[2].startswith("5 of 6 judged cases passed; the main problem is memory miss (1)."))
         self.assertIn("memory: 67% (2 of 3)", text)
@@ -126,30 +109,17 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(self.loop.training(), [])
         self.assertEqual(s["training"]["skipped"]["held_out"], 1)
 
-    def test_claude_spot_checks_the_judge_and_disagreement_holds_an_area_back(self):
-        cases = [{"id": f"t{i}", "area": "tone", "prompt": f"Say something kind about plan number {i}.", "expect": {"rubric": "Pass if kind."}} for i in range(8)]
-        cases += [{"id": f"r{i}", "area": "research", "prompt": f"Compare option {i} and option {i + 1}.", "expect": {"rubric": "Pass if both are named."}} for i in range(8)]
-        results = [res(c["id"], "A kind and complete answer.") for c in cases]
-        judge = lambda q, a, rubric: {"pass": True, "why": "fine"}
-        asked = []
-
-        def claude(q, a, rubric):
-            asked.append(q)
-            return {"pass": "Compare" in q, "why": "not kind at all"}      # agrees on research, never on tone
-        loop = Loop(self.root, judge=judge, second=claude, rng=random.Random(7))
-        s = loop.run(cases, results, "r1")
-        self.assertEqual(len(asked), 6)                                    # at least 3 per area, not all 16
-        self.assertEqual(s["judge_check"]["research"], {"checked": 3, "agree": 3, "rate": 1.0, "this_run": 3, "blocked": False})
-        self.assertEqual((s["judge_check"]["tone"]["agree"], s["judge_check"]["tone"]["blocked"]), (0, True))
-        self.assertEqual(s["judge_blocked"], ["tone"])
-        self.assertEqual({e["skill"] for e in loop.training()}, {"research"})
-        self.assertEqual(s["training"]["skipped"]["judge_in_doubt"], 8)
-        text = (self.root / "reports" / "r1.md").read_text()
-        self.assertIn("disagree too often in tone", text.splitlines()[2])
-        self.assertIn("tone: agree on 0 of 3 (0%)", text)
-        # Claude away: nothing is counted, nothing breaks
-        away = Loop(Path(tempfile.mkdtemp()), judge=judge, second=lambda *a: (_ for _ in ()).throw(RuntimeError("no plan usage")))
-        self.assertEqual(away.run(cases, results, "r1")["judge_check"], {})
+    def test_training_takes_code_passes_claude_passes_and_claudes_corrections_only(self):
+        results = [res("tone-decline", "You missed it, and that's okay.", verdict={"pass": True, "why": "kind"}),
+                   res("res-compare", "- SQLite ... PostgreSQL ...", verdict={"pass": False, "why": "two bullets", "corrected": "- SQLite: one file.\n- PostgreSQL: a server.\n- For one user, SQLite."}),
+                   res("chat-hi", "Hey boss."), res("code-slug", "def slugify(s): return re.sub('x', '-', s)")]
+        s = self.loop.run(CASES, results, "r1")
+        ex = {e["case"]: e for e in self.loop.training()}
+        self.assertEqual(set(ex), {"tone-decline", "res-compare", "chat-hi", "code-slug"})
+        self.assertEqual(ex["res-compare"]["source"], "eval-corrected")
+        self.assertIn("For one user", ex["res-compare"]["messages"][1]["content"])
+        open_only = Loop(Path(tempfile.mkdtemp())).run(CASES, [res("tone-decline", "You missed it, and that's okay.")], "r1")
+        self.assertEqual((open_only["open"], open_only["training"]["new"]), (1, 0))      # an undecided answer teaches nothing
 
 
 class TouchedTest(unittest.TestCase):
