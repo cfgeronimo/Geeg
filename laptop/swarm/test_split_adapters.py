@@ -430,5 +430,117 @@ class LoadTest(Base):
         self.assertEqual(sent["reasoning_effort"], "low")
 
 
+class ClaudeApiTest(Base):
+    def api(self, responder=None, **kw):
+        from split.fakeclaude import FakeClaudeApi
+        return FakeClaudeApi(responder, **kw)
+
+    def test_complete_shape_and_cost(self):
+        api = self.api(lambda req: "four")
+        a = ad.ClaudeApi("V1", "claude-haiku-5-5", effort="low", api=api, dev_ok=True, guard=no_guard, size_b=2,
+                         simulated=True)
+        r = a.complete("What is 2 + 2?", max_tokens=50, json_schema={"type": "object"})
+        self.assertEqual(set(r), set(ad.contract.result("", by="x")) | {"cost_usd"})
+        self.assertEqual((r["text"], r["by"], r["cost"], r["model"], r["finish"], r["simulated"]),
+                         ("four", "V1", "paid_dev", "claude-haiku-5-5", "stop", True))
+        self.assertGreater(r["tokens_in"], 0)
+        self.assertEqual(r["cost_usd"], round(api.spent("split-loop"), 6))
+        sent = api.calls[0]
+        self.assertEqual((sent["model"], sent["effort"], sent["tag"], sent["max_tokens"]),
+                         ("claude-haiku-5-5", "low", "split-loop", 50))
+        self.assertEqual(sent["json_schema"], {"type": "object"})
+        self.assertIn("standing in for a small local 2-billion", sent["system"])
+        self.assertTrue(a.leaves_home and a.guarded)
+        self.assertEqual(a.family, "claude")
+
+    def test_budget_and_rate_limit_map_to_exhausted(self):
+        from split.fakeclaude import BudgetExhausted, RateLimited
+        a = ad.ClaudeApi("X", api=self.api(lambda req: BudgetExhausted("cap")), dev_ok=True, guard=no_guard)
+        with self.assertRaises(ad.Exhausted) as e:
+            a.complete("q")
+        self.assertGreater(e.exception.until, time.time() + 60)
+        b = ad.ClaudeApi("Y", api=self.api(lambda req: RateLimited("429")), dev_ok=True, guard=no_guard)
+        with self.assertRaises(ad.Exhausted) as e2:
+            b.complete("q")
+        self.assertLess(e2.exception.until, time.time() + 1000)
+        c = ad.ClaudeApi("Z", api=self.api(lambda req: ValueError("bad")), dev_ok=True, guard=no_guard)
+        with self.assertRaises(ad.AdapterError) as e3:
+            c.complete("q")
+        self.assertNotIsInstance(e3.exception, ad.Exhausted)
+
+    def test_chain_falls_through_on_budget(self):
+        from split.fakeclaude import BudgetExhausted
+        a = ad.ClaudeApi("V1/api", api=self.api(lambda req: BudgetExhausted("cap")), dev_ok=True, guard=no_guard)
+        ch = ad.Chain("V1", [a, ad.Fake("V1/next", ["fallback"])], state_path=self.dir / "chain.json")
+        self.assertEqual(ch.complete("q")["by"], "V1/next")
+        self.assertEqual(ch.health()["exhausted"], ["V1/api"])
+
+    def test_privacy_guard_before_the_call(self):
+        api = self.api()
+        a = ad.ClaudeApi("V1", api=api, dev_ok=True)          # the real guard
+        with self.assertRaises(ad.Refused):
+            a.complete("Mail the list to someone@example.com please")
+        self.assertEqual(api.calls, [])
+
+    def test_paid_dev_refused_unless_picked(self):
+        api = self.api()
+        a = ad.ClaudeApi("V1", api=api, guard=no_guard)
+        with self.assertRaises(ad.PaidDevRefused):
+            a.complete("q")
+        self.assertEqual(api.calls, [])
+        with mock.patch.dict(os.environ, {"GEEG_PAID_DEV": "1"}):
+            self.assertEqual(a.complete("q")["text"], "ok")
+        self.assertIn("paid_dev", ad.COSTS)
+
+    def test_missing_module(self):
+        a = ad.ClaudeApi("V1", dev_ok=True, guard=no_guard)
+        with mock.patch("importlib.import_module", side_effect=ImportError("no")):
+            with self.assertRaises(ad.AdapterError) as e:
+                a.complete("q")
+        self.assertIn("claudeapi", str(e.exception))
+
+    def test_profiles(self):
+        api = self.api()
+        for prof in ("claude_haiku_all", "claude_mix"):
+            d = ad.load(profile=prof, api=api)
+            with self.subTest(prof=prof):
+                self.assertEqual(set(d), {"V1", "V2", "V3", "L1", "X1", "helm", "code"})
+                for k in ("V1", "V2", "V3", "L1", "X1"):
+                    self.assertIsInstance(d[k], ad.ClaudeApi)
+                    self.assertTrue(d[k].simulated and d[k].dev_ok)
+                    self.assertEqual((d[k].cost, d[k].effort), ("paid_dev", "low"))
+                self.assertEqual((d["helm"].model, d["helm"].effort, d["helm"].roles, d["helm"].simulated),
+                                 ("claude-opus-5-5", "medium", {"plan"}, False))
+                self.assertEqual(d["V1"].model, "claude-haiku-5-5")
+                self.assertNotEqual(d["X1"].family, d["V1"].family if prof == "claude_haiku_all" else d["L1"].family)
+        self.assertEqual(ad.load(profile="claude_haiku_all")["X1"].model, "claude-sonnet-5-5")
+        mix = ad.load(profile="claude_mix")
+        self.assertEqual((mix["L1"].model, mix["X1"].model), ("claude-sonnet-5-5", "claude-haiku-5-5"))
+        g = ad.load(profile="groq_then_claude", api=api)
+        for k, first, last in (("V1", "openai/gpt-oss-20b", "claude-haiku-5-5"),
+                               ("L1", "openai/gpt-oss-120b", "claude-sonnet-5-5"),
+                               ("X1", "qwen/qwen3-32b", "claude-haiku-5-5")):
+            self.assertEqual((g[k].members[0].model, g[k].members[1].model), (first, last))
+            self.assertTrue(g[k].members[1].dev_ok and g[k].members[1].simulated)
+        self.assertIsInstance(g["helm"], ad.ClaudeApi)
+        live = ad.load(profile="local_live_api_plan")
+        self.assertEqual([f"P{i}" for i in range(1, 9)], [k for k in live if k.startswith("P")])
+        self.assertIsInstance(live["L1"], ad.LaptopGate)
+        self.assertEqual((live["helm"].model, live["helm"].simulated), ("claude-opus-5-5", False))
+
+    def test_api_profile_runs_offline(self):
+        api = self.api(lambda req: "4")
+        d = ad.load(profile="groq_then_claude", opener=Opener(http429("86400")), api=api)
+        r = d["V2"].complete("What is 2 + 2?")
+        self.assertEqual((r["by"], r["text"], r["simulated"]), ("V2/haiku-api", "4", True))
+        self.assertEqual(api.calls[0]["tag"], "split-loop")
+
+    def test_live_profile_keeps_paid_dev_refused(self):
+        e = {"id": "C9", "type": "claude_api", "model": "claude-haiku-5-5"}
+        a = ad.build(e, api=self.api())
+        self.assertFalse(a.allowed())
+        self.assertTrue(ad.build(e, api=self.api(), dev_ok=True).allowed())
+
+
 if __name__ == "__main__":
     unittest.main()

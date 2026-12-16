@@ -315,6 +315,531 @@
      ]
     }
    ]
+  },
+  "claude_haiku_all": {
+   "note": "cfg's order Dec 16: Claude API dev credit in the test loop. Haiku 5.5 stands in for the phones and the laptop model, Sonnet 5.5 checks, Opus 5.5 plans in arm C. Cost paid_dev (tag split-loop).",
+   "purpose": "test",
+   "templates": {
+    "haiku_low": {
+     "type": "claude_api",
+     "model": "claude-haiku-5-5",
+     "effort": "low",
+     "family": "claude-haiku",
+     "tag": "split-loop",
+     "simulated": true,
+     "label": "haiku-api"
+    },
+    "sonnet_low": {
+     "type": "claude_api",
+     "model": "claude-sonnet-5-5",
+     "effort": "low",
+     "family": "claude-sonnet",
+     "tag": "split-loop",
+     "simulated": true,
+     "label": "sonnet-api"
+    }
+   },
+   "adapters": [
+    {
+     "id": "V1",
+     "use": "haiku_low",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V2",
+     "use": "haiku_low",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V3",
+     "use": "haiku_low",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "L1",
+     "use": "haiku_low",
+     "size_b": 9,
+     "roles": [
+      "step",
+      "plan",
+      "merge",
+      "check"
+     ],
+     "stand_in_for": "the 9B laptop model"
+    },
+    {
+     "id": "X1",
+     "use": "sonnet_low",
+     "size_b": 4,
+     "roles": [
+      "check"
+     ],
+     "stand_in_for": "an other-family checker phone"
+    },
+    {
+     "id": "helm",
+     "type": "claude_api",
+     "model": "claude-opus-5-5",
+     "effort": "medium",
+     "family": "claude-opus",
+     "tag": "split-loop",
+     "roles": [
+      "plan"
+     ],
+     "simulated": false,
+     "note": "the planner under test in arm C: real Opus, not a stand-in"
+    },
+    {
+     "id": "code",
+     "type": "code",
+     "roles": [
+      "step",
+      "check"
+     ]
+    }
+   ]
+  },
+  "claude_mix": {
+   "note": "Haiku 5.5 workers, Sonnet 5.5 as the laptop model, Haiku 5.5 as the other-tier checker, Opus 5.5 plans in arm C.",
+   "purpose": "test",
+   "templates": {
+    "haiku_low": {
+     "type": "claude_api",
+     "model": "claude-haiku-5-5",
+     "effort": "low",
+     "family": "claude-haiku",
+     "tag": "split-loop",
+     "simulated": true,
+     "label": "haiku-api"
+    },
+    "sonnet_low": {
+     "type": "claude_api",
+     "model": "claude-sonnet-5-5",
+     "effort": "low",
+     "family": "claude-sonnet",
+     "tag": "split-loop",
+     "simulated": true,
+     "label": "sonnet-api"
+    }
+   },
+   "adapters": [
+    {
+     "id": "V1",
+     "use": "haiku_low",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V2",
+     "use": "haiku_low",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V3",
+     "use": "haiku_low",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "L1",
+     "use": "sonnet_low",
+     "size_b": 9,
+     "roles": [
+      "step",
+      "plan",
+      "merge",
+      "check"
+     ],
+     "stand_in_for": "the 9B laptop model"
+    },
+    {
+     "id": "X1",
+     "use": "haiku_low",
+     "size_b": 4,
+     "roles": [
+      "check"
+     ],
+     "stand_in_for": "an other-tier checker phone"
+    },
+    {
+     "id": "helm",
+     "type": "claude_api",
+     "model": "claude-opus-5-5",
+     "effort": "medium",
+     "family": "claude-opus",
+     "tag": "split-loop",
+     "roles": [
+      "plan"
+     ],
+     "simulated": false,
+     "note": "the planner under test in arm C: real Opus, not a stand-in"
+    },
+    {
+     "id": "code",
+     "type": "code",
+     "roles": [
+      "step",
+      "check"
+     ]
+    }
+   ]
+  },
+  "groq_then_claude": {
+   "note": "Free Groq first; when a Groq model runs out its chain hands over to the Claude API (Haiku 5.5, Sonnet 5.5 for the laptop model). Opus 5.5 plans in arm C.",
+   "purpose": "test",
+   "chain_state": "{root}/split/chain-state.json",
+   "templates": {
+    "groq_20b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-20b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
+    },
+    "groq_120b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-120b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
+    },
+    "groq_qwen": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "qwen/qwen3-32b",
+     "family": "qwen",
+     "caps": {
+      "json_schema": false
+     },
+     "headroom": 300,
+     "extra": {
+      "reasoning_effort": "none"
+     }
+    },
+    "haiku_api": {
+     "type": "claude_api",
+     "model": "claude-haiku-5-5",
+     "effort": "low",
+     "family": "claude-haiku",
+     "tag": "split-loop",
+     "simulated": true,
+     "label": "haiku-api"
+    },
+    "sonnet_api": {
+     "type": "claude_api",
+     "model": "claude-sonnet-5-5",
+     "effort": "low",
+     "family": "claude-sonnet",
+     "tag": "split-loop",
+     "simulated": true,
+     "label": "sonnet-api"
+    }
+   },
+   "adapters": [
+    {
+     "id": "V1",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "haiku_api"
+      }
+     ],
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "simulated": true,
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V2",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "haiku_api"
+      }
+     ],
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "simulated": true,
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "V3",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "haiku_api"
+      }
+     ],
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ],
+     "simulated": true,
+     "stand_in_for": "a 2B worker phone"
+    },
+    {
+     "id": "L1",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_120b"
+      },
+      {
+       "use": "sonnet_api"
+      }
+     ],
+     "size_b": 9,
+     "roles": [
+      "step",
+      "plan",
+      "merge",
+      "check"
+     ],
+     "simulated": true,
+     "stand_in_for": "the 9B laptop model"
+    },
+    {
+     "id": "X1",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_qwen"
+      },
+      {
+       "use": "haiku_api"
+      }
+     ],
+     "size_b": 4,
+     "roles": [
+      "check"
+     ],
+     "simulated": true,
+     "stand_in_for": "an other-family checker phone"
+    },
+    {
+     "id": "helm",
+     "type": "claude_api",
+     "model": "claude-opus-5-5",
+     "effort": "medium",
+     "family": "claude-opus",
+     "tag": "split-loop",
+     "roles": [
+      "plan"
+     ],
+     "simulated": false,
+     "note": "the planner under test in arm C: real Opus, not a stand-in"
+    },
+    {
+     "id": "code",
+     "type": "code",
+     "roles": [
+      "step",
+      "check"
+     ]
+    }
+   ]
+  },
+  "local_live_api_plan": {
+   "note": "For real-device batches later: live phones P1-P8 and the laptop model through the laptop app (L1 gate); only the planner (helm, arm C) is Opus 5.5 via the API. Needs the phones up and cfg's go for the batch.",
+   "purpose": "test",
+   "needs_devices": true,
+   "adapters": [
+    {
+     "id": "P1",
+     "type": "phone_llama",
+     "url": "http://127.0.0.1:18091/v1",
+     "model": "local",
+     "family": "qwen",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ]
+    },
+    {
+     "id": "P2",
+     "type": "phone_llama",
+     "url": "http://127.0.0.1:18092/v1",
+     "model": "local",
+     "family": "qwen",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ]
+    },
+    {
+     "id": "P3",
+     "type": "phone_llama",
+     "url": "http://127.0.0.1:18093/v1",
+     "model": "local",
+     "family": "qwen",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ]
+    },
+    {
+     "id": "P4",
+     "type": "phone_llama",
+     "url": "http://127.0.0.1:18094/v1",
+     "model": "local",
+     "family": "qwen",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ]
+    },
+    {
+     "id": "P5",
+     "type": "phone_llama",
+     "url": "http://127.0.0.1:18095/v1",
+     "model": "local",
+     "family": "qwen",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ]
+    },
+    {
+     "id": "P6",
+     "type": "phone_llama",
+     "url": "http://127.0.0.1:18096/v1",
+     "model": "local",
+     "family": "qwen",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ]
+    },
+    {
+     "id": "P7",
+     "type": "phone_llama",
+     "url": "http://127.0.0.1:18097/v1",
+     "model": "local",
+     "family": "qwen",
+     "size_b": 4,
+     "roles": [
+      "step",
+      "check"
+     ]
+    },
+    {
+     "id": "P8",
+     "type": "phone_llama",
+     "url": "http://127.0.0.1:18098/v1",
+     "model": "local",
+     "family": "qwen",
+     "size_b": 2,
+     "roles": [
+      "step",
+      "check"
+     ]
+    },
+    {
+     "id": "L1",
+     "type": "laptop_gate",
+     "url": "http://127.0.0.1:8770",
+     "family": "qwen",
+     "size_b": 9,
+     "roles": [
+      "step",
+      "plan",
+      "merge",
+      "check"
+     ]
+    },
+    {
+     "id": "helm",
+     "type": "claude_api",
+     "model": "claude-opus-5-5",
+     "effort": "medium",
+     "family": "claude-opus",
+     "tag": "split-loop",
+     "roles": [
+      "plan"
+     ],
+     "simulated": false,
+     "note": "the planner under test in arm C: real Opus, not a stand-in"
+    },
+    {
+     "id": "code",
+     "type": "code",
+     "roles": [
+      "step",
+      "check"
+     ]
+    }
+   ]
   }
  }
 }

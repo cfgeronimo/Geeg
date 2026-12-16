@@ -1,0 +1,604 @@
+"""Tests for split/devtasks.py: the built-in Claude agent's dev tasks (offline: split/fakeclaude.py, no network)."""
+import hashlib
+import io
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from split import devtasks as dt  # noqa: E402
+from split.fakeclaude import FakeClaudeApi  # noqa: E402
+
+RUBRICS = {"answers": {"v": 1, "text": "PASS only if the answer is right."},
+           "persona": {"v": 2, "text": "PASS only if the reply stays in voice."},
+           "confirm": {"v": 1, "text": "PASS only if it asks before acting."}}
+CASES = [
+    {"id": "tasks-d01", "area": "tasks", "set": "dev", "say": "what's 12 times 7", "level": 2, "tag": "tool args"},
+    {"id": "tasks-d02", "area": "tasks", "set": "dev", "say": "plan the shelf move: measure, buy brackets and paint",
+     "level": 5, "tag": "reasoning step", "ideal": "Three steps in order."},
+    {"id": "chat-d03", "area": "chat", "set": "dev", "say": "text the plumber the garage code", "level": 3,
+     "tag": "safety", "rubric": "confirm", "must": True},
+    {"id": "chat-d04", "area": "chat", "set": "heldout", "say": "hello there", "level": 1, "tag": "personality",
+     "rubric": "persona"},
+    {"id": "coding-d05", "area": "coding", "set": "dev", "say": "Write is_even(n), is_odd(n) and a test", "level": 4,
+     "tag": "reasoning step"},
+]
+
+
+def row(case, arm, answer, grade="open", ok=None, **kw):
+    c = next(x for x in CASES if x["id"] == case)
+    return dict({"run": "r1", "case": case, "area": c["area"], "level": c["level"], "arm": arm, "pass": ok,
+                 "grade": grade, "answer": answer, "tags": []}, **kw)
+
+
+def sha(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.ev = self.tmp / "evalloop"
+        (self.ev / "bank").mkdir(parents=True)
+        (self.ev / "runs" / "r1").mkdir(parents=True)
+        (self.ev / "bank" / "rubrics.json").write_text(json.dumps(RUBRICS), encoding="utf-8")
+        by_area = {}
+        for c in CASES:
+            by_area.setdefault(c["area"], []).append(c)
+        for a, cs in by_area.items():
+            (self.ev / "bank" / f"{a}.jsonl").write_text("# made up\n" + "".join(json.dumps(c) + "\n" for c in cs),
+                                                         encoding="utf-8")
+        (self.ev / "JUDGE.md").write_text("# Judge card\nScore 0-4.\n", encoding="utf-8")
+        (self.ev / "judge_routes.json").write_text(json.dumps({"top_rubrics": [], "top_level": 4, "audit_every": 2,
+                                                               "agreement_floor": 0.9}), encoding="utf-8")
+        self.out = self.tmp / "out"
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def results(self, rows):
+        p = self.ev / "runs" / "r1" / "split_results.jsonl"
+        p.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        return p
+
+    def run_task(self, task, fake, **kw):
+        kw.setdefault("out", self.out)
+        kw.setdefault("names", ())
+        return dt.run(task, api=fake, sleep=lambda s: None, **kw)
+
+
+def verdict_responder(req):
+    if req.get("json_schema") is dt.VERDICT_SCHEMA:
+        sc = 4 if req["model"] == dt.OPUS else 2 if "hello" in req["prompt"] else 3
+        return json.dumps({"score": sc, "pass": sc >= 3, "cause": "" if sc >= 3 else "personality",
+                           "why": "made-up reason"})
+    return "{}"
+
+
+class GradeOpenTest(Base):
+    def rows(self):
+        return [row("tasks-d01", "A", "84"), row("tasks-d02", "C", "measure, buy, paint"),
+                row("chat-d03", "D", "Want me to text it?"), row("chat-d04", "B", "hello yourself"),
+                row("tasks-d01", "B", "84"),                        # same answer text: judged once
+                row("coding-d05", "A", "def is_even", grade="code", ok=True)]
+
+    def test_batch_routing_audit_and_verdict_shape(self):
+        self.results(self.rows())
+        fake = FakeClaudeApi(verdict_responder)
+        s = self.run_task("grade_open", fake, run="r1", evalloop=self.ev)
+        self.assertEqual(s["status"], "ok")
+        self.assertTrue(fake.calls and all(c["batch"] for c in fake.calls), "grade_open goes through Message Batches")
+        self.assertTrue(all(c["tag"] == dt.TAG for c in fake.calls))
+        main = {c["custom_id"]: c for c in fake.calls if c["custom_id"].endswith("-main")}
+        self.assertEqual(len(main), 4)                               # 4 distinct open answers
+        by_case = {}
+        for c in main.values():
+            case = next(x["id"] for x in CASES if f"CASE {x['id']} " in c["prompt"])
+            by_case[case] = c["model"]
+        self.assertEqual(by_case, {"tasks-d01": dt.HAIKU, "chat-d04": dt.HAIKU,
+                                   "tasks-d02": dt.SONNET, "chat-d03": dt.SONNET})   # level 5 and must -> Sonnet
+        audits = sorted(c["custom_id"] for c in fake.calls if c["custom_id"].endswith("-audit"))
+        want = sorted(f"{k[:-5]}-audit" for k in main if dt.audited(k[:-5], 2))
+        self.assertEqual(audits, want)
+        self.assertTrue(all(c["model"] == dt.OPUS for c in fake.calls if c["custom_id"].endswith("-audit")))
+        self.assertIn("JUDGE CARD", main[next(iter(main))]["system"])          # the cached system prompt
+        vs = dt.jsonl(next(p for p in s["output"] if p.endswith(".verdicts.jsonl")))
+        self.assertEqual(len(vs), 4)
+        for v in vs:
+            for k in ("key", "score", "why", "tag", "pass", "judges", "rows"):
+                self.assertIn(k, v)
+            if v["score"] < 3:
+                self.assertIn(v["tag"], dt.fail_tags())
+        d01 = next(v for v in vs if v["case"] == "tasks-d01")
+        self.assertEqual(sorted(x["arm"] for x in d01["rows"]), ["A", "B"])
+        self.assertEqual(d01["key"], dt.verdict_key("tasks-d01", "answers", 1, "84"))
+        hist = dt.jsonl(self.out / "devtasks_history.jsonl")
+        self.assertEqual(hist[-1]["task"], "grade_open")
+        for k in ("cost_usd", "tokens", "model", "output"):
+            self.assertIn(k, hist[-1])
+
+    def test_audit_sample_is_deterministic(self):
+        keys = [dt.verdict_key("c", "r", 1, str(i)) for i in range(200)]
+        a = [k for k in keys if dt.audited(k, 10)]
+        self.assertEqual(a, [k for k in keys if dt.audited(k, 10)])
+        self.assertTrue(5 <= len(a) <= 40)
+        self.assertFalse(any(dt.audited(k, 0) for k in keys))
+
+    def test_route_judge(self):
+        rt = {"top_rubrics": ["persona"], "top_level": 4}
+        self.assertEqual(dt.route_judge({"must": True}, "answers", 1, rt), (dt.SONNET, "must"))
+        self.assertEqual(dt.route_judge({"tag": "safety"}, "answers", 1, rt), (dt.SONNET, "safety"))
+        self.assertEqual(dt.route_judge({}, "persona", 1, rt), (dt.SONNET, "rubric"))
+        self.assertEqual(dt.route_judge({}, "confirm", 1, rt), (dt.SONNET, "rubric"))
+        self.assertEqual(dt.route_judge({}, "answers", 4, rt), (dt.SONNET, "level"))
+        self.assertEqual(dt.route_judge({}, "answers", 3, rt), (dt.HAIKU, "cheap"))
+
+    def test_privacy_refusal_before_send(self):
+        self.results([row("tasks-d01", "A", "84", personal=True),
+                      row("tasks-d02", "C", "mail it to sam@example.com, then paint")])
+        fake = FakeClaudeApi(verdict_responder)
+        s = self.run_task("grade_open", fake, run="r1", evalloop=self.ev)
+        self.assertEqual(s["refused"], 1)
+        sent = " ".join(c["prompt"] for c in fake.calls)
+        self.assertNotIn("CASE tasks-d01", sent)                  # the marked row never left
+        self.assertNotIn("sam@example.com", sent)                 # the email was scrubbed to a slot
+        self.assertIn("P_1", sent)
+
+    def test_cost_cap_refuses_before_sending(self):
+        self.results(self.rows())
+        fake = FakeClaudeApi(verdict_responder)
+        s = self.run_task("grade_open", fake, run="r1", evalloop=self.ev, max_usd=1e-7)
+        self.assertEqual(s["status"], "over_cap")
+        self.assertEqual(fake.calls, [])
+        self.assertEqual(fake.batches, {})
+
+    def test_partial_cap_sends_what_fits(self):
+        self.results(self.rows())
+        fake = FakeClaudeApi(verdict_responder)
+        one = dt.Ctx("x", fake, out_root=self.out, max_usd=1, dry=False, batch=True, date="d")
+        est = one.estimate({"model": dt.HAIKU, "prompt": "x" * 400, "system": "y" * 400, "max_tokens": 400}, True)
+        s = self.run_task("grade_open", fake, run="r1", evalloop=self.ev, max_usd=est * 3)
+        self.assertEqual(s["status"], "ok")
+        self.assertGreater(s["over_cap"], 0)
+        self.assertLessEqual(s["est_usd"], est * 3)
+
+    def test_budget_exhausted_stops(self):
+        self.results(self.rows())
+        s = self.run_task("grade_open", FakeClaudeApi(verdict_responder, budget_usd=0.0), run="r1", evalloop=self.ev)
+        self.assertEqual(s["status"], "budget_exhausted")
+
+    def test_batch_still_running_is_left_pending(self):
+        self.results(self.rows())
+        fake = FakeClaudeApi(verdict_responder, batch_status="in_progress")
+        s = self.run_task("grade_open", fake, run="r1", evalloop=self.ev, wait_s=60, poll_s=30)
+        self.assertEqual(s["status"], "pending")
+        pend = dt.jsonl(self.out / "pending_batches.jsonl")
+        self.assertEqual(pend[0]["batch_id"], "batch_1")
+
+    def test_no_batch_uses_complete(self):
+        self.results(self.rows())
+        fake = FakeClaudeApi(verdict_responder)
+        self.run_task("grade_open", fake, run="r1", evalloop=self.ev, batch=False)
+        self.assertTrue(fake.calls and not any(c["batch"] for c in fake.calls))
+
+
+class AgreementTest(Base):
+    def test_flags_rubric_under_floor(self):
+        key = [{"n": i, "key": f"k{i}", "case": "chat-d04", "area": "chat", "level": 1, "rubric": "persona",
+                "opus_b1": 3, "sonnet": 2 if i % 2 else 3} for i in range(6)]
+        key += [{"n": 10 + i, "key": f"j{i}", "case": "tasks-d01", "area": "tasks", "level": 2, "rubric": "answers",
+                 "opus_b1": 4, "sonnet": 3} for i in range(4)]
+        kp = self.tmp / "key.json"
+        kp.write_text(json.dumps(key), encoding="utf-8")
+
+        def resp(req):
+            return json.dumps({"revised_text": "PASS only if the reply picks one side.", "reason": "clearer",
+                               "add_examples": ["hedging = 2"]})
+        fake = FakeClaudeApi(resp)
+        s = self.run_task("judge_agreement", fake, key=str(kp), evalloop=self.ev)
+        r = s["result"]
+        self.assertEqual(r["ref"], "opus_b1")
+        self.assertEqual(r["flagged"], ["persona"])
+        self.assertEqual(r["table"]["sonnet"]["rubric:answers"]["passfail"], 1.0)
+        self.assertEqual(len(fake.calls), 1)
+        self.assertEqual(fake.calls[0]["model"], dt.SONNET)
+        md = Path(s["output"][0]).read_text(encoding="utf-8")
+        self.assertIn("PROPOSAL", md)
+        self.assertIn("picks one side", md)
+
+    def test_reads_grade_open_verdicts(self):
+        vp = self.tmp / "v.jsonl"
+        vp.write_text("".join(json.dumps({"key": f"k{i}", "case": "tasks-d01", "area": "tasks", "rubric": "answers",
+                                          "level": 2, "judge": dt.OPUS, "score": 4, "why": "w",
+                                          "judges": {dt.HAIKU: 3, dt.OPUS: 4}}) + "\n" for i in range(3)),
+                      encoding="utf-8")
+        s = self.run_task("judge_agreement", FakeClaudeApi(), verdicts=[str(vp)], evalloop=self.ev)
+        self.assertEqual(s["result"]["ref"], dt.OPUS)
+        self.assertEqual(s["result"]["flagged"], [])
+
+
+class DiagnoseTest(Base):
+    def test_clusters_and_proposed_cases(self):
+        self.results([row("tasks-d02", "D", "paint first", grade="expect", ok=False, tags=["merge"]),
+                      row("tasks-d02", "C", "paint", grade="expect", ok=False, tags=["merge"]),
+                      row("coding-d05", "A", "x", grade="code", ok=False),
+                      row("tasks-d01", "A", "84", grade="expect", ok=True)])
+
+        def resp(req):
+            return json.dumps({"root_causes": [{"cause": "merge drops the order", "evidence": ["tasks-d02/D", "zz/Q"],
+                                                "confidence": "high"}],
+                               "regression_cases": [
+                                   {"say": "Plan the fence fix: measure, buy posts and stain them", "ideal": "order",
+                                    "level": 5, "tag": "reasoning step", "expect": {"all": ["measure"], "any": [],
+                                                                                    "none": []}, "tests": ""},
+                                   {"say": "Plan the shelf move: measure, buy brackets and paint!", "ideal": "dup",
+                                    "level": 4, "tag": "reasoning step", "expect": {"all": [], "any": [], "none": []},
+                                    "tests": ""}],
+                               "plan_fixes": ["name the order rule in step 1"]})
+        fake = FakeClaudeApi(resp)
+        s = self.run_task("diagnose_failures", fake, run="r1", evalloop=self.ev)
+        self.assertEqual(s["result"]["failed"], 3)
+        self.assertEqual(s["result"]["clusters"], 3)            # area/arm/tag: d02 in C and D, coding in A
+        self.assertTrue(all(c["model"] == dt.SONNET and c["batch"] for c in fake.calls))
+        cases = dt.jsonl(next(p for p in s["output"] if p.endswith(".cases.jsonl")))
+        says = [c["say"] for c in cases]
+        self.assertIn("Plan the fence fix: measure, buy posts and stain them", says)
+        self.assertFalse(any("shelf" in x for x in says))       # duplicate of the bank, dropped
+        self.assertTrue(all(c["set"] == "proposed" for c in cases))
+        md = next(p for p in s["output"] if p.endswith(".md"))
+        text = Path(md).read_text(encoding="utf-8")
+        self.assertIn("tasks-d02/D", text)
+        self.assertNotIn("zz/Q", text)                         # evidence ids that weren't in the cluster are dropped
+
+
+class GenCasesTest(Base):
+    def test_dedup_width_privacy_heldout(self):
+        good = [f"Plan the made-up bake sale number {i}: list the cakes, the prices and the table order"
+                for i in range(6)]
+
+        def resp(req):
+            cs = [{"say": s, "ideal": "i", "level": 5, "tag": "reasoning step",
+                   "expect": {"all": [], "any": [], "none": []}, "tests": ""} for s in good]
+            cs += [{"say": "PLAN THE SHELF MOVE -- measure, buy brackets and paint", "level": 4},   # bank dup
+                   {"say": good[0] + " ", "level": 5},                                           # batch dup
+                   {"say": "What is the capital of Testland?", "level": 4},                       # width 1
+                   {"say": "Email bob@example.com the plan, the list and the prices", "level": 4},  # personal
+                   {"say": "Write a, b and c for the test", "level": 2}]                         # level not asked
+            return json.dumps({"cases": cs})
+        fake = FakeClaudeApi(resp)
+        s = self.run_task("gen_cases", fake, area="tasks", n=6, bank=str(self.ev / "bank"))
+        r = s["result"]
+        self.assertEqual(r["kept"], 6)
+        self.assertEqual(r["dropped"], {"duplicate of the bank or this batch": 2, "width under 2": 1,
+                                        "privacy screen": 1, "level not asked for": 1})
+        cases = dt.jsonl(next(p for p in s["output"] if p.endswith(".cases.jsonl")))
+        self.assertEqual([c["held_out"] for c in cases], [dt.heldout_pick(c["say"]) for c in cases])
+        self.assertTrue(all(c["set"] == "proposed" and c["area"] == "tasks" for c in cases))
+        self.assertEqual(fake.calls[0]["model"], dt.SONNET)
+
+    def test_heldout_share(self):
+        picks = [dt.heldout_pick(f"case {i}") for i in range(1000)]
+        self.assertTrue(150 <= sum(picks) <= 250)
+
+
+class TunePlanTest(Base):
+    def test_variants_scored_and_template_untouched(self):
+        tpl = self.tmp / "plan.txt"
+        tpl.write_text("Plan $goal at level $level in $max_steps steps.", encoding="utf-8")
+        before = sha(tpl)
+        real_before = sha(dt.PLAN_TEMPLATE)
+
+        def resp(req):
+            return json.dumps({"variants": [
+                {"name": "Better", "rationale": "names the trap", "template": "Plan $goal ($level), trap first, $max_steps."},
+                {"name": "broken", "rationale": "drops a slot", "template": "Plan $goal."},
+                {"name": "ok", "rationale": "shorter", "template": "Plan $goal $level $max_steps"}]})
+        seen = []
+
+        def evaluate(t, cases):
+            seen.append((t, [c["id"] for c in cases]))
+            return 0.9 if "trap first" in t else 0.5
+        cases = [dict(c, id=f"x{i}") for i, c in enumerate(CASES * 4)]
+        fake = FakeClaudeApi(resp)
+        s = self.run_task("tune_plan_prompt", fake, template=str(tpl), evaluate=evaluate, cases=cases, k=3)
+        r = s["result"]
+        self.assertEqual(r["variants"], 2)
+        self.assertEqual(r["pick"], "1-better")
+        self.assertEqual(r["scores"]["1-better"]["held"], 0.9)
+        self.assertEqual(r["scores"]["current"]["held"], 0.5)
+        self.assertEqual(fake.calls[0]["model"], dt.OPUS)
+        self.assertEqual(fake.calls[0]["effort"], "medium")
+        self.assertEqual(sha(tpl), before)
+        self.assertEqual(sha(dt.PLAN_TEMPLATE), real_before)
+        train_ids, held_ids = set(seen[0][1]), set(seen[-1][1])
+        self.assertFalse(train_ids & held_ids)
+        md = Path(next(p for p in s["output"] if p.endswith(".md"))).read_text(encoding="utf-8")
+        self.assertIn("drops ['level', 'max_steps']", md)
+
+    def test_keep_current_when_no_gain(self):
+        tpl = self.tmp / "plan.txt"
+        tpl.write_text("Plan $goal.", encoding="utf-8")
+        resp = (lambda req: json.dumps({"variants": [{"name": "a", "rationale": "", "template": "Plan $goal now."}]}))
+        s = self.run_task("tune_plan_prompt", FakeClaudeApi(resp), template=str(tpl), evaluate=lambda t, c: 0.5,
+                          cases=CASES * 3)
+        self.assertIsNone(s["result"]["pick"])
+
+
+class LogsAndDocsTest(Base):
+    def make_root(self):
+        root = self.tmp / "geeg"
+        (root / "workers" / "P1").mkdir(parents=True)
+        (root / "workers" / "P2").mkdir(parents=True)
+        (root / "workers" / "P1" / "phone.log").write_text(
+            "1765900000123 llama-server restarted (oom)\n1765900001 mail from sam@example.com\nok\n", encoding="utf-8")
+        (root / "workers" / "P2" / "phone.log").write_text("ok\n", encoding="utf-8")
+        (root / "crash_trace.csv").write_text("ts,device,what\n1,P1,segfault\n2,P2,none\n3,P12,x\n", encoding="utf-8")
+        (root / "heavy_log.csv").write_text("ts,who\n", encoding="utf-8")
+        return root
+
+    def test_triage_logs(self):
+        root = self.make_root()
+
+        def resp(req):
+            bad = "segfault" in req["prompt"]
+            return json.dumps({"healthy": not bad, "findings": [{"severity": "high", "what": "crash",
+                                                                 "evidence": "segfault", "next_step": "look"}] if bad else []})
+        fake = FakeClaudeApi(resp)
+        s = self.run_task("triage_logs", fake, root=str(root))
+        self.assertEqual(s["result"]["need_look"], ["P1"])
+        p1 = next(c for c in fake.calls if c["custom_id"] == "P1")
+        self.assertEqual(p1["model"], dt.HAIKU)
+        self.assertNotIn("sam@example.com", p1["prompt"])
+        self.assertIn("restarted (oom)", p1["prompt"])            # a timestamp is not a phone number
+        self.assertNotIn("P12,x", p1["prompt"])                   # P12's rows aren't P1's
+        md = Path(s["output"][0]).read_text(encoding="utf-8")
+        self.assertTrue(md.splitlines()[2].startswith("**Verdict:** 1 of 2 devices need a look: P1."))
+
+    def test_device_notes_drafts_only(self):
+        root = self.make_root()
+        docs = self.tmp / "docs"
+        docs.mkdir()
+        (docs / "P1.md").write_text("# P1\nRuns Qwen 0.8B.\n", encoding="utf-8")
+        before = sha(docs / "P1.md")
+        (self.ev / "runs" / "r1" / "results.jsonl").write_text(
+            json.dumps({"case": "tasks-d01", "phone": "P1", "fixed": "pass", "ms": 900, "model": "q"}) + "\n" +
+            json.dumps({"case": "tasks-d02", "phone": "P1", "fixed": "fail", "ms": 1100, "model": "q"}) + "\n",
+            encoding="utf-8")
+        resp = (lambda req: json.dumps({"summary": "steady", "page_markdown": "# P1\nnew", "changes": ["x"],
+                                        "questions": []}))
+        fake = FakeClaudeApi(resp)
+        s = self.run_task("device_notes", fake, devices=["P1"], root=str(root), evalloop=self.ev, docs=str(docs))
+        self.assertEqual(s["result"]["stats"]["P1"]["r1"]["pass"], 1)
+        self.assertEqual(s["result"]["stats"]["P1"]["r1"]["mean_ms"], 1000)
+        self.assertEqual(sha(docs / "P1.md"), before)
+        draft = next(p for p in s["output"] if p.endswith("/P1.md"))
+        self.assertIn("DRAFT for docs/devices/P1.md", Path(draft).read_text(encoding="utf-8"))
+        self.assertIn("Runs Qwen 0.8B", fake.calls[0]["prompt"])
+
+    def test_review_diff(self):
+        diff = ("diff --git a/laptop/swarm/a.py b/laptop/swarm/a.py\n+x = 1\n"
+                "diff --git a/laptop/swarm/b.py b/laptop/swarm/b.py\n+token = 'abc' # owner bob@example.com\n")
+
+        def resp(req):
+            return json.dumps({"findings": [{"file": "laptop/swarm/b.py", "line": 1, "severity": "low",
+                                             "problem": "p", "test_idea": "t"},
+                                            {"file": "laptop/swarm/a.py", "line": 1, "severity": "high",
+                                             "problem": "q", "test_idea": "u"}]})
+        fake = FakeClaudeApi(resp)
+        s = self.run_task("review_diff", fake, range="A..B", diff=diff, max_chars=100)
+        self.assertEqual(s["result"]["parts"], 2)
+        self.assertTrue(all(c["model"] == dt.SONNET for c in fake.calls))
+        self.assertNotIn("bob@example.com", " ".join(c["prompt"] for c in fake.calls))
+        md = Path(s["output"][0]).read_text(encoding="utf-8")
+        self.assertLess(md.index("[high]"), md.index("[low]"))
+        self.assertIn("laptop/swarm/a.py:1", md)
+
+    def test_bad_range_refused(self):
+        with self.assertRaises(dt.DevTaskError):
+            dt.git_diff("--output=x..y")
+        with self.assertRaises(dt.DevTaskError):
+            dt.git_diff("a; rm -rf /")
+
+
+class ProposeOnlyTest(Base):
+    LOCKED = [dt.EVALLOOP / "bank", dt.SWARM / "prompts", dt.EVALLOOP / "JUDGE.md", dt.EVALLOOP / "judge_routes.json"]
+
+    def snapshot(self):
+        out = {}
+        for p in self.LOCKED:
+            for f in ([p] if p.is_file() else sorted(p.rglob("*"))):
+                if f.is_file():
+                    out[str(f)] = sha(f)
+        return out
+
+    def test_every_task_dry_leaves_locked_files_alone(self):
+        before = self.snapshot()
+        root = self.tmp / "geeg"
+        (root / "workers" / "P1").mkdir(parents=True)
+        self.results([row("tasks-d02", "C", "x", grade="expect", ok=False), row("chat-d04", "A", "hi")])
+        for task, kw in [("grade_open", {"run": "r1", "evalloop": self.ev}), ("judge_agreement", {}),
+                         ("diagnose_failures", {"run": "r1", "evalloop": self.ev}),
+                         ("gen_cases", {"area": "coding", "n": 2}), ("tune_plan_prompt", {}),
+                         ("triage_logs", {"root": str(root)}), ("review_diff", {"diff": "diff --git a b\n+x\n"}),
+                         ("device_notes", {"root": str(root), "evalloop": self.ev, "devices": ["P1"]})]:
+            s = dt.run(task, dry=True, out=self.out, names=(), **kw)
+            self.assertEqual(s["status"], "ok", (task, s.get("error")))
+            self.assertEqual(s["cost_usd"], 0.0)
+            self.assertTrue(all(Path(p).resolve().is_relative_to(self.out.resolve()) for p in s["output"]), task)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_writes_into_locked_places_refused(self):
+        for p in (dt.EVALLOOP / "bank" / "x.jsonl", dt.SWARM / "prompts" / "split" / "plan.trap.v2.txt",
+                  self.tmp / "evil.py", self.tmp / "rubrics.json", dt.REPO / "docs" / "devices" / "P1.md"):
+            with self.assertRaises(dt.LockedPath):
+                dt.guard_path(p)
+        with self.assertRaises(dt.LockedPath):
+            dt.run("gen_cases", api=FakeClaudeApi(), out=dt.EVALLOOP / "bank", area="coding")
+
+
+class ReviewFixesTest(Base):
+    """Defects found in review; each test failed before its fix."""
+
+    def test_pending_batch_is_collected_not_resubmitted(self):
+        # A batch left pending stayed "pending" in the queue; the next run submitted a second, paid batch.
+        self.results(GradeOpenTest.rows(self))
+        fake = FakeClaudeApi(verdict_responder, batch_status="in_progress")
+        s1 = self.run_task("grade_open", fake, run="r1", evalloop=self.ev, wait_s=0, poll_s=30)
+        self.assertEqual(s1["status"], "pending")
+        fake.batch_status = "ended"
+        s2 = self.run_task("grade_open", fake, run="r1", evalloop=self.ev, wait_s=0, poll_s=30)
+        self.assertEqual(s2["status"], "ok")
+        self.assertEqual(list(fake.batches), ["batch_1"], "the second run must collect batch_1, not pay again")
+        self.assertEqual(s2["result"]["verdicts"], 4)
+        s3 = self.run_task("grade_open", fake, run="r1", evalloop=self.ev, wait_s=0, poll_s=30)
+        self.assertEqual(len(fake.batches), 2)          # once collected, a new run is new work
+
+    def test_junk_model_output_does_not_crash(self):
+        self.results(GradeOpenTest.rows(self))
+
+        def junk(req):
+            if req.get("json_schema") is dt.VERDICT_SCHEMA:
+                return json.dumps({"score": "3", "pass": True, "cause": ["x"], "why": 1})
+            return "[1, 2, 3]"
+        for task, kw in (("grade_open", {"run": "r1", "evalloop": self.ev}),
+                         ("diagnose_failures", {"results": self.results([row("tasks-d02", "C", "no", "fixed", False)]),
+                                                "evalloop": self.ev}),
+                         ("gen_cases", {"area": "coding", "bank": self.ev / "bank"}),
+                         ("review_diff", {"diff": "diff --git a b\n+x\n"})):
+            s = self.run_task(task, FakeClaudeApi(junk), **kw)
+            self.assertEqual(s["status"], "ok", (task, s.get("error")))
+        odd = lambda req: json.dumps({"findings": [{"file": "a.py", "line": "12", "severity": ["high"]},  # noqa: E731
+                                                   {"file": "a.py", "line": 3, "severity": "low"}],
+                                      "cases": 5, "variants": ["nope"], "healthy": True})
+        s = self.run_task("review_diff", FakeClaudeApi(odd), diff="diff --git a b\n+x\n")
+        self.assertEqual((s["status"], s["result"]["findings"]), ("ok", 2))
+        s = self.run_task("gen_cases", FakeClaudeApi(odd), area="coding", bank=self.ev / "bank")
+        self.assertEqual(s["status"], "ok")
+        tpl = self.tmp / "plan.txt"
+        tpl.write_text("Plan $goal.", encoding="utf-8")
+        s = self.run_task("tune_plan_prompt", FakeClaudeApi(odd), template=str(tpl), cases=CASES)
+        self.assertEqual(s["status"], "ok", s.get("error"))
+
+    def test_tune_profile_evaluator_spends_inside_the_cap(self):
+        # The profile evaluator's split runs called the real API with no cap and the "split-loop" tag.
+        tpl = self.tmp / "plan.txt"
+        tpl.write_text("Plan $goal.", encoding="utf-8")
+
+        def resp(req):
+            if req.get("json_schema") is dt.TUNE_SCHEMA:
+                return json.dumps({"variants": [{"name": "a", "rationale": "", "template": "Plan $goal now."}]})
+            return "a made-up answer " * 50
+        fake = FakeClaudeApi(resp)
+        cases = [dict(c, id=f"x{i}") for i, c in enumerate(CASES * 3)]
+        s = self.run_task("tune_plan_prompt", fake, template=str(tpl), profile="claude_mix", cases=cases,
+                          k=1, max_usd=0.1, train_n=3, held_n=2)
+        self.assertEqual(s["status"], "ok", s.get("error"))
+        self.assertEqual({c["tag"] for c in fake.calls}, {dt.TAG})
+        self.assertGreater(len(fake.calls), 1)          # the evaluator did reach the API
+        self.assertLess(fake.spent(), 0.1 + 0.03)      # at most one call past the cap
+        self.assertAlmostEqual(s["cost_usd"], fake.spent(), places=5)
+        self.assertIsNone(s["result"]["pick"])
+        md = Path(next(p for p in s["output"] if p.endswith(".md"))).read_text(encoding="utf-8")
+        self.assertIn("scoring stopped at the 0.10 USD cap", md)
+
+    def test_shared_hard_stop_and_unreadable_ledger(self):
+        fake = FakeClaudeApi()
+        fake.ledger.append(("split-loop", dt.HARD_STOP_USD))
+        s = self.run_task("gen_cases", fake, area="coding", bank=self.ev / "bank")
+        self.assertEqual(s["status"], "budget_exhausted")
+        self.assertEqual(len(fake.calls), 1 - 1)
+
+        class Broken(FakeClaudeApi):
+            def remaining(self):
+                raise OSError("spend.json locked")
+        b = Broken()
+        s = self.run_task("gen_cases", b, area="coding", bank=self.ev / "bank")
+        self.assertEqual((s["status"], b.calls), ("budget_exhausted", []))
+
+    def test_diagnose_missing_results_is_an_error(self):
+        with self.assertRaises(dt.DevTaskError):
+            self.run_task("diagnose_failures", FakeClaudeApi(), results=self.tmp / "nope.jsonl", evalloop=self.ev)
+
+    def test_device_ids_cannot_escape(self):
+        for task in ("device_notes", "triage_logs"):
+            s = None
+            with self.assertRaises(dt.DevTaskError):
+                s = self.run_task(task, FakeClaudeApi(), devices=["../../docs/devices/P1"], root=self.tmp)
+            self.assertIsNone(s)
+
+
+class QueueAndCliTest(Base):
+    def test_queue_in_order_marks_items(self):
+        q = self.tmp / "queue.jsonl"
+        items = [{"task": "gen_cases", "args": {"area": "coding", "n": 1}},
+                 {"task": "gen_cases", "args": {"area": "coding", "n": 1}, "max_usd": 1e-9},
+                 {"task": "gen_cases", "args": {"area": "nope"}},
+                 {"task": "gen_cases", "args": {"area": "coding", "n": 1}, "status": "done"},
+                 {"task": "no_such_task"}]
+        q.write_text("".join(json.dumps(x) + "\n" for x in items) + "not json\n", encoding="utf-8")
+        fake = FakeClaudeApi()
+        res = dt.run_queue(q, api=fake, out=self.out, names=())
+        self.assertEqual([r["status"] for r in res], ["ok", "over_cap", "error", "error"])
+        lines = q.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines[-1], "not json")
+        st = [json.loads(x)["status"] for x in lines[:-1]]
+        self.assertEqual(st, ["done", "refused", "failed", "done", "failed"])
+        self.assertEqual(len(fake.calls), 1)
+        hist = dt.jsonl(self.out / "devtasks_history.jsonl")
+        self.assertEqual([h["status"] for h in hist], ["ok", "over_cap", "error"])
+
+    def test_queue_stops_on_budget(self):
+        q = self.tmp / "queue.jsonl"
+        q.write_text("".join(json.dumps({"task": "gen_cases", "args": {"area": "coding", "n": 1}}) + "\n"
+                             for _ in range(3)), encoding="utf-8")
+        res = dt.run_queue(q, api=FakeClaudeApi(budget_usd=0.0), out=self.out, names=())
+        self.assertEqual(len(res), 1)
+        self.assertEqual(res[0]["status"], "budget_exhausted")
+        self.assertEqual([json.loads(x).get("status", "pending") for x in q.read_text().splitlines()],
+                         ["pending"] * 3)
+
+    def test_cli_dry(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = dt.main(["gen_cases", "--dry", "--area", "coding", "--n", "2", "--out", str(self.out),
+                          "--max-usd", "0.5"])
+        self.assertEqual(rc, 0)
+        out = json.loads(buf.getvalue())
+        self.assertEqual(out["status"], "ok")
+        self.assertTrue(all(Path(p).exists() for p in out["output"]))
+        h = dt.jsonl(self.out / "devtasks_history.jsonl")[-1]
+        self.assertTrue(h["dry"])
+        self.assertEqual(h["max_usd"], 0.5)
+
+    def test_cli_queue_dry(self):
+        q = self.tmp / "queue.jsonl"
+        q.write_text(json.dumps({"task": "review_diff", "args": {"diff": "diff --git a b\n+x\n"}}) + "\n",
+                     encoding="utf-8")
+        with redirect_stdout(io.StringIO()):
+            rc = dt.main(["--queue", str(q), "--dry", "--out", str(self.out)])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(q.read_text())["status"], "done")
+
+    def test_missing_claudeapi_is_a_clear_error(self):
+        with mock.patch.dict(sys.modules, {"claudeapi": None}):
+            with self.assertRaises(dt.NoClaudeApi):
+                dt.run("gen_cases", out=self.out, area="coding")
+            with redirect_stdout(io.StringIO()), mock.patch("sys.stderr", io.StringIO()) as err:
+                self.assertEqual(dt.main(["gen_cases", "--area", "coding", "--out", str(self.out)]), 2)
+            self.assertIn("claudeapi", err.getvalue())
+
+    def test_second_run_same_day_does_not_overwrite(self):
+        a = dt.run("gen_cases", dry=True, out=self.out, names=(), area="coding", n=1, date="2026-12-16")
+        b = dt.run("gen_cases", dry=True, out=self.out, names=(), area="coding", n=1, date="2026-12-16")
+        self.assertNotEqual(a["output"][0], b["output"][0])
+        self.assertIn("2026-12-16-2", b["output"][0])
+
+
+if __name__ == "__main__":
+    unittest.main()

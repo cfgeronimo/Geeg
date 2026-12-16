@@ -9,6 +9,8 @@ The adapters:
     OpenAICompat  any OpenAI-style /chat/completions server: the phones' llama-server (P1..P8 on
                   127.0.0.1:18091-18098), Groq's free tier and other relays. Counts requests per model per day
                   and stops at the daily cap; a 429 pauses it.
+    ClaudeApi     Claude through the laptop's claudeapi module (cfg's dev credit, cost "paid_dev"): test loops and
+                  dev tasks only. The module keeps the key and the spend ledger; this adapter never sees a key.
     ClaudeCli     Claude on cfg's own plan through a hidden `claude -p`, with helm.py's safety flags (no API key,
                   no tools, no connectors, no saved session, empty working folder, no console window).
     LaptopGate    the laptop model (L1), only through the laptop app (:8770), never its llama-server (:8091).
@@ -46,7 +48,9 @@ from . import contract
 HERE = Path(__file__).resolve().parent
 DEFAULT_CONFIG = HERE / "adapters.json"
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0          # CREATE_NO_WINDOW
-COSTS = ("free_local", "free_cloud", "plan_capped", "paid")
+COSTS = ("free_local", "free_cloud", "plan_capped", "paid_dev", "paid")
+# paid_dev: cfg's Claude API development credit. Allowed in the test loop and dev tasks; refused for real requests
+# unless cfg picks it (ClaudeApi(dev_ok=True), a profile with "purpose": "test", or GEEG_PAID_DEV=1).
 ROLES = ("step", "plan", "check", "merge")
 LAPTOP_MODEL_PORT = 8091            # the laptop 9B's own llama-server: refused for every adapter (only :8770 may call it)
 _LOCK = threading.Lock()
@@ -526,6 +530,102 @@ class ClaudeCli(Adapter):
                            seconds=seconds)
 
 
+# ---------- Claude through the API (cfg's dev credit) ----------
+class PaidDevRefused(AdapterError):
+    """A paid_dev adapter was asked outside a test loop or dev task, and cfg did not pick it."""
+
+
+def load_claudeapi():
+    """The laptop's claudeapi module (imported lazily: it may not be installed). Raises AdapterError if absent."""
+    try:
+        return importlib.import_module("claudeapi")
+    except ImportError:
+        parent = str(HERE.parent)
+        if parent not in sys.path:
+            sys.path.append(parent)
+        try:
+            return importlib.import_module("claudeapi")
+        except ImportError as e:
+            raise AdapterError("the claudeapi module is not installed on this laptop (laptop/swarm/claudeapi.py); "
+                               "Claude API adapters can't run") from e
+
+
+def _is(e: BaseException, api, name: str) -> bool:
+    cls = getattr(api, name, None)
+    return (isinstance(cls, type) and isinstance(e, cls)) or type(e).__name__ == name
+
+
+STOP_REASONS = {"end_turn": "stop", "stop_sequence": "stop", "max_tokens": "length", "refusal": "refusal"}
+
+
+class ClaudeApi(Adapter):
+    """Claude via claudeapi.complete(). Counts as cost "paid_dev"; leaves home, so the privacy guard runs first.
+    BudgetExhausted -> Exhausted (until midnight) and RateLimited -> Exhausted (15 min), so a Chain falls through."""
+
+    def __init__(self, id: str, model: str = "claude-haiku-5-5", *, effort: str = "low", tag: str = "split-loop",
+                 api=None, dev_ok: bool = False, cache_system: bool = True, family: str = "claude",
+                 cost: str = "paid_dev", **kw):
+        kw.setdefault("roles", ("step", "check"))
+        kw.setdefault("caps", {"ctx": 200000, "json_schema": True, "max_tokens": 8000})
+        super().__init__(id, family=family, cost=cost, leaves_home=True, **kw)
+        self.model, self.effort, self.tag, self.api = model, effort, tag, api
+        self.dev_ok, self.cache_system = bool(dev_ok), cache_system
+
+    @property
+    def quota_key(self) -> str:
+        return f"claudeapi:{self.model}"
+
+    def allowed(self) -> bool:
+        return self.cost != "paid_dev" or self.dev_ok or os.environ.get("GEEG_PAID_DEV") == "1"
+
+    def module(self):
+        if self.api is None:
+            self.api = load_claudeapi()
+        return self.api
+
+    def health(self) -> dict:
+        h = {**super().health(), "model": self.model, "allowed": self.allowed()}
+        try:
+            h["remaining_usd"] = float(self.module().remaining())
+            h["online"] = h["remaining_usd"] > 0
+        except Exception:                               # noqa: BLE001 - absent module or ledger: just offline
+            h["online"] = False
+        return h
+
+    def complete(self, prompt: str, *, max_tokens: int = 300, json_schema: dict | None = None, timeout_s: float = 90,
+                 system: str = "") -> dict:
+        if not self.allowed():
+            raise PaidDevRefused(f"{self.id}: {self.model} uses cfg's API dev credit; only test loops and dev tasks "
+                                 "may use it unless cfg picks it")
+        return super().complete(prompt, max_tokens=max_tokens, json_schema=json_schema, timeout_s=timeout_s,
+                                system=system)
+
+    def _complete(self, prompt, *, max_tokens, json_schema, timeout_s, system) -> dict:
+        api = self.module()
+        t0 = time.monotonic()
+        try:
+            r = api.complete(prompt, model=self.model, system=system, max_tokens=int(max_tokens),
+                             json_schema=json_schema, effort=self.effort, cache_system=self.cache_system,
+                             timeout_s=timeout_s, tag=self.tag)
+        except Exception as e:                          # noqa: BLE001 - mapped below
+            if _is(e, api, "BudgetExhausted"):
+                raise Exhausted(f"{self.id}: Claude API budget used up ({str(e)[:120]})") from e
+            if _is(e, api, "RateLimited"):
+                raise Exhausted(f"{self.id}: Claude API rate limit", until=time.time() + 900) from e
+            raise AdapterError(f"{self.id}: {type(e).__name__}: {str(e)[:200]}") from e
+        if not isinstance(r, dict):
+            raise AdapterError(f"{self.id}: claudeapi returned {type(r).__name__}")
+        tin = _int(r.get("tokens_in")) + _int(r.get("cache_read")) + _int(r.get("cache_write"))
+        out = self.result(str(r.get("text") or "").strip(), model=str(r.get("model") or self.model),
+                          finish=STOP_REASONS.get(str(r.get("stop_reason") or "end_turn"), str(r.get("stop_reason"))),
+                          tokens_in=tin, tokens_out=_int(r.get("tokens_out")), seconds=time.monotonic() - t0)
+        try:
+            out["cost_usd"] = round(float(r.get("cost_usd") or 0.0), 6)
+        except (TypeError, ValueError):
+            out["cost_usd"] = 0.0
+        return out
+
+
 # ---------- code ----------
 class Code(Adapter):
     """Code-able steps. complete() takes a JSON prompt {"op": ..., "args": {...}}; run(op, args) is the direct call."""
@@ -664,8 +764,11 @@ def _common(e: dict) -> dict:
     return {k: (set(e[k]) if k == "roles" else e[k]) for k in COMMON if k in e}
 
 
-def build(e: dict, templates: dict | None = None, *, opener=None, runner=None, chain_state=None) -> Adapter:
-    """One adapter from a config entry. {"use": "<template>"} merges a template under the entry."""
+def build(e: dict, templates: dict | None = None, *, opener=None, runner=None, chain_state=None, api=None,
+          dev_ok: bool = False) -> Adapter:
+    """One adapter from a config entry. {"use": "<template>"} merges a template under the entry. api: a claudeapi
+    stand-in for "claude_api" entries (default: the real module, imported on first use). dev_ok: the profile is a
+    test or dev profile, so paid_dev adapters may run."""
     templates = templates or {}
     if "use" in e:
         e = {**templates[e["use"]], **{k: v for k, v in e.items() if k != "use"}}
@@ -684,6 +787,10 @@ def build(e: dict, templates: dict | None = None, *, opener=None, runner=None, c
                           **net, **c)
     if t in ("helm", "claude_cli"):
         return ClaudeCli(e["id"], e.get("model", "haiku"), exe=e.get("exe"), **({"runner": runner} if runner else {}), **c)
+    if t == "claude_api":
+        return ClaudeApi(e["id"], e.get("model", "claude-haiku-5-5"), effort=e.get("effort", "low"),
+                         tag=e.get("tag", "split-loop"), api=api, dev_ok=bool(e.get("dev_ok", dev_ok)),
+                         cache_system=e.get("cache_system", True), **c)
     if t == "code":
         return Code(e["id"], **c)
     if t == "chain":
@@ -694,20 +801,22 @@ def build(e: dict, templates: dict | None = None, *, opener=None, runner=None, c
             for k in ("size_b", "simulated"):
                 if k in e:
                     m.setdefault(k, e[k])
-            members.append(build(m, templates, opener=opener, runner=runner))
+            members.append(build(m, templates, opener=opener, runner=runner, api=api, dev_ok=dev_ok))
         c.pop("cost", None)
         return Chain(e["id"], members, state_path=e.get("state_path") or chain_state, **c)
     raise ValueError(f"{e.get('id')}: unknown adapter type {t!r}")
 
 
-def load(path=None, profile: str = "live", *, opener=None, runner=None) -> dict[str, Adapter]:
-    """The adapters of one profile in adapters.json, by id."""
+def load(path=None, profile: str = "live", *, opener=None, runner=None, api=None) -> dict[str, Adapter]:
+    """The adapters of one profile in adapters.json, by id. A profile with "purpose": "test" (or "dev") lets its
+    paid_dev (Claude API) adapters run; any other profile keeps them refused unless cfg picks them."""
     cfg = json.loads(Path(path or DEFAULT_CONFIG).read_text(encoding="utf-8"))
     prof = cfg["profiles"][profile]
     templates = prof.get("templates") or {}
     state = _expand(prof.get("chain_state")) if prof.get("chain_state") else None
+    dev_ok = prof.get("purpose") in ("test", "dev")
     out = {}
     for e in prof["adapters"]:
-        a = build(e, templates, opener=opener, runner=runner, chain_state=state)
+        a = build(e, templates, opener=opener, runner=runner, chain_state=state, api=api, dev_ok=dev_ok)
         out[a.id] = a
     return out

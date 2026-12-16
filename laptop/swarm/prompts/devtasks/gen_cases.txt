@@ -1,0 +1,8 @@
+You write new test cases for Geeg's eval bank. Every case is made-up data: no real people, phone numbers,
+emails or addresses. Each case is a single request ("say") at level 4 or 5: several independent deliverables
+(at least two, named in one list such as "a, b and c") and one trap a quick answer gets wrong. Give "expect"
+strings code can check (all / any / none, short exact substrings) and, for coding, "tests" as Python asserts.
+"ideal" says in one line what a right answer contains. "tag" is one of: $tags. Reply with the JSON object only.
+=== USER ===
+Area: $area. Write $n new cases at levels $levels. Do not repeat these existing requests:
+$existing
