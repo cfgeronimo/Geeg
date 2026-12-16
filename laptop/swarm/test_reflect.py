@@ -65,6 +65,9 @@ class Run(unittest.TestCase):
     def test_suggests_and_runs_once_a_day(self):
         r = self.make({"lessons": [{"text": "Give numbered steps when cfg asks for a plan.", "why": "plans were cut off"}],
                        "traits": [{"name": "brevity", "delta": 0.1, "why": "cfg said be shorter"}]})
+        cid = self.mind.new_conversation("t")["id"]
+        self.mind.add_message(cid, "user", "be shorter please")
+        self.mind.x("UPDATE message SET at=?", (self.now - 100,))
         self.assertEqual(r.run(), {"ran": True, "lessons": 1, "traits": 1})
         got = self.mind.q("SELECT category, text, kind, state FROM suggestion ORDER BY id")
         self.assertEqual([(g["category"], g["text"], g["kind"], g["state"]) for g in got],
@@ -72,6 +75,15 @@ class Run(unittest.TestCase):
         self.assertEqual(self.mind.list("LESSON"), [])           # nothing is saved here; the phone decides
         self.assertEqual(r.run()["why"], "not due")
         self.assertEqual(len(self.asked), 1)
+
+    def test_test_traffic_is_left_out_and_traits_need_cfgs_words(self):
+        r = self.make({"lessons": [], "traits": [{"name": "patience", "delta": -0.1, "why": "slow jobs"}]})
+        self.assertEqual(r.run()["traits"], 0)                    # nothing cfg typed today: no trait change
+        self.now += 86400
+        r = self.make({"lessons": [], "traits": []})
+        for row in r.hub.rows:
+            row["source"] = "bench"
+        self.assertEqual(r.run()["why"], "quiet day")
 
     def test_waits_when_busy_unlinked_or_early(self):
         self.assertEqual(self.make({}, linked=False).run()["why"], "no phone linked")

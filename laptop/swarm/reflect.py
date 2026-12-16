@@ -15,6 +15,7 @@ STEP = 0.1                    # the most a trait may move in one day
 MAX_LESSONS, MAX_TRAITS = 3, 2
 AFTER_HOUR = 3                # local time; not before 03:00
 MIN_EVENTS = 5                # a quiet day teaches nothing
+NOT_CFG = ("bench", "practice", "test", "checkbench")
 
 SCHEMA = {"type": "object", "additionalProperties": False, "required": ["lessons", "traits"], "properties": {
     "lessons": {"type": "array", "maxItems": MAX_LESSONS, "items": {
@@ -31,6 +32,7 @@ Give at most {nl} lessons. A lesson is one plain sentence Geeg can act on, about
 (for example "When cfg asks for a plan, give numbered steps."). Only lessons the record supports; none is fine.
 Give at most {nt} trait changes from this list: {traits}. delta is +{step} or -{step}. Only when the record
 clearly shows cfg wanted more or less of it; none is fine.
+How long something took says nothing about cfg's patience or taste: never base a trait on timing alone.
 Never repeat private details in a lesson. Reply with JSON only.
 
 Today's record:
@@ -95,7 +97,8 @@ class Reflection:
         if not force and not self.idle():
             return {"ran": False, "why": "busy"}
         since = self.now() - 86400
-        rows = [r for r in self.hub.recent(400) if (r.get("at") or 0) >= since]
+        # tests, benchmarks and practice runs are not cfg: they teach nothing about what cfg wants
+        rows = [r for r in self.hub.recent(400) if (r.get("at") or 0) >= since and (r.get("source") or "") not in NOT_CFG]
         said = [m["content"] for m in self.mind.q("SELECT content FROM message WHERE role='user' AND at>? ORDER BY id DESC LIMIT 60", (since,))]
         record, n = day_record(rows, said)
         day = time.strftime("%Y-%m-%d", self.local(self.now()))
@@ -111,6 +114,8 @@ class Reflection:
         known = [s["text"] for s in self.mind.q("SELECT text FROM suggestion ORDER BY id DESC LIMIT 200")]
         known += [m["text"] for m in self.mind.list("LESSON")]
         lessons, traits = clean(raw, known)
+        if not said:      # a trait is about how cfg wants to be spoken to: without cfg's own words there is no evidence
+            traits = []
         for l in lessons:
             self.sync.suggest("LESSON", l["text"], l["why"] or "nightly reflection")
         for t in traits:
