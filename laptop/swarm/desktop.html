@@ -255,7 +255,7 @@
     <label for="text">Send a task</label><textarea id="text"></textarea>
     <div class="row">
       <div><label for="skind">Kind</label><select id="skind"><option value="">Guess from the text</option></select></div>
-      <div><label for="how">Run on</label><select id="how"><option value="one">Best single worker</option><option value="swarm">Swarm: split, check, merge</option></select></div>
+      <div><label for="how">Run on</label><select id="how"><option value="auto">Auto: Geeg decides</option><option value="one">Best single worker</option><option value="swarm">Swarm: split, check, merge</option></select></div>
       <div><label for="mt">Max tokens</label><input id="mt" type="number" value="512" min="16" max="4096"></div>
       <div style="flex:0 0 auto"><button class="btn primary" id="go">Send task</button></div>
     </div>
@@ -273,6 +273,9 @@
     <h2>Storage</h2><p id="disk" class="mute"></p>
     <label for="cq">Search saved chats (N30 and laptop)</label><input id="cq" placeholder="batteries">
     <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Title</th><th>Device</th><th>Messages</th><th>Match</th></tr></thead><tbody id="ct"></tbody></table></div>
+    <h2>Laptop model</h2>
+    <p class="sub">The laptop's own model (worker L1). It answers when Claude is off or unavailable, and plans and merges swarm jobs. Stopping it frees the graphics memory; which model it runs doesn't change here.</p>
+    <div class="row" style="align-items:center"><div style="flex:0 0 auto"><button class="btn" id="l1btn"></button></div><div id="l1state" class="mute"></div></div>
     <h2>Claude at the helm</h2>
     <p class="sub">When on, Claude answers "Best available" chats and the N30's hand-offs, and you can pick it in chat. It runs on your Claude plan, hidden in the background, with no API key and no API charges. When your plan's usage runs out or Claude can't answer, the laptop's own model takes over. What you ask, and the memories picked for that answer, leave the laptop.</p>
     <div class="row" style="align-items:center"><div style="flex:0 0 auto"><button class="btn primary" id="helmbtn"></button></div>
@@ -607,6 +610,15 @@ $("pvpre").onchange = () => { const p = PRESETS.find(x => x.label === $("pvpre")
 $("pvadd").onclick = async () => { try {
   await api("/providers", { label: $("pvpre").value || "Cloud model", url: $("pvurl").value.trim(), model: $("pvmodel").value.trim(), daily: +$("pvdaily").value, key: $("pvkey").value.trim() });
   $("pvkey").value = ""; toast("Attached. Press Test to check it."); loadProviders(); } catch (e) { toast(e.message); } };
+async function loadL1() {
+  const m = await api("/laptop/model");
+  $("l1state").innerHTML = m.up ? `<span class="ok">Running</span> ${esc(m.model || "")}` : m.can_start ? "Stopped." : "Stopped. No launcher is set up on this laptop.";
+  $("l1btn").textContent = m.up ? "Stop the laptop model" : "Start the laptop model"; $("l1btn").dataset.go = m.up ? "stop" : "start"; $("l1btn").disabled = !m.up && !m.can_start;
+}
+$("l1btn").onclick = async () => { const go = $("l1btn").dataset.go; $("l1btn").disabled = true;
+  try { const r = await api("/laptop/model/" + go, {}); toast(r.reason || (go === "start" ? "Starting. It takes about half a minute to load." : "Stopped."));
+  } catch (e) { toast(e.message); }
+  setTimeout(() => loadL1().catch(() => {}), go === "start" ? 8000 : 1500); setTimeout(() => loadL1().catch(() => {}), 30000); };
 let HELM = null;
 async function loadHelm() {
   const h = await api("/helm"); HELM = h;
@@ -616,7 +628,7 @@ async function loadHelm() {
     !h.on ? "Off. Local models answer." : h.ready ? '<span class="ok">On. Claude answers first.</span>' :
     `<span class="warn">On, but paused: ${esc(cut(h.last_error, 220))} Local models answer meanwhile.</span> <button class="btn small" id="helmretry">Try again</button>`;
   const u = h.used || {}, l = h.loaded || {};
-  if (h.on && u.turns) $("helmstate").innerHTML += `<div class="muted" style="margin-top:6px">Today on your plan: ${u.turns} answer${u.turns === 1 ? "" : "s"}, about ${(u.input + u.output).toLocaleString()} tokens. ` +
+  if (h.on && u.turns) $("helmstate").innerHTML += `<div class="mute" style="margin-top:6px">Today on your plan: ${u.turns} answer${u.turns === 1 ? "" : "s"}, about ${(u.input + u.output).toLocaleString()} tokens. ` +
     `${(l.tools || 0) + (l.mcp_servers || 0) ? '<span class="warn">Tools or connectors were loaded, which should not happen.</span>' : "No tools or connectors loaded."}</div>`;
   if ($("helmretry")) $("helmretry").onclick = async () => { await api("/helm", { on: true }); toast("Claude will be tried on the next message."); loadHelm(); };
 }
@@ -704,13 +716,13 @@ $("go").onclick = async () => {
   const text = $("text").value.trim(); if (!text) { $("out").textContent = "Write a task first."; return; }
   $("out").textContent = "Sent. Waiting for the answer…";
   try {
-    let v = await api("/handoff", { text, kind: $("skind").value || undefined, swarm: $("how").value === "swarm", max_tokens: +$("mt").value });
+    let v = await api("/handoff", { text, kind: $("skind").value || undefined, swarm: $("how").value === "auto" ? "auto" : $("how").value === "swarm", max_tokens: +$("mt").value });
     while (!v.final && v.state !== "awaiting_verification") { $("out").textContent = `${v.id}: ${v.progress}…`; v = await api(`/handoff/${v.id}?since=${encodeURIComponent(v.state)}&wait=25`); }
     $("out").textContent = v.text ?? `${v.state}: ${v.error || "no answer"}.`;
   } catch (e) { $("out").textContent = "Couldn't send it: " + e.message; }
 };
 async function loadSettings() {
-  loadHelm().catch(() => {}); loadProviders().catch(() => {});
+  loadHelm().catch(() => {}); loadProviders().catch(() => {}); loadL1().catch(() => {});
   const [st, ch, pr, cl] = await Promise.all([api("/storage"), api("/archive/chats?q=" + encodeURIComponent($("cq").value)), api("/pair"), api("/cloud")]);
   if (pr.phone_token) { $("pair").innerHTML = `Address ${esc(pr.url)} · phone key <span id="pkey">hidden</span> <button class="btn small" id="pkshow">Show</button> <button class="btn small" id="pkcopy">Copy</button><br>${esc(pr.note)}`;
     $("pkshow").onclick = () => { const on = $("pkey").textContent === "hidden"; $("pkey").textContent = on ? pr.phone_token : "hidden"; $("pkshow").textContent = on ? "Hide" : "Show"; };

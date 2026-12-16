@@ -235,3 +235,22 @@ the daily cap is counted locally and a request over it is refused. A new one is 
 picked) until "Use automatically" is pressed. Presets: Groq, OpenRouter free models, Cerebras, Gemini.
 Routes (full token only): `GET/POST /providers`, `POST /providers/<id>/test`, `POST /providers/<id>/delete`.
 Not uncensored, and what is sent leaves the laptop.
+
+## Triage: answer directly or split (2026-12-16)
+
+`triage.py` (task-logic brief, item 2). `Triage.decide(text)` returns `{kind, mode: "direct"|"swarm", needs_web,
+needs_confirm, est_parts, by}`. A short message that matches at most one kind rule is decided by the rules
+with no model call. Otherwise one short call goes to L1 (thinking off, 80 tokens, JSON schema), cached by
+the normalised text in `swarm.db` (table `triage`); when L1 is down the rules decide. The default is `direct`.
+`swarm` needs at least two independent parts, a research or big-thinking kind, and a kind not listed in the
+`swarm_off` knob. "Ask first" follows the N30's tier C words (call, text, mail, delete, pay, install) and the
+rules win over the model there. Used by `POST /handoff {"swarm": "auto"}` (the Tasks page's new default "Auto:
+Geeg decides"); `GET /triage?text=…` shows the verdict without running anything. Chat and `/v1` are unchanged:
+they already answer directly.
+
+## Laptop model control (2026-12-16)
+
+`l1ctl.py`, folded in from the parallel `claude/laptop-mind-chat` build (its other parts were already covered
+here by `mind.py` and `chat.py`). Settings shows whether L1 is running and which model, with Start (runs
+`C:\Geeg\l1.pyw`, hidden) and Stop (ends the process listening on 8091 only if it is `llama-server`).
+`GET /laptop/model`, `POST /laptop/model/start|stop` (full token). It never changes which model L1 runs.

@@ -336,6 +336,19 @@ class HttpTest(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"{}")
 
+    def test_auto_handoff_is_triaged(self):
+        from triage import Triage
+        t = Triage(self.s.db, self.s.lock, a.classify, ["QUICK_ANSWER", "LONG_RESEARCH", "BIG_THINKING"], None, a._KIND_RULES)
+        self.srv.RequestHandlerClass = a.make_app_handler(self.s, self.l, self.jobs, TOKEN, PHONE, triage=t)
+        code, v = self.call("/handoff", {"text": "who wrote Dune", "swarm": "auto"}, tok=PHONE)
+        self.assertEqual((code, v["id"][0], v["triage"]["mode"]), (201, "t", "direct"))
+        big = ("research and compare the Pixel 4a, the OnePlus 5T and the Moto G as workers, "
+               "with battery, heat and speed for each of them")
+        code, v = self.call("/handoff", {"text": big, "swarm": "auto"}, tok=PHONE)
+        self.assertEqual((v["id"][0], v["triage"]["mode"]), ("j", "swarm"))
+        code, v = self.call("/triage?text=delete+my+old+photos", tok=PHONE)
+        self.assertEqual((code, v["mode"], v["needs_confirm"]), (200, "direct", True))
+
     def test_handoff_round_trip_and_feedback(self):
         code, v = self.call("/handoff", {"text": "think through my budget step by step"}, tok=PHONE)
         self.assertEqual(code, 201)

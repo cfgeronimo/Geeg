@@ -25,11 +25,12 @@ import time
 import urllib.parse
 
 import cloud
+import l1ctl
 import coordinator as c
 from learner import MIN_MODEL_B, model_key
 from mind import CATEGORIES
 
-PREFIXES = ("mind", "chat", "knobs", "models", "arena", "devices", "helm", "providers")
+PREFIXES = ("mind", "chat", "knobs", "models", "arena", "devices", "helm", "providers", "laptop")
 
 
 def wants(parts: list[str]) -> bool:
@@ -75,6 +76,17 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
                 return send(200, helm.set(b.get("on") if "on" in b else None, b.get("model"),
                                            b.get("args") if isinstance(b.get("args"), list) else None))
             return send(200, helm.status())
+
+        # ---------- the laptop's own model (L1): see it, start it, stop it ----------
+        if parts[:2] == ["laptop", "model"]:
+            ctl = ctx.get("l1ctl") or l1ctl
+            if method == "GET" and len(parts) == 2:
+                return send(200, ctl.status())
+            if method == "POST" and len(parts) == 3 and parts[2] in ("start", "stop"):
+                if not h.gate(False):      # cfg's call, from the Desktop only
+                    return
+                return send(200, ctl.start() if parts[2] == "start" else ctl.stop())
+            return send(404, {"error": "not found"})
 
         # ---------- free cloud models attached as workers C1.. ----------
         if parts and parts[0] == "providers":

@@ -49,6 +49,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -64,6 +65,7 @@ import chat
 from chat import ChatEngine
 from helm import Helm
 from relay import Relays
+from triage import Triage
 from mind import Mind
 
 HERE = Path(__file__).resolve().parent
@@ -191,6 +193,21 @@ def prompt_of(req: dict) -> str:
         return req["prompt"]
     msgs = req.get("messages") or []
     return next((m.get("content", "") for m in reversed(msgs) if m.get("role") == "user"), "")
+
+
+def ask_l1(store: c.Store, fetch=c.http_json):
+    """The triage's short question to the laptop model: thinking off, 80 tokens, a JSON schema. None when L1 is down."""
+    def ask(prompt: str, schema: dict):
+        w = next((w for w in store.workers(with_token=True) if w["id"] == "L1"), None)
+        if not w or not c.is_available(w, time.time()):
+            return None
+        r = fetch(c.worker_url(w) + "/v1/chat/completions", w.get("token"),
+                  {"messages": [{"role": "user", "content": prompt}], "max_tokens": 80, "temperature": 0,
+                   "chat_template_kwargs": {"enable_thinking": False},
+                   "response_format": {"type": "json_schema", "json_schema": {"name": "triage", "strict": True, "schema": schema}}},
+                  timeout=20)
+        return json.loads(r["choices"][0]["message"]["content"])
+    return ask
 
 
 # ---------- dispatcher that learns ----------
@@ -550,7 +567,7 @@ def with_persona(msgs: list[dict], vault: Vault | None) -> list[dict]:
 
 def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, phone_token: str = "",
                      vault: Vault | None = None, exps: Experiments | None = None, tests: TestRunner | None = None,
-                     mind: Mind | None = None, engine: ChatEngine | None = None):
+                     mind: Mind | None = None, engine: ChatEngine | None = None, triage: Triage | None = None):
     helm = getattr(engine, "helm", None)
     mctx = {"mind": mind, "engine": engine, "learner": learner, "store": store, "tests": tests, "helm": helm,
             "relays": getattr(engine, "relays", None)}
@@ -600,6 +617,8 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             if parts == ["pair"]:
                 return self.gate(False) and self.send(200, {"url": f"http://{c.HOST}:{c.PORT}", "phone_token": phone_token,
                                                             "note": "Enter these in Geeg on the N30 when the laptop is switched on there."})
+            if parts == ["triage"] and triage:      # what Geeg would do with this request, without running it
+                return self.gate(True) and self.send(200, triage.decide(urllib.parse.unquote_plus(q.get("text", ""))))
             if parts == ["tests"] and tests:
                 return self.gate(False) and self.send(200, {"runs": tests.list(), "loads": swap.STATUS})
             if parts == ["tests", "suites"]:
@@ -779,14 +798,20 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             if b.get("cloud"):
                 msgs = b["messages"] if isinstance(b.get("messages"), list) else [{"role": "user", "content": text}]
                 return self.paid(str(b["cloud"]), with_persona(msgs, vault), mt)
+            how = None
+            if b.get("swarm") == "auto" and triage:     # Geeg decides: straight answer unless the job really splits
+                how = triage.decide(text)
+                kind = how["kind"] if b.get("kind") not in MIN_MODEL_B else kind
+                b = {**b, "swarm": how["mode"] == "swarm", "needs_approval": b.get("needs_approval") or how["needs_confirm"]}
             if b.get("swarm"):
                 jid = jobs.add(text, None, "research" if kind == "LONG_RESEARCH" else kind, True, mt, source)
-                return handoff_view(store, jobs, public_id("j", jid))
+                return {**handoff_view(store, jobs, public_id("j", jid)), "triage": how}
             req = {"kind": kind, "max_tokens": mt, "thinking": bool(b.get("thinking", kind in ("BIG_THINKING", "LONG_RESEARCH")))}
             req["messages"] = with_persona(b["messages"] if isinstance(b.get("messages"), list)
                                            else [{"role": "user", "content": text}], vault)
             tid = store.add_task(req, needs_approval=bool(b.get("needs_approval")))
-            return handoff_view(store, jobs, public_id("t", tid))
+            v = handoff_view(store, jobs, public_id("t", tid))
+            return {**v, "triage": how} if how else v
 
         def handoff_action(self, hid: str, action: str, b: dict):
             v = handoff_view(store, jobs, hid)
@@ -1009,8 +1034,10 @@ def main() -> int:
         threading.Thread(target=c.loop, args=(phone_link, PHONE_LINK_EVERY_S, stop), daemon=True).start()
     if os.environ.get("GEEG_HEAT", "1") == "1":
         threading.Thread(target=c.loop, args=(lambda: heat_once(store, learner), HEAT_EVERY_S, stop), daemon=True).start()
+    triage = Triage(store.db, store.lock, classify, [k for k in MIN_MODEL_B if k.isupper()], ask_l1(store), _KIND_RULES,
+                    lambda kind: kind in (learner.knobs.get("swarm_off") or []))
     handler = make_app_handler(store, learner, jobs, token, phone_token, vault, exps, tests,
-                                                                 mind, engine)
+                                                                 mind, engine, triage)
     srv = ThreadingHTTPServer((c.HOST, c.PORT), handler)
     # `adb reverse` delivers the N30's USB route to 127.0.0.1, so listen there too (tokens still apply)
     if c.HOST not in ("127.0.0.1", "0.0.0.0", "localhost", ""):

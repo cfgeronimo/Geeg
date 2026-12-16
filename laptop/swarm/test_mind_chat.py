@@ -233,6 +233,17 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(r["memory"]["category"], "LESSON")
         self.assertEqual(self.l.quality("QUICK_ANSWER", full["messages"][1]["meta"]["model"])[1], 2.0)
 
+    def test_laptop_model_routes_need_the_full_token_to_start_or_stop(self):
+        import web_mind
+        fake = mock.Mock(status=lambda: {"up": True, "model": "9B", "can_start": True},
+                         stop=mock.Mock(return_value={"stopped": True}), start=mock.Mock(return_value={"started": True}))
+        with mock.patch.object(web_mind, "l1ctl", fake):
+            self.assertEqual(self.call("/laptop/model", tok=PHONE)[1]["model"], "9B")
+            self.assertEqual(self.call("/laptop/model/stop", {}, tok=PHONE)[0], 401)
+            fake.stop.assert_not_called()
+            self.assertEqual(self.call("/laptop/model/stop", {})[1], {"stopped": True})
+            self.assertEqual(self.call("/laptop/model/start", {})[1], {"started": True})
+
     def test_devices_status_hold_steer_log_and_direct_chat(self):
         code, ds = self.call("/devices")
         self.assertEqual(code, 200)
@@ -298,6 +309,47 @@ class HttpTest(unittest.TestCase):
         code, v = self.call("/arena/verdict", {"kind": "chat", "winner": tids["P5"], "others": [tids["P1"]]})
         self.assertEqual(len(v["recorded"]), 2)
         self.assertEqual(self.l.quality("chat", "Huihui-Qwen3.5-2B-abliterated.Q4_K_M")[0], 2.0)
+
+
+class L1ControlTest(unittest.TestCase):
+    NETSTAT = ("  TCP    0.0.0.0:8096     0.0.0.0:0   LISTENING   4100\n"
+               "  TCP    127.0.0.1:8091   0.0.0.0:0   LISTENING   7312\n"
+               "  TCP    127.0.0.1:18091  0.0.0.0:0   LISTENING   900\n")
+
+    def runner(self, image):
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            out = self.NETSTAT if cmd[0] == "netstat" else image if cmd[0] == "tasklist" else ""
+            return mock.Mock(stdout=out)
+        return run, calls
+
+    def test_stop_ends_only_llama_server_on_the_models_port(self):
+        import l1ctl
+        self.assertEqual(l1ctl.listener_pid(self.NETSTAT), 7312)
+        run, calls = self.runner('"llama-server.exe","7312","Console","1","5,400,000 K"')
+        self.assertEqual(l1ctl.stop(run), {"stopped": True})
+        self.assertEqual(calls[-1][:3], ["taskkill", "/PID", "7312"])
+        run, calls = self.runner('"qbittorrent.exe","7312","Console","1","90,000 K"')
+        self.assertFalse(l1ctl.stop(run)["stopped"])                 # something else holds the port: left alone
+        self.assertNotIn("taskkill", [c[0] for c in calls])
+        self.assertFalse(l1ctl.stop(lambda cmd, **kw: mock.Mock(stdout=""))["stopped"])
+
+    def test_start_runs_the_launcher_once(self):
+        import l1ctl
+
+        def down(url, timeout=0):
+            raise OSError("refused")
+        launcher = Path(tempfile.mkdtemp()) / "l1.pyw"
+        self.assertFalse(l1ctl.start(launcher, popen=None, opener=down)["started"])      # no launcher: nothing to run
+        launcher.write_text("pass")
+        ran = []
+        self.assertTrue(l1ctl.start(launcher, popen=lambda cmd, **kw: ran.append(cmd), opener=down)["started"])
+        self.assertEqual(ran[0][1], str(launcher))
+        up = lambda url, timeout=0: io.BytesIO(json.dumps({"data": [{"id": "C:\\Models\\Qwen3.5-9B.Q4_K_M.gguf"}]}).encode())
+        self.assertEqual(l1ctl.status(launcher, opener=up), {"up": True, "model": "Qwen3.5-9B.Q4_K_M.gguf", "can_start": True})
+        self.assertFalse(l1ctl.start(launcher, popen=lambda *x, **k: 1 / 0, opener=up)["started"])   # already running
 
 
 class FakeClaude:
