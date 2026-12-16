@@ -67,6 +67,23 @@ class Wave2Test {
         assertEquals(listOf("hey jude by the beatles"), played)
     }
 
+    @Test fun whenNoSongCanBeTappedGeegSaysSoInsteadOfClaimingItPlays() = runBlocking {
+        // On the N30 Spotify showed its search page and played nothing while Geeg said "Playing Hey Jude".
+        val stuck = object : MusicApp {
+            override fun playFromSearch(query: String) = true
+            override suspend fun playFirstSong(query: String) = false
+        }
+        val r = SpotifyPlay(stuck).run(mapOf("query" to "Hey Jude"))
+        assertFalse(r.ok)
+        assertEquals("I opened Spotify's search for Hey Jude, but couldn't start a song. Tap one to play it.", r.spoken)
+    }
+
+    @Test fun theFirstSongIsPickedFromSpotifyResultsNotAnArtistOrPlaylist() {
+        assertEquals(1, SpotifyResults.firstSong(listOf("Artist", "Song • The Beatles", "Song • Wilson Pickett")))
+        assertEquals(0, SpotifyResults.firstSong(listOf("Song • The Beatles", "Playlist • Spotify")))
+        assertEquals(null, SpotifyResults.firstSong(listOf("Playlist • Spotify • Made for you", "Artist")))
+    }
+
     @Test fun webSearchSpeaksTheTopSnippetAndKeepsLinks() {
         val r = (say("search for tallest building in the world") as ToolRunner.Outcome.Ran).result
         assertEquals("The Burj Khalifa in Dubai is the tallest building at 828 m.", r.spoken)

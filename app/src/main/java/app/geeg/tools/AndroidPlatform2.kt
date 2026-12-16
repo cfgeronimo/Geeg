@@ -48,7 +48,23 @@ class AndroidMusic(private val context: Context) : MusicApp {
         false
     }
 
-    companion object { const val SPOTIFY = "com.spotify.music" }
+    // On the N30 (Dec 15) Spotify answered the intent with its search page and played nothing, also
+    // when asked through its media session. Tapping the first song there plays it.
+    override suspend fun playFirstSong(query: String): Boolean = withContext(Dispatchers.IO) {
+        val until = android.os.SystemClock.uptimeMillis() + RESULTS_WAIT_MS
+        while (android.os.SystemClock.uptimeMillis() < until) {
+            // Only while Geeg's accessibility service is on (phone tools); this never turns it on.
+            val screen = GeegAccessibility.instance ?: return@withContext false
+            if (screen.tapFirstSpotifySong(query)) return@withContext true
+            Thread.sleep(300)
+        }
+        false
+    }
+
+    companion object {
+        const val SPOTIFY = "com.spotify.music"
+        private const val RESULTS_WAIT_MS = 8_000L
+    }
 }
 
 class OkHttpGet : Http {

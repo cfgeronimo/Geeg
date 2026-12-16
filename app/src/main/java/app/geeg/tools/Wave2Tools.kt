@@ -42,8 +42,9 @@ class SpotifyPlay(private val music: MusicApp) : Tool {
     override suspend fun run(args: Map<String, String>): ToolResult {
         val q = args.getValue("query")
         if (MusicRequest.parse(q) != null) return ToolResult.failed("Queues and playlists need Spotify linked first.")
-        return if (music.playFromSearch(q)) ToolResult.done("Playing $q on Spotify.")
-        else ToolResult.failed("Spotify isn't installed on this phone.")
+        if (!music.playFromSearch(q)) return ToolResult.failed("Spotify isn't installed on this phone.")
+        return if (music.playFirstSong(q)) ToolResult.done("Playing $q on Spotify.")
+        else ToolResult.failed("I opened Spotify's search for $q, but couldn't start a song. Tap one to play it.")
     }
 }
 

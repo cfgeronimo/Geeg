@@ -139,6 +139,20 @@ class GeegAccessibility : AccessibilityService() {
         return out
     }
 
+    /** On Spotify's search results, taps the first song row ([SpotifyResults.firstSong]). */
+    fun tapFirstSpotifySong(query: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != AndroidMusic.SPOTIFY) return false
+        // Results of this search, not of one still on screen from before.
+        if (root.findAccessibilityNodeInfosByText(query).none { it.text?.toString().equals(query, ignoreCase = true) }) return false
+        val rows = root.findAccessibilityNodeInfosByViewId("${AndroidMusic.SPOTIFY}:id/row_root").filter { it.isVisibleToUser }
+        val subtitles = rows.map { r ->
+            r.findAccessibilityNodeInfosByViewId("${AndroidMusic.SPOTIFY}:id/subtitle").firstOrNull()?.text?.toString().orEmpty()
+        }
+        val pick = SpotifyResults.firstSong(subtitles) ?: return false
+        return rows[pick].performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
     fun tap(label: String): Boolean =
         tappable().firstOrNull { it.first == label }?.second?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
 
