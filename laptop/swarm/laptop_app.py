@@ -109,7 +109,9 @@ def l1_off() -> bool:
     similar to the local model to simulate testing". While C:\Geeg\l1.off exists (or GEEG_L1_OFF=1) nothing is sent
     to the laptop model: cfg's requests go to Claude, and work routed to the laptop model is answered by SIM_MODEL,
     marked simulated. Delete the file to turn the laptop model back on."""
-    return os.environ.get("GEEG_L1_OFF") == "1" or L1_OFF_FILE.exists()
+    if os.environ.get("GEEG_L1_OFF") in ("0", "1"):
+        return os.environ["GEEG_L1_OFF"] == "1"
+    return "unittest" not in sys.modules and L1_OFF_FILE.exists()      # tests never read the laptop's real switch
 
 
 HANDOFF = "laptop app hand-off"      # the heavy lock's holder name while a hand-off from the phone runs

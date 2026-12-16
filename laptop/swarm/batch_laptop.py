@@ -562,7 +562,7 @@ def main(argv=None) -> int:
     r["uptime"] = up.result()
     code, tk = app.call(f"/tokens?since={up.t0}&by=brain,source")
     r["tokens"] = tk if code == 200 else {"why": f"GET /tokens answered {code} (older app?)"}
-    r["simulated"] = os.environ.get("GEEG_L1_OFF") == "1" or Path(r"C:\Geeg\l1.off").exists()      # cfg 14:57Z
+    r["simulated"] = os.environ.get("GEEG_L1_OFF") == "1" or (os.environ.get("GEEG_L1_OFF") != "0" and Path(r"C:\Geeg\l1.off").exists())
     r["device"] = {**device_summary(r, build()), "simulated": r["simulated"]}
     out = HERE / "results" / f"batch{a.batch}_laptop.json"
     out.parent.mkdir(exist_ok=True)
