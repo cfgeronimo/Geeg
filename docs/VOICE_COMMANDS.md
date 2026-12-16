@@ -84,6 +84,9 @@ Without the laptop, Geeg says it can't play movies yet and points you to Moonfin
 |---|---|---|---|
 | Save something | "Remember that the garage code is on the fridge" | "Write a note that the beach day is Saturday" | Checked |
 | Find it | "What did I tell you about the garage" | "Find my notes about the beach" | Checked |
+| Date sums | "What day is 45 days from now" | "What's the date 2 weeks before Christmas", "What day of the week is March 3" | Coded |
+| Count letters or words | "How many r's are in strawberry" | "How many words in …" | Coded |
+| Have Geeg look harder | "Look further" | "Dig deeper", "Are you sure?" (right after a memory answer) | Coded |
 | Forget it | "Forget about the garage code" | | Built |
 | See or edit everything | ⋮ menu, then Memory (edit, teach, forget, tool log, diagnostics) | | Checked |
 | Remind you later | "Remind me to take out the trash when I'm home" | "Next time we talk, remind me to order the brackets" | Checked |

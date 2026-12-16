@@ -59,12 +59,21 @@ interface MemoryStore {
 
     /** Core memory (Letta's idea): the few things about cfg that always go to the model. */
     fun core(limit: Int = 3): List<MemoryItem> =
-        all().filter { it.category in CORE }
+        all().filter { it.category in CORE && isAboutCfg(it.text) }
             .sortedWith(compareByDescending<MemoryItem> { it.importance }.thenByDescending { it.uses }.thenByDescending { it.at })
             .take(limit)
 
+    /**
+     * Only short notes about cfg ride along with every answer. A long text or a set of
+     * instructions (a pasted workflow, "after every task …") stays searchable but is never
+     * always-on: models took such an item as an order and added its headings to plain answers.
+     */
+    private fun isAboutCfg(text: String): Boolean = text.length <= CORE_CHARS && !ORDERS.containsMatchIn(text)
+
     private companion object {
         val CORE = setOf(MemoryCategory.FACT, MemoryCategory.PERSON, MemoryCategory.PREFERENCE)
+        const val CORE_CHARS = 200
+        val ORDERS = Regex("""\b(workflow|after every|after each|step \d|steps?:|you must|you should always|instructions?|checklist|template)\b|^[A-Z][\w ]{2,30}: (here|this) is\b""", RegexOption.IGNORE_CASE)
     }
 }
 

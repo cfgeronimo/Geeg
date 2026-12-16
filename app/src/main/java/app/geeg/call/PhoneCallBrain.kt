@@ -17,6 +17,9 @@ const val CALL_RULES = "This is a live voice call with cfg, like talking to a fr
     "If cfg is just chatting, chat back and share a thought; you may end with one short natural follow-up question, " +
     "but not every time. Never say \"How can I help\" or \"Is there anything else\". If you are unsure, say so briefly."
 
+/** Said first when Geeg takes a deeper look at memory, so cfg isn't left in silence while it reads. */
+const val LOOK_FURTHER_LEAD = "Let me look further. "
+
 const val CALL_PROMPT = "$LOCAL_SYSTEM_PROMPT\n$CALL_RULES"
 
 /**
@@ -32,14 +35,18 @@ class PhoneCallBrain(
     private val system: suspend (List<ChatMessage>) -> List<String> = { listOf(CALL_PROMPT) },
     /** Code's reply to a project request ("Projects and memory"), or null. */
     private val direct: suspend (List<ChatMessage>) -> String? = { null },
+    /** True when the system messages just built hold a deeper look at memory. */
+    private val lookingFurther: () -> Boolean = { false },
 ) : CallBrain {
 
     override suspend fun reply(history: List<ChatMessage>, onText: (String) -> Unit): String {
         direct(history)?.let { onText(it); return it }
         app.geeg.local.PhoneWarm.stop()
         val file = modelFile() ?: return fallback(history).also(onText)
+        val messages = system(history)
+        val lead = if (lookingFurther()) LOOK_FURTHER_LEAD.also(onText) else ""
         val prompt = app.geeg.local.PhonePrompt.build(
-            system(history),
+            messages,
             history.takeLast(MAX_TURNS).map { message ->
                 (if (message.role == ChatMessage.Role.USER) "user" else "assistant") to message.text
             },
@@ -53,7 +60,7 @@ class PhoneCallBrain(
                     CallLog.info("brain: first words after ${CallLog.since(start)} ms")
                 }
                 onText(piece)
-            }.also { CallLog.info("brain: answer done after ${CallLog.since(start)} ms") }
+            }.let { lead + it }.also { CallLog.info("brain: answer done after ${CallLog.since(start)} ms") }
         } catch (e: IllegalStateException) {
             CallLog.problem("brain failed", e)
             "The phone model had a problem. ${e.message ?: ""}".trim().also(onText)

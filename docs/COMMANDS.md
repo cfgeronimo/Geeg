@@ -183,6 +183,30 @@ The sections below were written as the plan. Where they differ, this is what the
 - **Tests:** retrieval ranking with fixtures.
 - **Status:** planned; `LearningLog` built (off).
 
+### 11b. Code tools and the self-check (Dec 16)
+
+- **Reads:** "what day is 45 days from now", "what's the date 2 weeks before Christmas", "what day of the week is March 3", "how many r's are in strawberry", "how many words in …".
+- **Decides:** rule table → `time.date_math` or `text.count` (`tools/CodeTools.kt`); the model is never asked. Tool calls the model does pick are now held to the group's GBNF grammar (`LocalEngine.chatGrammar`), so the reply is always a valid call or "none".
+- **Source:** the phone's clock; the text itself.
+- **Fallbacks:** a date that can't be read → the other rules or the model.
+- **Needs yes:** nothing.
+- **Learns:** nothing.
+- **Self-check:** before cfg reads a phone-model chat answer, every sum in it ("12 x 7 = 74", "15% of 80 is 14") is worked out again by `Calculator` and a wrong result is replaced (`SelfCheck.fix`). Not in calls, where the answer is spoken as it is written.
+- **Harder questions:** `ThinkingPolicy` marks them; only then is the model told to work in two or three short steps. Never in a call.
+- **Tests:** `CodeToolsTest`.
+- **Status:** coded, not built or installed.
+
+### 11a. Question sorter and the deeper look — "look further" (Dec 16)
+
+- **Reads:** every chat or call turn that reaches the phone model, with "Projects and memory" and "Smart conversation" on.
+- **Decides:** rules only (`LaptopRecall.sort`): no look-up for commands, sums and small talk; a quick look (best 2 matches, 200 characters) for questions about cfg's own things; a deep look (best 3, two at 450 characters) for decisions, dates and history. After the search a quick look still turns deep when the best match only just counts, three matches are within 0.05, or the best note would be cut off (`depthFor`). "Look further", "dig deeper", "are you sure?" look again, deeply, into the last memory question. In chat, an answer that says Geeg doesn't know after a quick look gets one deeper look before cfg sees it. Never more than one deeper look.
+- **Source:** the laptop's `/mind/search` (2 s limit); the phone's own keyword matches always stay.
+- **Fallbacks:** laptop away or slow → the phone's keyword matches only; no matches → says so.
+- **Needs yes:** nothing (reads only).
+- **Learns:** nothing.
+- **Tests:** `LaptopRecallTest` (sorter, depth, sizes, phrases), `MindTest.geegLooksDeeperByItselfAndWhenAsked`.
+- **Status:** coded, not built or installed. In a call Geeg says "Let me look further." first.
+
 ## 12. Live voice call (phase 12, other thread)
 
 Turn-taking, barge-in and end-of-speech timing belong there. It reuses `SpokenReply`,

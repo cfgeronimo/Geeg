@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -173,8 +174,10 @@ bool emit(JNIEnv * env, jobject sink, jmethodID onPiece, std::string & pending) 
 
 }  // namespace
 
+// [grammar] (GBNF, may be null) limits what can be written, so a tool call is always valid JSON
+// that names a real tool. A grammar that cannot be read is ignored and the answer is unconstrained.
 static jbyteArray generate(JNIEnv * env, jlong handle, jobjectArray roles, jobjectArray texts, jint maxTokens,
-                           jobject sink) {
+                           jobject sink, jstring grammar = nullptr) {
     auto * s = reinterpret_cast<Session *>(handle);
     jmethodID onPiece = nullptr;
     if (sink != nullptr) {
@@ -228,6 +231,22 @@ static jbyteArray generate(JNIEnv * env, jlong handle, jobjectArray roles, jobje
     llama_memory_t memory = llama_get_memory(s->ctx);
     llama_memory_clear(memory, true);
     llama_sampler_reset(s->smpl);
+
+    // A constrained answer gets its own sampler: the grammar, then the most likely allowed token.
+    std::unique_ptr<llama_sampler, void (*)(llama_sampler *)> constrained(nullptr, llama_sampler_free);
+    llama_sampler * smpl = s->smpl;
+    if (grammar != nullptr) {
+        const std::string rules = toStdString(env, grammar);
+        llama_sampler * g = rules.empty() ? nullptr : llama_sampler_init_grammar(vocab, rules.c_str(), "root");
+        if (g != nullptr) {
+            constrained.reset(llama_sampler_chain_init(llama_sampler_chain_default_params()));
+            llama_sampler_chain_add(constrained.get(), g);
+            llama_sampler_chain_add(constrained.get(), llama_sampler_init_greedy());
+            smpl = constrained.get();
+        } else {
+            __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "grammar not usable; answering without it");
+        }
+    }
 
     // Start from the saved memory when this conversation begins with what it read last time.
     int32_t start = 0;
@@ -291,7 +310,7 @@ static jbyteArray generate(JNIEnv * env, jlong handle, jobjectArray roles, jobje
             return nullptr;
         }
         pos += nextCount;
-        token = llama_sampler_sample(s->smpl, s->ctx, -1);
+        token = llama_sampler_sample(smpl, s->ctx, -1);
         if (llama_vocab_is_eog(vocab, token)) break;
         char piece[256];
         const int32_t n = llama_token_to_piece(vocab, token, piece, sizeof(piece), 0, false);
@@ -326,6 +345,13 @@ extern "C" JNIEXPORT jbyteArray JNICALL
 Java_app_geeg_llama_LlamaNative_chatStream(JNIEnv * env, jobject, jlong handle, jobjectArray roles,
                                             jobjectArray texts, jint maxTokens, jobject sink) {
     return generate(env, handle, roles, texts, maxTokens, sink);
+}
+
+// As chat, with the answer held to a GBNF grammar (tool calls).
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_app_geeg_llama_LlamaNative_chatGrammar(JNIEnv * env, jobject, jlong handle, jobjectArray roles,
+                                             jobjectArray texts, jint maxTokens, jstring grammar) {
+    return generate(env, handle, roles, texts, maxTokens, nullptr, grammar);
 }
 
 extern "C" JNIEXPORT void JNICALL

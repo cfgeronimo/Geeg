@@ -16,6 +16,26 @@ class ToolRules {
         rule("""^what time is it in (.+?)\??$""") { ToolCall("time.now", mapOf("place" to it.groupValues[1])) },
         rule("""^(what('?s| is) (the |today'?s )?date|what day is it)( today)?\??$""") { ToolCall("time.now") },
         rule("""^how many days (until|till|to) (.+?)\??$""") { ToolCall("time.days_until", mapOf("date" to it.groupValues[2])) },
+        // Date arithmetic and counting: code, never the model
+        rule("""^what(?:'s| is| was| will be)? ?(?:the )?(?:day|date)?(?: is| was| will it be)? (\d+) (days?|weeks?|months?|years?) (from|after|before|ago)\b ?(.*?)\??$""") {
+            val sign = if (it.groupValues[3].lowercase() in setOf("before", "ago")) "-" else ""
+            val date = it.groupValues[4].trim().ifEmpty { "today" }
+            if (date in DateMath.NOW || Dates.parse(date, java.time.LocalDate.now()) != null) {
+                ToolCall("time.date_math", mapOf("date" to date, "amount" to sign + it.groupValues[1], "unit" to it.groupValues[2]))
+            } else {
+                null
+            }
+        },
+        rule("""^what day(?: of the week)? (?:is|was|will) (.+?)(?: be| fall on| on)?\??$""") {
+            val date = it.groupValues[1].trim()
+            if (Dates.parse(date, java.time.LocalDate.now()) != null) ToolCall("time.date_math", mapOf("date" to date)) else null
+        },
+        rule("""^how many (letters|characters|words) (?:are |are there )?in (?:the (?:word|phrase|sentence) )?(.+?)\??$""") {
+            ToolCall("text.count", mapOf("text" to it.groupValues[2], "what" to it.groupValues[1]))
+        },
+        rule("""^how many (?:times does )?(?:the letter )?["']?([a-z])["']?(?:'?s)? (?:are |are there |is |appears? |show up )?in (?:the word )?(.+?)\??$""") {
+            ToolCall("text.count", mapOf("text" to it.groupValues[2], "what" to it.groupValues[1]))
+        },
         // Timers and alarms
         rule("""^(set (a |an )?)?timer (for )?(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)( called (.+))?$""") {
             ToolCall("timer.set", mapOf("seconds" to toSeconds(it.groupValues[4], it.groupValues[5]).toString()) +

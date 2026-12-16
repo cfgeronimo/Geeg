@@ -8,6 +8,7 @@ import app.geeg.tools.Note
 import app.geeg.tools.NotesStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -102,5 +103,42 @@ class MindTest {
         // A laptop search that throws never breaks the answer.
         val broken = MindLayer(mind, settings, recall = { error("laptop away") })
         assertEquals(2, broken.system(listOf(user("what did I decide about the shelves?"))).size)
+    }
+
+    @Test
+    fun geegLooksDeeperByItselfAndWhenAsked() = runTest {
+        val settings = AssistSettingsStore(store.dataStore)
+        settings.set(settings.get().copy(projectsMemory = true, smartConversation = true))
+        val asked = mutableListOf<String>()
+        val layer = MindLayer(mind, settings, recall = { asked += it; listOf(LaptopRecall.Hit("Sam is the plumber, 555 0100", "memory", 0.8, null)) })
+
+        // A plain question about a person: a quick look.
+        val quick = layer.system(listOf(user("what do you know about Sam")))[1]
+        assertTrue(quick, quick.contains("From cfg's saved memory"))
+        assertFalse(layer.lookingFurther)
+        // The model said it doesn't know after that quick look: one deeper look is worth it.
+        assertTrue(layer.deeperWouldHelp("what do you know about Sam", "I don't have a note about Sam."))
+        assertFalse(layer.deeperWouldHelp("what do you know about Sam", "Sam is the plumber."))
+        val second = layer.deeper { layer.system(listOf(user("what do you know about Sam")))[1] }
+        assertTrue(second, second.contains("You looked further"))
+        assertTrue(layer.lookingFurther)
+        // Already deep: no third look.
+        assertFalse(layer.deeperWouldHelp("what do you know about Sam", "I don't have a note about Sam."))
+
+        // "look further" searches the earlier question again, not the words "look further".
+        layer.system(listOf(user("what do you know about Sam")))
+        val again = layer.system(listOf(user("what do you know about Sam"), ChatMessage(ChatMessage.Role.ASSISTANT, "The plumber."), user("look further")))[1]
+        assertEquals("what do you know about Sam", asked.last())
+        assertTrue(again, again.contains("cfg asked you to look further into: \"what do you know about Sam\""))
+        assertTrue(again, again.contains("You looked further"))
+
+        // A decision question goes deep from the start; a command searches nothing and ends the thread of "look further".
+        layer.system(listOf(user("what did I decide about the shelves?")))
+        assertTrue(layer.lookingFurther)
+        val before = asked.size
+        layer.system(listOf(user("what's the weather")))
+        assertFalse(layer.lookingFurther)
+        layer.system(listOf(user("look further")))
+        assertEquals(before, asked.size)
     }
 }

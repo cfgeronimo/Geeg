@@ -27,6 +27,10 @@ fun interface LocalEngine {
         onText: (String) -> Unit,
     ): String = chat(model, messages, maxTokens).also(onText)
 
+    /** As [chat], with the answer held to a llama.cpp GBNF [grammar]; engines without grammars just chat. */
+    suspend fun chatGrammar(model: File, messages: List<Pair<String, String>>, maxTokens: Int, grammar: String): String =
+        chat(model, messages, maxTokens)
+
     /**
      * Loads [model] and reads the start of [messages] (all but the last), so the next answer that
      * begins the same way starts sooner. Does nothing where an engine cannot do that.
@@ -48,6 +52,9 @@ class LlamaEngine(
 
     override suspend fun chat(model: File, messages: List<Pair<String, String>>, maxTokens: Int): String =
         withModel(model) { llama -> llama.chat(messages.map { it.first }, messages.map { it.second }, maxTokens) }
+
+    override suspend fun chatGrammar(model: File, messages: List<Pair<String, String>>, maxTokens: Int, grammar: String): String =
+        withModel(model) { llama -> llama.chatGrammar(messages.map { it.first }, messages.map { it.second }, maxTokens, grammar) }
 
     override suspend fun chatStream(
         model: File,

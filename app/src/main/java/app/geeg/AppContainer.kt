@@ -300,6 +300,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     val callBrain = PhoneCallBrain(
         phoneEngine, phoneModels, settingsStore, router,
         system = { mindLayer.system(it, app.geeg.call.CALL_RULES) },
+        lookingFurther = { mindLayer.lookingFurther },
         direct = { history ->
             mindLayer.answer(history)
                 ?: history.lastOrNull()?.takeIf { it.role == app.geeg.providers.ChatMessage.Role.USER }
@@ -338,7 +339,20 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
                 return app.geeg.router.RouteResult.Answered(it, Provider.ON_PHONE, "Geeg memory (on phone)", emptyList())
             }
         }
-        val result = phoneTools.send(conversation, pick)
-        return if (result is app.geeg.router.RouteResult.Answered) result.copy(text = mindLayer.withDue(result.text)) else result
+        var result = phoneTools.send(conversation, pick)
+        // Geeg said it doesn't know after a quick look at memory: look once more, deeper, before cfg reads that.
+        val asked = conversation.lastOrNull()?.takeIf { it.role == app.geeg.providers.ChatMessage.Role.USER }?.text
+        val first = result
+        if (asked != null && first is app.geeg.router.RouteResult.Answered && first.provider == Provider.ON_PHONE &&
+            mindLayer.deeperWouldHelp(asked, first.text)
+        ) {
+            kotlin.coroutines.coroutineContext[app.geeg.providers.AnswerStream]?.onText("\n\nLet me look further.\n\n")
+            val second = mindLayer.deeper { phoneTools.send(conversation, pick) }
+            if (second is app.geeg.router.RouteResult.Answered) result = second
+        }
+        val answered = result as? app.geeg.router.RouteResult.Answered ?: return result
+        // A short self-check: sums the phone model wrote are worked out again by code.
+        val checked = if (answered.provider == Provider.ON_PHONE) app.geeg.tools.SelfCheck.fix(answered.text).first else answered.text
+        return answered.copy(text = mindLayer.withDue(checked))
     }
 }

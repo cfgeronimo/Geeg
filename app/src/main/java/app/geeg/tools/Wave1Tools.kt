@@ -21,7 +21,7 @@ object Wave1 {
         status: PhoneStatus,
         routines: Routines,
     ): List<Tool> = listOf(
-        TimeNow(clock), DaysUntil(clock), CalcEval, CalcConvert,
+        TimeNow(clock), DaysUntil(clock), DateMath(clock), TextCount, CalcEval, CalcConvert,
         TimerSet(alarms), AlarmSet(alarms), AlarmShow(alarms),
         AppOpen(apps), AppClose(apps),
         DeviceToggle(device), DeviceLevel(device),

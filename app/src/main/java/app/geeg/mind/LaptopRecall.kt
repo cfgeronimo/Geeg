@@ -70,10 +70,14 @@ class ChatSync(
 /** The laptop's search over memory and past chats; the phone's keyword search stays the fallback. */
 class LaptopRecall(private val post: suspend (String) -> MemorySync.Reply?) {
 
-    data class Hit(val text: String, val source: String, val score: Double, val title: String?)
+    /** [good] is the laptop's bar for a real match at the time of the search. */
+    data class Hit(val text: String, val source: String, val score: Double, val title: String?, val good: Double = DEFAULT_GOOD)
+
+    /** How much of the matches the phone model is given: a quick look, or one deeper look. */
+    enum class Depth { SHORT, DEEP }
 
     /** Real matches only (score at or above the laptop's "good" value), best first; empty on any failure. */
-    suspend fun search(question: String, k: Int = 5): List<Hit> {
+    suspend fun search(question: String, k: Int = SEARCH_HITS): List<Hit> {
         val reply = post(JSONObject().put("q", question.take(500)).put("k", k).toString())?.takeIf { it.code in 200..299 } ?: return emptyList()
         return runCatching { parse(reply.body) }.getOrDefault(emptyList()).take(k)
     }
@@ -98,7 +102,7 @@ class LaptopRecall(private val post: suspend (String) -> MemorySync.Reply?) {
                 val text = h.optString("text").trim()
                 val score = h.optDouble("score", 0.0)
                 if (text.isEmpty() || score.isNaN() || score < good) null
-                else Hit(text, h.optString("source", "memory"), score, h.optString("title").takeIf { it.isNotBlank() && !h.isNull("title") })
+                else Hit(text, h.optString("source", "memory"), score, h.optString("title").takeIf { it.isNotBlank() && !h.isNull("title") }, good)
             }.sortedByDescending { it.score }
         }
 
@@ -110,9 +114,99 @@ class LaptopRecall(private val post: suspend (String) -> MemorySync.Reply?) {
 
         fun isMemoryQuestion(text: String): Boolean = QUESTION.containsMatchIn(text.trim())
 
+        /** What the question sorter picks before memory is searched at all. */
+        enum class Look { NONE, QUICK, DEEP }
+
+        /** "where's my passport", "what's our wifi password", "who is my dentist": about cfg, so worth a quick look. */
+        private val PERSONAL = Regex(
+            """^(?:hey |ok |okay )?(?:geeg,? )?(?:what|where|when|who|which|how)(?:'s|'re| is| are| was| were| did| do| does)? (?:(?:the|that|those|this) \w+ (?:i|we) |(?:i|we) |my |our )""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** Things the tools or plain chat answer; memory is never searched for these. */
+        private val NO_LOOK = Regex(
+            """^(?:hey |ok |okay )?(?:geeg,? )?(?:hi|hello|hey|thanks|thank you|yes|no|okay|ok|stop|cancel|never ?mind)\b|\b(?:weather|forecast|temperature outside|what time is it|what'?s the time|timer|alarm|battery|volume|brightness|percent of|plus|minus|times|divided by)\b|\bhow (?:do|can|should|would|could) (?:i|we|you)\b|^(?:call|text|open|play|pause|set|turn|start|send|remind me to|remind me when|queue|skip|mute)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /**
+         * The question sorter (rules only, no model, so it costs nothing): no look-up for commands,
+         * sums and small talk; a deep look for decisions, dates and history; a quick look for other
+         * questions about cfg's own things. [depthFor] can still deepen a quick look once the
+         * matches are in.
+         */
+        fun sort(question: String): Look {
+            val q = question.trim()
+            val memory = isMemoryQuestion(q)
+            return when {
+                q.length < 6 -> Look.NONE
+                !memory && NO_LOOK.containsMatchIn(q) -> Look.NONE
+                memory && NEEDS_DEPTH.containsMatchIn(q) -> Look.DEEP
+                memory || PERSONAL.containsMatchIn(q) -> Look.QUICK
+                else -> Look.NONE
+            }
+        }
+
+        /** Asked for, so the deeper look has more to choose from; the quick look still shows only [LINE_HITS]. */
+        const val SEARCH_HITS = 6
+        /** A deeper look: up to this many matches, the best [DEEP_FULL] at [DEEP_CHARS] characters. */
+        const val DEEP_HITS = 3
+        const val DEEP_FULL = 2
+        /** About 275 tokens in all, some 5 s of reading on the phone; a call says [app.geeg.call.LOOK_FURTHER_LEAD] first. */
+        const val DEEP_CHARS = 450
+        /** The best match is "low" within this much of the laptop's bar; matches this close together are a toss-up. */
+        const val LOW_MARGIN = 0.1
+        const val CLOSE_MARGIN = 0.05
+
+        private val LOOK_FURTHER = Regex(
+            """^(?:hey |ok |okay |no,? |please )?(?:geeg,? )?(?:can you |could you |please )?(?:look|dig|search|check|think)(?: a (?:bit|little))? (?:further|deeper|harder|again|more|some more)\b|^(?:keep looking|look it up again|have a deeper look|take a deeper look|go deeper|are you sure\??|that'?s not (?:it|all)|there'?s more|what else)$""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** "look further", "dig deeper", "are you sure?": cfg wants the last memory question looked at again, properly. */
+        fun askedToLookFurther(text: String): Boolean = LOOK_FURTHER.containsMatchIn(text.trim().trimEnd('.', '!'))
+
+        /** Questions that a couple of short snippets rarely answer: decisions, dates, history, "everything". */
+        private val NEEDS_DEPTH = Regex(
+            """\b(what (?:did|have) (?:i|we) decide\w*|why did (?:i|we)|when (?:did|was|were)|what (?:date|day|time) (?:did|was)|how long ago|how many times|first time|last time|the history of|over time|so far|everything|all (?:the|my|of)|list (?:the|my|all)|how did (?:i|we)|what changed|before (?:that|then)|used to)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /**
+         * Geeg decides by itself when a quick look isn't enough: the kind of question (decisions,
+         * dates, history), a best match that only just counts, matches too close to tell apart, or
+         * a best match that the quick look would cut off.
+         */
+        fun depthFor(question: String, hits: List<Hit>): Depth {
+            if (hits.isEmpty()) return Depth.SHORT
+            val best = hits.first()
+            return when {
+                NEEDS_DEPTH.containsMatchIn(question) -> Depth.DEEP
+                best.score < best.good + LOW_MARGIN -> Depth.DEEP
+                hits.size >= 3 && best.score - hits[2].score < CLOSE_MARGIN -> Depth.DEEP
+                hits.take(LINE_HITS).any { it.text.length > LINE_CHARS } -> Depth.DEEP
+                else -> Depth.SHORT
+            }
+        }
+
+        private val UNSURE = Regex(
+            """\b(i (?:don'?t|do not) (?:know|have|see|recall|remember)|i'?m not sure|i am not sure|not sure (?:what|when|if|about)|no (?:record|note|memory) of|(?:can'?t|cannot|couldn'?t) (?:find|recall|remember|tell)|nothing (?:saved|about)|you (?:haven'?t|didn'?t) (?:told|tell|mention)|don'?t cover)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** The model's answer says it doesn't know: worth one deeper look before cfg hears that. */
+        fun soundsUnsure(answer: String): Boolean = UNSURE.containsMatchIn(answer)
+
         /** One line for the model's "keep in mind" message. Chat hits are quoted as past talk, not as facts. */
-        fun line(hits: List<Hit>): String? {
+        fun line(hits: List<Hit>, depth: Depth = Depth.SHORT): String? {
             if (hits.isEmpty()) return null
+            if (depth == Depth.DEEP) {
+                return "You looked further into cfg's saved memory and past chats (answer from these; put them together; say plainly if they still don't cover it): " +
+                    hits.take(DEEP_HITS).withIndex().joinToString(" | ") { (i, h) ->
+                        val from = if (h.source == "memory") "memory" else "past chat" + (h.title?.let { " \"$it\"" } ?: "")
+                        "($from) " + h.text.replace(Regex("\\s+"), " ").take(if (i < DEEP_FULL) DEEP_CHARS else LINE_CHARS)
+                    }
+            }
             return "From cfg's saved memory and past chats (answer from these; say so if they don't cover it): " +
                 hits.take(LINE_HITS).joinToString(" | ") { h ->
                     val from = if (h.source == "memory") "memory" else "past chat" + (h.title?.let { " \"$it\"" } ?: "")

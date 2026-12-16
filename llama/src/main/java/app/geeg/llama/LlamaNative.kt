@@ -16,6 +16,8 @@ internal object LlamaNative {
         sink: PieceSink,
     ): ByteArray
 
+    external fun chatGrammar(handle: Long, roles: Array<String>, texts: Array<String>, maxTokens: Int, grammar: String): ByteArray
+
     external fun cancel(handle: Long)
     external fun free(handle: Long)
 }
@@ -35,6 +37,12 @@ class LlamaModel private constructor(private var handle: Long) : AutoCloseable {
         check(handle != 0L) { "model is closed" }
         val bytes = LlamaNative.chat(handle, roles.toTypedArray(), texts.toTypedArray(), maxTokens)
         return bytes.toString(Charsets.UTF_8)
+    }
+
+    /** As [chat], with the answer held to a llama.cpp GBNF [grammar]. */
+    fun chatGrammar(roles: List<String>, texts: List<String>, maxTokens: Int, grammar: String): String {
+        check(handle != 0L) { "model is closed" }
+        return LlamaNative.chatGrammar(handle, roles.toTypedArray(), texts.toTypedArray(), maxTokens, grammar).toString(Charsets.UTF_8)
     }
 
     /** As [chat], and gives each new piece of text to [onText] while it is written. */

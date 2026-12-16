@@ -35,6 +35,61 @@ class MindLayer(
 
     private var reflectedDay = -1L
 
+    /** The last question memory was searched for, and how deep that look went. */
+    @Volatile private var lastMemoryQuestion: String? = null
+    @Volatile private var lastDepth: LaptopRecall.Depth? = null
+    @Volatile private var forceDeep = false
+
+    /** True when the look for the turn being answered went deep, so a call can say so first. */
+    @Volatile var lookingFurther = false
+        private set
+
+    /**
+     * The memory lines for this turn. The question sorter picks no look, a quick look or a deep
+     * one before anything is searched; the matches can still turn a quick look into a deep one.
+     * "look further" looks again, deeply, into the last question. At most one search a turn.
+     */
+    private suspend fun recallLines(latest: String?): List<String> {
+        lookingFurther = false
+        val search = recall ?: return emptyList()
+        if (latest == null) return emptyList()
+        val again = LaptopRecall.askedToLookFurther(latest)
+        val question = if (again) lastMemoryQuestion ?: return emptyList() else latest
+        val look = if (again || forceDeep) LaptopRecall.Look.DEEP else LaptopRecall.sort(latest)
+        if (look == LaptopRecall.Look.NONE) {
+            lastMemoryQuestion = null
+            lastDepth = null
+            return emptyList()
+        }
+        val hits = runCatching { search(question) }.getOrDefault(emptyList())
+        val depth = if (look == LaptopRecall.Look.DEEP) LaptopRecall.Depth.DEEP else LaptopRecall.depthFor(question, hits)
+        lastMemoryQuestion = question
+        lastDepth = depth
+        val line = LaptopRecall.line(hits, depth) ?: return emptyList()
+        lookingFurther = depth == LaptopRecall.Depth.DEEP
+        return listOfNotNull(if (again) "cfg asked you to look further into: \"$question\"" else null, line)
+    }
+
+    /**
+     * Step-by-step working only for a question the sorter marks hard ([app.geeg.tools.ThinkingPolicy]);
+     * never in a call, for a command or for small talk, so those stay fast.
+     */
+    private fun stepsLine(latest: String?, call: Boolean): String? {
+        latest ?: return null
+        val thinking = app.geeg.tools.ThinkingPolicy.decide(latest, isToolOrCommand = false, inCall = call)
+        return if (thinking.on) "This one is harder: work it out in two or three short steps first, check any numbers, then give the answer plainly." else null
+    }
+
+    /** The answer to [question] says Geeg doesn't know, after only a quick look: one deeper look is worth it. */
+    fun deeperWouldHelp(question: String, answer: String): Boolean =
+        lastDepth == LaptopRecall.Depth.SHORT && lastMemoryQuestion == question && LaptopRecall.soundsUnsure(answer)
+
+    /** Runs [again] once with the look forced deep. */
+    suspend fun <T> deeper(again: suspend () -> T): T {
+        forceDeep = true
+        return try { again() } finally { forceDeep = false }
+    }
+
     /** A tool failed for [request] (called by the tools when "Projects and memory" is on). */
     suspend fun toolFailed(request: String, tool: String, said: String) {
         if (switches.get().projectsMemory) runCatching { lessons?.fromToolFailure(request, tool, said) }
@@ -93,16 +148,11 @@ class MindLayer(
         if (!s.smartConversation) return listOf(base)
         val due = if (takeDue && conversation.isNotEmpty() && s.projectsMemory) intentions?.due().orEmpty() else emptyList()
         val latest = conversation.lastOrNull()?.takeIf { it.role == ChatMessage.Role.USER }?.text
-        // A memory question asks the laptop's search first; the phone's keyword matches below always stay.
-        val search = recall
-        val recalled = if (s.projectsMemory && search != null && latest != null && LaptopRecall.isMemoryQuestion(latest)) {
-            runCatching { LaptopRecall.line(search(latest)) }.getOrNull()
-        } else {
-            null
-        }
+        val recalled = if (s.projectsMemory) recallLines(latest) else emptyList()
         val lines = due.map { "First, in one short sentence, remind cfg (they asked you to): $it" } +
             listOfNotNull(runCatching { personality?.line() }.getOrNull()) +
-            listOfNotNull(recalled) +
+            recalled +
+            listOfNotNull(stepsLine(latest, call = extraRules.isNotEmpty())) +
             listOfNotNull(synchronized(mind) { mind.context(conversation) }) +
             cues.lines(conversation, now(), call = extraRules.isNotEmpty())
         return listOf(base, "Keep in mind (don't read this out):\n" + lines.joinToString("\n"))
