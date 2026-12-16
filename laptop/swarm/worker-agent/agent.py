@@ -88,6 +88,18 @@ def sync_pool(url: str, me: dict) -> int:
     return n
 
 
+def definitions_only(code: str) -> str:
+    """The script without its top-level asserts and bare calls (prints, test runs); imports, defs, classes and
+    constants stay. Falls back to the whole script if it doesn't parse."""
+    import ast
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return code
+    tree.body = [n for n in tree.body if not isinstance(n, (ast.Assert, ast.Expr))]
+    return ast.unparse(tree)
+
+
 def seen_before(key: str) -> bool:
     """True the second time this phone sees the same failure."""
     import hashlib
@@ -362,7 +374,10 @@ def coding(run: Run, task: dict, cwd: Path) -> dict:
     passed = rc == 0 and "ALL TESTS PASSED" in out and "assert" in code
     hidden = (task.get("extra") or {}).get("hidden_tests")
     if hidden:  # tests the model never saw: they decide `verified`
-        (cwd / "test_hidden.py").write_text("from main import *\n" + hidden + "\nprint('HIDDEN PASSED')\n")
+        # graded on the definitions only: the model's own top-level self-tests don't run (one wrong self-test
+        # must not fail a correct function)
+        (cwd / "solution.py").write_text(definitions_only(code))
+        (cwd / "test_hidden.py").write_text("from solution import *\n" + hidden + "\nprint('HIDDEN PASSED')\n")
         run.tool("run_hidden_tests", f"{hidden.count('assert')} asserts")
         try:
             p = subprocess.run([sys.executable, "test_hidden.py"], cwd=cwd, capture_output=True, text=True, timeout=60)
