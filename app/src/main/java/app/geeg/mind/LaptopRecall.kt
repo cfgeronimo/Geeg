@@ -221,8 +221,10 @@ class LaptopRecall(private val post: suspend (String) -> MemorySync.Reply?) {
             // With the reranker's own score the bars mean the same for every question.
             val sure = best.rerank
             if (sure != null) {
-                val second = hits.getOrNull(1)?.rerank ?: 0.0
-                if (sure >= RERANK_SURE && second <= RERANK_REST) return Depth.ONE
+                // A second match the reranker didn't read is "no opinion", not a low score.
+                val second = hits.getOrNull(1)
+                val restIsWeak = second == null || (second.rerank != null && second.rerank <= RERANK_REST)
+                if (sure >= RERANK_SURE && restIsWeak) return Depth.ONE
                 if (sure < RERANK_LOW) return Depth.DEEP
             }
             return when {

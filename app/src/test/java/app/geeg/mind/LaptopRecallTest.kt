@@ -248,6 +248,8 @@ class LaptopRecallTest {
         // Two good notes: both, as before. Nothing sure: look deeper.
         assertEquals(LaptopRecall.Depth.SHORT, LaptopRecall.depthFor(q, listOf(r("a", 0.9), r("b", 0.7))))
         assertEquals(LaptopRecall.Depth.DEEP, LaptopRecall.depthFor(q, listOf(r("a", 0.2), r("b", 0.1))))
+        // A second match without a reranker score is "no opinion": both notes go, as before.
+        assertEquals(LaptopRecall.Depth.SHORT, LaptopRecall.depthFor(q, listOf(r("a", 0.9), r("b", null))))
         // The score comes in as "rerank"; a raw score outside 0 to 1 is ignored.
         val hits = LaptopRecall.parse("""{"good":0.35,"hits":[{"text":"a","score":0.7,"rerank":0.91},{"text":"b","score":0.6,"rerank":7.2},{"text":"c","score":0.5}]}""")
         assertEquals(listOf(0.91, null, null), hits.map { it.rerank })
