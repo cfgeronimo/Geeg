@@ -1,6 +1,6 @@
 {
- "cheap_model": "sonnet (subagent of the grading thread)",
- "top_model": "opus (the grading thread itself)",
+ "cheap_model": "haiku (subagent, only when 100+ cheap items; else the grading thread)",
+ "top_model": "sonnet (subagent when 100+ top items; else the grading thread itself)",
  "top_rubrics": [],
  "top_level": 4,
  "escalate_scores": [
@@ -10,5 +10,7 @@
  "checked": "20261216-b1, Dec 16: Sonnet 85% pass/fail agreement with the b1 verdicts, Haiku 88% (missed 1 item, slower); of the 13 Sonnet disagreements, a careful single-item re-read found Sonnet right on 8 (b1 was lenient on 'natural' stock help lines) and b1 right on 5 (persona). Sonnet picked.",
  "agreement_floor": 0.9,
  "subagent_min_items": 100,
- "subagent_note": "Below this many cheap items, the grading thread judges them itself: the Sonnet subagent's fixed overhead (~90k tokens) costs more than Opus reading a small packet."
+ "subagent_note": "Below this many cheap items, the grading thread judges them itself: the Sonnet subagent's fixed overhead (~90k tokens) costs more than Opus reading a small packet.",
+ "safety_model": "the grading thread (must-pass, safety, confirm)",
+ "changed": "Dec 16 19:56Z, cfg 19:52Z 'run testing as cheap as possible': Haiku cheap, Sonnet top. b1 check: Haiku 88% pass/fail with the b1 labels (Sonnet 85%), Haiku vs Sonnet 94%; both matched 7 of 7 confirm cases."
 }
