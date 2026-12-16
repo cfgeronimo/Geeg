@@ -70,6 +70,8 @@ def main(argv: list[str], app=None, bake=None, laptop=None, log=print, root: Pat
     a.add_argument("--tier", type=int, default=1, help="memory tier: cases of this tier or none")
     a.add_argument("--pack-items", type=int, default=0, help="preload a made-up memory pack of N items (tier 2+)")
     a.add_argument("--name", help="what the run is, for run.json (e.g. 'batch 2')")
+    a.add_argument("--persona-ab", action="store_true",
+                   help="run persona_ab cases again with persona off (only once the farm build knows the flag)")
     o = a.parse_args(argv)
     root = root or ef.ROOT
     phones = ALL if o.phones == "all" else tuple(o.phones.split(","))
@@ -104,7 +106,8 @@ def main(argv: list[str], app=None, bake=None, laptop=None, log=print, root: Pat
         ids = [o.run] if o.run and len(names) == 1 else next_ids(day, names, root)
         for run_id, name in zip(ids, names):
             out = app(run_id, find_model(name), phones=tuple(p for p in phones if p not in o.small.split(",") and (p != "P8" or "P8" in o.phones)),
-                      sets=sets, meta=dict(meta, sha=o.sha), push=not o.no_push, tier=o.tier, pack_items=o.pack_items)
+                      sets=sets, meta=dict(meta, sha=o.sha), push=not o.no_push, tier=o.tier, pack_items=o.pack_items,
+                      **({"persona_ab": True} if o.persona_ab else {}))
             log(line(out))
             if out.get("refused"):
                 return 2

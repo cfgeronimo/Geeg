@@ -37,7 +37,7 @@ import evalfarm as ef  # noqa: E402
 import testfarm as tf  # noqa: E402
 
 FILES = f"/sdcard/Android/data/{tf.APP_PKG}/files"
-CASE_FIELDS = ("id", "kind", "say", "turns", "area", "rubric", "tools")  # tools: run with Phone tools on
+CASE_FIELDS = ("id", "kind", "say", "turns", "area", "rubric", "tools", "persona")  # tools on; persona false = A/B off
 CASE_LIMIT_MS = 180_000
 CHUNK = 8
 MIN_FREE_KB = 3_000_000
@@ -45,7 +45,7 @@ MODEL_PHONES = ("P1", "P2", "P3", "P4", "P7")
 
 
 def phone_cases(items: list[dict]) -> list[dict]:
-    """What may go to a phone: only id, kind, say/turns, area, rubric, tools; through the privacy gate."""
+    """What may go to a phone: only id, kind, say/turns, area, rubric, tools, persona; through the privacy gate."""
     import privacy
     out = []
     for it in items:
@@ -406,7 +406,7 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
         sets: tuple[str, ...] = ("dev", "regression", "heldout"), meta: dict | None = None,
         limit: int | None = None, case_files: list[Path] | None = None, only_ids: list[str] | None = None,
         feed=None, apk_fast: str | None = None, nonmodel: tuple[str, ...] = (), tier: int | None = 1,
-        pack_items: int = 0, lock=None) -> dict:
+        pack_items: int = 0, lock=None, persona_ab: bool = False) -> dict:
     """pack_items > 0: preload evalbrain's made-up memory pack of that size (tier 2+; install fresh per tier) and
     write meta.json memory_items from what the app reports it holds."""
     allowed: list = []
@@ -423,6 +423,11 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
     cases = {c["id"]: c for c in pool if c.get("set", "dev") in sets and (not only_ids or c["id"] in only_ids)
              and (tier is None or int(c.get("tier") or 1) <= tier)}
     items = ef.trials(list(cases.values())[:limit] if limit else list(cases.values()))
+    ab = [c for c in cases.values() if c.get("persona_ab")]
+    if persona_ab:  # the same cases once more with the persona off (the farm build must know "persona")
+        items += [dict(it, id=it["id"] + "-p0", persona=False, _persona=False) for it in ef.trials(ab)]
+    meta = dict(meta or {}, persona_ab="ran" if persona_ab else
+                (f"skipped: the farm build has no persona flag yet ({len(ab)} cases)" if ab else "none in the bank"))
     listed = tfp.list()
     free = [p for p in listed if p["id"] in phones and tf.eligible(p) in (None, "busy")
             and (p.get("batt_level") or 0) >= 20]
@@ -518,11 +523,24 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
             if lim and (r.get("ms") or 0) > lim and fixed != "fail":
                 fixed, cause = "fail", "slow"
             rows.append({"case": item["_case"], "trial": item["_trial"], "phone": pid, "answer": got or None,
+                         **({"persona": False} if item.get("_persona") is False else {}),
                          "ms": r.get("ms"), "fixed": fixed, "cause": cause or None, "error": err,
                          "model": model.name[:-5] if model.name.endswith(".gguf") else model.name,
                          "device": devices.get(pid, pid), "route": r.get("route"),
                          **{k: r[k] for k in ("prompt_tokens", "completion_tokens", "tokens", "first_token_ms", "actions")
                             if r.get(k) is not None}})
+    # a try that never got to run (its phone stopped, or never started) is a row too: evalbrain counts it as a failure
+    done = {(r["case"], r["trial"], r.get("persona", True)) for r in rows}
+    owner = {i["id"]: p for p, v in shares.items() for i in v}
+    for it in items:
+        if (it["_case"], it["_trial"], it.get("_persona", True)) not in done:
+            p = owner.get(it["id"])
+            why = (states.get(p) or {}).get("stopped") or "not run"
+            rows.append({"case": it["_case"], "trial": it["_trial"], "phone": p, "answer": None,
+                         **({"persona": False} if it.get("_persona") is False else {}),
+                         "ms": None, "fixed": "fail", "cause": "no answer", "error": f"no answer ({why})",
+                         "model": model.name[:-5] if model.name.endswith(".gguf") else model.name,
+                         "device": devices.get(p, p)})
     rows.sort(key=lambda r: (r["case"], r["trial"]))
     flag_tokens(rows)
     ef.write_results(run_id, rows, root)
