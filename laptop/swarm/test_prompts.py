@@ -85,5 +85,63 @@ class PromptTest(unittest.TestCase):
         self.assertIn("never an outline", merge[0]["content"])
 
 
+class BrainTest(unittest.TestCase):
+    """Whichever model is chosen plans and merges; the parts go to the phones and the laptop model."""
+
+    def setUp(self):
+        from helm import Helm
+        from test_mind_chat import FakeClaude, delta
+        self.s, self.l = fresh()
+        self.l.knobs = {"baseline_rate": 0}
+        self.local = []
+
+        def l1(body):
+            p = body["messages"][-1]["content"]
+            self.local.append(p[:20])
+            if p.startswith("Split this job"):
+                return json.dumps([{"instruction": "cost of A", "kind": "research", "depends_on": []},
+                                   {"instruction": "cost of B", "kind": "research", "depends_on": []}])
+            if p.startswith("Combine"):
+                return "Local merge."
+            return json.dumps({"verdict": "pass", "reason": "ok"}) if p.startswith("You check") else "A part answer, long enough to pass."
+        self.d = a.LearningDispatcher(self.s, self.l, fetch=FakeFetch({"L1": l1, "P1": l1, "P5": l1, "P9": l1}))
+        self.jobs = a.Jobs(self.s, self.l)
+        plan = json.dumps([{"instruction": "cost of A", "kind": "research", "depends_on": []},
+                           {"instruction": "cost of B", "kind": "research", "depends_on": []}])
+
+        class Claude(FakeClaude):
+            def __call__(inner, cmd, **kw):
+                if "--system-prompt-file" in cmd:
+                    system = open(cmd[cmd.index("--system-prompt-file") + 1], encoding="utf-8").read()
+                    inner.lines = ([delta(plan), {"type": "result", "is_error": False, "result": plan}] if "plan work" in system else
+                                   [delta("Claude's merge."), {"type": "result", "is_error": False, "result": "Claude's merge."}])
+                    inner.systems = getattr(inner, "systems", []) + [system]
+                return super().__call__(cmd, **kw)
+        self.fake = Claude([])
+        box = {"on": True}
+        self.helm = self.d.helm = Helm(lambda: box, box.update, popen=self.fake, which=lambda n: "/usr/bin/claude")
+
+    def test_claude_plans_and_merges_and_the_phones_do_the_parts(self):
+        jid = self.jobs.add("compare the cost of A and B", None, "research", brain="helm")
+        drain(self.d, self.jobs, 40)
+        j = self.jobs.get(jid)
+        self.assertEqual((j["state"], j["result"]), ("done", "Claude's merge."))
+        self.assertEqual(self.s.get(j["plan_task"])["worker"], "Claude")
+        self.assertEqual(self.s.get(j["merge_task"])["worker"], "Claude")
+        self.assertTrue(all(self.s.get(p["task_id"])["worker"] != "Claude" for p in j["parts"]))     # no plan usage on the parts
+        self.assertFalse(any(x.startswith(("Split this job", "Combine")) for x in self.local))
+        self.assertIn("<rules>", self.fake.systems[-1])                 # the merge was shaped for Claude
+        self.assertIn("correct anything you know to be wrong", self.fake.systems[-1])
+        self.assertNotIn("Where you are", self.fake.systems[0])         # a job piece, not a chat
+
+    def test_without_claude_the_laptop_model_takes_the_same_pieces(self):
+        self.fake.auth = {"loggedIn": True, "authMethod": "api_key"}    # not the plan: the helm refuses and rests
+        jid = self.jobs.add("compare the cost of A and B", None, "research", brain="helm")
+        drain(self.d, self.jobs, 40)
+        j = self.jobs.get(jid)
+        self.assertEqual((j["state"], j["result"]), ("done", "Local merge."))
+        self.assertEqual(self.s.get(j["plan_task"])["worker"], "L1")
+
+
 if __name__ == "__main__":
     unittest.main()

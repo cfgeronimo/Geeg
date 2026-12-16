@@ -324,3 +324,10 @@ right with the laptop model down (30 of 30 today). Product scoring is the next p
 helm keeps the highest share in `GET /helm` → `plan.used`; at `handover_at` (default 0.85, `POST /helm
 {"handover_at": 0.9}`) or when the plan says anything but "allowed", the current answer stands and the helm
 rests 30 minutes, so the laptop model answers and builds keep their share. Settings shows the share.
+
+**The chosen brain plans and merges.** A swarm job carries `brain`: with Claude at the helm, the plan and the
+merge go to Claude (shaped by the `claude` profile, no "where you are" note), the parts and checks go to the
+phones and the laptop model, so no plan usage is spent on parts. If Claude cannot answer, the same piece goes
+back to the queue for the laptop model. Auto now sends a job that splits well to the swarm even with Claude
+on. Over `/v1` (the N30 waits about three minutes) the job gets a 45 s part deadline and 140 s in all; past
+that it is cancelled and the brain answers alone. `response.model` is then "Swarm with Claude".

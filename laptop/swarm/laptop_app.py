@@ -74,6 +74,7 @@ HERE = Path(__file__).resolve().parent
 LAPTOP_ID = "L1"
 LAPTOP_URL = os.environ.get("GEEG_LAPTOP_MODEL_URL", "http://127.0.0.1:8091")
 MAX_PARTS = 6
+V1_JOB_WAIT_S = 140         # how long an N30 hand-off waits for a swarm job before the brain answers alone
 PART_DEADLINE_S = 150      # a job part that runs longer than this on one worker is moved
 WAIT_MAX_S = 30
 HEAT_EVERY_S = 30
@@ -237,6 +238,7 @@ class LearningDispatcher(c.Dispatcher):
     def __init__(self, store: c.Store, learner: Learner, fetch=c.http_json, backoff_s: float = 15):
         super().__init__(store, fetch, backoff_s)
         self.learner = learner
+        self.helm = None          # laptop_app sets it: job pieces marked brain="helm" go to Claude while it is at the helm
         self._tl = threading.local()
         inner = self.fetch
 
@@ -254,6 +256,14 @@ class LearningDispatcher(c.Dispatcher):
         busy = self.store.busy_workers()
         started = []
         for t in self.store.next_queued(now):
+            if t["request"].get("brain") == "helm" and self.helm is not None and self.helm.ready():
+                # the chosen brain plans and merges; the parts in between go to the phones and the laptop model
+                if "Claude" not in busy and self.store.transition(t["id"], "assigned", "Claude", expect={"queued"}, worker="Claude"):
+                    busy.add("Claude")
+                    th = threading.Thread(target=self.run_helm, args=(t,), daemon=True)
+                    th.start()
+                    started.append(th)
+                continue
             avoid = set(t["request"].get("avoid") or [])
             held = self.learner.held      # on hold: only work cfg sends to that device by name
             if t["request"].get("job") or t["request"].get("test_run"):
@@ -285,6 +295,24 @@ class LearningDispatcher(c.Dispatcher):
             th.start()
             started.append(th)
         return started
+
+    def run_helm(self, t: dict):
+        tid, req = t["id"], t["request"]
+        if not self.store.transition(tid, "running", expect={"assigned"}, attempts=t["attempts"] + 1):
+            return
+        try:
+            model = self.helm.conf()["model"]
+            msgs = (prompts.build(req["spec"], model, None, int(req.get("max_tokens", 256)))["messages"] if isinstance(req.get("spec"), dict)
+                    else req.get("messages") or [{"role": "user", "content": req.get("prompt", "")}])
+            r = self.helm.complete(msgs, int(req.get("max_tokens", 256)), where="job", effort="medium")
+        except Exception as e:      # usage ran out or Claude is away: the laptop model does this piece instead
+            back = {k: v for k, v in req.items() if k != "brain"}
+            self.store.transition(tid, "queued", f"Claude: {str(e)[:200]}; local model instead", expect={"running"}, worker=None,
+                                  request=json.dumps(back), not_before=0)
+            return
+        result = json.dumps({"text": r["text"], "usage": r.get("usage"), "worker": "Claude", "model": r["model"]})
+        self.store.transition(tid, "awaiting_verification" if t["verify"] else "completed", "Claude", expect={"running"},
+                              result=result, error=None)
 
     def run(self, t: dict, w: dict):
         # phones often run a 2,048-token window: trim persona + history so the prompt fits
@@ -329,7 +357,8 @@ class Jobs:
                 if col not in have:
                     store.db.execute(f"ALTER TABLE job_parts ADD COLUMN {col} {typ}")
             have = {r[1] for r in store.db.execute("PRAGMA table_info(jobs)")}
-            for col, typ in (("base_task", "INTEGER"), ("judge_task", "INTEGER"), ("base_verdict", "TEXT")):
+            for col, typ in (("base_task", "INTEGER"), ("judge_task", "INTEGER"), ("base_verdict", "TEXT"), ("brain", "TEXT"),
+                             ("deadline_s", "REAL")):
                 if col not in have:
                     store.db.execute(f"ALTER TABLE jobs ADD COLUMN {col} {typ}")
 
@@ -343,18 +372,20 @@ class Jobs:
             self.store.db.execute(f"UPDATE jobs SET {sets}, updated=? WHERE id=?", (*f.values(), time.time(), jid))
 
     def add(self, goal: str, parts: list[str] | None = None, kind: str = "research", check: bool = True,
-            max_tokens: int = 700, source: str = "desktop") -> int:
+            max_tokens: int = 700, source: str = "desktop", brain: str | None = None, deadline_s: float | None = None) -> int:
+        """brain: "helm" has Claude plan and merge (the parts still go to the phones and the laptop model).
+        deadline_s: how long one part may run on a worker before it moves (default: the part_deadline_s knob)."""
         now = time.time()
         with self.store.lock:
             jid = self.store.db.execute(
-                "INSERT INTO jobs(created, updated, state, kind, goal, check_parts, max_tokens, source) "
-                "VALUES(?,?,?,?,?,?,?,?)", (now, now, "planning", kind, goal, int(check), max_tokens, source)).lastrowid
+                "INSERT INTO jobs(created, updated, state, kind, goal, check_parts, max_tokens, source, brain, deadline_s) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?)", (now, now, "planning", kind, goal, int(check), max_tokens, source, brain, deadline_s)).lastrowid
         if parts:
             self._start_parts(jid, parts[:MAX_PARTS])
         else:
             plan = PLAN_PROMPT.format(n=MAX_PARTS, goal=goal, kinds=", ".join(PART_KINDS))
             tid = self.store.add_task({"prompt": plan, "spec": {"kind": "plan", "goal": plan},
-                                       "kind": "plan", "max_tokens": 500, "job": jid, "biggest": True,
+                                       "kind": "plan", "max_tokens": 500, "job": jid, "biggest": True, **({"brain": brain} if brain else {}),
                                        "response_format": PLAN_FORMAT})
             self._set(jid, plan_task=tid)
             # now and then the laptop model also does the whole job alone, to learn whether the swarm earns its time
@@ -529,8 +560,12 @@ class Jobs:
                 tid = self.store.add_task({"prompt": merge, "kind": "merge",
                                            "spec": {"kind": "merge", "goal": merge, "constraints": [
                                                "Answer the job completely: a finished answer, never an outline of one.",
+                                               # a strong brain may repair what small models got wrong; a local merger sticks to the parts
+                                               "The parts came from small models: correct anything you know to be wrong and fill small gaps "
+                                               "from your own knowledge." if j.get("brain") else
                                                "Use only what the parts say. Where they disagree or something is missing, say so."]},
-                                           "max_tokens": max(512, j["max_tokens"]), "job": jid, "biggest": True})
+                                           "max_tokens": max(512, j["max_tokens"]), "job": jid, "biggest": True,
+                                           **({"brain": j["brain"]} if j.get("brain") else {})})
                 self._set(jid, state="merging", merge_task=tid)
             return
         if j["state"] == "merging":
@@ -580,7 +615,7 @@ class Jobs:
             return self._part(j["id"], p["idx"], verdict="fail")
         if t["state"] not in ("awaiting_verification", "completed"):
             # a part stuck on a slow phone holds the whole job up: past its deadline it moves to the strongest model
-            limit = self.learner.knob("part_deadline_s", PART_DEADLINE_S)
+            limit = j.get("deadline_s") or self.learner.knob("part_deadline_s", PART_DEADLINE_S)
             if t["state"] in ("assigned", "running") and p["redo"] < 2 and time.time() - (t.get("updated") or time.time()) > limit:
                 slow = t.get("worker")
                 req = dict(t["request"], avoid=list(dict.fromkeys((t["request"].get("avoid") or []) + ([slow] if slow else []))), biggest=True)
@@ -912,7 +947,8 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             hid = hub.log(str(b.get("source") or source), text, how if how and "route" in how else
                           {"route": "swarm" if b.get("swarm") else "direct", "kind": kind, "why": "as asked"}) if hub else 0
             if b.get("swarm"):
-                jid = jobs.add(text, None, "research" if kind == "LONG_RESEARCH" else kind, True, mt, source)
+                jid = jobs.add(text, None, "research" if kind == "LONG_RESEARCH" else kind, True, mt, source,
+                               brain="helm" if helm is not None and helm.ready() else None)
                 if hub:
                     hub.finish(hid, ref=public_id("j", jid))
                 return {**handoff_view(store, jobs, public_id("j", jid)), "triage": how}
@@ -974,13 +1010,27 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             if hub and model == "geeg-auto":      # the hub's log and its no-model helpers (calculator, clock) cover the N30's hand-offs too
                 d = hub.route(text)
                 hid = hub.log("n30", text, d, ref="v1")
+                if d["route"] == "swarm":
+                    # the chosen brain plans and merges, the phones and the laptop model do the parts. The phone waits
+                    # about three minutes at most, so parts get a short deadline and the brain answers alone if it runs long.
+                    jid = jobs.add(text, None, "research" if d["kind"] == "LONG_RESEARCH" else d["kind"], True, max(mt, 700), "v1",
+                                   brain="helm" if helm is not None and helm.ready() else None, deadline_s=45)
+                    jv = handoff_view(store, jobs, public_id("j", jid))
+                    while not jv["final"] and time.time() - t0 < V1_JOB_WAIT_S:
+                        time.sleep(0.5)
+                        jv = handoff_view(store, jobs, jv["id"])
+                    if jv["final"] and jv["text"]:
+                        v = {**jv, "worker": None, "swarm": True}
+                    else:
+                        jobs.cancel(jid)
+                        hub.finish(hid, note="the swarm ran long; the brain answered alone")
                 extra = hub.run_helper(d["tool"], text) if d["tool"] in ("calculator", "clock") else None
                 if extra:      # inside the user's own message, so the phone's system text and the chat template stay as they are
                     i = max((k for k, m in enumerate(msgs) if isinstance(m, dict) and m.get("role") == "user"), default=None)
                     if i is not None and isinstance(msgs[i].get("content"), str):
                         msgs = list(msgs)
                         msgs[i] = {**msgs[i], "content": msgs[i]["content"] + "\n\n(Tool result, exact, use it as it is: " + extra + ")"}
-            if model == "geeg-auto" and helm is not None and helm.ready():
+            if v is None and model == "geeg-auto" and helm is not None and helm.ready():
                 # Claude at the helm (cfg, 2026-12-16): the N30's hand-offs go to it first, local models are the fallback
                 try:
                     r = helm.complete(with_persona(msgs, vault), max(mt, 1024))
@@ -1017,6 +1067,8 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                 label = f"{model} via {v['worker']}"
             elif v["worker"]:
                 label = f"{v['worker']} {model_key(jobs.worker_model(v['worker']))}"
+            elif v.get("swarm") or v["id"].startswith("j"):
+                label = "Swarm" + (" with Claude" if helm is not None and helm.ready() else "")
             else:
                 label = f"swarm ({model})"
             if b.get("stream"):
@@ -1168,6 +1220,7 @@ def main() -> int:
     hub = Hub(store.db, store.lock, triage, lambda: phone_state(store, learner), lambda kind, d: learner.fits(kind, d))
     threading.Thread(target=c.loop, args=(lambda: hub.settle(lambda ref: handoff_view(store, jobs, ref)), 3, stop), daemon=True).start()
     engine.jobs, engine.triage, engine.hub = jobs, triage, hub
+    disp.helm = helm
     handler = make_app_handler(store, learner, jobs, token, phone_token, vault, exps, tests,
                                                                  mind, engine, triage, hub)
     srv = ThreadingHTTPServer((c.HOST, c.PORT), handler)

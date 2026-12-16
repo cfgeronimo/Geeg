@@ -338,9 +338,10 @@ class ChatEngine:
                     "the Claude app isn't installed on this laptop" if not st.get("installed") else "switch it on in Settings")))
             if route and route["tool"] == "image":
                 raise RuntimeError("I can't make pictures on the laptop yet. The image maker isn't installed.")
-            # with Claude at the helm, Auto stays with Claude even for a job that would split: measured here, one
-            # strong model beats the swarm on time and accuracy. The swarm is used when picked, or when Claude is off.
-            if want in ("auto", "helm") and not raw and self.helm is not None and self.helm.ready():
+            # a job that splits well goes out to the swarm even with Claude at the helm: the chosen brain plans and
+            # merges, the phones and the laptop model do the parts (cfg, 2026-12-16: delegate whichever model is chosen)
+            auto_swarm = want == "auto" and not raw and route is not None and route["route"] == "swarm" and self.jobs is not None
+            if want in ("auto", "helm") and not raw and not auto_swarm and self.helm is not None and self.helm.ready():
                 emit("step", {"text": "Thinking", "worker": "Claude", "model": self.helm.conf()["model"]})
                 try:
                     r = self.helm.stream(msgs, lambda s: (answer.append(s), emit("token", {"text": s})), stop,
@@ -362,7 +363,7 @@ class ChatEngine:
                 r = self.run_job(text, kind, emit, stop, int(opts.get("max_tokens") or 700))
                 answer.append(r["text"])
                 emit("token", {"text": r["text"]})
-                meta.update(model="swarm", worker="Swarm", job=r["view"])
+                meta.update(model="swarm", worker="Swarm with Claude" if r.get("brain") else "Swarm", job=r["view"])
             elif want == "swarm":
                 raise RuntimeError("Swarm jobs aren't set up on this laptop.")
             elif want.startswith("cloud-"):
@@ -456,8 +457,9 @@ class ChatEngine:
         return {"id": jid, "state": j["state"], "parts": parts, "error": j.get("error")}
 
     def run_job(self, text: str, kind: str, emit, stop: threading.Event, max_tokens: int, timeout: float = 900) -> dict:
-        jid = self.jobs.add(text, None, "research" if kind == "LONG_RESEARCH" else kind, True, max_tokens, "chat")
-        emit("step", {"text": "Planning the parts", "worker": "Swarm"})
+        brain = "helm" if self.helm is not None and self.helm.ready() else None
+        jid = self.jobs.add(text, None, "research" if kind == "LONG_RESEARCH" else kind, True, max_tokens, "chat", brain=brain)
+        emit("step", {"text": "Planning the parts", "worker": "Claude" if brain else "Swarm"})
         t0, last, view = time.time(), None, None
         while True:
             view = self.job_view(jid)
@@ -481,7 +483,7 @@ class ChatEngine:
         j = self.jobs.get(jid)
         if view["state"] != "done" or not j.get("result"):
             raise RuntimeError(j.get("error") or "The swarm job did not finish.")
-        return {"text": j["result"], "view": view}
+        return {"text": j["result"], "view": view, "brain": j.get("brain")}
 
     # ----- background: rolling summary + archive copy on the 5 TB drive -----
     def complete_once(self, msgs: list[dict], max_tokens: int = 400) -> str | None:
