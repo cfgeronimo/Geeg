@@ -106,7 +106,7 @@ SIM_SYSTEM = ("You are standing in for a small local 9-billion-parameter model i
 
 def l1_off() -> bool:
     """cfg, Dec 16 14:57Z: "avoid testing with laptop model ... keep laptop requests to claude but use a model that acts
-    similar to the local model to simulate testing". While C:\Geeg\l1.off exists (or GEEG_L1_OFF=1) nothing is sent
+    similar to the local model to simulate testing". While C:\\Geeg\\l1.off exists (or GEEG_L1_OFF=1) nothing is sent
     to the laptop model: cfg's requests go to Claude, and work routed to the laptop model is answered by SIM_MODEL,
     marked simulated. Delete the file to turn the laptop model back on."""
     if os.environ.get("GEEG_L1_OFF") in ("0", "1"):
@@ -899,14 +899,14 @@ def handoff_view(store: c.Store, jobs: Jobs, hid: str) -> dict | None:
         if not t:
             return None
         return {"id": hid, "state": t["state"], "progress": t["state"], "worker": t["worker"],
-                "text": task_text(t) if t["state"] in ("completed", "awaiting_verification") else None,
+                "text": strip_process(task_text(t)) if t["state"] in ("completed", "awaiting_verification") else None,
                 "error": t["error"], "final": t["state"] in c.FINAL}
     if hid[:1] == "j" and hid[1:].isdigit():
         j = jobs.get(int(hid[1:]))
         if not j:
             return None
         return {"id": hid, "state": j["state"], "progress": jobs.progress(j), "worker": None,
-                "text": j["result"] if j["state"] == "done" else None, "error": j["error"],
+                "text": strip_process(j["result"]) if j["state"] == "done" else None, "error": j["error"],
                 "final": j["state"] in JOB_FINAL}
     return None
 
@@ -940,6 +940,20 @@ LIVE_SOURCES = ("n30", "phone", "desktop", "v1", "call")
 
 PROCESS_NOTE = re.compile(r"^\W*(after|before|during|upon)\b[^.:\n]{0,30}\b(task|answer|reply|response|conversation|session)s?\b"
                           r"|task completion|core learning|\b(always|never) (start|end|begin|finish) (your|each|every|the) (answer|reply|response)", re.I)
+
+
+PROCESS_TAIL = re.compile(r"\n[\s*_#>-]*(\*{3,}|-{3,}|_{3,})?[\s*_#>-]*\**\s*(task completion|task|identify core learning|core learning)\s*:?\**\s*:"
+                          r"(?=[\s\S]*\b(core learning|memory snippet|link to context|review (&|and) tag)\b)[\s\S]*$", re.I)
+
+
+def strip_process(text: str | None) -> str | None:
+    """Cuts a leaked self-review block off the end of an answer: a "Task Completion / Core Learning / Memory Snippet /
+    Link to Context / Review & Tag" list is never part of the reply (it needs two of those headings to be cut)."""
+    if not text:
+        return text
+    out = PROCESS_TAIL.sub("", text).rstrip()
+    out = re.sub(r"\n[\s*_-]{3,}$", "", out).rstrip()      # the rule line left above the block
+    return out or text
 
 
 def with_memory(msgs: list[dict], mind, text: str, recall=None, recall_good: float = 0.35) -> list[dict]:
@@ -1686,7 +1700,10 @@ def main() -> int:
     if vault.persona().get("lessons"):
         vault.set_persona({"lessons": []})
     vault.teach_sink = lambda t: mind.add("LESSON", t, source="teach")
-    vault.lesson_source = lambda: [m["text"] for m in mind.list("LESSON", limit=30)]
+    # a lesson that tells the model to run a process after each answer ("After Task: ... identify core learning ...") is
+    # not a way to answer: in the system prompt the 9B appended a made-up "Task Completion / Core Learning / Memory
+    # Snippet" block to most bake-off answers (Dec 16). Such lessons stay in the bank, out of the prompt.
+    vault.lesson_source = lambda: [m["text"] for m in mind.list("LESSON", limit=30) if not PROCESS_NOTE.search(m["text"] or "")]
     tests = TestRunner(store, learner, exps, mind)
     helm = Helm(lambda: mind.setting("helm", {}), lambda d: mind.set_setting("helm", d))
     forget_api_key(Path(os.environ.get("GEEG_KEYS") or c.GEEG_ROOT / "keys.json"))

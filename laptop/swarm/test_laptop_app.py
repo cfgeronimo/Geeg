@@ -136,6 +136,24 @@ class LearnerTest(unittest.TestCase):
         self.assertEqual(sp["n"], 0)
 
 
+class ProcessLeakTest(unittest.TestCase):
+    """Bake-off Dec 16: the 9B appended a made-up "Task Completion / Core Learning / Memory Snippet" block."""
+
+    def test_the_block_is_cut_off_an_answer_and_plain_text_is_kept(self):
+        a1 = ("The sky is blue because of Rayleigh scattering.\n\n*Task: Explain why the sky is blue.*\n*Core Learning:* Rayleigh."
+              "\n*Memory Snippet:* x\n*Context:* y\n*Tag:* Today.")
+        a2 = ("Here you go: loop.\n\n***\n\n*Task Completion:* A loop.\n*Identify Core Learning:* The user needs.\n"
+              "*Create Memory Snippet:* z\n*Link to Context:* w\n*Review & Tag:* v")
+        self.assertEqual(a.strip_process(a1), "The sky is blue because of Rayleigh scattering.")
+        self.assertEqual(a.strip_process(a2), "Here you go: loop.")
+        for keep in ("Task: buy milk. Core learning is fine.", "Steps:\n1. Task: boil water.\n2. Add pasta."):
+            self.assertEqual(a.strip_process(keep), keep)
+
+    def test_a_process_lesson_never_reaches_the_system_prompt(self):
+        self.assertTrue(a.PROCESS_NOTE.search("After Task: complete the task, identify core learning, create a memory snippet"))
+        self.assertFalse(a.PROCESS_NOTE.search("Answer in one line when asked for a fact"))
+
+
 class DispatchAndJobsTest(unittest.TestCase):
     def test_dispatcher_records_speed_and_quality(self):
         s, l = fresh()
