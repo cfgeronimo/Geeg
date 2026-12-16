@@ -615,6 +615,9 @@ async function loadHelm() {
   $("helmstate").innerHTML = !h.installed ? '<span class="warn">The Claude app isn\'t installed or signed in on this laptop, so local models answer.</span>' :
     !h.on ? "Off. Local models answer." : h.ready ? '<span class="ok">On. Claude answers first.</span>' :
     `<span class="warn">On, but paused: ${esc(cut(h.last_error, 220))} Local models answer meanwhile.</span> <button class="btn small" id="helmretry">Try again</button>`;
+  const u = h.used || {}, l = h.loaded || {};
+  if (h.on && u.turns) $("helmstate").innerHTML += `<div class="muted" style="margin-top:6px">Today on your plan: ${u.turns} answer${u.turns === 1 ? "" : "s"}, about ${(u.input + u.output).toLocaleString()} tokens. ` +
+    `${(l.tools || 0) + (l.mcp_servers || 0) ? '<span class="warn">Tools or connectors were loaded, which should not happen.</span>' : "No tools or connectors loaded."}</div>`;
   if ($("helmretry")) $("helmretry").onclick = async () => { await api("/helm", { on: true }); toast("Claude will be tried on the next message."); loadHelm(); };
 }
 $("helmbtn").onclick = async () => { await api("/helm", { on: $("helmbtn").dataset.on === "1", model: $("helmmodel").value.trim() || undefined }); toast($("helmbtn").dataset.on === "1" ? "Claude is at the helm." : "Local models answer now."); loadHelm(); };

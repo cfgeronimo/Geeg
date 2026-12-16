@@ -215,6 +215,16 @@ goes to the local models and the helm rests 10 minutes. A named device or `geeg-
 skips it. What is asked, the persona and the memories picked for that turn leave the laptop.
 `/v1` answers from it carry `model: "Claude claude-opus-5-5"`.
 
+Hardening (same day): connectors are denied too (`--disallowedTools mcp__*`, `--strict-mcp-config`), the
+laptop's own Claude Code settings, skills and commands are not loaded (`--setting-sources ""`,
+`--disable-slash-commands`), nothing is saved as a Claude Code session (`--no-session-persistence`), and the
+system text goes in a temporary file (`--system-prompt-file`, deleted after) instead of the command line. A
+`.cmd`/`.bat` shim is refused. `claude auth status` is checked every 3 hours: anything but the plan sign-in
+stops the helm. Effort is set per use: low for N30 hand-offs, medium for chat, high for harder chat questions.
+A "where you are" note is added to the system text (laptop chat, or handed over from the phone) so Claude does
+not claim phone actions. `GET /helm` also reports `sign_in`, `loaded` (tools, connectors, plugins the last run
+started with) and `used` (today's answers and tokens on the plan), shown in Settings.
+
 ## Free cloud models as workers (2026-12-16)
 
 `relay.py`. Any hosted model with an OpenAI-compatible API and a free daily allowance can be attached in

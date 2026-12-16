@@ -297,7 +297,8 @@ class ChatEngine:
                 emit("step", {"text": "Thinking", "worker": "Claude", "model": self.helm.conf()["model"]})
                 try:
                     r = self.helm.stream(msgs, lambda s: (answer.append(s), emit("token", {"text": s})), stop,
-                                         int(opts.get("max_tokens") or 2000))
+                                         int(opts.get("max_tokens") or 2000), where="laptop",
+                                         effort="high" if think else "medium")
                     meta.update(model=r["model"], worker="Claude", helm=True)
                     helmed = True
                 except Exception as e:      # plan usage used up, not signed in, or an error: the local models take over

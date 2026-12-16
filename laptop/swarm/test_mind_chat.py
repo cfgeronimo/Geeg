@@ -1,4 +1,6 @@
+import io
 import json
+import os
 import tempfile
 import threading
 import time
@@ -303,12 +305,24 @@ class FakeClaude:
 
     def __init__(self, lines, code=0):
         self.lines, self.code, self.calls = lines, code, []
+        self.auth = {"loggedIn": True, "authMethod": "claude.ai"}
 
     def __call__(self, cmd, **kw):
         import io
         self.calls.append(cmd)
         self.env = kw.get("env")
         outer = self
+        if "--system-prompt-file" in cmd:       # the file is gone once the call ends
+            self.system = open(cmd[cmd.index("--system-prompt-file") + 1], encoding="utf-8").read()
+            self.sysfile = cmd[cmd.index("--system-prompt-file") + 1]
+        if cmd[1:3] == ["auth", "status"]:
+            class A:
+                stdout = io.StringIO(json.dumps(outer.auth))
+                stderr = io.StringIO("")
+
+                def kill(self):
+                    pass
+            return A()
 
         class P:
             stdin = io.StringIO()
@@ -344,13 +358,49 @@ class HelmTest(unittest.TestCase):
             r = h.stream([{"role": "system", "content": "You are Geeg."}, {"role": "user", "content": "a"},
                       {"role": "assistant", "content": "b"}, {"role": "user", "content": "hello"}], got.append)
         self.assertEqual((r["text"], "".join(got), r["model"]), ("Hi los", "Hi los", "claude-opus-5-5"))
-        cmd = fake.calls[0]
+        cmd = fake.calls[-1]
+        self.assertEqual(fake.calls[0][1:], ["auth", "status", "--json"])     # the plan sign-in is checked first
         self.assertEqual(cmd[cmd.index("--model") + 1], "claude-opus-5-5")
-        self.assertEqual(cmd[cmd.index("--system-prompt") + 1], "You are Geeg.")
+        self.assertNotIn("--system-prompt", cmd)                    # never on the command line
+        self.assertTrue(fake.system.startswith("You are Geeg."))
+        self.assertIn("running on cfg's laptop", fake.system)       # it knows where it is and what it can't do there
+        self.assertFalse(os.path.exists(fake.sysfile))
         self.assertEqual(cmd[cmd.index("--tools") + 1], "")          # a brain only: no tools
+        self.assertEqual(cmd[cmd.index("--disallowedTools") + 1], "mcp__*")     # no connectors either
+        for flag in ("--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"):
+            self.assertIn(flag, cmd)
+        self.assertEqual(cmd[cmd.index("--effort") + 1], "medium")
         self.assertNotIn("ANTHROPIC_API_KEY", fake.env)             # the plan sign-in only, never an API key
         self.assertIn("cfg: a", fake.proc.stdin.getvalue())
         self.assertTrue(fake.proc.stdin.getvalue().endswith("hello"))
+
+    def test_handoff_note_usage_and_what_loaded(self):
+        fake = FakeClaude([{"type": "system", "subtype": "init", "tools": [], "mcp_servers": [], "plugins": []},
+                           delta("42"), {"type": "result", "is_error": False, "result": "42",
+                                         "usage": {"input_tokens": 30, "cache_read_input_tokens": 70, "output_tokens": 5}}])
+        h, _ = self.make(fake)
+        r = h.complete([{"role": "system", "content": "You can set alarms."}, {"role": "user", "content": "6*7?"}])
+        self.assertIn("handed this request to the laptop", fake.system)
+        self.assertEqual(fake.calls[-1][fake.calls[-1].index("--effort") + 1], "low")
+        self.assertEqual(r["usage"], {"input": 100, "output": 5})
+        st = h.status()
+        self.assertEqual((st["used"]["turns"], st["used"]["input"], st["loaded"]["tools"], st["sign_in"]),
+                         (1, 100, 0, "claude.ai"))
+        h.complete([{"role": "user", "content": "again"}])
+        self.assertEqual(len([c for c in fake.calls if c[1:3] == ["auth", "status"]]), 1)    # not on every turn
+
+    def test_a_sign_in_that_is_not_the_plan_stops_the_helm(self):
+        from helm import Helm, HelmError
+        fake = FakeClaude([delta("x"), {"type": "result", "is_error": False, "result": "x"}])
+        fake.auth = {"loggedIn": True, "authMethod": "api_key"}
+        h, _ = self.make(fake)
+        with self.assertRaises(HelmError) as e:
+            h.complete([{"role": "user", "content": "hi"}])
+        self.assertIn("not signed in with the plan", str(e.exception))
+        self.assertEqual(len(fake.calls), 1)                         # Claude itself was never run
+        box = {"on": True}
+        shim = Helm(lambda: box, box.update, popen=fake, which=lambda n: "C:/npm/claude.cmd")
+        self.assertFalse(shim.status()["installed"])                # a .cmd shim is refused
 
     def test_an_error_rests_the_helm_so_local_models_answer(self):
         from helm import HelmError
