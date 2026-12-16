@@ -223,13 +223,18 @@ def play(ph, items, api, tfp, run_id, log) -> dict:
 def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, phones=MODEL_PHONES,
         root: Path = ef.ROOT, sh=ef._sh, push: bool = True, farm: Path = tf.FARM, log=print,
         sets: tuple[str, ...] = ("dev", "regression", "heldout"), meta: dict | None = None,
-        limit: int | None = None) -> dict:
+        limit: int | None = None, case_files: list[Path] | None = None, only_ids: list[str] | None = None) -> dict:
     allowed: list = []
     bad = tf.scan_apk(apk, allowed) + tf.scan_apk(test_apk, allowed)
     if bad:
         return {"refused": bad}
     api, tfp = api or AppPhones(), tfp or tf.Phones()
-    cases = {c["id"]: c for c in ef.load_bank(root) if c.get("set", "dev") in sets}
+    if case_files:  # cases outside bank/ (the together round); the packet is told about them with --cases
+        pool = [json.loads(l) for p in case_files for l in Path(p).read_text(encoding="utf-8").splitlines()
+                if l.strip() and not l.lstrip().startswith("#")]
+    else:
+        pool = ef.load_bank(root)
+    cases = {c["id"]: c for c in pool if c.get("set", "dev") in sets and (not only_ids or c["id"] in only_ids)}
     items = ef.trials(list(cases.values())[:limit] if limit else list(cases.values()))
     free = [p for p in tfp.list() if p["id"] in phones and tf.eligible(p) in (None, "busy")
             and (p.get("batt_level") or 0) >= 20]
@@ -284,15 +289,18 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
             tests_ok = api.run_tests(byid[pid], code_of(got) + "\n\n" + case["tests"]) \
                 if case.get("tests") and got else None
             fixed, cause = evalbrain.fixed(case, got, tests_ok)
+            if case.get("limit_ms") and (r.get("ms") or 0) > case["limit_ms"] and fixed != "fail":
+                fixed, cause = "fail", "slow"
             rows.append({"case": item["_case"], "trial": item["_trial"], "phone": pid, "answer": got or None,
                          "ms": r.get("ms"), "fixed": fixed, "cause": cause or None, "error": err,
                          "model": model.name[:-5] if model.name.endswith(".gguf") else model.name,
-                         "device": devices.get(pid, pid)})
+                         "device": devices.get(pid, pid), "route": r.get("route")})
     rows.sort(key=lambda r: (r["case"], r["trial"]))
     ef.write_results(run_id, rows, root)
     (root / "runs" / run_id / "run.json").write_text(json.dumps(
         {"run": run_id, "model": model.name, "phones": sorted(states), "sets": list(sets), **(meta or {})}, indent=1) + "\n")
-    sh([sys.executable, "evalbrain.py", "packet", "--run", run_id], HERE)
+    sh([sys.executable, "evalbrain.py", "packet", "--run", run_id]
+       + [x for p in (case_files or []) for x in ("--cases", str(Path(p).resolve()))], HERE)
     if push:
         repo = root.parent
         sh(["git", "add", f"evalloop/runs/{run_id}"], repo)

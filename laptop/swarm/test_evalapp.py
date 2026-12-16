@@ -130,6 +130,16 @@ class EvalAppTest(unittest.TestCase):
         out, _ = self.go(api, phones=[phone(1), phone(5), phone(9, serial="de55e241")])
         self.assertEqual(set(out["phones"]), {"P1"})
 
+    def test_cases_from_another_file_with_a_time_limit(self):
+        tg = Path(self.tmp.name) / "together.jsonl"
+        tg.write_text("# made up\n" + json.dumps({"id": "tasks-d01", "area": "tasks", "set": "dev", "kind": "chat",
+                                                  "say": "timer", "limit_ms": 1000, "expect": {"any": ["Timer"]}}) + "\n"
+                      + json.dumps({"id": "chat-d02", "area": "chat", "set": "dev", "kind": "chat", "say": "x"}) + "\n")
+        self.go(Api(), case_files=[tg], only_ids=["tasks-d01"])
+        rows = self.rows()
+        self.assertEqual([(r["case"], r["fixed"], r["cause"]) for r in rows], [("tasks-d01", "fail", "slow")])
+        self.assertIn("--cases", self.cmds[0])
+
     def test_area_split_keeps_areas_together(self):
         items = [{"id": f"{a}{i}", "area": a} for a in ("chat", "tasks", "coding") for i in range(6)]
         parts = ea.split_by_area(items, ["P1", "P2", "P3"])

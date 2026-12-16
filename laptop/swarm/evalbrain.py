@@ -61,9 +61,12 @@ def dump(path: Path, rows: list[dict]) -> None:
     path.write_text("".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in rows), encoding="utf-8")
 
 
+EXTRA_CASES: list[Path] = []   # --cases: case files outside bank/ (e.g. together/cases.jsonl), for this call only
+
+
 def bank(root: Path) -> dict[str, dict]:
     cases = {}
-    for f in sorted((root / "bank").glob("*.jsonl")):
+    for f in sorted((root / "bank").glob("*.jsonl")) + list(EXTRA_CASES):
         for c in lines(f):
             if c["id"] in cases:
                 raise ValueError(f"case id twice in the bank: {c['id']}")
@@ -304,8 +307,10 @@ def main(argv=None) -> int:
     ap.add_argument("cmd", choices=("packet", "verdicts", "score", "gate", "picks"))
     ap.add_argument("--run")
     ap.add_argument("--root", default=str(ROOT))
+    ap.add_argument("--cases", action="append", default=[], help="an extra case file outside bank/ (repeatable)")
     a = ap.parse_args(argv)
     root = Path(a.root)
+    EXTRA_CASES[:] = [Path(p) if Path(p).is_absolute() else root / p for p in a.cases]
     if a.cmd not in ("gate", "picks") and not a.run:
         ap.error("--run is needed")
     out = {"packet": lambda: packet(root, a.run), "verdicts": lambda: take_verdicts(root, a.run),

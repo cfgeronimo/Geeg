@@ -57,6 +57,22 @@ class Brain(unittest.TestCase):
         judge(self.root, run)
         return p, eb.score(self.root, run)
 
+    def test_cases_outside_the_bank_reach_the_packet_with_cases(self):
+        extra = [{"id": "together-01", "area": "tasks", "set": "dev", "say": "made-up", "rubric": "short"}]
+        eb.dump(self.root / "together" / "cases.jsonl", extra)
+        eb.dump(self.root / "runs" / "t1" / "results.jsonl",
+                [{"case": "together-01", "trial": 1, "phone": "P1", "answer": "fine.", "fixed": "open"}])
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()):
+            eb.main(["packet", "--run", "t1", "--root", str(self.root)])
+        self.assertEqual(eb.lines(self.root / "runs" / "t1" / "packet.jsonl"), [])
+        with contextlib.redirect_stdout(io.StringIO()):
+            eb.main(["packet", "--run", "t1", "--root", str(self.root), "--cases", "together/cases.jsonl"])
+        items = [i for b in eb.lines(self.root / "runs" / "t1" / "packet.jsonl") for i in b["items"]]
+        self.assertEqual([i["case"] for i in items], ["together-01"])
+        eb.EXTRA_CASES.clear()
+
     def test_same_answer_is_judged_once(self):
         p1, _ = self.full("r1", answer="fine.")
         self.assertEqual(p1["to_judge"], 50)              # 50 open dev cases, one answer each
