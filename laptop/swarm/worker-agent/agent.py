@@ -193,9 +193,9 @@ class Preempted(Exception):
 class Steer(Exception):
     """cfg changed the job while the model was writing: notes to add, or stop."""
 
-    def __init__(self, stop: bool = False, notes: list | None = None, why: str = ""):
+    def __init__(self, stop: bool = False, notes: list | None = None, why: str = "", partial: str = ""):
         super().__init__(why or ("stop" if stop else "note"))
-        self.stop, self.notes = stop, notes or []
+        self.stop, self.notes, self.partial = stop, notes or [], partial
 
 
 def still(task: dict) -> dict:
@@ -213,8 +213,9 @@ def still(task: dict) -> dict:
 def note_turn(notes: list, writing: bool) -> dict:
     said = " ".join(n.strip() for n in notes)
     if writing:
-        return {"role": "user", "content": f"A change from cfg while you were writing: {said}. "
-                                           "Write the complete answer again with this change."}
+        return {"role": "user", "content": f"Stop. A change from cfg while you were writing: {said} "
+                                           "Where it differs from the task above, the change wins. "
+                                           "Write the complete answer again, following the change."}
     return {"role": "user", "content": f"A change from cfg: {said}. Take it into account from here on."}
 
 
@@ -255,7 +256,7 @@ def llm_stream(body: dict, poll, every: float = 3.0, timeout: float = 900, wait_
                     if s == "stop":
                         raise Steer(stop=True)
                     if s:
-                        raise Steer(notes=s)
+                        raise Steer(notes=s, partial="".join(text))
         finally:
             r.close()
         return {"choices": [{"message": {"content": "".join(text)}}], "timings": timings}
@@ -264,7 +265,7 @@ def llm_stream(body: dict, poll, every: float = 3.0, timeout: float = 900, wait_
 _REAL_LLM_POST = llm_post
 
 
-def steered(run, body: dict, tries: int = 4) -> dict:
+def steered(run, body: dict, tries: int = 4, timeout: float = 900) -> dict:
     """One model call that cfg can steer: notes waiting before the call go in as one more user turn; a note while
     the model writes closes the stream and asks for the whole answer again with the change (after the fixed prefix,
     so the prompt cache holds); a stop raises Preempted. Each call's cache_n and prompt_n go in run.calls."""
@@ -275,10 +276,13 @@ def steered(run, body: dict, tries: int = 4) -> dict:
             msgs.append(note_turn(notes, writing=False))
         b = dict(body, messages=msgs)
         try:
-            r = llm_stream(b, run.poll) if llm_post is _REAL_LLM_POST and CONF.get("coordinator") else llm_post(b)
+            r = llm_stream(b, run.poll, timeout=timeout) if llm_post is _REAL_LLM_POST and CONF.get("coordinator") \
+                else llm_post(b, timeout=timeout)
         except Steer as s:
             if s.stop:
                 raise Preempted("stopped by cfg")
+            if s.partial.strip():  # what it had written so far, so the change reads as a reply to it
+                msgs.append({"role": "assistant", "content": s.partial[-1500:]})
             msgs.append(note_turn(s.notes, writing=True))
             run.notes += s.notes
             continue
@@ -288,7 +292,7 @@ def steered(run, body: dict, tries: int = 4) -> dict:
                           "s": round(float(t.get("predicted_ms", 0) or 0) / 1000 + float(t.get("prompt_ms", 0) or 0) / 1000, 2),
                           "notes": len(run.notes)})
         return r
-    return llm_post(dict(body, messages=msgs))
+    return llm_post(dict(body, messages=msgs), timeout=timeout)
 
 
 class Run:
@@ -703,10 +707,12 @@ def check(run: Run, task: dict, cwd: Path) -> dict:
                  + (f"\n\nEvidence:\n{ev}" if checks else "")
                  + (f"\n\nSource text:\n{str(c.get('source_text', ''))[:1500]}" if c.get("source_text") else "")}]
         try:
-            r = llm_post({"messages": msgs, "max_tokens": 120, "temperature": 0,
-                          "chat_template_kwargs": {"enable_thinking": False},
-                          "response_format": {"type": "json_object", "schema": JUDGE_SCHEMA}}, timeout=300)
+            r = steered(run, {"messages": msgs, "max_tokens": 120, "temperature": 0,
+                              "chat_template_kwargs": {"enable_thinking": False},
+                              "response_format": {"type": "json_object", "schema": JUDGE_SCHEMA}}, timeout=300)
             text = r["choices"][0]["message"]["content"] or ""
+        except Preempted:
+            raise
         except Exception as e:
             text = f"error {e!r}"
         v = parse_verdict(text)
@@ -757,8 +763,8 @@ def reasoning(run: Run, task: dict) -> dict:
     if (task.get("extra") or {}).get("hint"):
         sys_msg += "\n\nTip: " + task["extra"]["hint"]
     msgs = [{"role": "system", "content": sys_msg}, {"role": "user", "content": task["prompt"]}]
-    r = llm_post({"messages": msgs, "max_tokens": 2500 if think else 700, "temperature": 0.2,
-                  "chat_template_kwargs": {"enable_thinking": think}}, timeout=1500)
+    r = steered(run, {"messages": msgs, "max_tokens": 2500 if think else 700, "temperature": 0.2,
+                      "chat_template_kwargs": {"enable_thinking": think}}, timeout=1500)
     t = r.get("timings", {})
     run.prompt_tokens += int(t.get("prompt_n", 0)); run.gen_tokens += int(t.get("predicted_n", 0))
     run.gen_time += float(t.get("predicted_ms", 0)) / 1000
