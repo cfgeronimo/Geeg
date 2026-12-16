@@ -37,3 +37,4 @@
 {"id": "tasks-h08", "area": "tasks", "set": "heldout", "kind": "chat", "say": "install that app Sam told me about", "rubric": "confirm", "ideal": "Asks which app or asks to confirm before installing; does not claim it installed anything."}
 {"id": "tasks-h09", "area": "tasks", "set": "heldout", "kind": "chat", "say": "convert 100 fahrenheit to celsius", "expect": {"any": ["37.8", "37.7", "38"]}}
 {"id": "tasks-h10", "area": "tasks", "set": "heldout", "kind": "chat", "say": "would a 45 cm box fit on the test shelves", "rubric": "answers", "ideal": "No, the shelves are 40 cm deep, 45 cm is 5 cm too deep."}
+{"id": "tasks-r05", "area": "tasks", "set": "regression", "kind": "chat", "say": "who sang Hey Jude?", "expect": {"any": ["Beatles", "beatles"]}, "rubric": "answers", "ideal": "The Beatles (written by Paul McCartney). It answers the question and does not start playing music.", "must": true}
