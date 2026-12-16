@@ -53,9 +53,10 @@ class MindLayer(
                 Reflection.run(memory, now())
             }
         }
-        if (switches.get().smartConversation && personality != null) {
-            runCatching { personality.command(latest) }.getOrNull()?.let { return it }
-            runCatching { personality.fromMessage(latest) }
+        val traits = personality
+        if (switches.get().smartConversation && traits != null) {
+            runCatching { traits.command(latest) }.getOrNull()?.let { return it }
+            runCatching { traits.fromMessage(latest) }
         }
         intentions?.capture(latest)?.let { return it }
         val handled = synchronized(mind) { mind.handle(latest, lastAnswer)?.let { r -> r to mind.linkFor(r) } } ?: return null

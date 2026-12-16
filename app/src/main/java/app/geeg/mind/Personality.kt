@@ -138,6 +138,8 @@ class Personality(
         val parts = TONE.mapNotNull { (trait, low, high) ->
             val x = v.getValue(trait)
             when {
+                // A trait the base persona already starts out high or low (formality 0.2) says nothing until it moves.
+                kotlin.math.abs(x - DEFAULTS.getValue(trait)) < 0.05 -> null
                 x >= HIGH -> high
                 x <= LOW -> low
                 else -> null

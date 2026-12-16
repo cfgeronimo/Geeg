@@ -31,7 +31,7 @@ class LessonsTest {
         assertTrue(lessons.fromCorrection("It's sunny.", "Actually, I meant tomorrow"))
         lessons.fromToolFailure("turn on the torch", "device.torch", "That didn't work.")
         val all = memory.list(MemoryCategory.LESSON, 10)
-        assertEquals(2, all.size)
+        assertEquals(3, all.size) // Jellyfin, "Actually, I meant tomorrow", the torch failure
         assertTrue(memory.search("open jellyfin").first().text.contains("Jellyfin, the movie app"))
     }
 
