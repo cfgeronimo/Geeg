@@ -239,6 +239,18 @@ class RecallTest(unittest.TestCase):
         self.assertNotIn("After Task", out)
         self.assertNotIn("answer in one line", out)
 
+    def test_the_newest_saved_fact_comes_first_and_says_its_day(self):
+        import laptop_app as a
+        old = self.mind.add("FACT", "cfg's favourite morning drink is black coffee, black coffee every morning")
+        new = self.mind.add("FACT", "cfg's favourite morning drink is now green tea")
+        self.mind.x("UPDATE memory SET updated=? WHERE id=?", (1700000000, old["id"]))
+        self.mind.x("UPDATE memory SET updated=? WHERE id=?", (1760000000, new["id"]))
+        q = "What is my favourite morning drink? black coffee?"
+        out = a.with_memory([{"role": "user", "content": q}], self.mind, q, None)[-1]["content"]
+        self.assertLess(out.index("green tea"), out.index("black coffee every"))      # newest first, whatever matched best
+        self.assertIn("(saved 2025-", out)
+        self.assertIn("the newest one counts", out)
+
 
 if __name__ == "__main__":
     unittest.main()
