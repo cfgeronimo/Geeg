@@ -41,6 +41,7 @@ class CallViewModel(
     private var job: Job? = null
     private var mouth: SherpaMouth? = null
     private var session: CallSession? = null
+    private var testRecorder: CallTestRecorder? = null
 
     /** Pause: Geeg stops talking and stops listening until [resume]. */
     fun pause() { session?.pause() }
@@ -96,7 +97,24 @@ class CallViewModel(
                 audio?.mode = AudioManager.MODE_IN_COMMUNICATION
                 audio?.isSpeakerphoneOn = true
                 CallLog.info("call started: hearing ${models.hearing}")
-                val ears = if (_state.value.soniqo) {
+                // Test-only: recorded questions instead of the microphone, when the laptop left a run
+                // for this call (see CallTest). Null in normal use.
+                val test = CallTest.take(context.filesDir)
+                var sessionRef: CallSession? = null
+                val recorder = test?.let { CallTestRecorder(it) }
+                testRecorder = recorder
+                val testMic = test?.let { run ->
+                    CallLog.info("call test: batch ${run.batch}, ${run.cases.size} recorded questions instead of the microphone")
+                    QueueMic(
+                        cases = run.cases,
+                        idle = { sessionRef?.state?.value?.let { it.phase == CallPhase.LISTENING && !it.paused } ?: false },
+                        onClipEnd = { case -> recorder?.clipEnded(case, sessionRef?.state?.value?.lines?.size ?: 0) },
+                        onDone = { recorder?.close(); viewModelScope.launch { end() } },
+                    )
+                }
+                val ears = if (testMic != null) {
+                    if (_state.value.soniqo) SoniqoEars(context) { testMic } else SegmentEars(models) { testMic }
+                } else if (_state.value.soniqo) {
                     SoniqoEars(context)
                 } else if (models.hearing == CallModels.Hearing.STREAMING_ZIPFORMER) {
                     SherpaEars(models)
@@ -116,6 +134,8 @@ class CallViewModel(
                     onHangUp = { end() },
                 )
                 this@CallViewModel.session = session
+                sessionRef = session
+                if (recorder != null) launch { session.state.collect { recorder.onState(it) } }
                 CallService.start(context)
                 update { copy(active = true, problem = null) }
                 launch { session.state.collectLatest { call -> update { copy(active = true, call = call) } } }
@@ -126,6 +146,8 @@ class CallViewModel(
                 update { copy(active = false, problem = "The call could not start: ${e.message}") }
             } finally {
                 session = null
+                testRecorder?.close()
+                testRecorder = null
                 endAudio()
             }
         }
