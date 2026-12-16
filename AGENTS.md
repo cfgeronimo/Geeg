@@ -26,6 +26,8 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
    - Back it up before every install with `tools/n30-backup.ps1`, to D:\Geeg\backups\n30\, and check
      that the backup opens.
    - Install only when tests, build and lint pass.
+   - Before an install, check that no Geeg call is running (an install restarts the app).
+   - Live checks answer "no" at every confirm, and never start a film on cfg's TV.
    - App updates need no further yes (cfg's standing go-ahead).
 2. **Heavy laptop jobs**
    - Take `C:\Geeg\heavy.lock`, a JSON file {"who", "what", "at" in unix seconds} that goes stale
