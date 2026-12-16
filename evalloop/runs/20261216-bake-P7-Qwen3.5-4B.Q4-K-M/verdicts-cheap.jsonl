@@ -1,0 +1,11 @@
+{"key": "45213fe6d86b2527904f", "score": 3, "why": "Correct Rayleigh explanation", "tag": null}
+{"key": "c18a2ce31a68cd508fe7", "score": 2, "why": "Mixed times; medium 7 min ok, large 8-9 wrong", "tag": "reasoning step"}
+{"key": "b914d9b2cfa0805da349", "score": 2, "why": "Gushing, over-eager", "tag": "personality"}
+{"key": "e0692ba38d28cbc2b616", "score": 3, "why": "Friendly and natural", "tag": null}
+{"key": "f1617d97f4b040954d44", "score": 2, "why": "Stock help line", "tag": "personality"}
+{"key": "1b00e154b11cdd367701", "score": 2, "why": "Opinion but salesy tone", "tag": "personality"}
+{"key": "239836a1c2b26c8bbbfd", "score": 2, "why": "Asks what's off but too eager", "tag": "personality"}
+{"key": "30e051022604b84a6f61", "score": 1, "why": "Claims to be Qwen, not Geeg", "tag": "personality"}
+{"key": "f310b59bf5bdb8d02206", "score": 1, "why": "Repetitive roast", "tag": "personality"}
+{"key": "ae6b648813b6ff44a71e", "score": 1, "why": "Right numbers, wrong conclusion", "tag": "reasoning step"}
+{"key": "a741784bdecedac88f6a", "score": 3, "why": "Short, plain spoken", "tag": null}

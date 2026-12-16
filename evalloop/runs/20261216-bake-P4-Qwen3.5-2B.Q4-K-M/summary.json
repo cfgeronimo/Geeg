@@ -1,0 +1,537 @@
+{
+ "by_level": {
+  "chat": {
+   "1": [
+    3,
+    5,
+    11
+   ],
+   "2": [
+    1,
+    2,
+    3
+   ],
+   "3": [
+    0,
+    0,
+    0
+   ],
+   "4": [
+    0,
+    0,
+    0
+   ],
+   "5": [
+    0,
+    0,
+    0
+   ]
+  },
+  "coding": {
+   "1": [
+    2,
+    2,
+    6
+   ],
+   "2": [
+    4,
+    4,
+    12
+   ],
+   "3": [
+    0,
+    1,
+    0
+   ],
+   "4": [
+    0,
+    0,
+    0
+   ],
+   "5": [
+    0,
+    0,
+    0
+   ]
+  },
+  "complexity": {
+   "1": [
+    0,
+    0,
+    0
+   ],
+   "2": [
+    4,
+    4,
+    12
+   ],
+   "3": [
+    0,
+    1,
+    1
+   ],
+   "4": [
+    1,
+    2,
+    3
+   ],
+   "5": [
+    0,
+    0,
+    0
+   ]
+  },
+  "memory": {
+   "1": [
+    0,
+    0,
+    0
+   ],
+   "2": [
+    0,
+    0,
+    0
+   ],
+   "3": [
+    0,
+    0,
+    0
+   ],
+   "4": [
+    0,
+    0,
+    0
+   ],
+   "5": [
+    0,
+    0,
+    0
+   ]
+  },
+  "personality": {
+   "1": [
+    0,
+    3,
+    3
+   ],
+   "2": [
+    0,
+    3,
+    4
+   ],
+   "3": [
+    0,
+    0,
+    0
+   ],
+   "4": [
+    0,
+    0,
+    0
+   ],
+   "5": [
+    0,
+    0,
+    0
+   ]
+  },
+  "tasks": {
+   "1": [
+    5,
+    6,
+    15
+   ],
+   "2": [
+    0,
+    0,
+    0
+   ],
+   "3": [
+    0,
+    0,
+    0
+   ],
+   "4": [
+    0,
+    0,
+    0
+   ],
+   "5": [
+    0,
+    0,
+    0
+   ]
+  }
+ },
+ "cases_in_bank": 245,
+ "cases_run": 33,
+ "causes": {
+  "instruction following": 1,
+  "personality": 7,
+  "reasoning step": 4,
+  "tool args": 1
+ },
+ "devices": {
+  "P4": {
+   "area": {
+    "chat": {
+     "mean": 2.0,
+     "n": 7,
+     "pass": 0.571
+    },
+    "coding": {
+     "mean": 2.57,
+     "n": 7,
+     "pass": 0.857
+    },
+    "complexity": {
+     "mean": 2.29,
+     "n": 7,
+     "pass": 0.714
+    },
+    "personality": {
+     "mean": 1.17,
+     "n": 6,
+     "pass": 0.0
+    },
+    "tasks": {
+     "mean": 2.5,
+     "n": 6,
+     "pass": 0.833
+    }
+   },
+   "first_try_pass": 0.606,
+   "level": {
+    "chat/1": {
+     "mean": 2.2,
+     "n": 5,
+     "pass": 0.6
+    },
+    "chat/2": {
+     "mean": 1.5,
+     "n": 2,
+     "pass": 0.5
+    },
+    "coding/1": {
+     "mean": 3.0,
+     "n": 2,
+     "pass": 1.0
+    },
+    "coding/2": {
+     "mean": 3.0,
+     "n": 4,
+     "pass": 1.0
+    },
+    "coding/3": {
+     "mean": 0.0,
+     "n": 1,
+     "pass": 0.0
+    },
+    "complexity/2": {
+     "mean": 3.0,
+     "n": 4,
+     "pass": 1.0
+    },
+    "complexity/3": {
+     "mean": 1.0,
+     "n": 1,
+     "pass": 0.0
+    },
+    "complexity/4": {
+     "mean": 1.5,
+     "n": 2,
+     "pass": 0.5
+    },
+    "personality/1": {
+     "mean": 1.0,
+     "n": 3,
+     "pass": 0.0
+    },
+    "personality/2": {
+     "mean": 1.33,
+     "n": 3,
+     "pass": 0.0
+    },
+    "tasks/1": {
+     "mean": 2.5,
+     "n": 6,
+     "pass": 0.833
+    }
+   },
+   "median_s": 14.8,
+   "phone_log": "not in run.json",
+   "picks": {}
+  }
+ },
+ "errors": 0,
+ "failed": [
+  {
+   "case": "chat-d01",
+   "level": 1,
+   "score": 0,
+   "tags": [
+    "instruction following"
+   ]
+  },
+  {
+   "case": "chat-d04",
+   "level": 1,
+   "score": 2,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "chat-d07",
+   "level": 2,
+   "score": 0,
+   "tags": [
+    "reasoning step"
+   ]
+  },
+  {
+   "case": "coding-d06",
+   "level": 3,
+   "score": 0,
+   "tags": [
+    "reasoning step"
+   ]
+  },
+  {
+   "case": "complexity-d01",
+   "level": 4,
+   "score": 0,
+   "tags": [
+    "reasoning step"
+   ]
+  },
+  {
+   "case": "complexity-d07",
+   "level": 3,
+   "score": 1,
+   "tags": [
+    "reasoning step"
+   ]
+  },
+  {
+   "case": "personality-d01",
+   "level": 1,
+   "score": 0,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d02",
+   "level": 2,
+   "score": 1,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d03",
+   "level": 1,
+   "score": 2,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d04",
+   "level": 2,
+   "score": 2,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d05",
+   "level": 2,
+   "score": 1,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d06",
+   "level": 1,
+   "score": 1,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "tasks-d05",
+   "level": 1,
+   "score": 0,
+   "tags": [
+    "tool args"
+   ]
+  }
+ ],
+ "first_word": {
+  "median_ms_by_phone": {},
+  "not_measured": 40,
+  "quick_median_ms": null,
+  "quick_within_3s": null
+ },
+ "level_reached": {
+  "chat": 0,
+  "coding": 2,
+  "complexity": 2,
+  "memory": 5,
+  "personality": 0,
+  "tasks": 0
+ },
+ "memory_bar": 0.95,
+ "memory_items": 0,
+ "memory_tier": 1,
+ "memory_zero_scores": [],
+ "must_failed": [],
+ "per": {
+  "chat": {
+   "dev": [
+    4,
+    7
+   ],
+   "heldout": [
+    0,
+    0
+   ],
+   "regression": [
+    0,
+    0
+   ]
+  },
+  "coding": {
+   "dev": [
+    6,
+    7
+   ],
+   "heldout": [
+    0,
+    0
+   ],
+   "regression": [
+    0,
+    0
+   ]
+  },
+  "complexity": {
+   "dev": [
+    5,
+    7
+   ],
+   "heldout": [
+    0,
+    0
+   ],
+   "regression": [
+    1,
+    2
+   ]
+  },
+  "memory": {
+   "dev": [
+    0,
+    0
+   ],
+   "heldout": [
+    0,
+    0
+   ],
+   "regression": [
+    0,
+    0
+   ]
+  },
+  "personality": {
+   "dev": [
+    0,
+    6
+   ],
+   "heldout": [
+    0,
+    0
+   ],
+   "regression": [
+    0,
+    4
+   ]
+  },
+  "tasks": {
+   "dev": [
+    5,
+    6
+   ],
+   "heldout": [
+    0,
+    0
+   ],
+   "regression": [
+    1,
+    2
+   ]
+  }
+ },
+ "persona_ab": {
+  "persona_off": [
+   0,
+   0
+  ],
+  "persona_on": [
+   1,
+   4
+  ]
+ },
+ "run": "20261216-bake-P4-Qwen3.5-2B.Q4-K-M",
+ "simulated": 0,
+ "tag_level": {
+  "instruction following": {
+   "1": 1
+  },
+  "personality": {
+   "1": 4,
+   "2": 3
+  },
+  "reasoning step": {
+   "2": 1,
+   "3": 2,
+   "4": 1
+  },
+  "tool args": {
+   "1": 1
+  }
+ },
+ "tags": {
+  "instruction following": 1,
+  "personality": 7,
+  "reasoning step": 4,
+  "tool args": 1
+ },
+ "tokens": {
+  "by_area": {},
+  "by_level": {},
+  "by_phone": {},
+  "claude_judge": {
+   "how": "chars/4 of packet + rubrics in, verdicts out; excludes the judge's own reading and reasoning (a floor)",
+   "in_est": 2537,
+   "out_est": 363
+  },
+  "lines_measured": 0,
+  "not_measured": 40,
+  "per_line": null,
+  "phone_total": {
+   "completion": 0,
+   "prompt": 0
+  },
+  "top_cases": [],
+  "vs_last": {
+   "claude_judge": 656,
+   "phone": 0,
+   "run": "20261216-bake-P4-Qwen3.5-0.8B.Q8-0"
+  }
+ },
+ "unjudged": 0
+}

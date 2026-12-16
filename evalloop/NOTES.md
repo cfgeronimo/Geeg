@@ -46,3 +46,8 @@
 - "No access to your personal information" instead of "nothing saved about X" (tasks-d18/d19/h07): prompt fix.
 - Persona: hedges where it should pick a side (cats/dogs, pineapple, penguin idea), and agreed 2+2=5.
 - Multi-turn: knows facts when asked but does not use them in the next turn (chat-d14), forgets its own pick (chat-d11).
+
+## Bake-off 20261216 (worker round graded, nap3vj 6c255a8)
+- 20261216-bake-L1 understates the 9B: a LESSON item ("After Task: … core learning, memory snippet …") went into the 9B's system prompt and leaked a reflection block into most answers. Fixed in bae780e (laptop line, not yet deployed). Rerun L1 after it is deployed and the 9B is back on (l1.off removed).
+- Worker servers run a neutral system line and no saved memory (workerbake SYSTEM), so personality and memory don't apply there; those picks come from the in-app round (b).
+- `evalbrain picks --run bake` keeps batch runs out of the bake-off table.
