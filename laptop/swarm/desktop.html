@@ -353,6 +353,8 @@ function md(src) {
     let h = esc(b);
     h = h.replace(/\[([^\]]+)\]\((geeg:\/\/(memory|file|project)\/(\d+))\)/g, (m, t, u, kind, id) =>
       `<a class="chip" href="#" data-geeg="${kind}:${id}">${kind === "file" ? "📄" : kind === "project" ? "📁" : "🧠"} ${t}</a>`);
+    h = h.replace(/\[([^\]]+)\]\(geeg:\/\/product\/([\w-]+)\/([\w.\/-]+)\)/g, (m, t, dir, f) =>
+      `<a class="chip" href="#" data-product="${dir}/${f}">${/\.png$/.test(f) ? "🖼️" : /\.(xlsx|csv)$/.test(f) ? "📊" : "📄"} ${t}</a>`);
     h = h.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
     h = h.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
     return h.split(/\n{2,}/).map(p => p.trim() ? `<p>${p.replace(/\n/g, "<br>")}</p>` : "").join("");
@@ -361,6 +363,15 @@ function md(src) {
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-code]"); if (!b) return;
   navigator.clipboard.writeText(b.parentElement.querySelector("code").textContent); toast("Copied.");
+});
+document.addEventListener("click", async e => {
+  const a = e.target.closest("[data-product]"); if (!a) return;
+  e.preventDefault();
+  const r = await fetch(`/products/${a.dataset.product}`, { headers: H() });
+  if (!r.ok) return toast("That file is no longer there.");
+  const url = URL.createObjectURL(await r.blob()), name = a.dataset.product.split("/").pop();
+  if (/\.(html|png)$/.test(name) && !e.shiftKey) window.open(url, "_blank");
+  else { const d = document.createElement("a"); d.href = url; d.download = name; d.click(); }
 });
 document.addEventListener("click", async e => {
   const a = e.target.closest("[data-geeg]"); if (!a) return;

@@ -331,3 +331,21 @@ phones and the laptop model, so no plan usage is spent on parts. If Claude canno
 back to the queue for the laptop model. Auto now sends a job that splits well to the swarm even with Claude
 on. Over `/v1` (the N30 waits about three minutes) the job gets a 45 s part deadline and 140 s in all; past
 that it is cancelled and the brain answers alone. `response.model` is then "Swarm with Claude".
+
+## Complete products (documents, spreadsheets, code projects)
+
+When the hub sees that a request wants a thing to keep (`product` = document, spreadsheet or code), the chat turn
+does not just answer: `products.make` writes it, checks it, sends it back once with the exact problems, and then
+moves up to the next brain. Auto uses the laptop model first and Claude second; a model picked by name does it
+alone. Phones are left out because a whole product does not fit a 2,048-token window.
+
+| Product | Saved as | Checked by |
+|---|---|---|
+| document | `.md`, `.docx` (Word), `.html` (prints to PDF) | length against the request, headings, not an outline or an offer, ends properly |
+| spreadsheet | `.csv`, `.xlsx` | header plus two rows, every row the same width, no placeholders |
+| code | its files in one folder | `python -I -m unittest` is run, hidden, 90 s limit, no tokens or keys in its environment; done only when the tests pass |
+
+Files are kept in `<storage>/products/<time>-<name>/` and served at `GET /products/<folder>/<file>` (token needed).
+The chat shows them as chips (`geeg://product/<folder>/<file>`). A product that still fails says so, lists what is
+wrong, keeps the draft, and is logged as a miss in the hub log. Model-written code runs on this laptop in its own
+folder; that is not a sandbox, so only requests from cfg's own devices reach it.

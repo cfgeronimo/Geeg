@@ -126,6 +126,27 @@ class HubWiringTest(unittest.TestCase):
         self.assertEqual((rows[3]["source"], rows[3]["worker"], rows[3]["ok"], rows[0]["ok"]), ("desktop", "L1", 1, 0))
         self.assertTrue(all(r["ref"] == f"chat:{self.cid}" for r in rows))
 
+    def test_a_spreadsheet_request_becomes_a_checked_file(self):
+        import products
+        from pathlib import Path
+        self.e.products_root = Path(self.m.root if hasattr(self.m, "root") else __import__("tempfile").mkdtemp())
+        self.fs.text = "```csv\nitem,cost\nmilk,3.5\nbread,2\n```"
+        evs = []
+        meta = self.e.turn(self.cid, "Make a spreadsheet of my grocery budget with item and cost", {}, lambda ev, d: evs.append((ev, d)))
+        p = meta["product"]
+        self.assertTrue(p["ok"], p)
+        self.assertEqual((p["kind"], p["by"], meta["worker"]), ("spreadsheet", "L1", "L1"))
+        self.assertTrue(products.locate(self.e.products_root, p["folder"], p["files"][1]))
+        self.assertIsNone(products.locate(self.e.products_root, p["folder"], "../../mind.db"))
+        saved = self.m.conversation(self.cid)["messages"][-1]["content"]
+        self.assertIn(f"geeg://product/{p['folder']}/", saved)
+        self.assertEqual(self.hub.recent()[0]["ok"], 1)
+        self.fs.text = "```csv\nitem,cost\nmilk\n```"            # never right: says so, and the log shows a miss
+        meta = self.e.turn(self.cid, "Make a spreadsheet of my grocery budget with item and cost", {}, lambda ev, d: None)
+        self.assertFalse(meta["product"]["ok"])
+        self.assertIn("couldn't finish", self.m.conversation(self.cid)["messages"][-1]["content"])
+        self.assertEqual(self.hub.recent()[0]["ok"], 0)
+
     def test_a_slow_part_moves_to_the_strongest_model(self):
         import time
         jobs = a.Jobs(self.s, self.l)

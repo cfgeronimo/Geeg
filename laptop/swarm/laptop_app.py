@@ -63,6 +63,7 @@ from vault import Vault
 import web_mind
 import chat
 import prompts
+import products
 from chat import ChatEngine
 from helm import Helm
 from relay import Relays
@@ -74,6 +75,10 @@ HERE = Path(__file__).resolve().parent
 LAPTOP_ID = "L1"
 LAPTOP_URL = os.environ.get("GEEG_LAPTOP_MODEL_URL", "http://127.0.0.1:8091")
 MAX_PARTS = 6
+PRODUCT_TYPES = {".md": "text/markdown; charset=utf-8", ".html": "text/html; charset=utf-8", ".csv": "text/csv; charset=utf-8",
+                 ".py": "text/plain; charset=utf-8", ".txt": "text/plain; charset=utf-8", ".png": "image/png",
+                 ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                 ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
 V1_JOB_WAIT_S = 140         # how long an N30 hand-off waits for a swarm job before the brain answers alone
 PART_DEADLINE_S = 150      # a job part that runs longer than this on one worker is moved
 WAIT_MAX_S = 30
@@ -790,6 +795,21 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                 except ValueError:
                     ch = None
                 return self.send(200, ch) if ch else self.send(404, {"error": "no such chat"})
+            if len(parts) >= 3 and parts[0] == "products" and vault:      # a finished product's file, to open or save
+                if not self.gate(True):
+                    return
+                path = products.locate(vault.root, parts[1], "/".join(parts[2:]))
+                if not path:
+                    return self.send(404, {"error": "no such file"})
+                data = path.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", PRODUCT_TYPES.get(path.suffix.lower(), "application/octet-stream"))
+                self.send_header("Content-Disposition", f'attachment; filename="{path.name}"')
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if parts == ["storage"] and vault:
                 return self.gate(False) and self.send(200, dict(vault.usage(), backups=vault.backups()))
             if parts == ["experiments"] and exps:
@@ -1184,6 +1204,7 @@ def main() -> int:
     helm = Helm(lambda: mind.setting("helm", {}), lambda d: mind.set_setting("helm", d))
     forget_api_key(Path(os.environ.get("GEEG_KEYS") or c.GEEG_ROOT / "keys.json"))
     engine = ChatEngine(mind, vault, learner, store, classify, helm=helm)
+    engine.products_root = vault.root
 
     def hold(wid: str, on: bool):
         k = dict(learner.knobs)

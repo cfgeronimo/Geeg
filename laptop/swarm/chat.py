@@ -22,9 +22,11 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 import cloud
 import coordinator as c
+import products
 from learner import model_key
 
 THINK_KINDS = {"BIG_THINKING", "LONG_RESEARCH", "CODE_OR_BUILD"}
@@ -169,6 +171,7 @@ class ChatEngine:
         self.helm = helm
         self.jobs = self.triage = self.hub = None      # laptop_app sets these: swarm jobs from chat, and who decides
         self.sleep = time.sleep
+        self.products_root = None      # where finished documents, sheets and code projects are kept (the vault)
         self.mind, self.vault, self.learner, self.store = mind, vault, learner, store
         self.classify, self.search, self.streamer = classify, search, streamer
         self.post = post or c.http_json
@@ -341,7 +344,9 @@ class ChatEngine:
             # a job that splits well goes out to the swarm even with Claude at the helm: the chosen brain plans and
             # merges, the phones and the laptop model do the parts (cfg, 2026-12-16: delegate whichever model is chosen)
             auto_swarm = want == "auto" and not raw and route is not None and route["route"] == "swarm" and self.jobs is not None
-            if want in ("auto", "helm") and not raw and not auto_swarm and self.helm is not None and self.helm.ready():
+            product_turn = (not raw and route is not None and route["product"] in products.KINDS
+                            and self.products_root is not None and want != "swarm" and not auto_swarm)
+            if want in ("auto", "helm") and not raw and not auto_swarm and not product_turn and self.helm is not None and self.helm.ready():
                 emit("step", {"text": "Thinking", "worker": "Claude", "model": self.helm.conf()["model"]})
                 try:
                     r = self.helm.stream(msgs, lambda s: (answer.append(s), emit("token", {"text": s})), stop,
@@ -355,6 +360,12 @@ class ChatEngine:
                     del answer[:]
                     emit("step", {"text": "Claude isn't available, using the laptop's own model"})
                     meta["helm_error"] = str(e)[:200]
+            if product_turn:      # a thing to keep, not a chat answer: made, checked, redone or moved up before it is called done
+                r = self.make_product(route["product"], text, want, emit, stop, opts)
+                answer.append(r.pop("reply"))
+                emit("token", {"text": answer[-1]})
+                meta.update(model="product", worker=r["by"], product=r)
+                helmed = True
             swarm = not helmed and not raw and self.jobs is not None and (want == "swarm" or (want == "auto" and (
                 route["route"] == "swarm" if route else self.triage is not None and self.triage.decide(text)["mode"] == "swarm")))
             if helmed:
@@ -425,7 +436,7 @@ class ChatEngine:
         meta["stopped"] = stop.is_set()
         if hid:
             self.hub.finish(hid, worker=meta.get("worker"), model=meta.get("model"), seconds=meta["seconds"],
-                            ok=bool(answer) and not meta.get("error"), **({"note": meta["error"][:200]} if meta.get("error") else {}))
+                            ok=bool(answer) and not meta.get("error") and (meta.get("product") or {}).get("ok", True), **({"note": meta["error"][:200]} if meta.get("error") else {}))
         if steps:
             meta["steps"] = steps[-30:]
         if "reasoning" in marks:
@@ -441,6 +452,68 @@ class ChatEngine:
         if not raw:
             threading.Thread(target=self.maybe_summarize, args=(cid,), daemon=True).start()
         return meta
+
+    # ----- a product: document, spreadsheet or code project -----
+    def product_ladder(self, want: str, stop: threading.Event) -> list:
+        """[(label, ask)] weakest first. Auto: the laptop model, then Claude. A picked model does it alone.
+        Phones are left out: a whole document or project does not fit their 2,048-token window."""
+        def worker_ask(w):
+            def ask(msgs, max_tokens):
+                n_ctx = self.ctx_for(w)
+                out = min(max_tokens, max(256, n_ctx // 2))
+                fitted, _ = fit_messages(msgs, n_ctx - out - 96)
+                got = []
+                self.learner.reserve(w["id"])
+                try:
+                    self.streamer(c.worker_url(w), w.get("token"), {"messages": fitted, "max_tokens": out,
+                                  "chat_template_kwargs": {"enable_thinking": False}}, lambda s: None, got.append, stop)
+                finally:
+                    self.learner.release(w["id"])
+                if stop.is_set():
+                    raise RuntimeError("stopped")
+                return "".join(got)
+            return ask
+
+        def helm_ask(msgs, max_tokens):
+            return self.helm.complete(msgs, max_tokens, where="job", effort="medium")["text"]
+        if want == "helm":
+            return [("Claude", helm_ask)]
+        if want.startswith("cloud-"):
+            return [(want[6:], lambda msgs, mt: cloud.complete(want[6:], msgs, mt)["text"])]
+        if want != "auto":
+            w = self.target(want)
+            return [(w["id"], worker_ask(w))] if w else []
+        ladder = []
+        w = self.target("L1")
+        if w:
+            ladder.append(("L1", worker_ask(w)))
+        if self.helm is not None and self.helm.ready():
+            ladder.append(("Claude", helm_ask))
+        return ladder
+
+    def make_product(self, kind: str, text: str, want: str, emit, stop: threading.Event, opts: dict) -> dict:
+        ladder = self.product_ladder(want, stop)
+        if not ladder:
+            raise RuntimeError("No model that can make this is up right now. Start the laptop model in Settings.")
+        r = products.make(kind, text, ladder, self.products_root, on_step=lambda s: emit("step", {"text": s}),
+                          max_tokens=int(opts.get("max_tokens") or 2600))
+        body = r.pop("text", "")
+        r["folder"] = Path(r["dir"]).name
+        links = "  ".join(f"[{f}](geeg://product/{r['folder']}/{f})" for f in r["files"])
+        how = {"document": "checked for length, headings and that it is the finished thing",
+               "spreadsheet": "checked that every row lines up", "code": "its own tests were run"}[kind]
+        if r["ok"]:
+            head = f"Done: {r['summary']}. Made by {r['by']} in {r['tries']} {'try' if r['tries'] == 1 else 'tries'}; {how}.\n\n{links}"
+            if kind == "document":
+                head += "\n\n" + body.strip()
+            elif kind == "spreadsheet":
+                head += "\n\n```\n" + "\n".join(products.fenced(body)[0][2].strip().splitlines()[:12] if products.fenced(body) else body.strip().splitlines()[:12]) + "\n```"
+            r["reply"] = head
+        else:
+            r["reply"] = (f"I couldn't finish this {kind} properly after {r['tries']} tries (last by {r['by']}). What is still wrong:\n\n"
+                          + "\n".join("- " + p.splitlines()[0][:200] for p in r["problems"])
+                          + (f"\n\nThe unfinished draft is saved: {links}" if links else ""))
+        return r
 
     # ----- a swarm job inside a chat turn -----
     def job_view(self, jid: int) -> dict:
