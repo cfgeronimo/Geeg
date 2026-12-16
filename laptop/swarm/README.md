@@ -12,6 +12,14 @@ Laptop-side tools for the eight rooted worker phones. Home network only. The One
 | `worker/geeg-tune.sh` | Magisk `service.d` script: wake lock, Doze off, swappiness, big cores kept up, llama-server re-pinned and prioritised, charge 40–80 %, temperature log |
 | `worker/geeg-worker.sh` | Magisk `service.d` script: llama-server on the Wi-Fi address, port 8092, token from `worker.json` |
 | `coordinator.py` | Worker registry, 10 s heartbeats, SQLite task queue (phase 18 first cut) |
+| `laptop_app.py` | Geeg laptop app on top of the coordinator: learning router, swarm jobs, N30 hand-off, OpenAI-compatible `/v1`, Desktop page (see `docs/LAPTOP_APP.md`) |
+| `learner.py` | What the laptop learns: quality per task kind + model, speed per worker, heat |
+| `vault.py` | 5 TB drive storage (`D:\Geeg`): compacted chats (searchable), backups, shared persona |
+| `experiments.py`, `experiments-seed.json` | Model trials per task kind and phone; promote winners, retire losers |
+| `cloud.py` | Paid models, only when cfg names one |
+| `GeegLaptop.pyw`, `install.ps1` | The Windows app: Start menu/desktop shortcut, service at sign-in, Edge app window |
+| `testsuite.py`, `swap.py` | Experiments run from the app: test sets per kind with grading; load a trial model on a phone |
+| `desktop.html` | Geeg Desktop page served at `/` |
 | `results/` | Bench numbers (`bench-raw.jsonl`), picks (`first-bench.md`), tuning before/after (`tuning.md`), split-model test (`split-model.md`) |
 
 Off the repo (on the laptop): `C:\Geeg\workers\<ID>\` (inspect.json, worker.json with the token,
@@ -261,3 +269,6 @@ rules (`lesson`) come from the teacher or the laptop's rule book. Notes take abo
 - `POST /pool/rules {"rules": [{"kind", "ttype", "topic", "text", "evidence", "state": "trial|proven",
   "scope", "source", "personal"}]}`: rules from the laptop's rule book; personal ones, or ones from cfg's words, are
   refused for the workers' pool. Reply `{"added", "refused"}`.
+Run `py laptop_app.py` instead of `coordinator.py` (same database and API, plus the laptop app; never both).
+
+Tests: `py -m unittest test_provision test_coordinator test_laptop_app test_vault_experiments test_testsuite`

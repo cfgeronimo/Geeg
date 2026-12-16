@@ -208,3 +208,38 @@ the phone. Installing Termux needs cfg's yes.
 **Phone only for now (cfg, 2026-12-15):** until cfg says to expand, `phoneOnly` is on. Light jobs
 run on the phone, heavy ones get the phone's lighter version ("the laptop isn't set up for Geeg
 yet"), and nothing is queued for the laptop.
+
+## 15. Media through the laptop app: films, music and HomeHub by voice (finish plan step 3, item 9)
+
+Said to Geeg on the N30 (call, chat, power button, "Hey Geeg") or typed in the Desktop. The phone hands the words to
+the laptop app; `laptop/swarm/media.py` does the rest without a model, so the answer is one spoken sentence in a
+second or two. The command names are the same fixed list as sections 2 and 5 (`spotify.play`, `movie.*`).
+
+- **Reads:** a fixed rule table (`media.parse`), no model:
+  - film: "play the movie X", "watch X", "put X on the TV" → `movie.play X`; "pause/resume/stop the movie",
+    "skip (ahead) [90 seconds | 5 minutes]", "go back [30 seconds]", "restart the movie", "mute/unmute the TV",
+    "TV volume 40", "play a random movie", "next episode [of X]", "what's playing (on the TV)" → `movie.now`.
+  - music: "play X by Y", "play the song X", "play X on Spotify", "listen to X" → `spotify.play X Y`.
+  - a bare "play X" is music unless it says movie, film, watch or TV.
+  - HomeHub: "is the media server up", "is Jellyfin running" → `hub.status`; "what's new (on the server)",
+    "what was I watching", "continue watching", "what should I watch" → `hub.home`.
+- **Decides:** the hub routes it as tool `media`. `movie.*` runs `py -I C:\Tools\movie-play\movie.py …`,
+  `spotify.play` runs the tool's own Python with `play.py …`: fixed argument lists, never a shell, hidden, with a
+  time limit (200 s for a film to really start, 45 s for the rest). `hub.*` are GETs to HomeHub on
+  `127.0.0.1:8080` (`/api/status`, `/api/jellyfin/home`).
+- **Source:** Jellyfin through movie-play (Apple TV with Moonfin open), Spotify through spotify-play (the iPhone),
+  HomeHub's own status pages.
+- **Fallbacks:** the tool's own sentence is passed on in plain words: Moonfin not open → "Open Moonfin on the Apple
+  TV first"; more than one film → the matches are read out and cfg picks; a show, not a film → says so and offers
+  "next episode of X"; iPhone asleep → "Open Spotify on your iPhone"; Spotify needs a new login → says so (never
+  opens a browser by itself: the time limit ends it); HomeHub not running → "The media server isn't running".
+- **Needs yes:** no (A): only play controls and reads. Nothing here can start, stop or change HomeHub's services,
+  downloads or files, and nothing deletes a Jellyfin item: those routes are not in the table.
+- **Learns:** every run is in the hub log (worked or failed, seconds). Suggestions: when cfg asks what to watch, or
+  opens a chat in the evening, Geeg may offer one line from HomeHub ("You're 40 minutes into Alien. Resume it?",
+  "New on the server: Dune"). Switch "Suggest from my media" in Settings turns it off; at most one suggestion, and
+  never during another task.
+- **Tests:** `test_media.py` (rule table, fixed argument lists, time limits, HomeHub answers, suggestions, the
+  `/commands` and `/v1` paths).
+- **Status:** built on the laptop (Dec 16). "Queue up" and playlists (sections 3 and 4) still need the Spotify
+  account link and are not part of this.

@@ -856,7 +856,9 @@ class TeacherTest(unittest.TestCase):
         files = subprocess.run(["git", "ls-files", "*.py", "*.pyw", "*.sh", "*.json"], cwd=here, capture_output=True,
                                text=True).stdout.split()
         refuses = {"sandbox.py",   # names :8091 only in the list of live ports it refuses to touch
-                   "split/adapters.py"}   # names it only as the one port every adapter refuses
+                   "split/adapters.py",   # names it only as the one port every adapter refuses
+                   # the laptop app's own gate (laptop line): the only code allowed to reach :8091
+                   "chat.py", "l1ctl.py", "laptop_app.py"}
         hits = [f for f in files if not Path(f).name.startswith("test_") and Path(f).name not in refuses
                 and f not in refuses
                 and re.search(r"(?<![0-9a-fA-F])8091(?![0-9a-fA-F])", (here / f).read_text(encoding="utf-8", errors="replace"))]

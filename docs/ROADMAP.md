@@ -644,6 +644,17 @@ not fit the laptop with 16 GB RAM; skip until more RAM. Total download for the l
 4. Then the swarm: phase 17 on one phone of each kind (P1, P2, P5, P7) before the rest → 18 → 19 →
    20 → 21 → 22 → 23.
 
+<<<<<<< HEAD
+### Laptop app status (2026-12-15, branch claude/project-thread-5m2v38, on top of PR 5)
+
+*Built, tested (46 unit tests), not yet run on the laptop.* `laptop/swarm/laptop_app.py` adds to the
+phase 18 coordinator without changing it: learning router (capability + heat limits, Thompson
+sampling on quality per task kind and model, measured speed per worker), phase 21 swarm jobs
+(plan → parts → cross-check → merge), phase 22 laptop side (`/handoff` with long-poll progress and
+feedback, OpenAI-compatible `/v1` with `geeg-<TaskPlacement.Job>` models, phone-scoped token) and a
+first phase 20 Desktop page. The N30 side of phase 22 is unchanged (`phoneOnly` stays on). Details:
+`docs/LAPTOP_APP.md`.
+=======
 ### Swarm tuning and split model (2026-12-15)
 
 - All 8 workers serve (P3, P4, P6, P8 set up; P8 picked 2B Q8_0, 4B is 3.3 t/s). `tune.py` turns
@@ -656,3 +667,4 @@ not fit the laptop with 16 GB RAM; skip until more RAM. Total download for the l
   phone, 1.8 on two (USB), 0.95 on Wi-Fi, 1.4 on four; 27B 2.3 t/s on the laptop, 0.54 with phones
   added. Swarm design stays one task per phone, big models on the laptop (`laptop/swarm/results/split-model.md`).
 - Kept on the phones on purpose: Play services, Play Store, location and the owner's own apps.
+>>>>>>> origin/claude/project-thread-p51jdw

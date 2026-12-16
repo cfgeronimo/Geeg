@@ -1,0 +1,982 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Geeg Desktop</title>
+<style>
+  /* Same palette as the N30 app (GeegTheme.kt): warm dark, clay accent. */
+  :root { color-scheme: dark;
+    --bg:#1F1E1D; --surface:#262624; --raised:#30302E; --fg:#F5F4EF; --mute:#A6A39A; --line:#3D3C39;
+    --clay:#D97757; --on-clay:#1F1E1D; --ok:#8FBF8A; --bad:#F0958A; --warn:#E0B25A; --r:10px; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; }
+  body { margin:0; font:15px/1.55 system-ui, "Segoe UI", sans-serif; background:var(--bg); color:var(--fg); display:flex; }
+  a { color:var(--clay); }
+  button { font:inherit; cursor:pointer; color:var(--fg); }
+  :focus-visible { outline:2px solid var(--clay); outline-offset:2px; }
+  .side { width:220px; flex:none; background:var(--surface); border-right:1px solid var(--line); display:flex; flex-direction:column; padding:14px 10px; gap:2px; }
+  .brand { font-weight:700; font-size:17px; padding:4px 10px 14px; }
+  .brand small { display:block; color:var(--mute); font-weight:400; font-size:12px; }
+  .side button.nav { text-align:left; background:none; border:0; border-radius:8px; padding:9px 12px; color:var(--mute); }
+  .side button.nav:hover { background:var(--raised); color:var(--fg); }
+  .side button.nav[aria-current="true"] { background:var(--raised); color:var(--fg); font-weight:600; }
+  .side .foot { margin-top:auto; font-size:12px; color:var(--mute); padding:8px 10px; }
+  main { flex:1; min-width:0; height:100%; overflow:auto; }
+  section[hidden] { display:none !important; }
+  .page { max-width:1100px; margin:0 auto; padding:24px 28px 60px; }
+  h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:16px; margin:26px 0 10px; }
+  .sub { color:var(--mute); margin:0 0 18px; }
+  .mute { color:var(--mute); } .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+  label { display:block; margin:12px 0 6px; color:var(--mute); font-size:14px; }
+  input, select, textarea { width:100%; font:inherit; padding:9px 11px; border:1px solid var(--line); border-radius:8px; background:var(--raised); color:var(--fg); }
+  select option { background:var(--raised); color:var(--fg); }
+  input::placeholder, textarea::placeholder { color:var(--mute); opacity:1; }
+  .row { display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; } .row > * { flex:1 1 180px; }
+  .btn { background:var(--raised); border:1px solid var(--line); border-radius:8px; padding:7px 13px; white-space:nowrap; }
+  .btn:hover { border-color:var(--mute); }
+  .btn.primary { background:var(--clay); color:var(--on-clay); border-color:var(--clay); font-weight:600; }
+  .btn.small { padding:3px 9px; font-size:13px; }
+  .btn.ghost { background:none; border-color:transparent; color:var(--mute); }
+  .card { background:var(--surface); border:1px solid var(--line); border-radius:var(--r); padding:14px 16px; margin:10px 0; }
+  .scroll { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; background:var(--surface); border:1px solid var(--line); border-radius:var(--r); font-variant-numeric:tabular-nums; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; overflow-wrap:break-word; }
+  th { color:var(--mute); font-weight:600; font-size:13px; }
+  td.nw, td:first-child { white-space:nowrap; }
+  .tabs { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 14px; }
+  .tabs button { background:var(--surface); border:1px solid var(--line); border-radius:999px; padding:4px 12px; color:var(--mute); font-size:13px; }
+  .tabs button[aria-pressed="true"] { background:var(--clay); border-color:var(--clay); color:var(--on-clay); font-weight:600; }
+  .chip { display:inline-flex; align-items:center; gap:4px; background:var(--raised); border:1px solid var(--line); border-radius:999px; padding:1px 9px; font-size:13px; color:var(--fg); text-decoration:none; margin:0 2px; }
+  .chip:hover { border-color:var(--clay); }
+  .pill { display:inline-flex; align-items:center; gap:8px; background:var(--raised); border-radius:999px; padding:4px 12px; font-size:13px; color:var(--mute); }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--clay); animation:pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity:.3; } }
+  @media (prefers-reduced-motion: reduce) { .dot { animation:none; } }
+  /* devices */
+  .devs { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:10px; }
+  .dev { text-align:left; background:var(--surface); border:1px solid var(--line); border-radius:var(--r); padding:12px 14px; color:var(--fg); min-height:104px; }
+  .dev:hover, .dev[aria-pressed="true"] { border-color:var(--clay); }
+  .dev b { font-size:15px; } .dev .st { float:right; font-size:12px; border-radius:999px; padding:1px 9px; background:var(--raised); color:var(--mute); }
+  .dev .st.working { color:var(--clay); } .dev .st.idle { color:var(--ok); } .dev .st.off { color:var(--bad); } .dev .st.hold { color:var(--warn); }
+  .dev small { display:block; color:var(--mute); margin-top:4px; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .devgrid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:14px; } @media (max-width:900px) { .devgrid { grid-template-columns:1fr; } }
+  .log { font:12.5px/1.5 ui-monospace, Consolas, monospace; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; height:300px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .log .t { color:var(--mute); } .log .e { color:var(--bad); } .log .g { color:var(--ok); }
+  .dchat { border:1px solid var(--line); border-radius:8px; height:300px; overflow:auto; padding:10px 12px; background:var(--bg); }
+  .dchat .msg { margin-bottom:12px; }
+  .thread { border:1px solid var(--line); border-radius:8px; height:min(56vh, 560px); min-height:320px; overflow:auto; padding:14px 16px; background:var(--bg); }
+  .thread .msg { margin-bottom:14px; } .thread .from { font-size:12px; color:var(--mute); margin-bottom:3px; }
+  .thread .msg.user .bubble { max-width:90%; } .thread .tl { font:12.5px/1.5 ui-monospace, Consolas, monospace; color:var(--mute); margin:0 0 6px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .thread .caret > :last-child::after, .thread .caret:empty::after { content:"▍"; color:var(--clay); animation:blink 1s steps(2) infinite; } @keyframes blink { 50% { opacity:0; } }
+  @media (prefers-reduced-motion: reduce) { .thread .caret > :last-child::after, .thread .caret:empty::after { animation:none; } }
+  .teststrip { margin-top:10px; padding:8px 12px; border:1px solid var(--line); border-radius:8px; background:var(--raised); font-size:14px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .teststrip progress { width:160px; } .tag { font-size:12px; border-radius:999px; padding:1px 9px; background:var(--raised); color:var(--mute); }
+  details.more { margin-top:14px; } details.more > summary { cursor:pointer; color:var(--mute); }
+  /* chat */
+  #chat { display:flex; height:100%; }
+  .convs { width:250px; flex:none; border-right:1px solid var(--line); overflow:auto; padding:14px 10px; }
+  .convs .item { display:block; width:100%; text-align:left; background:none; border:0; border-radius:8px; padding:8px 10px; color:var(--mute); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .convs .item:hover, .convs .item[aria-current="true"] { background:var(--raised); color:var(--fg); }
+  .thread { flex:1; display:flex; flex-direction:column; min-width:0; }
+  .thread-head { display:flex; gap:10px; align-items:center; padding:10px 20px; border-bottom:1px solid var(--line); }
+  .thread-head select { width:auto; padding:5px 9px; }
+  .msgs { flex:1; overflow:auto; padding:20px 0; }
+  .msgs .inner { max-width:780px; margin:0 auto; padding:0 20px; }
+  .msg { margin:0 0 20px; }
+  .msg.user .bubble { background:var(--raised); border-radius:14px; padding:10px 14px; margin-left:auto; max-width:85%; width:fit-content; white-space:pre-wrap; }
+  .msg.assistant .bubble { padding:2px 0; }
+  .bubble p { margin:0 0 10px; } .bubble pre { background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:10px 12px; overflow:auto; }
+  .bubble code { background:var(--surface); border-radius:4px; padding:1px 5px; font-size:14px; }
+  .bubble pre code { background:none; padding:0; }
+  details.think { margin:0 0 10px; color:var(--mute); font-size:14px; }
+  details.think summary { cursor:pointer; }
+  details.think div { white-space:pre-wrap; border-left:2px solid var(--line); padding-left:10px; margin-top:6px; max-height:300px; overflow:auto; }
+  details.work { margin:0 0 8px; color:var(--mute); font-size:13px; }
+  details.work summary { cursor:pointer; list-style:none; display:inline-flex; align-items:center; gap:8px; background:var(--raised); border-radius:999px; padding:3px 12px; }
+  details.work summary::-webkit-details-marker { display:none; }
+  details.work ol { margin:6px 0 0; padding-left:26px; } details.work li span { color:var(--mute); opacity:.7; margin-left:6px; }
+  .jobcard { border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:0 0 10px; font-size:14px; background:var(--surface); }
+  .jobcard .jh { display:flex; align-items:center; gap:10px; margin-bottom:6px; } .jobcard .jh strong { flex:1; }
+  .jobcard .jp { display:flex; gap:10px; padding:3px 0; color:var(--mute); } .jobcard .jp .jt { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg); }
+  .jobcard .jp .js { flex:none; } .jobcard .jp .js.checked, .jobcard .jp .js.done { color:var(--ok); } .jobcard .jp .js.failed { color:var(--bad); } .jobcard .jp .js.running { color:var(--clay); }
+  .bubble pre { position:relative; } .bubble pre .cpy { position:absolute; top:6px; right:6px; font-size:12px; padding:2px 8px; opacity:.75; }
+  .msg.user { display:flex; flex-direction:column; align-items:flex-end; } .msg.user { margin-bottom:6px; } .msg.user .tools { opacity:0; margin-top:2px; } .msg.user:hover .tools, .msg.user:focus-within .tools { opacity:1; }
+  .editnote { font-size:13px; color:var(--warn); padding:0 6px 4px; }
+  .msg .tools { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:6px; color:var(--mute); font-size:12px; }
+  .composer { border-top:1px solid var(--line); padding:12px 20px 16px; }
+  .composer .inner { max-width:780px; margin:0 auto; background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:8px 10px; }
+  .composer textarea { border:0; background:transparent; resize:none; min-height:52px; max-height:220px; padding:6px; }
+  .composer .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .composer .bar select { width:auto; padding:4px 8px; font-size:13px; }
+  .toggle[aria-pressed="true"] { border-color:var(--clay); color:var(--clay); }
+  .empty { color:var(--mute); text-align:center; margin-top:18vh; }
+  .empty h2 { color:var(--fg); font-size:22px; }
+  #toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:var(--raised); border:1px solid var(--line); border-radius:10px; padding:8px 14px; display:none; z-index:5; }
+.pimg{display:block;max-width:min(100%,520px);border-radius:12px;margin:6px 0;background:var(--line,#ddd);min-height:80px}
+</style>
+</head>
+<body>
+<nav class="side" aria-label="Pages">
+  <div class="brand">Geeg <small>laptop</small></div>
+  <button class="nav" data-p="chat" aria-current="true">Chat</button>
+  <button class="nav" data-p="projects">Projects</button>
+  <button class="nav" data-p="memory">Memory &amp; teaching</button>
+  <button class="nav" data-p="testing">Testing</button>
+  <button class="nav" data-p="workers">Workers</button>
+  <button class="nav" data-p="tasks">Tasks &amp; jobs</button>
+  <button class="nav" data-p="settings">Settings</button>
+  <div class="foot" id="status">Starting…</div>
+</nav>
+<main>
+  <section id="login" hidden><div class="page">
+    <h1>Sign in</h1><p class="sub">Paste the coordinator token. It stays in this window.</p>
+    <label for="tok">Token</label><input id="tok" type="password" autocomplete="off">
+    <p><button class="btn primary" id="save">Save token</button></p>
+  </div></section>
+
+  <!-- CHAT -->
+  <section id="chat">
+    <div class="convs">
+      <button class="btn primary" id="newchat" style="width:100%;margin-bottom:10px">New chat</button>
+      <input id="cfind" type="search" placeholder="Search chats (Ctrl+K)" aria-label="Search chats" style="margin-bottom:10px">
+      <div id="convlist"></div>
+    </div>
+    <div class="thread">
+      <div class="thread-head">
+        <strong id="ctitle" title="Double-click to rename" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">New chat</strong>
+        <label for="cproj" class="mute" style="margin:0">Project</label>
+        <select id="cproj"><option value="">None</option></select>
+        <button class="btn small ghost" id="cdel" title="Delete this chat">Delete</button>
+      </div>
+      <div class="msgs" id="msgs"><div class="inner" id="msginner"></div></div>
+      <div class="composer"><div class="inner">
+        <div class="editnote" id="editnote" hidden>Editing an earlier message. Sending replaces it and what came after. Esc cancels.</div>
+        <textarea id="input" aria-label="Message Geeg" placeholder="Message Geeg…  (Enter to send, Shift+Enter for a new line)"></textarea>
+        <div class="bar">
+          <select id="cmodel" aria-label="Who answers"><option value="auto">Best available</option></select>
+          <select id="cthink" aria-label="Thinking"><option value="auto">Thinking: auto</option><option value="on">Thinking: on</option><option value="off">Thinking: off</option></select>
+          <button class="btn small toggle" id="cweb" aria-pressed="false" title="Search the web for this message">Web</button>
+          <span style="flex:1"></span>
+          <button class="btn small" id="stop" hidden>Stop</button>
+          <button class="btn primary" id="send">Send</button>
+        </div>
+      </div></div>
+    </div>
+  </section>
+
+  <!-- PROJECTS -->
+  <section id="projects" hidden><div class="page">
+    <h1>Projects</h1><p class="sub">Goals, tasks, decisions and files. Chats tied to a project read these.</p>
+    <div class="row"><div><label for="pname">New project</label><input id="pname" placeholder="Garage shelves"></div>
+      <div><label for="pgoal">Goal</label><input id="pgoal" placeholder="Three shelves along the back wall"></div>
+      <div style="flex:0 0 auto"><button class="btn primary" id="padd">Add project</button></div></div>
+    <div id="plist"></div>
+    <div id="pdetail"></div>
+  </div></section>
+
+  <!-- MEMORY & TEACHING -->
+  <section id="memory" hidden><div class="page">
+    <h1>Memory &amp; teaching</h1><p class="sub">What Geeg knows and how it should behave. Pinned items and lessons are always in mind.</p>
+    <div class="row">
+      <div><label for="mtext">Teach Geeg something</label><input id="mtext" placeholder="I prefer answers with numbers first"></div>
+      <div style="flex:0 0 170px"><label for="mcat">Kind</label><select id="mcat"><option value="">Guess</option></select></div>
+      <div style="flex:0 0 auto"><button class="btn primary" id="madd">Save</button></div>
+    </div>
+    <div class="row"><div><label for="mq">Search memory</label><input id="mq" placeholder="truck"></div></div>
+    <div class="tabs" id="mtabs" role="group" aria-label="Kinds"></div>
+    <div class="scroll"><table><thead><tr><th>Kind</th><th>What Geeg knows</th><th>From</th><th>Used</th><th></th></tr></thead><tbody id="mlist"></tbody></table></div>
+    <h2>Suggestions to review</h2>
+    <p class="sub">Geeg proposes these from your chats; nothing is saved until you accept. <button class="btn small" id="reflect">Look through recent chats</button></p>
+    <div id="sugs"></div>
+    <h2>How Geeg talks (same on the N30)</h2>
+    <textarea id="style" style="min-height:130px"></textarea>
+    <p><button class="btn primary" id="psave">Save style</button></p>
+    <h2>How the laptop picks a worker</h2>
+    <p class="sub">Smallest model size each kind of task may use, how much speed counts, and heat limits.</p>
+    <div class="row">
+      <div><label for="ktw">Speed weight (0 = quality only, 2 = speed matters most)</label><input id="ktw" type="number" step="0.1" min="0" max="2"></div>
+      <div><label for="ksp">Trust bigger models first (0 = no head start, 4 = strong)</label><input id="ksp" type="number" step="0.5" min="0" max="4"></div>
+      <div><label for="kpool">Phones per swarm job, at most</label><input id="kpool" type="number" step="1" min="1" max="8"></div>
+      <div><label for="kbase">Share of swarm jobs also run on the laptop model alone, to compare (0 to 1)</label><input id="kbase" type="number" step="0.05" min="0" max="1"></div>
+      <div><label for="kdecay">How much old results count each day (1 = never fade)</label><input id="kdecay" type="number" step="0.01" min="0.5" max="1"></div>
+      <div><label for="kwarm">Slow down above (°C)</label><input id="kwarm" type="number" min="50" max="100"></div>
+      <div><label for="khot">Skip phones above (°C)</label><input id="khot" type="number" min="60" max="110"></div>
+    </div>
+    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Kind of task</th><th>Smallest model (billions of parameters)</th></tr></thead><tbody id="kmins"></tbody></table></div>
+    <p><button class="btn primary" id="ksave">Save routing</button> <button class="btn" id="kreset">Back to defaults</button></p>
+  </div></section>
+
+  <!-- TESTING -->
+  <section id="testing" hidden><div class="page">
+    <h1>Testing</h1><p class="sub">Try models per task and phone. Results teach the router and pick winners.</p>
+    <h2>Side by side</h2>
+    <div class="row">
+      <div style="flex:3 1 320px"><label for="aprompt">Prompt</label><input id="aprompt" placeholder="Explain what a heat pump does in two sentences"></div>
+      <div><label for="akind">Kind</label><select id="akind"></select></div>
+      <div style="flex:0 0 auto"><button class="btn primary" id="arun">Compare</button></div>
+    </div>
+    <div class="tabs" id="aworkers" role="group" aria-label="Workers to compare"></div>
+    <div id="aout" class="row" style="align-items:stretch"></div>
+    <h2>Trials</h2>
+    <div class="row">
+      <div><label for="ekind">Kind</label><select id="ekind"></select></div>
+      <div><label for="emodel">Model file to try</label><input id="emodel" placeholder="Huihui-Qwen3.5-4B-abliterated.IQ4_XS"></div>
+      <div><label for="eworker">Phone (empty = any)</label><input id="eworker" placeholder="P7"></div>
+      <div style="flex:0 0 auto"><button class="btn primary" id="eadd">Add trial</button></div>
+    </div>
+    <p><button class="btn" id="eeval">Pick winner for this kind</button> <button class="btn" id="erunall">Test every trial that's loaded</button> <span id="emsg" class="mute"></span></p>
+    <div class="scroll"><table><thead><tr><th>#</th><th>Kind</th><th>Phone</th><th>Model</th><th>State</th><th>Results</th><th>Mean</th><th>Phone to use</th><th></th></tr></thead><tbody id="et"></tbody></table></div>
+    <h2>Test runs</h2>
+    <div class="scroll"><table><thead><tr><th>#</th><th>Kind</th><th>Phone</th><th>Model</th><th>State</th><th>Passed</th><th>Gen t/s</th><th>Answers</th></tr></thead><tbody id="tr"></tbody></table></div>
+    <h2>Your own tests</h2>
+    <p class="sub">Added to that kind's built-in set on every run.</p>
+    <div class="row">
+      <div style="flex:3 1 300px"><label for="ctprompt">Prompt</label><input id="ctprompt" placeholder="What is 12% of 250? Number only."></div>
+      <div><label for="ctkind">Kind</label><select id="ctkind"></select></div>
+    </div>
+    <div class="row">
+      <div><label for="ctall">Must contain all (comma separated)</label><input id="ctall" placeholder="30"></div>
+      <div><label for="ctany">Must contain one of</label><input id="ctany"></div>
+      <div><label for="ctre">Or match pattern (regex)</label><input id="ctre" placeholder="\b30\b"></div>
+      <div style="flex:0 0 auto"><button class="btn primary" id="ctadd">Add test</button></div>
+    </div>
+    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Kind</th><th>Prompt</th><th>Checks</th><th></th></tr></thead><tbody id="ctlist"></tbody></table></div>
+  </div></section>
+
+  <!-- WORKERS -->
+  <section id="workers" hidden><div class="page">
+    <h1>Workers</h1><p class="sub">What each device is doing right now. Pick one to open its thread: its tasks, what it is thinking and writing as it happens, its test runs, and a box to steer it.</p>
+    <div class="devs" id="devs"></div>
+    <div class="card" id="devpanel" hidden>
+      <div class="row" style="align-items:center">
+        <div style="flex:2 1 260px"><b id="dvname"></b> <span class="mute" id="dvmeta"></span><div id="dvdoing" class="mute" style="margin-top:4px"></div></div>
+        <div style="flex:0 0 auto; display:flex; gap:8px; flex-wrap:wrap">
+          <button class="btn small" id="dvhold"></button>
+          <button class="btn small" id="dvstop">Stop its current task</button>
+          <button class="btn small ghost" id="dvclose">Close</button>
+        </div>
+      </div>
+      <div class="tabs" id="dvtabs" role="group" aria-label="What to show for this device" style="margin:12px 0 0">
+        <button data-v="thread" aria-pressed="true">Thread</button><button data-v="events" aria-pressed="false">Event log</button><button data-v="direct" aria-pressed="false">Direct chat</button></div>
+      <div id="dvv-thread">
+        <div class="teststrip" id="dvtest" hidden></div>
+        <div class="thread" id="dvthread" style="margin-top:10px" aria-live="polite" aria-label="This device's thread"></div>
+        <label for="dvsteer" id="dvsteerlabel">Message this device</label>
+        <div class="row"><input id="dvsteer" placeholder="" style="flex:3 1 200px"><button class="btn small primary" id="dvsteerbtn" style="flex:0 0 auto">Send</button></div>
+        <p class="mute" id="dvsteerhint" style="margin:6px 0 0; font-size:13px"></p>
+      </div>
+      <div id="dvv-events" hidden>
+        <p class="mute" style="margin:10px 0 6px; font-size:13px">Every change of state of this device's tasks, as plain lines.</p>
+        <div class="log" id="dvlog" aria-live="polite" style="height:min(56vh, 560px)"></div>
+      </div>
+      <div id="dvv-direct" hidden>
+        <p class="mute" style="margin:10px 0 6px; font-size:13px">A plain chat straight to this model, outside its tasks: no memory, no persona, nothing learned from it.</p>
+        <div class="dchat" id="dvchat" style="height:min(50vh, 480px)"></div>
+        <div class="row"><input id="dvsay" placeholder="Message this model directly" style="flex:3 1 200px"><button class="btn small primary" id="dvsaybtn" style="flex:0 0 auto">Send</button><button class="btn small ghost" id="dvnew" style="flex:0 0 auto">New chat</button></div>
+      </div>
+    </div>
+    <h2>Who would get each kind of task</h2>
+    <div class="row"><div style="flex:0 1 300px"><label for="kind">Kind of task</label><select id="kind"></select></div></div>
+    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Worker</th><th>Model</th><th>Up</th><th>Fits</th><th>Heat</th><th>Quality</th><th>Tries</th><th>Est. s</th><th>Score</th></tr></thead><tbody id="wt"></tbody></table></div>
+    <h2>Swarm against the laptop model alone</h2>
+    <p class="sub">About 1 swarm job in 10 is also done by the laptop model alone, and the strongest model says which answer is better without knowing which is which. After 20 comparisons, a kind the swarm keeps losing goes straight to the laptop model.</p>
+    <div class="scroll"><table><thead><tr><th>Kind</th><th>Swarm better</th><th>Laptop model better</th><th>Same</th><th>Now goes to</th></tr></thead><tbody id="lb"></tbody></table></div>
+    <h2>What it has learned</h2>
+    <p class="sub">Counts fade by 2% a day, so a retuned phone or a new model gets a fresh chance.</p>
+    <div class="scroll"><table><thead><tr><th>Kind</th><th>Model</th><th>Good</th><th>Bad</th><th>Mean</th></tr></thead><tbody id="lq"></tbody></table></div>
+    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Worker</th><th>Model</th><th>Prompt t/s</th><th>Gen t/s</th><th>Runs</th><th>°C</th></tr></thead><tbody id="ls"></tbody></table></div>
+  </div></section>
+
+  <!-- TASKS -->
+  <section id="tasks" hidden><div class="page">
+    <h1>Tasks &amp; jobs</h1><p class="sub">Everything Geeg was asked, from the phone, this app or a worker, and where each request went.</p>
+    <label for="text">Send a task</label><textarea id="text"></textarea>
+    <div class="row">
+      <div><label for="skind">Kind</label><select id="skind"><option value="">Guess from the text</option></select></div>
+      <div><label for="how">Run on</label><select id="how"><option value="auto">Auto: Geeg decides</option><option value="one">Best single worker</option><option value="swarm">Swarm: split, check, merge</option></select></div>
+      <div><label for="mt">Max tokens</label><input id="mt" type="number" value="512" min="16" max="4096"></div>
+      <div style="flex:0 0 auto"><button class="btn primary" id="go">Send task</button></div>
+    </div>
+    <pre id="out" class="card mute" style="white-space:pre-wrap">The answer shows here.</pre>
+    <h2>Hub log</h2>
+    <p class="sub" id="hubtoday"></p>
+    <div class="scroll" style="max-height:340px"><table><thead><tr><th>When</th><th>From</th><th>Request</th><th>Went to</th><th>Why</th><th>Answered by</th><th>Time</th><th></th></tr></thead><tbody id="hubt"></tbody></table></div>
+    <h2>Jobs</h2>
+    <div class="scroll"><table><thead><tr><th>#</th><th>State</th><th>Kind</th><th>Goal</th><th>Result</th></tr></thead><tbody id="jt"></tbody></table></div>
+    <h2>Tasks</h2>
+    <div class="scroll"><table><thead><tr><th>#</th><th>State</th><th>Kind</th><th>Worker</th><th>Prompt</th><th>Answer</th></tr></thead><tbody id="tt"></tbody></table></div>
+  </div></section>
+
+  <!-- SETTINGS -->
+  <section id="settings" hidden><div class="page">
+    <h1>Settings</h1>
+    <h2>Connect the N30</h2><p id="pair" class="mute"></p>
+    <h2>Storage</h2><p id="disk" class="mute"></p>
+    <label for="cq">Search saved chats (N30 and laptop)</label><input id="cq" placeholder="batteries">
+    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Title</th><th>Device</th><th>Messages</th><th>Match</th></tr></thead><tbody id="ct"></tbody></table></div>
+    <h2>Laptop model</h2>
+    <p class="sub">The laptop's own model (worker L1). It answers when Claude is off or unavailable, and plans and merges swarm jobs. Stopping it frees the graphics memory; which model it runs doesn't change here.</p>
+    <div class="row" style="align-items:center"><div style="flex:0 0 auto"><button class="btn" id="l1btn"></button></div><div id="l1state" class="mute"></div></div>
+    <h2>Films, music and the media server</h2>
+    <p class="sub">Say or type "play the movie Alien", "pause the movie", "play Redbone by Childish Gambino", "what was I watching" or "is the media server up", here or to Geeg on your phone. Films play on the Apple TV, music on your iPhone's Spotify. Geeg can only play, pause and look: it can't change or delete anything on the media server.</p>
+    <div class="row" style="align-items:center"><div style="flex:0 0 auto"><button class="btn" id="medbtn"></button> <button class="btn" id="medsug"></button></div><div id="medstate" class="mute"></div></div>
+    <h2>Pictures</h2>
+    <p class="sub">A local image model draws pictures on this laptop; nothing leaves it. The graphics card can't hold it and the laptop model together, so the laptop model steps aside while a picture is drawn and comes back after.</p>
+    <div class="row" style="align-items:center"><div style="flex:0 0 auto"><button class="btn" id="imgbtn"></button></div><div id="imgstate" class="mute"></div></div>
+    <h2>Claude at the helm</h2>
+    <p class="sub">When on, Claude answers "Best available" chats and the N30's hand-offs, and you can pick it in chat. It runs on your Claude plan, hidden in the background, with no API key and no API charges. When your plan's usage runs out or Claude can't answer, the laptop's own model takes over. What you ask, and the memories picked for that answer, leave the laptop.</p>
+    <div class="row" style="align-items:center"><div style="flex:0 0 auto"><button class="btn primary" id="helmbtn"></button></div>
+      <div style="flex:0 1 260px"><label for="helmmodel" style="margin-top:0">Model</label><input id="helmmodel"></div>
+</div>
+    <p id="helmstate" class="mute" style="margin-top:10px"></p>
+    <h2>Free cloud models</h2>
+    <p class="sub">Attach a hosted model that has a free daily allowance (Groq, OpenRouter's free models and others). Each one shows up as a worker (C1, C2…) in chat, on the Workers page and in side-by-side tests. It answers only when you pick it, unless you turn on "Use automatically". These models aren't uncensored, and what you send them leaves the laptop.</p>
+    <div class="row">
+      <div><label for="pvpre">Provider</label><select id="pvpre"></select></div>
+      <div style="flex:2 1 260px"><label for="pvurl">Address</label><input id="pvurl" placeholder="https://…/v1"></div>
+      <div style="flex:2 1 220px"><label for="pvmodel">Model</label><input id="pvmodel"></div>
+      <div style="flex:0 1 130px"><label for="pvdaily">Requests a day</label><input id="pvdaily" type="number" min="1"></div>
+      <div style="flex:2 1 220px"><label for="pvkey">Key</label><input id="pvkey" type="password" autocomplete="off"></div>
+      <div style="flex:0 0 auto"><button class="btn primary" id="pvadd">Attach</button></div>
+    </div>
+    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Worker</th><th>Provider</th><th>Model</th><th>Today</th><th>Use</th><th></th></tr></thead><tbody id="pvt"></tbody></table></div>
+    <h2>Paid models</h2><p id="paid" class="mute"></p>
+    <div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap">
+      <label>Model<select id="pkprov"><option value="deepseek">DeepSeek</option><option value="chatgpt">ChatGPT</option><option value="claude">Claude (API)</option></select></label>
+      <label style="flex:1 1 260px">Key<input id="pkval" type="password" autocomplete="off" placeholder="Paste the key from the provider's site"></label>
+      <button class="btn" id="pksave">Save key</button><button class="btn" id="pktest">Save and test</button><button class="btn" id="pkdel">Remove key</button>
+    </div>
+    <p class="mute">The key stays on this laptop. A paid model answers only when you pick it; nothing is sent to it by itself. DeepSeek never gets your memory, files or past chats.</p>
+  </div></section>
+</main>
+<div id="toast" role="status"></div>
+<script>
+const KINDS = ["QUICK_ANSWER","SMALL_SCRIPT","CODE_OR_BUILD","BIG_THINKING","LONG_RESEARCH","MEDIA_SERVER",
+               "plan","extract","classify","check","summarize","draft","research","merge","chat"];
+const CATS = ["SELF","FACT","PREFERENCE","PERSON","SCRIPT","DOC","EVENT","NOTE","LESSON","PLAN"];
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[ch]));
+const kl = k => String(k ?? "").replace(/_/g, " ").toLowerCase();
+const cut = (s, n) => { s = String(s ?? ""); return s.length > n ? s.slice(0, n) + "…" : s; };
+const ago = t => { if (!t) return ""; const s = Date.now() / 1000 - t; return s < 90 ? "just now" : s < 5400 ? Math.round(s / 60) + " min ago" : s < 129600 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " d ago"; };
+const tokm = location.hash.match(/[#&]t=([^&]+)/);
+if (tokm) { localStorage.geegToken = decodeURIComponent(tokm[1]); history.replaceState(null, "", location.pathname); }
+const H = () => ({ "Authorization": "Bearer " + (localStorage.geegToken || ""), "Content-Type": "application/json" });
+let page = "chat", CONV = null, BUSY = null, MCAT = "", WORKERS = [], AWORK = new Set();
+
+function toast(t) { const el = $("toast"); el.textContent = t; el.style.display = "block"; clearTimeout(el._t); el._t = setTimeout(() => el.style.display = "none", 3500); }
+async function api(path, body) {
+  const r = await fetch(path, { method: body !== undefined ? "POST" : "GET", headers: H(), body: body !== undefined ? JSON.stringify(body) : undefined });
+  if (r.status === 401) { $("login").hidden = false; throw new Error("Token needed"); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error?.message || j.error || ("Error " + r.status));
+  return j;
+}
+for (const k of KINDS) for (const id of ["kind", "skind", "ekind", "akind", "ctkind"]) $(id).add(new Option(kl(k), k));
+for (const c of CATS) $("mcat").add(new Option(kl(c), c));
+$("kind").value = "LONG_RESEARCH"; $("akind").value = "chat"; $("ctkind").value = "QUICK_ANSWER";
+
+/* ---------- markdown-lite + geeg:// chips ---------- */
+function md(src) {
+  const blocks = String(src ?? "").split(/```/);
+  return blocks.map((b, i) => {
+    if (i % 2) return `<pre><button class="btn small cpy" data-code>Copy</button><code>${esc(b.replace(/^\w*\n/, ""))}</code></pre>`;
+    let h = esc(b);
+    h = h.replace(/\[([^\]]+)\]\((geeg:\/\/(memory|file|project)\/(\d+))\)/g, (m, t, u, kind, id) =>
+      `<a class="chip" href="#" data-geeg="${kind}:${id}">${kind === "file" ? "📄" : kind === "project" ? "📁" : "🧠"} ${t}</a>`);
+    h = h.replace(/!\[([^\]]*)\]\(geeg:\/\/product\/([\w-]+)\/([\w.\/-]+\.png)\)/g, (m, t, dir, f) =>
+      `<img class="pimg" alt="${t}" data-pimg="${dir}/${f}">`);
+    h = h.replace(/\[([^\]]+)\]\(geeg:\/\/product\/([\w-]+)\/([\w.\/-]+)\)/g, (m, t, dir, f) =>
+      `<a class="chip" href="#" data-product="${dir}/${f}">${/\.png$/.test(f) ? "🖼️" : /\.(xlsx|csv)$/.test(f) ? "📊" : "📄"} ${t}</a>`);
+    h = h.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    h = h.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    return h.split(/\n{2,}/).map(p => p.trim() ? `<p>${p.replace(/\n/g, "<br>")}</p>` : "").join("");
+  }).join("");
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-code]"); if (!b) return;
+  navigator.clipboard.writeText(b.parentElement.querySelector("code").textContent); toast("Copied.");
+});
+new MutationObserver(() => { for (const im of document.querySelectorAll("img[data-pimg]:not([data-got])")) { im.dataset.got = 1;
+  fetch(`/products/${im.dataset.pimg}`, { headers: H() }).then(r => r.ok ? r.blob() : Promise.reject()).then(b => { im.src = URL.createObjectURL(b); }).catch(() => { im.alt = "(picture no longer there)"; }); }
+}).observe(document.body, { childList: true, subtree: true });
+document.addEventListener("click", async e => {
+  const a = e.target.closest("[data-product]"); if (!a) return;
+  e.preventDefault();
+  const r = await fetch(`/products/${a.dataset.product}`, { headers: H() });
+  if (!r.ok) return toast("That file is no longer there.");
+  const url = URL.createObjectURL(await r.blob()), name = a.dataset.product.split("/").pop();
+  if (/\.(html|png)$/.test(name) && !e.shiftKey) window.open(url, "_blank");
+  else { const d = document.createElement("a"); d.href = url; d.download = name; d.click(); }
+});
+document.addEventListener("click", async e => {
+  const a = e.target.closest("[data-geeg]"); if (!a) return;
+  e.preventDefault();
+  const [kind, id] = a.dataset.geeg.split(":");
+  if (kind === "file") { const r = await fetch(`/mind/files/${id}`, { headers: H() }); const blob = await r.blob(); window.open(URL.createObjectURL(blob), "_blank"); }
+  else if (kind === "project") { show("projects"); openProject(+id); }
+  else { show("memory"); $("mq").value = ""; const m = await api(`/mind/memory/${id}`); toast(`${kl(m.category)}: ${m.text}`); }
+});
+
+/* ---------- navigation ---------- */
+function show(p) {
+  page = p;
+  for (const b of document.querySelectorAll(".side .nav")) b.setAttribute("aria-current", b.dataset.p === p);
+  for (const s of ["chat","projects","memory","testing","workers","tasks","settings"]) $(s).hidden = s !== p;
+  refresh();
+}
+for (const b of document.querySelectorAll(".side .nav")) b.onclick = () => show(b.dataset.p);
+
+async function refresh() {
+  try {
+    if (page === "chat") await loadChatSide();
+    else if (page === "projects") await loadProjects();
+    else if (page === "memory") await loadMemory();
+    else if (page === "testing") await loadTesting();
+    else if (page === "workers") await loadWorkers();
+    else if (page === "tasks") await loadTasks();
+    else if (page === "settings") await loadSettings();
+    $("status").textContent = "Updated " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  } catch (e) { $("status").textContent = e.message; }
+}
+
+/* ---------- chat ---------- */
+async function loadChatSide() {
+  const find = $("cfind").value.trim();
+  const [cs, ms, ps] = await Promise.all([api("/chat/conversations" + (find ? "?q=" + encodeURIComponent(find) : "")), api("/models"), api("/mind/projects")]);
+  $("convlist").innerHTML = cs.filter(c => !c.title.startsWith("Direct: ")).map(c => `<button class="item" data-c="${c.id}" aria-current="${CONV === c.id}">${esc(c.title)}</button>`).join("") || `<p class="mute" style="padding:8px">${find ? "No chat matches." : "No chats yet."}</p>`;
+  for (const b of $("convlist").querySelectorAll("[data-c]")) b.onclick = () => openConv(+b.dataset.c);
+  const keep = $("cmodel").value;
+  HELM = ms.helm;
+  const l1 = ms.workers.find(w => w.id === "L1"), rest = ms.workers.filter(w => w.id !== "L1");
+  const opt = w => `<option value="${esc(w.id)}" ${w.up ? "" : "disabled"}>${esc(w.id)} · ${esc(w.model)}${w.up ? "" : " (down)"}</option>`;
+  $("cmodel").innerHTML = `<option value="auto">Auto${HELM?.ready ? " · Claude first" : ""}</option>` +
+    (HELM ? `<option value="helm" ${HELM.installed && HELM.on ? "" : "disabled"}>Claude · ${esc(HELM.model)}${HELM.installed ? (HELM.on ? "" : " (off)") : " (not installed)"}</option>` : "") +
+    (l1 ? `<option value="L1" ${l1.up ? "" : "disabled"}>Fast · laptop model${l1.up ? "" : " (stopped)"}</option>` : "") +
+    `<option value="swarm">Swarm · split across the phones</option>` +
+    (rest.filter(w => w.id[0] !== "C").length ? `<optgroup label="One phone">${rest.filter(w => w.id[0] !== "C").map(opt).join("")}</optgroup>` : "") +
+    (rest.filter(w => w.id[0] === "C").length ? `<optgroup label="Free cloud models">${rest.filter(w => w.id[0] === "C").map(opt).join("")}</optgroup>` : "") +
+    (ms.paid.length ? `<optgroup label="Paid">${ms.paid.map(p => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("")}</optgroup>` : "");
+  $("cmodel").value = [...$("cmodel").options].some(o => o.value === keep && !o.disabled) ? keep : "auto";
+  const pk = $("cproj").value;
+  $("cproj").innerHTML = '<option value="">None</option>' + ps.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+  $("cproj").value = pk;
+  if (CONV === null) renderThread(null);
+}
+function renderMsg(m) {
+  const meta = m.meta || {};
+  if (m.role === "user") return `<div class="msg user"><div class="bubble">${esc(m.content)}</div>${m.id > 0 ? `<div class="tools"><button class="btn small ghost" data-edit="${m.id}" title="Edit and send again">Edit</button></div>` : ""}</div>`;
+  const think = meta.reasoning ? `<details class="think"><summary>${meta.think_s ? `Thought for ${Math.max(1, Math.round(meta.think_s))} s` : "Thought for a while"}</summary><div>${esc(meta.reasoning)}</div></details>` : "";
+  const work = meta.steps?.length ? workHtml(meta.steps, `Worked for ${meta.seconds ?? "?"} s`, false) : "";
+  const job = meta.job ? jobHtml(meta.job, false) : "";
+  const last = m.id === lastAssistantId();
+  const fb = meta.feedback ? `<span class="${meta.feedback === "good" ? "ok" : "bad"}">${meta.feedback === "good" ? "Marked good" : "Marked bad"}</span>` :
+    `<button class="btn small ghost" data-fb="1" data-m="${m.id}" title="Good answer">👍</button><button class="btn small ghost" data-fb="0" data-m="${m.id}" title="Bad answer">👎</button>`;
+  const who = meta.worker ? `${esc(meta.worker)} · ${esc(meta.model || "")}${meta.seconds ? " · " + meta.seconds + " s" : ""}${meta.tg_tps ? " · " + meta.tg_tps.toFixed(1) + " t/s" : ""}` : "";
+  const used = (meta.memories?.length ? ` · ${meta.memories.length} memories` : "") + (meta.files?.length ? ` · ${meta.files.length} files` : "") + (meta.web?.length ? ` · ${meta.web.length} web` : "");
+  return `<div class="msg assistant">${work}${think}${job}<div class="bubble">${md(m.content)}</div>
+    <div class="tools">${fb}<button class="btn small ghost" data-copy="${m.id}">Copy</button>${last ? `<button class="btn small ghost" data-regen="1" title="Answer again, with whoever is picked below">Regenerate</button>` : ""}
+    <button class="btn small ghost" data-rem="${m.id}" title="Save this answer to memory">Remember</button><span>${who}${used}</span></div></div>`;
+}
+let MSGS = [], EDIT_OF = null;
+const lastAssistantId = () => { for (let i = MSGS.length - 1; i >= 0; i--) if (MSGS[i].role === "assistant") return MSGS[i].id; return null; };
+function workHtml(steps, title, open) {
+  return `<details class="work" ${open ? "open" : ""}><summary>${open ? '<span class="dot"></span>' : ""}<span class="wt">${esc(title)}</span></summary><ol>` +
+    steps.map(s => `<li>${esc(s.text)}${s.worker ? ` · ${esc(s.worker)}` : ""}<span>${s.t ?? ""} s</span></li>`).join("") + "</ol></details>";
+}
+function jobHtml(v, live) {
+  const done = v.parts.filter(p => ["checked", "done", "failed"].includes(p.state)).length;
+  const head = v.state === "planning" ? "Planning the parts" : v.state === "merging" ? "Putting the parts together" : v.state === "done" ? `Swarm job: ${v.parts.length} part${v.parts.length === 1 ? "" : "s"}` :
+    v.state === "running" ? `Swarm job: ${done} of ${v.parts.length} part${v.parts.length === 1 ? "" : "s"} done` : `Swarm job ${v.state}`;
+  return `<div class="jobcard"><div class="jh"><strong>${esc(head)}</strong>${live && !["done", "failed", "cancelled"].includes(v.state) ? `<button class="btn small" data-jcancel="${v.id}">Cancel</button>` : ""}</div>` +
+    v.parts.map(p => `<div class="jp"><span>${p.n}</span><span class="jt" title="${esc(p.text)}">${esc(p.text)}</span><span class="js ${esc(p.state.split(" ")[0])}">${esc(p.state)}${p.worker && p.state !== "queued" ? " · " + esc(p.worker) : ""}${p.note ? " · " + esc(cut(p.note, 40)) : ""}</span></div>`).join("") + "</div>";
+}
+function renderThread(conv) {
+  MSGS = conv ? conv.messages : [];
+  $("ctitle").textContent = conv ? conv.title : "New chat";
+  $("cproj").value = conv?.project || "";
+  $("msginner").innerHTML = MSGS.length ? MSGS.map(renderMsg).join("") :
+    `<div class="empty"><h2>What are we working on, los?</h2><p>Geeg on the laptop remembers, reads your projects and can search the web.</p></div>`;
+  wireMsgTools();
+  $("msgs").scrollTop = $("msgs").scrollHeight;
+}
+function wireMsgTools() {
+  for (const b of $("msginner").querySelectorAll("[data-fb]")) b.onclick = async () => {
+    const good = b.dataset.fb === "1";
+    const lesson = good ? "" : (prompt("What should Geeg do differently next time? (optional, saved as a lesson)") || "");
+    await api(`/chat/messages/${b.dataset.m}/feedback`, { good, lesson });
+    toast(good ? "Thanks, noted." : lesson ? "Lesson saved." : "Noted.");
+    openConv(CONV);
+  };
+  for (const b of $("msginner").querySelectorAll("[data-rem]")) b.onclick = async () => {
+    const m = MSGS.find(x => x.id === +b.dataset.rem); const t = prompt("Save to memory:", cut(m.content, 400)); if (!t) return;
+    await api("/mind/memory", { text: t }); toast("Saved to memory.");
+  };
+  for (const b of $("msginner").querySelectorAll("[data-regen]")) b.onclick = () => sendMsg({ regenerate: true });
+  for (const b of $("msginner").querySelectorAll("[data-edit]")) b.onclick = () => {
+    const m = MSGS.find(x => x.id === +b.dataset.edit); EDIT_OF = m.id; $("input").value = m.content; $("editnote").hidden = false; $("input").focus(); $("input").dispatchEvent(new Event("input"));
+  };
+  for (const b of $("msginner").querySelectorAll("[data-copy]")) b.onclick = () => { navigator.clipboard.writeText(MSGS.find(x => x.id === +b.dataset.copy).content); toast("Copied."); };
+}
+async function openConv(id) { CONV = id; renderThread(await api(`/chat/conversations/${id}`)); for (const b of $("convlist").querySelectorAll("[data-c]")) b.setAttribute("aria-current", +b.dataset.c === id); }
+const cancelEdit = () => { if (EDIT_OF === null) return; EDIT_OF = null; $("editnote").hidden = true; $("input").value = ""; };
+$("cfind").oninput = () => { clearTimeout($("cfind")._t); $("cfind")._t = setTimeout(loadChatSide, 200); };
+$("ctitle").ondblclick = async () => { if (!CONV) return; const t = prompt("Name this chat:", $("ctitle").textContent); if (!t || !t.trim()) return; await api(`/chat/conversations/${CONV}`, { title: t.trim() }); $("ctitle").textContent = t.trim(); loadChatSide(); };
+document.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); show("chat"); $("cfind").focus(); $("cfind").select(); }
+  else if (e.key === "Escape" && page === "chat") { if (BUSY) BUSY.abort(); else cancelEdit(); }
+});
+document.addEventListener("click", async e => { const b = e.target.closest("[data-jcancel]"); if (!b) return; b.disabled = true; try { await api(`/handoff/j${b.dataset.jcancel}/cancel`, {}); toast("Cancelling the job."); } catch (err) { toast(err.message); } });
+$("newchat").onclick = () => { cancelEdit(); CONV = null; renderThread(null); $("input").focus(); loadChatSide(); };
+$("cdel").onclick = async () => { if (!CONV || !confirm("Delete this chat? A copy stays in saved chats on the drive.")) return; await api(`/chat/conversations/${CONV}/delete`, {}); CONV = null; renderThread(null); loadChatSide(); };
+$("cproj").onchange = async () => { if (CONV) { await api(`/chat/conversations/${CONV}`, { project: $("cproj").value ? +$("cproj").value : null }); toast("Project linked."); } };
+$("cweb").onclick = () => $("cweb").setAttribute("aria-pressed", $("cweb").getAttribute("aria-pressed") !== "true");
+$("input").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMsg(); } });
+$("input").addEventListener("input", () => { $("input").style.height = "auto"; $("input").style.height = Math.min(220, $("input").scrollHeight) + "px"; });
+$("send").onclick = () => sendMsg();
+$("stop").onclick = () => BUSY?.abort();
+
+async function sendMsg(o = {}) {
+  const regen = !!o.regenerate, text = regen ? "" : $("input").value.trim(); if ((!text && !regen) || BUSY) return;
+  if (regen && !CONV) return;
+  if (!CONV) { const c = await api("/chat/conversations", { project: $("cproj").value ? +$("cproj").value : null }); CONV = c.id; }
+  const editOf = regen ? null : EDIT_OF;
+  if (!regen) { $("input").value = ""; $("input").style.height = "auto"; EDIT_OF = null; $("editnote").hidden = true; }
+  if (regen) { const k = MSGS.map(m => m.role).lastIndexOf("user"); MSGS = MSGS.slice(0, k + 1); }
+  else { if (editOf !== null) MSGS = MSGS.slice(0, MSGS.findIndex(m => m.id === editOf)); MSGS.push({ id: -1, role: "user", content: text }); }
+  $("msginner").innerHTML = MSGS.map(renderMsg).join("");
+  $("msginner").insertAdjacentHTML("beforeend", `<div class="msg assistant" id="live"><div id="livework"></div><details class="think" id="livethink" hidden><summary>Thinking…</summary><div></div></details><div id="livejob"></div><div class="bubble"></div><div class="tools" id="livesrc"></div></div>`);
+  const live = $("live"), bubble = live.querySelector(".bubble"), thinkBox = $("livethink"), thinkText = thinkBox.querySelector("div");
+  let answer = "", reasoning = "", steps = [], t0 = Date.now(), thinkAt = null, thinkEnd = null, workOpen = false;
+  const secs = () => Math.round((Date.now() - t0) / 100) / 10;
+  const drawWork = () => { const cur = steps[steps.length - 1]; const d = $("livework").querySelector("details"); if (d) workOpen = d.open;
+    $("livework").innerHTML = workHtml(steps, `${cur ? cur.text + (cur.worker ? " · " + cur.worker : "") : "Working"}… ${Math.round(secs())} s`, true);
+    $("livework").querySelector("details").open = workOpen; };
+  steps.push({ t: 0, text: "Starting" }); drawWork();
+  const tick = setInterval(() => { const w = $("livework")?.querySelector(".wt"); const cur = steps[steps.length - 1]; if (w) w.textContent = `${cur.text + (cur.worker ? " · " + cur.worker : "")}… ${Math.round(secs())} s`;
+    if (thinkAt && !thinkEnd) thinkBox.querySelector("summary").textContent = `Thinking… ${Math.round((Date.now() - thinkAt) / 1000)} s`; }, 1000);
+  $("stop").hidden = false; $("send").disabled = true;
+  BUSY = new AbortController();
+  const t = $("cthink").value;
+  try {
+    const r = await fetch(`/chat/conversations/${CONV}/send`, { method: "POST", headers: H(), signal: BUSY.signal,
+      body: JSON.stringify({ text, model: $("cmodel").value, thinking: t === "auto" ? "auto" : t === "on", web: $("cweb").getAttribute("aria-pressed") === "true",
+        regenerate: regen || undefined, edit_of: editOf ?? undefined }) });
+    const reader = r.body.getReader(), dec = new TextDecoder(); let buf = "";
+    while (true) {
+      const { value, done } = await reader.read(); if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i; while ((i = buf.indexOf("\n\n")) >= 0) {
+        const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+        const ev = (chunk.match(/^event: (.*)$/m) || [])[1], data = JSON.parse((chunk.match(/^data: (.*)$/m) || [, "{}"])[1]);
+        if (ev === "step") { steps.push({ t: secs(), text: data.text, worker: data.worker }); drawWork(); }
+        else if (ev === "reasoning") { thinkAt ??= Date.now(); reasoning += data.text; thinkBox.hidden = false; thinkText.textContent = reasoning; }
+        else if (ev === "token") { if (thinkAt && !thinkEnd) { thinkEnd = Date.now(); thinkBox.querySelector("summary").textContent = `Thought for ${Math.max(1, Math.round((thinkEnd - thinkAt) / 1000))} s`; thinkBox.open = false; }
+          answer += data.text; bubble.innerHTML = md(answer); }
+        else if (ev === "job") $("livejob").innerHTML = jobHtml(data, true);
+        else if (ev === "sources") $("livesrc").innerHTML = data.web.map(w => `<a class="chip" href="${esc(w.url)}" target="_blank" rel="noopener">🔎 ${esc(cut(w.title, 40))}</a>`).join("");
+        else if (ev === "error") bubble.innerHTML += `<p class="bad">${esc(data.message)}</p>`;
+        $("msgs").scrollTop = $("msgs").scrollHeight;
+      }
+    }
+  } catch (e) { if (e.name !== "AbortError") bubble.innerHTML += `<p class="bad">Couldn't reach the laptop service: ${esc(e.message)}</p>`; }
+  clearInterval(tick);
+  BUSY = null; $("stop").hidden = true; $("send").disabled = false;
+  await openConv(CONV); loadChatSide();
+}
+
+/* ---------- projects ---------- */
+async function loadProjects() {
+  const ps = await api("/mind/projects");
+  $("plist").innerHTML = ps.length ? `<div class="scroll" style="margin-top:16px"><table><thead><tr><th>Project</th><th>Goal</th><th>Open tasks</th><th>Files</th><th>Updated</th></tr></thead><tbody>` +
+    ps.map(p => `<tr><td><a href="#" data-p="${p.id}">${esc(p.name)}</a></td><td>${esc(cut(p.goal, 90))}</td><td>${p.open_tasks}</td><td>${p.files}</td><td>${ago(p.updated)}</td></tr>`).join("") + "</tbody></table></div>"
+    : '<p class="mute">No projects yet.</p>';
+  for (const a of $("plist").querySelectorAll("[data-p]")) a.onclick = e => { e.preventDefault(); openProject(+a.dataset.p); };
+}
+async function openProject(id) {
+  const p = await api(`/mind/projects/${id}`);
+  $("pdetail").innerHTML = `<div class="card"><h2 style="margin-top:0">${esc(p.name)}</h2>
+    <label for="pg">Goal</label><input id="pg" value="${esc(p.goal)}">
+    <h2>Tasks</h2>${p.tasks.map(t => `<div><label style="display:inline;color:var(--fg)"><input type="checkbox" style="width:auto" data-t="${t.id}" ${t.done ? "checked" : ""}> ${esc(t.text)}</label></div>`).join("") || '<p class="mute">None yet.</p>'}
+    <div class="row"><div><input id="pt" placeholder="New task"></div><div style="flex:0 0 auto"><button class="btn" id="pta">Add task</button></div></div>
+    <h2>Decisions</h2>${p.decisions.map(d => `<p>• ${esc(d.text)} <span class="mute">${ago(d.at)}</span></p>`).join("") || '<p class="mute">None yet.</p>'}
+    <div class="row"><div><input id="pd" placeholder="We decided…"></div><div style="flex:0 0 auto"><button class="btn" id="pda">Add decision</button></div></div>
+    <h2>Files</h2>${p.files.map(f => `<p><a class="chip" href="#" data-geeg="file:${f.id}">📄 ${esc(f.name)}</a> <span class="mute">${Math.ceil(f.bytes / 1024)} KB</span> <button class="btn small ghost" data-fd="${f.id}">Remove</button></p>`).join("") || '<p class="mute">No files yet.</p>'}
+    <label for="pf">Add files (text files are searchable in chat, 2 MB each)</label><input id="pf" type="file" multiple>
+    <p><button class="btn primary" id="pchat">Chat about this project</button></p></div>`;
+  $("pg").onchange = () => api(`/mind/projects/${id}`, { goal: $("pg").value }).then(() => toast("Goal saved."));
+  $("pta").onclick = async () => { if ($("pt").value.trim()) { await api(`/mind/projects/${id}/tasks`, { text: $("pt").value }); openProject(id); } };
+  $("pda").onclick = async () => { if ($("pd").value.trim()) { await api(`/mind/projects/${id}/decisions`, { text: $("pd").value }); openProject(id); } };
+  for (const c of $("pdetail").querySelectorAll("[data-t]")) c.onchange = () => api(`/mind/tasks/${c.dataset.t}`, { done: c.checked });
+  for (const b of $("pdetail").querySelectorAll("[data-fd]")) b.onclick = async () => { if (confirm("Remove this file from the project?")) { await api(`/mind/files/${b.dataset.fd}/delete`, {}); openProject(id); } };
+  $("pf").onchange = async () => {
+    for (const f of $("pf").files) {
+      const r = await fetch(`/mind/projects/${id}/files?name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "Authorization": H().Authorization }, body: f });
+      if (!r.ok) toast(`${f.name}: ${(await r.json()).error}`);
+    }
+    openProject(id); loadProjects();
+  };
+  $("pchat").onclick = async () => { const c = await api("/chat/conversations", { title: p.name, project: id }); CONV = c.id; show("chat"); openConv(c.id); };
+  $("pdetail").scrollIntoView({ behavior: "smooth" });
+}
+$("padd").onclick = async () => { if (!$("pname").value.trim()) return toast("Name the project first."); const p = await api("/mind/projects", { name: $("pname").value, goal: $("pgoal").value }); $("pname").value = $("pgoal").value = ""; await loadProjects(); openProject(p.id); };
+
+/* ---------- memory & teaching ---------- */
+async function loadMemory() {
+  $("mtabs").innerHTML = ["", ...CATS, "FORGOTTEN"].map(c => `<button data-mc="${c}" aria-pressed="${MCAT === c}">${c ? kl(c) : "all"}</button>`).join("");
+  for (const b of $("mtabs").querySelectorAll("[data-mc]")) b.onclick = () => { MCAT = b.dataset.mc; loadMemory(); };
+  const q = $("mq").value.trim();
+  const path = q ? `/mind/memory?q=${encodeURIComponent(q)}` : MCAT === "FORGOTTEN" ? "/mind/memory?forgotten=1" : `/mind/memory${MCAT ? "?category=" + MCAT : ""}`;
+  const [ms, sg, per, kn] = await Promise.all([api(path), api("/mind/suggestions"), api("/persona"), api("/knobs")]);
+  $("mlist").innerHTML = ms.map(m => `<tr><td class="nw">${m.pinned ? "📌 " : ""}${esc(kl(m.category))}</td>
+    <td><span contenteditable="true" data-me="${m.id}" title="Click to edit">${esc(m.text)}</span></td><td class="mute">${esc(m.source)}</td><td>${m.uses}</td>
+    <td class="nw">${m.forgotten ? `<button class="btn small" data-mr="${m.id}">Restore</button>` :
+      `<button class="btn small ghost" data-mp="${m.id}" data-v="${m.pinned ? 0 : 1}">${m.pinned ? "Unpin" : "Pin"}</button><button class="btn small ghost" data-mf="${m.id}">Forget</button>`}</td></tr>`).join("")
+    || `<tr><td colspan="5" class="mute">Nothing here yet.</td></tr>`;
+  for (const s of $("mlist").querySelectorAll("[data-me]")) s.onblur = () => api(`/mind/memory/${s.dataset.me}`, { text: s.textContent }).then(() => toast("Saved."));
+  for (const b of $("mlist").querySelectorAll("[data-mp]")) b.onclick = () => api(`/mind/memory/${b.dataset.mp}`, { pinned: b.dataset.v === "1" }).then(loadMemory);
+  for (const b of $("mlist").querySelectorAll("[data-mf]")) b.onclick = () => api(`/mind/memory/${b.dataset.mf}`, { forgotten: true }).then(() => { toast("Forgotten. Restore it from the forgotten tab."); loadMemory(); });
+  for (const b of $("mlist").querySelectorAll("[data-mr]")) b.onclick = () => api(`/mind/memory/${b.dataset.mr}`, { forgotten: false }).then(loadMemory);
+  $("sugs").innerHTML = sg.map(s => `<div class="card"><strong>${esc(kl(s.category))}</strong>: ${esc(s.text)}<div class="mute">${esc(s.why)}</div>
+    <p style="margin:8px 0 0"><button class="btn small primary" data-sa="${s.id}">Accept</button> <button class="btn small" data-sr="${s.id}">Reject</button></p></div>`).join("") || '<p class="mute">Nothing to review.</p>';
+  for (const b of $("sugs").querySelectorAll("[data-sa]")) b.onclick = () => api(`/mind/suggestions/${b.dataset.sa}`, { accept: true }).then(loadMemory);
+  for (const b of $("sugs").querySelectorAll("[data-sr]")) b.onclick = () => api(`/mind/suggestions/${b.dataset.sr}`, { accept: false }).then(loadMemory);
+  if (document.activeElement !== $("style")) $("style").value = per.style;
+  const k = { ...kn.defaults, ...kn.knobs }, mins = { ...kn.defaults.min_model_b, ...(kn.knobs.min_model_b || {}) };
+  $("ktw").value = k.time_weight; $("ksp").value = k.size_prior; $("kwarm").value = k.warm_c; $("khot").value = k.hot_c;
+  $("kpool").value = k.pool_cap; $("kbase").value = k.baseline_rate; $("kdecay").value = k.decay_per_day;
+  $("kmins").innerHTML = Object.entries(mins).map(([kind, v]) => `<tr><td>${esc(kl(kind))}</td><td><input type="number" step="0.1" min="0" max="40" data-km="${kind}" value="${v}" style="width:120px" aria-label="Smallest model for ${esc(kl(kind))}"></td></tr>`).join("");
+}
+$("madd").onclick = async () => { if (!$("mtext").value.trim()) return; await api("/mind/memory", { text: $("mtext").value, category: $("mcat").value || null }); $("mtext").value = ""; toast("Saved to memory."); loadMemory(); };
+$("mq").oninput = () => { clearTimeout($("mq")._t); $("mq")._t = setTimeout(loadMemory, 250); };
+$("reflect").onclick = async () => { toast("Reading recent chats…"); const r = await api("/mind/reflect", {}); toast(r.length ? `${r.length} suggestion(s) to review.` : "Nothing new to suggest."); loadMemory(); };
+$("psave").onclick = () => api("/persona", { style: $("style").value }).then(() => toast("Style saved."));
+$("ksave").onclick = async () => {
+  const mins = {}; for (const i of $("kmins").querySelectorAll("[data-km]")) mins[i.dataset.km] = +i.value;
+  await api("/knobs", { time_weight: +$("ktw").value, size_prior: +$("ksp").value, warm_c: +$("kwarm").value, hot_c: +$("khot").value, pool_cap: +$("kpool").value, baseline_rate: +$("kbase").value, decay_per_day: +$("kdecay").value, min_model_b: mins }); toast("Routing saved.");
+};
+$("kreset").onclick = async () => { const d = (await api("/knobs")).defaults; await api("/knobs", { ...d }); toast("Back to defaults."); loadMemory(); };
+
+/* ---------- testing ---------- */
+async function loadTesting() {
+  const [es, tr, ws, cts] = await Promise.all([api("/experiments"), api("/tests"), api("/workers"), api("/tests/custom")]);
+  WORKERS = ws;
+  $("aworkers").innerHTML = ws.map(w => `<button data-aw="${esc(w.id)}" aria-pressed="${AWORK.has(w.id)}" ${w.available ? "" : "disabled"}>${esc(w.id)}${w.available ? "" : " (down)"}</button>`).join("");
+  for (const b of $("aworkers").querySelectorAll("[data-aw]")) b.onclick = () => { AWORK.has(b.dataset.aw) ? AWORK.delete(b.dataset.aw) : AWORK.add(b.dataset.aw); b.setAttribute("aria-pressed", AWORK.has(b.dataset.aw)); };
+  const phones = e => ws.filter(w => !e.worker || w.id === e.worker);
+  const loaded = (e, w) => (w.model || "").replace(/\.gguf$/, "").split(/[\\/]/).pop() === e.model;
+  $("et").innerHTML = es.map(e => `<tr><td>${e.id}</td><td class="nw">${esc(kl(e.kind))}</td><td>${esc(e.worker || "any")}</td><td>${esc(e.model)}</td>
+    <td class="${e.state === "promoted" ? "ok" : e.state === "retired" ? "mute" : ""}">${esc(e.state)}</td><td>${e.tries}</td><td>${e.mean}</td>
+    <td><select id="ew${e.id}" aria-label="Phone for trial ${e.id}" style="width:auto">${phones(e).map(w => `<option value="${esc(w.id)}">${esc(w.id)}${loaded(e, w) ? " (loaded)" : ""}</option>`).join("")}</select></td>
+    <td class="nw">${e.state === "retired" ? "" : `<button class="btn small" data-run="${e.id}">Run test</button> <button class="btn small ghost" data-load="${e.id}">Load</button>`}</td></tr>`).join("");
+  for (const b of document.querySelectorAll("[data-run]")) b.onclick = async () => {
+    try { const j = await api("/tests", { exp_id: +b.dataset.run, worker: $("ew" + b.dataset.run).value }); toast(`Test run ${j.id} started on ${j.worker}.`); loadTesting(); } catch (e) { toast(e.message); } };
+  for (const b of document.querySelectorAll("[data-load]")) b.onclick = async () => {
+    const w = $("ew" + b.dataset.load).value;
+    if (!confirm(`Load this model on ${w}? Its model server restarts.`)) return;
+    try { await api(`/experiments/${b.dataset.load}/load`, { worker: w }); toast(`Loading on ${w}…`); } catch (e) { toast(e.message); } };
+  const loads = Object.entries(tr.loads || {});
+  if (loads.length) $("emsg").textContent = loads.map(([w, s]) => `${w}: ${s.state} ${s.model}${s.error ? " (" + s.error + ")" : ""}`).join(" · ");
+  $("tr").innerHTML = tr.runs.map(r => `<tr><td>${r.id}</td><td class="nw">${esc(kl(r.kind))}</td><td>${esc(r.worker)}</td><td>${esc(r.model)}</td>
+    <td>${esc(r.state)}</td><td>${r.state === "done" ? `${r.passed}/${r.total}` : ""}</td><td>${r.tg_tps ? r.tg_tps.toFixed(1) : ""}</td>
+    <td>${(r.results || []).map(x => `<div class="${x.ok ? "ok" : "bad"}" title="${esc(x.answer)}">${x.ok ? "pass" : "fail"}: ${esc(cut(x.prompt, 50))}</div>`).join("")}</td></tr>`).join("") || `<tr><td colspan="8" class="mute">No runs yet.</td></tr>`;
+  $("ctlist").innerHTML = cts.map(t => `<tr><td class="nw">${esc(kl(t.kind))}</td><td>${esc(t.prompt)}</td><td class="mute">${esc(JSON.stringify(t.checks))}</td><td><button class="btn small ghost" data-ctd="${t.id}">Delete</button></td></tr>`).join("") || `<tr><td colspan="4" class="mute">None yet.</td></tr>`;
+  for (const b of $("ctlist").querySelectorAll("[data-ctd]")) b.onclick = () => api(`/tests/custom/${b.dataset.ctd}/delete`, {}).then(loadTesting);
+}
+$("arun").onclick = async () => {
+  if (AWORK.size < 2 || !$("aprompt").value.trim()) return toast("Write a prompt and pick at least two workers.");
+  const kind = $("akind").value;
+  const ar = await api("/arena", { prompt: $("aprompt").value, kind, workers: [...AWORK] });
+  const ids = Object.entries(ar.tasks);
+  $("aout").innerHTML = ids.map(([w, t]) => `<div class="card" id="ar${t}"><strong>${esc(w)}</strong><div class="mute">waiting…</div></div>`).join("");
+  const poll = async () => {
+    let pending = 0;
+    for (const [w, t] of ids) {
+      const task = await api(`/tasks/${t}`); let txt = ""; try { txt = JSON.parse(task.result || "{}").text; } catch {}
+      const done = ["completed","failed","cancelled"].includes(task.state); if (!done) pending++;
+      $("ar" + t).innerHTML = `<strong>${esc(w)}</strong> <span class="mute">${esc(task.state)}</span><div class="bubble">${md(txt || task.error || "")}</div>` +
+        (task.state === "completed" ? `<button class="btn small primary" data-win="${t}">This one is best</button>` : "");
+    }
+    for (const b of $("aout").querySelectorAll("[data-win]")) b.onclick = async () => {
+      await api("/arena/verdict", { kind, winner: +b.dataset.win, others: ids.map(x => x[1]).filter(x => x !== +b.dataset.win) });
+      toast("Thanks. The router learned from your pick."); };
+    if (pending) setTimeout(poll, 2000);
+  };
+  poll();
+};
+$("eadd").onclick = async () => { if (!$("emodel").value.trim()) return toast("Write a model file name first."); await api("/experiments", { kind: $("ekind").value, model: $("emodel").value.trim(), worker: $("eworker").value.trim() || null }); toast("Trial added."); loadTesting(); };
+$("eeval").onclick = async () => { const r = await api("/experiments/evaluate", { kind: $("ekind").value }); $("emsg").textContent = r.decided ? `Winner for ${kl(r.kind)}: ${r.best}.` : `Not yet: ${r.reason}.`; loadTesting(); };
+$("erunall").onclick = async () => { const r = await api("/tests", { all: true }); toast(`${r.length} test run(s) started.`); loadTesting(); };
+$("ctadd").onclick = async () => {
+  const split = s => s.split(",").map(x => x.trim()).filter(Boolean);
+  try { await api("/tests/custom", { kind: $("ctkind").value, prompt: $("ctprompt").value, checks: { all: split($("ctall").value), any: split($("ctany").value), re: $("ctre").value.trim() } });
+    for (const id of ["ctprompt","ctall","ctany","ctre"]) $(id).value = ""; toast("Test added."); loadTesting(); } catch (e) { toast(e.message); }
+};
+
+/* ---------- workers, tasks, settings ---------- */
+let PRESETS = [];
+async function loadProviders() {
+  const r = await api("/providers"); PRESETS = r.presets;
+  if (!$("pvpre").options.length) { for (const p of PRESETS) $("pvpre").add(new Option(p.label, p.label)); $("pvpre").add(new Option("Other (OpenAI-compatible)", "")); $("pvpre").onchange(); }
+  $("pvt").innerHTML = r.providers.map(p => { const held = r.held.includes(p.id);
+    return `<tr><td>${esc(p.id)}</td><td>${esc(p.label)}</td><td>${esc(p.model)}</td><td>${p.used_today} of ${p.daily}</td>
+      <td>${p.key_set ? (held ? "Only when picked" : '<span class="ok">Automatically</span>') : '<span class="warn">Needs a key</span>'}</td>
+      <td class="nw"><button class="btn small" data-pvtest="${p.id}">Test</button> <button class="btn small" data-pvauto="${p.id}" data-on="${held ? 0 : 1}">${held ? "Use automatically" : "Only when picked"}</button> <button class="btn small ghost" data-pvdel="${p.id}">Remove</button></td></tr>`; }).join("") || '<tr><td colspan="6" class="mute">None attached yet.</td></tr>';
+  for (const b of $("pvt").querySelectorAll("[data-pvtest]")) b.onclick = async () => { b.disabled = true; const t = await api(`/providers/${b.dataset.pvtest}/test`, {}); toast(t.ok ? `It answered: ${t.text}` : t.error); loadProviders(); };
+  for (const b of $("pvt").querySelectorAll("[data-pvauto]")) b.onclick = async () => { await api(`/devices/${b.dataset.pvauto}/hold`, { on: b.dataset.on === "1" }); loadProviders(); };
+  for (const b of $("pvt").querySelectorAll("[data-pvdel]")) b.onclick = async () => { if (!confirm("Remove this cloud model and its key from the laptop?")) return; await api(`/providers/${b.dataset.pvdel}/delete`, {}); loadProviders(); };
+}
+$("pvpre").onchange = () => { const p = PRESETS.find(x => x.label === $("pvpre").value); $("pvurl").value = p?.url || ""; $("pvmodel").value = p?.model || ""; $("pvdaily").value = p?.daily || 50; };
+$("pvadd").onclick = async () => { try {
+  await api("/providers", { label: $("pvpre").value || "Cloud model", url: $("pvurl").value.trim(), model: $("pvmodel").value.trim(), daily: +$("pvdaily").value, key: $("pvkey").value.trim() });
+  $("pvkey").value = ""; toast("Attached. Press Test to check it."); loadProviders(); } catch (e) { toast(e.message); } };
+async function loadL1() {
+  const m = await api("/laptop/model");
+  $("l1state").innerHTML = m.up ? `<span class="ok">Running</span> ${esc(m.model || "")}` : m.can_start ? "Stopped." : "Stopped. No launcher is set up on this laptop.";
+  $("l1btn").textContent = m.up ? "Stop the laptop model" : "Start the laptop model"; $("l1btn").dataset.go = m.up ? "stop" : "start"; $("l1btn").disabled = !m.up && !m.can_start;
+}
+$("l1btn").onclick = async () => { const go = $("l1btn").dataset.go; $("l1btn").disabled = true;
+  try { const r = await api("/laptop/model/" + go, {}); toast(r.reason || (go === "start" ? "Starting. It takes about half a minute to load." : "Stopped."));
+  } catch (e) { toast(e.message); }
+  setTimeout(() => loadL1().catch(() => {}), go === "start" ? 8000 : 1500); setTimeout(() => loadL1().catch(() => {}), 30000); };
+async function loadImage() {
+  const m = await api("/image");
+  const miss = { exe: "the image program", model: "the image model", vae: "its VAE file", llm: "its text encoder" };
+  $("imgstate").innerHTML = m.missing.length ? "Not installed yet: missing " + m.missing.map(k => miss[k]).join(", ") + "."
+    : (m.on ? `<span class="ok">Ready</span> ` : "Switched off. ") + `${esc(m.name || "")} · ${m.w}×${m.h}, ${m.steps} steps` +
+      (m.busy ? " · drawing now" : m.last && m.last.at ? ` · last picture ${m.last.ok ? "took " + Math.round(m.last.seconds) + " s" : "failed"}` : "");
+  $("imgbtn").textContent = m.on ? "Switch pictures off" : "Switch pictures on"; $("imgbtn").dataset.on = m.on ? "" : "1"; $("imgbtn").disabled = !!m.missing.length;
+}
+$("imgbtn").onclick = async () => { try { await api("/image", { on: !!$("imgbtn").dataset.on }); loadImage(); } catch (e) { toast(e.message); } };
+async function loadMedia() {
+  const m = await api("/media");
+  $("medstate").textContent = [m.movie_tool ? "" : "The film tool isn't installed.", m.spotify_tool ? "" : "The Spotify tool isn't installed.",
+    m.last && m.last.at ? `Last: ${m.last.text}` : ""].filter(Boolean).join(" ");
+  $("medbtn").textContent = m.on ? "Switch media control off" : "Switch media control on"; $("medbtn").dataset.on = m.on ? "" : "1";
+  $("medsug").textContent = m.suggest ? "Stop suggesting from my media" : "Suggest from my media"; $("medsug").dataset.on = m.suggest ? "" : "1";
+}
+$("medbtn").onclick = async () => { try { await api("/media", { on: !!$("medbtn").dataset.on }); loadMedia(); } catch (e) { toast(e.message); } };
+$("medsug").onclick = async () => { try { await api("/media", { suggest: !!$("medsug").dataset.on }); loadMedia(); } catch (e) { toast(e.message); } };
+let HELM = null;
+async function loadHelm() {
+  const h = await api("/helm"); HELM = h;
+  $("helmbtn").textContent = h.on ? "Turn off" : "Put Claude at the helm"; $("helmbtn").dataset.on = h.on ? "0" : "1";
+  if (document.activeElement !== $("helmmodel")) $("helmmodel").value = h.model;
+  $("helmstate").innerHTML = !h.installed ? '<span class="warn">The Claude app isn\'t installed or signed in on this laptop, so local models answer.</span>' :
+    !h.on ? "Off. Local models answer." : h.ready ? '<span class="ok">On. Claude answers first.</span>' :
+    `<span class="warn">On, but paused: ${esc(cut(h.last_error, 220))} Local models answer meanwhile.</span> <button class="btn small" id="helmretry">Try again</button>`;
+  const u = h.used || {}, l = h.loaded || {};
+  if (h.on && u.turns) $("helmstate").innerHTML += `<div class="mute" style="margin-top:6px">Today on your plan: ${u.turns} answer${u.turns === 1 ? "" : "s"}, about ${(u.input + u.output).toLocaleString()} tokens. ` +
+    (h.plan?.used != null ? `Your plan's usage window is ${Math.round(h.plan.used * 100)}% used; Geeg steps back to the laptop model at ${Math.round((h.handover_at || 0.85) * 100)}%. ` : "") +
+    `${(l.tools || 0) + (l.mcp_servers || 0) ? '<span class="warn">Tools or connectors were loaded, which should not happen.</span>' : "No tools or connectors loaded."}</div>`;
+  if ($("helmretry")) $("helmretry").onclick = async () => { await api("/helm", { on: true }); toast("Claude will be tried on the next message."); loadHelm(); };
+}
+$("helmbtn").onclick = async () => { await api("/helm", { on: $("helmbtn").dataset.on === "1", model: $("helmmodel").value.trim() || undefined }); toast($("helmbtn").dataset.on === "1" ? "Claude is at the helm." : "Local models answer now."); loadHelm(); };
+$("helmmodel").onchange = async () => { await api("/helm", { model: $("helmmodel").value.trim() }); toast("Model saved."); };
+let DEV = null, DEVCONV = null, DEVLOGAT = 0, DEVBUSY = false;
+const stamp = at => new Date(at * 1000).toLocaleTimeString([], { hour12: false });
+async function loadDevices() {
+  const ds = await api("/devices");
+  $("devs").innerHTML = ds.map(d => { const cls = d.status === "on hold" ? "hold" : d.status;
+    const line = d.doing ? `${esc(kl(d.doing.kind || "task"))} · ${d.doing.seconds} s · ${esc(cut(d.doing.prompt, 70))}` : d.testing ? `Testing${d.testing.of ? ` · ${d.testing.done} of ${d.testing.of}` : ""}${d.testing.asking ? " · " + esc(cut(d.testing.asking, 60)) : ""}` : d.up ? (d.held ? "Takes only what you send it." : "Ready.") : esc(cut(d.note || "Not answering.", 70));
+    return `<button class="dev" data-d="${esc(d.id)}" aria-pressed="${DEV === d.id}"><span class="st ${d.testing && !d.doing ? "working" : cls}">${d.testing && !d.doing ? "testing" : esc(d.status)}</span><b>${esc(d.id)}</b>
+      <small>${esc(d.model)}</small><small>${line}</small>
+      <small>${d.temp_c != null ? Math.round(d.temp_c) + " °C · " : ""}${d.tg_tps ? d.tg_tps.toFixed(1) + " t/s · " : ""}today ${d.day.ok} done${d.day.bad ? ", " + d.day.bad + " failed" : ""}${d.waiting ? " · " + d.waiting + " waiting" : ""}</small></button>`; }).join("");
+  for (const b of $("devs").querySelectorAll("[data-d]")) b.onclick = () => openDevice(b.dataset.d);
+  const d = ds.find(x => x.id === DEV); if (!d) { $("devpanel").hidden = true; return; }
+  $("dvname").textContent = d.id; $("dvmeta").textContent = `${d.model} · ${d.status}`;
+  $("dvdoing").textContent = d.doing ? `Now: task ${d.doing.task}${d.doing.job ? " (job " + d.doing.job + ")" : ""}, ${kl(d.doing.kind || "task")}, ${d.doing.seconds} s: ${cut(d.doing.prompt, 160)}` : "Nothing running.";
+  $("dvhold").textContent = d.held ? "Release (take automatic work again)" : "Hold (no automatic work)"; $("dvhold").dataset.on = d.held ? "0" : "1";
+  $("dvstop").disabled = !d.doing && !d.waiting;
+}
+async function loadDevLog() {
+  if (!DEV) return;
+  const rows = await api(`/devices/${DEV}/log?after=${DEVLOGAT}`); if (!rows.length) return;
+  DEVLOGAT = rows[rows.length - 1].at;
+  const box = $("dvlog"), stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  box.insertAdjacentHTML("beforeend", rows.map(r => `<div><span class="t">${stamp(r.at)}</span> #${r.task} <span class="${r.to === "failed" ? "e" : r.to === "completed" ? "g" : ""}">${esc(r.to)}</span>${r.note ? " · " + esc(r.note) : ""}${r.to === "assigned" || r.to === "queued" ? ' <span class="t">' + esc(kl(r.kind || "")) + ": " + esc(cut(r.prompt, 80)) + "</span>" : ""}${r.error ? ' <span class="e">' + esc(cut(r.error, 160)) + "</span>" : ""}</div>`).join(""));
+  if (stick) box.scrollTop = box.scrollHeight;
+}
+function devChatRender(msgs) {
+  $("dvchat").innerHTML = msgs.map(m => m.role === "user" ? `<div class="msg user"><div class="bubble">${esc(m.content)}</div></div>` :
+    `<div class="msg assistant"><div class="bubble">${md(m.content)}</div><div class="tools"><span>${m.meta?.seconds ?? ""} s${m.meta?.tg_tps ? " · " + m.meta.tg_tps.toFixed(1) + " t/s" : ""}</span></div></div>`).join("") || '<p class="mute">Say something to this device.</p>';
+  $("dvchat").scrollTop = $("dvchat").scrollHeight;
+}
+async function openDevice(id, fresh) {
+  DEV = id; DEVLOGAT = 0; $("dvlog").innerHTML = ""; $("devpanel").hidden = false;
+  TH = { task: null, text: 0, thinking: 0, feed: 0, sig: "", busy: false, follow: null }; $("dvthread").innerHTML = ""; $("dvtabs").querySelector('[data-v="thread"]').click(); $("dvtest").hidden = true; loadThread(true).catch(e => toast(e.message));
+  const conv = await api(`/devices/${id}/chat`, fresh ? { new: true } : {}); DEVCONV = conv.id; devChatRender(conv.messages || []);
+  await Promise.all([loadDevices(), loadDevLog()]);
+}
+$("dvclose").onclick = () => { DEV = null; $("devpanel").hidden = true; loadDevices(); };
+$("dvnew").onclick = () => DEV && openDevice(DEV, true);
+$("dvhold").onclick = async () => { await api(`/devices/${DEV}/hold`, { on: $("dvhold").dataset.on === "1" }); toast($("dvhold").dataset.on === "1" ? "On hold. It only takes what you send it." : "Released."); loadDevices(); };
+$("dvstop").onclick = async () => { const r = await api(`/devices/${DEV}/stop`, {}); toast(r.cancelled.length ? `Stopped ${r.cancelled.length} task${r.cancelled.length > 1 ? "s" : ""}.` : "Nothing to stop."); loadDevices(); loadDevLog(); };
+async function devSay() {
+  const text = $("dvsay").value.trim(); if (!text || DEVBUSY || !DEV) return; DEVBUSY = true; $("dvsay").value = "";
+  const box = $("dvchat"); if (box.querySelector("p.mute")) box.innerHTML = "";
+  box.insertAdjacentHTML("beforeend", `<div class="msg user"><div class="bubble">${esc(text)}</div></div><div class="msg assistant"><div class="bubble" id="dvlive"><span class="mute">…</span></div></div>`);
+  box.scrollTop = box.scrollHeight; let answer = "";
+  try {
+    const r = await fetch(`/chat/conversations/${DEVCONV}/send`, { method: "POST", headers: H(), body: JSON.stringify({ text, model: DEV, raw: true, thinking: false, max_tokens: 600 }) });
+    const reader = r.body.getReader(), dec = new TextDecoder(); let buf = "";
+    while (true) { const { value, done } = await reader.read(); if (done) break; buf += dec.decode(value, { stream: true });
+      let i; while ((i = buf.indexOf("\n\n")) >= 0) { const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+        const ev = (chunk.match(/^event: (.*)$/m) || [])[1], data = JSON.parse((chunk.match(/^data: (.*)$/m) || [, "{}"])[1]);
+        if (ev === "token") { answer += data.text; $("dvlive").innerHTML = md(answer); }
+        else if (ev === "error") $("dvlive").innerHTML = `<span class="bad">${esc(data.message)}</span>`;
+        box.scrollTop = box.scrollHeight; } }
+  } catch (e) { $("dvlive").innerHTML = `<span class="bad">${esc(e.message)}</span>`; }
+  DEVBUSY = false; const conv = await api(`/chat/conversations/${DEVCONV}`); devChatRender(conv.messages || []);
+}
+$("dvsaybtn").onclick = devSay; $("dvsay").addEventListener("keydown", e => { if (e.key === "Enter") devSay(); });
+setInterval(() => { if (page === "workers") { loadDevices().catch(() => {}); loadDevLog().catch(() => {}); } }, 2000);
+// ----- a device as a thread: tasks, live thinking and text, test lines, steer -----
+let TH = { task: null, text: 0, thinking: 0, feed: 0, sig: "", busy: false, follow: null };
+const FROMWHO = { manual: "You", n30: "Geeg, from the phone", phone: "Geeg, from the phone", desktop: "Geeg, from this app", v1: "Geeg", job: "A swarm job", geeg: "Geeg", evalloop: "Eval loop", bench: "Benchmark", teacher: "Practice" };
+const thinkHtml = (t, open) => t ? `<details class="think"${open ? " open" : ""}><summary>${open ? "Thinking" : "Thought process"}</summary><div>${esc(t)}</div></details>` : "";
+function taskHtml(t) {
+  const st = t.state === "completed" ? '<span class="ok">done</span>' : t.state === "failed" ? '<span class="bad">failed</span>' : esc(t.state.replace(/_/g, " "));
+  const steers = (t.steers || []).map(x => `<div class="msg user"><div class="from">You steered · ${stamp(x.at)}</div><div class="bubble">${esc(x.text)}</div></div>`).join("");
+  return `<div class="msg user" data-task="${t.task}"><div class="from">${esc(FROMWHO[t.from] || t.from)}${t.job ? " · job " + esc(t.job) : ""} · ${esc(kl(t.kind || "task"))} · #${t.task} · ${stamp(t.at)}</div><div class="bubble">${esc(cut(t.ask, 1200))}</div></div>${steers}` +
+    (["queued", "assigned", "running"].includes(t.state) ? (t.state === "queued" ? `<div class="tl">#${t.task} is waiting for this device.</div>` : "") :
+    `<div class="msg assistant">${thinkHtml(t.thinking)}<div class="bubble">${t.answer ? md(t.answer) : '<span class="mute">No answer.</span>'}</div>${t.error ? `<div class="bad">${esc(cut(t.error, 300))}</div>` : ""}<div class="tools"><span>${st}${t.seconds != null ? " · " + t.seconds + " s" : ""}${t.tps ? " · " + t.tps.toFixed(1) + " t/s" : ""}</span></div></div>`);
+}
+function feedHtml(f) {
+  const tag = `<span class="tag">${esc(f.source || "test")}</span>`;
+  if (f.kind === "case") return `<div class="msg user"><div class="from">${tag} ${esc(f.case || "")}${f.n && f.of ? ` · ${f.n} of ${f.of}` : ""} · ${stamp(f.at)}</div><div class="bubble">${esc(cut(f.text, 1200))}</div></div>`;
+  if (f.kind === "answer") return `<div class="msg assistant"><div class="bubble">${f.text ? md(f.text) : '<span class="mute">No answer.</span>'}</div><div class="tools"><span>${tag} ${esc(f.case || "")} · ${f.ok === true ? '<span class="ok">passed</span>' : f.ok === false ? '<span class="bad">failed</span>' : "to be judged"}${f.ms ? " · " + (f.ms / 1000).toFixed(1) + " s" : ""}</span></div></div>`;
+  if (f.kind === "thinking") return `<div class="msg assistant">${thinkHtml(f.text)}</div>`;
+  const head = f.kind === "start" ? `Run ${f.run || ""} started${f.of ? ", " + f.of + " cases" : ""}${f.model ? " · " + f.model : ""}` : f.kind === "done" ? `Run ${f.run || ""} finished` : "";
+  return `<div class="tl"><span>${stamp(f.at)}</span> ${tag} ${f.kind === "error" ? '<span class="bad">' : "<span>"}${esc(head)}${head && f.text ? ": " : ""}${esc(f.text || "")}</span></div>`;
+}
+function testStrip(t) {
+  const el = $("dvtest"); if (!t) { el.hidden = true; return; } el.hidden = false;
+  const sig = JSON.stringify([t.run, t.done, t.of, t.passed, t.failed, t.case]); if (el.dataset.sig === sig) return; el.dataset.sig = sig;
+  el.innerHTML = `<b>Testing</b><span>${esc(t.source)} run ${esc(t.run || "")}${t.model ? " · " + esc(t.model) : ""}</span>${t.of ? `<progress max="${t.of}" value="${t.done}" aria-label="Test progress"></progress>` : ""}<span>${t.done}${t.of ? " of " + t.of : ""} done · <span class="ok">${t.passed} passed</span>${t.failed ? ` · <span class="bad">${t.failed} failed</span>` : ""}</span>` +
+    `${t.case ? `<span class="mute">Now: ${esc(t.case)}</span>` : ""}<span style="margin-left:auto; display:flex; gap:8px">${t.case ? `<button class="btn small" id="dvskip">Skip this case</button>` : ""}<button class="btn small" id="dvtstop">Stop tests on this phone</button></span>`;
+  if ($("dvskip")) $("dvskip").onclick = async () => { await api(`/devices/${DEV}/tests`, { skip: t.case }); toast("It skips that case when it gets to the next one."); };
+  $("dvtstop").onclick = async () => { await api(`/devices/${DEV}/tests`, { stop: true }); toast("The tests on this phone stop after the current case."); };
+}
+function liveDraw(l) {
+  let el = $("thlive");
+  if (!l || !l.running) { if (el) el.remove(); return; }
+  if (!el) { $("dvthread").insertAdjacentHTML("beforeend", `<div class="msg assistant" id="thlive"><details class="think" open hidden><summary>Thinking</summary><div></div></details><div class="bubble caret"></div><div class="tools"><span id="thlivemeta"></span></div></div>`); el = $("thlive"); el._text = ""; }
+  if (l.thinking) { const d = el.querySelector("details"); d.hidden = false; d.querySelector("div").textContent += l.thinking; d.querySelector("div").scrollTop = 1e9; }
+  if (l.text_at < el._text.length) el._text = "";            // steered: it starts its answer again
+  if (l.text) { el._text += l.text; el.querySelector(".bubble").innerHTML = md(el._text); if (el.querySelector("details")) el.querySelector("details").open = false; }
+  $("thlivemeta").textContent = `#${l.task} · writing · ${Math.round(l.seconds)} s${l.waiting ? " · your note is next" : ""}`;
+}
+async function loadThread(force) {
+  if (!DEV || TH.busy) return; TH.busy = true;
+  try {
+    const dev = DEV, box = $("dvthread"), stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 40;
+    const same = TH.task != null ? `&task=${TH.task}&text=${TH.text}&thinking=${TH.thinking}` : "";
+    const r = await api(`/devices/${dev}/live?feed=${TH.feed}${same}`); if (dev !== DEV) return;
+    const l = r.live, lt = l && l.running ? l.task : null;
+    if (force || lt !== TH.task) {                               // a task began or ended: draw the thread again, then the live one
+      const [t, feed] = await Promise.all([api(`/devices/${dev}/thread`), api(`/devices/${dev}/feed`)]); if (dev !== DEV) return;
+      const open = new Set([...box.querySelectorAll("details[open]")].map(d => d.closest("[data-k]")?.dataset.k));
+      const items = [...t.tasks.map(x => ({ at: x.at, k: "t" + x.task, html: taskHtml(x) })), ...feed.map(f => ({ at: f.at, k: "f" + f.id, html: feedHtml(f) }))].sort((a, b) => a.at - b.at);
+      box.innerHTML = items.map(i => `<div data-k="${i.k}">${i.html}</div>`).join("") || '<p class="mute">This device has had no tasks yet. Message it below, or wait for Geeg to hand it work.</p>';
+      for (const d of box.querySelectorAll("[data-k]")) if (open.has(d.dataset.k)) d.querySelector("details")?.setAttribute("open", "");
+      TH.feed = feed.length ? feed[feed.length - 1].id : TH.feed; TH.task = lt; TH.text = TH.thinking = 0;
+      if (lt != null) { const full = (await api(`/devices/${dev}/live?feed=${TH.feed}`)).live; if (full && full.running && full.task === lt) { liveDraw(full); TH.text = full.text_at; TH.thinking = full.thinking_at; } }
+      testStrip(t.testing);
+    } else {
+      if (r.feed.length) { const html = r.feed.map(f => `<div data-k="f${f.id}">${feedHtml(f)}</div>`).join(""); const lv = $("thlive"); lv ? lv.insertAdjacentHTML("beforebegin", html) : box.insertAdjacentHTML("beforeend", html); TH.feed = r.feed[r.feed.length - 1].id; box.querySelector("p.mute")?.remove(); }
+      if (l && l.running) { liveDraw(l); TH.text = l.text_at; TH.thinking = l.thinking_at; }
+      testStrip(r.testing);
+    }
+    const busy = lt != null;
+    $("dvsteerlabel").textContent = busy ? `Steer task #${lt} while it writes` : `Message ${dev}`;
+    $("dvsteer").placeholder = busy ? "For example: shorter, and answer in a list" : "For example: summarize this in two lines…";
+    if (!$("dvsteerhint").querySelector(".warn,.bad") || busy) $("dvsteerhint").textContent = busy ? `Your note goes to task #${lt} only: it stops, takes the note and writes its whole answer again with it.` :
+      TH.follow != null ? `Sends a follow-up to task #${TH.follow}, with its question and answer.` : "It is idle, so this starts a new task on this device only. While it writes, the same box steers it.";
+    if (busy) TH.follow = null;
+    if (stick || force) box.scrollTop = box.scrollHeight;
+  } finally { TH.busy = false; }
+}
+async function devSteer() {
+  const text = $("dvsteer").value.trim(); if (!text || !DEV) return;
+  const body = { text }; if (TH.task != null) body.task = TH.task; else if (TH.follow != null) body.follow = TH.follow;
+  try {
+    const r = await fetch("/devices/" + DEV + "/steer", { method: "POST", headers: H(), body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 409) { TH.follow = j.follow ?? null; $("dvsteerhint").innerHTML = `<span class="warn">${esc(j.error || "Not sent.")}</span>`; return; }   // the text stays in the box
+    if (!r.ok) { $("dvsteerhint").innerHTML = `<span class="bad">${esc(j.error || "Not sent.")}</span>`; return; }
+    $("dvsteer").value = ""; TH.follow = null;
+    toast(j.steered ? `Task #${j.steered} takes your note and writes its answer again with it.` : body.follow != null ? `Follow-up to #${body.follow} sent as task #${j.task}.` : `Task #${j.task} sent to ${DEV}.`);
+    loadThread(true);
+  } catch (e) { toast(e.message); }
+}
+for (const t of $("dvtabs").querySelectorAll("button")) t.onclick = () => {
+  for (const o of $("dvtabs").querySelectorAll("button")) { o.setAttribute("aria-pressed", o === t); $("dvv-" + o.dataset.v).hidden = o !== t; }
+  if (t.dataset.v === "thread") $("dvthread").scrollTop = $("dvthread").scrollHeight; if (t.dataset.v === "events") $("dvlog").scrollTop = $("dvlog").scrollHeight; };
+$("dvsteerbtn").onclick = devSteer; $("dvsteer").addEventListener("keydown", e => { if (e.key === "Enter") devSteer(); });
+setInterval(() => { if (page === "workers" && DEV) loadThread().catch(() => {}); }, 1000);
+setInterval(() => { if (page === "workers" && DEV && TH.task == null) loadThread(true).catch(() => {}); }, 8000);
+
+
+async function loadWorkers() {
+  loadDevices().catch(e => toast(e.message));
+  const [ws, l, all] = await Promise.all([api("/workers"), api("/learning?kind=" + $("kind").value), api("/learning")]);
+  const up = Object.fromEntries(ws.map(w => [w.id, w.available]));
+  $("wt").innerHTML = l.explain.map(r => `<tr><td>${esc(r.worker)}</td><td>${esc(r.model)}</td><td class="${up[r.worker] ? "ok" : "bad"}">${up[r.worker] ? "yes" : "no"}</td>
+    <td class="${r.fits ? "ok" : "mute"}">${r.retired ? "retired" : r.fits ? "yes" : "too small"}</td><td class="${r.hot ? "bad" : ""}">${r.hot ? "too hot" : "ok"}</td>
+    <td>${r.quality}</td><td>${r.tries}</td><td>${r.est_s}</td><td>${r.score}</td></tr>`).join("");
+  $("lb").innerHTML = (all.baseline || []).map(r => `<tr><td class="nw">${esc(kl(r.kind))}</td><td>${r.swarm}</td><td>${r.l1}</td><td>${r.same}</td><td>${r.l1_only ? "Laptop model" : "Swarm"}</td></tr>`).join("") || `<tr><td colspan="5" class="mute">No comparisons yet.</td></tr>`;
+  $("lq").innerHTML = all.quality.map(r => `<tr><td class="nw">${esc(kl(r.kind))}</td><td>${esc(r.model)}</td><td>${r.ok}</td><td>${r.bad}</td><td>${r.mean}</td></tr>`).join("") || `<tr><td colspan="5" class="mute">Nothing yet.</td></tr>`;
+  $("ls").innerHTML = all.speed.map(r => `<tr><td>${esc(r.worker)}</td><td>${esc(r.model)}</td><td>${r.pp_tps?.toFixed(1) ?? ""}</td><td>${r.tg_tps?.toFixed(1) ?? ""}</td><td>${r.n}</td><td>${r.temp_c ?? ""}</td></tr>`).join("");
+}
+$("kind").onchange = loadWorkers;
+async function loadTasks() {
+  const [ts, js, hb] = await Promise.all([api("/tasks"), api("/jobs"), api("/hub/log?limit=60").catch(() => ({ rows: [], today: {} }))]);
+  const FROM = { n30: "Phone", desktop: "This app", worker: "Worker" }, RT = { direct: "Brain", tool: "Tool", worker: "One phone", swarm: "Swarm" };
+  $("hubtoday").textContent = Object.keys(hb.today).length ? "Last 24 hours: " + Object.entries(hb.today).map(([r, v]) => `${RT[r] || r} ${v.n}${v.avg_s != null ? ` (about ${v.avg_s} s)` : ""}`).join(", ") + "." : "";
+  $("hubt").innerHTML = hb.rows.map(r => `<tr><td class="nw">${ago(r.at)}</td><td>${esc(FROM[r.source] || r.source)}</td><td>${esc(cut(r.text, 70))}</td>
+    <td class="nw">${esc(RT[r.route] || r.route || "")}${r.tool ? " · " + esc(r.tool) : ""}${r.product && r.product !== "answer" ? " · " + esc(r.product) : ""}</td><td>${esc(cut(r.note, 60))}</td>
+    <td class="nw">${esc(r.worker || "")}</td><td class="nw">${r.seconds != null ? r.seconds + " s" : ""}</td><td>${r.ok === 1 ? '<span class="ok">done</span>' : r.ok === 0 ? '<span class="bad">failed</span>' : ""}</td></tr>`).join("") || `<tr><td colspan="8" class="mute">Nothing yet.</td></tr>`;
+  $("tt").innerHTML = ts.map(t => { let a = ""; try { a = JSON.parse(t.result || "{}").text; } catch {}
+    return `<tr><td>${t.id}</td><td>${esc(t.state)}</td><td class="nw">${esc(kl(t.request.kind))}</td><td>${esc(t.worker || "")}</td>
+    <td>${esc(cut(t.request.prompt || (t.request.messages || []).slice(-1)[0]?.content, 90))}</td><td>${esc(cut(a || t.error, 140))}</td></tr>`; }).join("");
+  $("jt").innerHTML = js.map(j => `<tr><td>${j.id}</td><td>${esc(j.state)}</td><td class="nw">${esc(kl(j.kind))}</td><td>${esc(cut(j.goal, 90))}</td><td>${esc(cut(j.result || j.error, 160))}</td></tr>`).join("") || `<tr><td colspan="5" class="mute">No jobs yet.</td></tr>`;
+}
+$("go").onclick = async () => {
+  const text = $("text").value.trim(); if (!text) { $("out").textContent = "Write a task first."; return; }
+  $("out").textContent = "Sent. Waiting for the answer…";
+  try {
+    let v = await api("/handoff", { text, kind: $("skind").value || undefined, swarm: $("how").value === "auto" ? "auto" : $("how").value === "swarm", max_tokens: +$("mt").value });
+    while (!v.final && v.state !== "awaiting_verification") { $("out").textContent = `${v.id}: ${v.progress}…`; v = await api(`/handoff/${v.id}?since=${encodeURIComponent(v.state)}&wait=25`); }
+    $("out").textContent = v.text ?? `${v.state}: ${v.error || "no answer"}.`;
+  } catch (e) { $("out").textContent = "Couldn't send it: " + e.message; }
+};
+async function loadSettings() {
+  loadHelm().catch(() => {}); loadProviders().catch(() => {}); loadL1().catch(() => {}); loadImage().catch(() => {}); loadMedia().catch(() => {});
+  const [st, ch, pr, cl] = await Promise.all([api("/storage"), api("/archive/chats?q=" + encodeURIComponent($("cq").value)), api("/pair"), api("/cloud")]);
+  if (pr.phone_token) { $("pair").innerHTML = `Address ${esc(pr.url)} · phone key <span id="pkey">hidden</span> <button class="btn small" id="pkshow">Show</button> <button class="btn small" id="pkcopy">Copy</button><br>${esc(pr.note)}`;
+    $("pkshow").onclick = () => { const on = $("pkey").textContent === "hidden"; $("pkey").textContent = on ? pr.phone_token : "hidden"; $("pkshow").textContent = on ? "Hide" : "Show"; };
+    $("pkcopy").onclick = () => { navigator.clipboard.writeText(pr.phone_token); toast("Phone key copied."); };
+  } else $("pair").textContent = "No phone key set.";
+  $("disk").textContent = `${st.root}: ${st.free_gb} GB free of ${st.total_gb} GB, ${st.backups.length} backups kept.`;
+  $("ct").innerHTML = ch.map(c => `<tr><td>${esc(c.title || c.id)}</td><td>${esc(c.device)}</td><td>${c.messages}</td><td>${esc(c.snip || "")}</td></tr>`).join("") || `<tr><td colspan="4" class="mute">No saved chats yet.</td></tr>`;
+  $("paid").textContent = Object.entries(cl).map(([n, v]) => `${n}: ${v.key_set ? "key set" + (v.source === "key.dat" ? " (key.dat)" : "") : "no key"}${v.model ? " (" + v.model + ")" : ""}`).join(" · ") + ". Used only when you pick one.";
+}
+async function paidKey(key, test) {
+  try { const r = await api("/cloud", { provider: $("pkprov").value, key, test });
+    $("pkval").value = ""; toast(test ? `It answered (${r.test.model}).` : key ? "Key saved." : "Key removed."); loadSettings();
+  } catch (e) { toast("Couldn't do that: " + e.message); }
+}
+$("pksave").onclick = () => $("pkval").value.trim() ? paidKey($("pkval").value.trim(), false) : toast("Paste a key first.");
+$("pktest").onclick = () => $("pkval").value.trim() ? paidKey($("pkval").value.trim(), true) : toast("Paste a key first.");
+$("pkdel").onclick = () => paidKey("", false);
+$("cq").oninput = () => { clearTimeout($("cq")._t); $("cq")._t = setTimeout(loadSettings, 250); };
+$("save").onclick = () => { localStorage.geegToken = $("tok").value; $("login").hidden = true; refresh(); };
+
+if (!localStorage.geegToken) $("login").hidden = false;
+refresh();
+setInterval(() => { if (["workers", "tasks", "testing"].includes(page) && !document.activeElement?.matches("select,input,textarea,[contenteditable]")) refresh(); }, 6000);
+</script>
+</body>
+</html>
