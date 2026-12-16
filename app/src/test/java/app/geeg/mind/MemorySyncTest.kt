@@ -19,15 +19,17 @@ class MemorySyncTest {
 
     private class FakeMemory : MemoryStore {
         val items = linkedMapOf<Long, MemoryItem>()
+        val noteIds = mutableMapOf<Long, Long>()
         private var next = 1L
         override fun add(category: MemoryCategory, text: String, at: Long, noteId: Long?): Long {
             val id = next++
             items[id] = MemoryItem(id, category, text, at)
+            if (noteId != null) noteIds[id] = noteId
             return id
         }
         override fun all() = items.values.toList()
         override fun used(ids: Collection<Long>) { ids.forEach { id -> items[id]?.let { items[id] = it.copy(uses = it.uses + 1) } } }
-        override fun forgetNote(noteId: Long) = Unit
+        override fun forgetNote(noteId: Long) { noteIds.filterValues { it == noteId }.keys.forEach { items.remove(it) } }
         override fun forget(id: Long) { items.remove(id) }
         override fun update(id: Long, category: MemoryCategory, text: String) { items[id] = items.getValue(id).copy(category = category, text = text) }
     }
@@ -161,6 +163,23 @@ class MemorySyncTest {
         assertEquals(listOf(MemoryCategory.PREFERENCE to "Likes the thermostat at 68"), memory.all().map { it.category to it.text })
         assertTrue(laptop.suggestions.isEmpty())
         assertEquals(1, laptop.copy.size)
+    }
+
+    @Test
+    fun aNoteFromTheLaptopIsANoteCfgCanFindAndForgetOnThePhone() = runTest {
+        // On the N30 (Dec 15) "forget that the laptop test word is mango" answered "I couldn't find that
+        // note": the laptop's note was only in memory, not among the notes that note.find and note.forget use.
+        val notes = app.geeg.tools.MemoryNotes()
+        val withNotes = MemorySync(memory, store, post = { laptop.post(it) }, notes = notes)
+        laptop.suggestions += JSONObject().put("sid", 12).put("kind", "memory").put("category", "NOTE")
+            .put("text", "the laptop test word is mango").put("explicit", true)
+        assertEquals(MemorySync.Outcome.SYNCED, withNotes.syncOnce())
+
+        val note = notes.search("laptop test word", 1).single()
+        assertEquals("the laptop test word is mango", note.text)
+        assertEquals(1, memory.all().count { it.text == note.text })
+        assertTrue(FiledNotes(notes, memory).delete(note.id))
+        assertTrue(memory.all().none { "mango" in it.text })
     }
 
     @Test

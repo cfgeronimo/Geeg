@@ -119,7 +119,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
 
     /** The phone side of the memory sync to the laptop app (switch "Share memory with the laptop"). */
     val memorySync by lazy {
-        app.geeg.mind.MemorySync(memory, app.geeg.mind.SqliteSyncStore(appContext), post = { body -> postToLaptop("/mind/sync", body) })
+        app.geeg.mind.MemorySync(memory, app.geeg.mind.SqliteSyncStore(appContext), post = { body -> postToLaptop("/mind/sync", body) }, notes = plainNotes)
     }
 
     /** POSTs JSON to the linked laptop app over the route that works (Wi-Fi address, then USB). Null when none answers. */

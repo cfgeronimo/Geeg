@@ -38,6 +38,12 @@ class MemorySync(
     /** Posts a JSON body to the laptop's /mind/sync. Null when no route answered. */
     private val post: suspend (String) -> Reply?,
     private val now: () -> Long = System::currentTimeMillis,
+    /**
+     * The phone's plain notes (not the filed ones, which would add to memory a second time). A note from
+     * the laptop is kept there too, linked to its memory item, so "what's my note about…" finds it and
+     * "forget…" removes both.
+     */
+    private val notes: app.geeg.tools.NotesStore? = null,
 ) {
     data class Reply(val code: Int, val body: String)
 
@@ -154,7 +160,11 @@ class MemorySync(
             val asked = s.optBoolean("explicit")
             if ((!asked && category !in AUTO_ACCEPT) || text.isEmpty() || text.length > MAX_TEXT) continue
             val same = memory.all().firstOrNull { it.text.equals(text, ignoreCase = true) }
-            val id = same?.id ?: memory.add(category, text, now()).also { saved++ }
+            val id = same?.id ?: run {
+                val at = now()
+                val noteId = if (category == MemoryCategory.NOTE) notes?.let { runCatching { it.add(text, at) }.getOrNull() } else null
+                memory.add(category, text, at, noteId).also { saved++ }
+            }
             store.addHandled(SyncStore.Handled(sid, true, id))
         }
         return saved
