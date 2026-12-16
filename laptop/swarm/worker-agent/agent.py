@@ -31,33 +31,84 @@ COOLING_FLAG = Path("/data/geeg/cooling")
 WM_PATH = HOME / "geeg" / "work_memory.db"  # this phone's work memory (workmem.py); the laptop keeps all phones'
 
 
-def memory_for(task: dict, kinds, query: str, limit: int = 4) -> list[dict]:
-    """What this phone and (through the packet) the other phones learned that fits this job."""
+NOTE_BUDGET = 1400  # characters of work memory a prompt may carry (small phones run a 2k-token context)
+
+
+def memory_for(task: dict, kinds, query: str, limit: int = 3) -> list[dict]:
+    """What the swarm learned that fits this job: this phone's copy of the shared pool plus the packet's picks.
+    Nothing when the job says memory_off (used to measure the phones without lessons)."""
     import workmem
-    items = list((task.get("extra") or {}).get("memory") or [])
+    x = task.get("extra") or {}
+    if x.get("memory_off"):
+        return []
+    items = list(x.get("memory") or [])
     wm = workmem.WorkMemory(WM_PATH)
     try:
-        items += wm.search(query, kinds, limit)
+        items += wm.search(query, kinds, limit, ttype=task.get("type"))
     finally:
         wm.close()
-    seen, out = set(), []
+    seen, out, size = set(), [], 0
     for it in workmem.scrub(items):
-        k = (it["kind"], it["text"][:200], it["key"])
-        if k not in seen and it["kind"] in kinds:
-            seen.add(k)
-            out.append(it)
-    return out[:6]
+        if it["hid"] in seen or it["kind"] not in kinds or size + len(it["text"]) > NOTE_BUDGET:
+            continue
+        seen.add(it["hid"])
+        out.append(it)
+        size += len(it["text"])
+        if len(out) >= limit:
+            break
+    task.setdefault("_used", []).extend(i["hid"] for i in out)  # reported back so the pool can count wins
+    return out
 
 
-def remember(items: list[dict]) -> list[dict]:
+def remember(items: list[dict], ttype: str = "") -> list[dict]:
+    """Save to this phone's copy now (still there if the laptop is off); the result carries it to the pool."""
     import workmem
-    items = workmem.scrub(items)
+    items = workmem.scrub([dict(i, ttype=ttype) for i in items])
     wm = workmem.WorkMemory(WM_PATH)
     try:
         wm.add(items, origin=CONF.get("id", ""))
     finally:
         wm.close()
-    return items  # sent to the laptop with the result  # set by the phone's watchdog (geeg-worker.sh) when it is too hot
+    return items
+
+
+def sync_pool(url: str, me: dict) -> int:
+    """Catch up with the laptop's shared lesson pool from the last version this phone saw."""
+    import workmem
+    wm = workmem.WorkMemory(WM_PATH)
+    n = 0
+    try:
+        for _ in range(50):
+            ch = post(url + "/agent/memory", {**me, "since": int(wm.meta("pool_ver"))}, CONF["token"], timeout=60)
+            n += wm.apply(ch, prefer_ttypes=("coding", "research", "multistep"))
+            if not ch.get("more"):
+                break
+    finally:
+        wm.close()
+    return n
+
+
+def seen_before(key: str) -> bool:
+    """True the second time this phone sees the same failure."""
+    import hashlib
+    import workmem
+    k = "fail:" + hashlib.sha1(key.encode()).hexdigest()[:12]
+    wm = workmem.WorkMemory(WM_PATH)
+    try:
+        n = int(wm.meta(k)) + 1
+        wm.set_meta(k, n)
+        wm.db.commit()
+    finally:
+        wm.close()
+    return n >= 2
+
+
+def bare_code(code: str) -> str:
+    """The code without its asserts and test prints: what is worth keeping as a pattern."""
+    keep = [l for l in code.splitlines() if not l.lstrip().startswith(("assert ", "print(\"ALL TESTS", "print('ALL TESTS"))]
+    return "\n".join(keep).strip()
+
+
 WORK = HOME / "work"
 DB = HOME / "geeg" / "log.db"
 UA = "Mozilla/5.0 (Linux; Android 10) geeg-worker"
@@ -200,11 +251,11 @@ def research(run: Run, task: dict) -> dict:
     q = task["prompt"]
     query = run.llm([{"role": "user", "content": f"Write one short web search query (max 8 words) for: {q}\nOnly the query."}],
                     max_tokens=24).strip().strip('"').splitlines()[0][:120] or q[:120]
-    known = [m for m in memory_for(task, ("source",), q + " " + query) if m["key"].startswith("http")]
+    known = [m for m in memory_for(task, ("source",), q + " " + query) if m["evidence"].startswith("http")]
     if known:
         run.tool("work_memory", f"{len(known)} checked sources")
-    hits = [{"title": m["topic"], "url": m["key"], "snippet": m["text"][:300]} for m in known]
-    hits += [h for h in web_search(run, query, 6) if h["url"] not in {k["key"] for k in known}]
+    hits = [{"title": m["topic"], "url": m["evidence"], "snippet": m["text"][:300]} for m in known]
+    hits += [h for h in web_search(run, query, 6) if h["url"] not in {k["evidence"] for k in known}]
     sources = []
     if task["template"] == "search-read-cite":
         for h in hits:
@@ -232,10 +283,13 @@ def research(run: Run, task: dict) -> dict:
     learned = []
     if len(cited) >= 2:  # sources that backed a verified answer
         day = time.strftime("%Y-%m-%d")
-        learned = [{"kind": "source", "key": sources[n - 1]["url"], "topic": sources[n - 1]["title"][:200],
-                    "text": f"Checked {day} for: {q[:200]}. Cited in a verified answer."} for n in sorted(cited)]
-        learned.append({"kind": "finding", "topic": q[:200], "text": body.strip()[:1500]})
-        learned = remember(learned)
+        learned = [{"kind": "source", "evidence": sources[n - 1]["url"], "topic": sources[n - 1]["title"][:200],
+                    "text": f"Checked {day}: confirmed facts for '{q[:200]}'. Reliability: cited in a verified "
+                            f"answer ({'encyclopedia' if 'wikipedia.org' in sources[n - 1]['url'] else 'web page'})."}
+                   for n in sorted(cited)]
+        learned.append({"kind": "finding", "topic": q[:200], "text": body.strip()[:600],
+                        "evidence": " ".join(sources[n - 1]["url"] for n in sorted(cited))[:300]})
+        learned = remember(learned, "research")
     return {"ok": bool(ans.strip()), "verified": len(cited) >= 2, "result": ans, "memory": learned,
             "sources": [{"n": i, "title": s["title"], "url": s["url"]} for i, s in enumerate(sources, 1)],
             "check": f"{len(cited)} of {len(sources)} sources cited"}
@@ -273,17 +327,27 @@ def coding(run: Run, task: dict, cwd: Path) -> dict:
                "Keep it short: under 50 lines, at most 6 asserts, no long docstrings. "
                "Assert only small cases you can check by hand (short inputs, short expected values); never type long expected lists. "
                "Reply with one ```python code block and nothing else.")
-    notes = memory_for(task, ("fix", "pattern", "note", "lesson"), task["prompt"])
+    notes = memory_for(task, ("fix", "pattern", "failed", "lesson", "note"), task["prompt"])
     if notes:
         run.tool("work_memory", f"{len(notes)} items")
-        sys_msg += "\n\nNotes from earlier jobs that passed their tests (use them if they fit):\n" + "\n---\n".join(
-            f"[{n['kind']}] {n['topic']}\n{n['text'][:1200]}" for n in notes)
+        sys_msg += "\n\nNotes from earlier jobs (checked by tests; use them if they fit):\n" + "\n---\n".join(
+            f"[{n['kind']}] {n['text']}" for n in notes)
+    if (task.get("extra") or {}).get("hint"):
+        sys_msg += "\n\nTip: " + task["extra"]["hint"]
     msgs = [{"role": "system", "content": sys_msg}, {"role": "user", "content": task["prompt"]}]
     tries = 3 if task["template"] == "write-test-fix" else 1
     first_err = ""
     code, rc, out = "", 1, ""
     for i in range(tries):
-        reply = run.llm(msgs, max_tokens=1000, temperature=0.2)
+        try:
+            reply = run.llm(msgs, max_tokens=1000, temperature=0.2)
+        except urllib.error.HTTPError as e:
+            if e.code != 400 or not notes:
+                raise
+            msgs[0]["content"] = sys_msg.split("\n\nNotes from earlier jobs")[0]  # too long for the context
+            notes = []
+            task["_used"] = []
+            reply = run.llm(msgs, max_tokens=1000, temperature=0.2)
         m = CODE_RE.search(reply)
         code = (m.group(1) if m else re.sub(r"^\s*```(?:python|py)?\s*\n?|```\s*$", "", reply)).strip()
         code = tidy_code(code)
@@ -308,14 +372,21 @@ def coding(run: Run, task: dict, cwd: Path) -> dict:
         out += f"\n--- hidden tests: exit {hrc}\n{hout}"
         passed = hrc == 0 and "HIDDEN PASSED" in hout
     learned = []
+    topic = task["prompt"][:150]
+    ev = "hidden tests" if hidden else "own tests"
     if passed:  # only what passed its tests is worth remembering
-        topic = task["prompt"][:150]
         if first_err:
-            learned.append({"kind": "fix", "topic": topic,
-                            "text": f"First attempt failed with: {first_err}\nThis passed:\n{code[:1500]}"})
+            learned.append({"kind": "fix", "topic": topic, "evidence": ev,
+                            "text": f"Error: {first_err[:150]}\nFixed code that passed:\n{bare_code(code)}"})
         else:
-            learned.append({"kind": "pattern", "topic": topic, "text": f"This passed:\n{code[:1500]}"})
-        learned = remember(learned)
+            learned.append({"kind": "pattern", "topic": topic, "evidence": ev,
+                            "text": f"Passed:\n{bare_code(code)}"})
+    else:  # a failure seen twice on this phone is worth a warning
+        err = (out.strip().splitlines() or [""])[-1][:200]
+        if err and seen_before(topic + err):
+            learned.append({"kind": "failed", "topic": topic, "evidence": ev,
+                            "text": f"Did not work (failed twice): {err}\nTried:\n{bare_code(code)[:300]}"})
+    learned = remember(learned, "coding")
     return {"ok": rc == 0, "verified": passed, "result": f"exit {rc}\n{out[-2000:]}", "memory": learned,
             "files": [{"name": "main.py", "text": code[:20000]}], "check": "tests ran and passed" if passed else "tests failed"}
 
@@ -383,6 +454,7 @@ def log_db() -> sqlite3.Connection:
 
 def work(task: dict) -> dict:
     run = Run()
+    task["_used"] = []  # work-memory items this job used (shared with sub-steps)
     cwd = WORK / str(task["task"])
     cwd.mkdir(parents=True, exist_ok=True)
     (cwd / "packet.json").write_text(json.dumps(task))  # what this job was given; removed by finish()
@@ -404,7 +476,7 @@ def work(task: dict) -> dict:
     except Exception as e:  # report, never die
         out = {"ok": False, "verified": False, "result": f"agent error: {e!r}"[:2000]}
     cpu, bat = temps()
-    out.update({"task": task["task"], "tools": run.tools, "prompt_tokens": run.prompt_tokens,
+    out.update({"task": task["task"], "used": task.get("_used", []), "tools": run.tools, "prompt_tokens": run.prompt_tokens,
                 "gen_tokens": run.gen_tokens, "gen_tps": round(run.gen_tokens / run.gen_time, 2) if run.gen_time else None,
                 "seconds": round(time.time() - t0, 1), "cpu_c": cpu, "battery_c": bat})
     db = log_db()
@@ -442,10 +514,17 @@ def finish(task: dict, cwd: Path) -> None:
 def main() -> None:
     url, me = CONF["coordinator"], {"id": CONF["id"]}
     idle = 5
+    synced = 0.0
     while not (HOME / "geeg" / "agent.disable").exists():
         if not ready():
             time.sleep(20)
             continue
+        if time.time() - synced > 600:  # shared lesson pool: at start, on reconnect, and every 10 min
+            try:
+                sync_pool(url, me)
+                synced = time.time()
+            except Exception:
+                pass
         try:
             task = post(url + "/agent/next", me, CONF["token"])
         except Exception:
@@ -463,6 +542,7 @@ def main() -> None:
                 db.execute("UPDATE log SET sent=1 WHERE task=?", (task["task"],))
                 db.commit()
                 db.close()
+                synced = 0.0  # pull the pool again: this job's lessons (and others') are in it now
                 break
             except Exception:
                 time.sleep(15)

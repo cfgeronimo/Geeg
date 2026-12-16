@@ -635,7 +635,7 @@ def make_handler(store: Store, token: str, hub: AgentHub | None = None):
 
         def do_POST(self):
             parts, _ = self.path_parts()
-            phone = hub is not None and parts in (["agent", "next"], ["agent", "result"])
+            phone = hub is not None and parts in (["agent", "next"], ["agent", "result"], ["agent", "memory"])
             if not phone and not self.authed():
                 return
             n = int(self.headers.get("Content-Length") or 0)
@@ -651,6 +651,8 @@ def make_handler(store: Store, token: str, hub: AgentHub | None = None):
                 if not w:
                     return self.send(401, {"error": "unauthorized"})
                 try:
+                    if parts[1] == "memory":  # the shared lesson pool, from the version this phone last saw
+                        return self.send(200, hub.memory_since(w, body.get("since", 0)))
                     return self.send(200, hub.next_for(w) if parts[1] == "next" else hub.result(w, body))
                 except ValueError as e:
                     return self.send(400, {"error": str(e)})
@@ -740,6 +742,7 @@ def main() -> int:
     hub = AgentHub(store.db, store.lock, lambda: store.workers(with_token=True), other_busy=store.busy_workers,
                    workmem_path=os.environ.get("GEEG_SWARM_DB") or GEEG_ROOT / "swarm.db")
     hub_ref["hub"] = hub
+    threading.Thread(target=loop, args=(hub.backup_memory, 86400, stop), daemon=True).start()  # pool -> D:\Geeg\archive
     srv = ThreadingHTTPServer((HOST, PORT), make_handler(store, token, hub))
     if HOST != "127.0.0.1":  # phones reach the coordinator over USB: adb reverse -> laptop 127.0.0.1
         lo = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(store, token, hub))

@@ -555,14 +555,14 @@ class WorkMemoryTest(unittest.TestCase):
         p = self.hub.next_for(self.ws[0])
         out = agent.research(agent.Run(), p)
         self.hub.result(self.ws[0], {"task": p["task"], "ok": True, "verified": out["verified"], "memory": out["memory"]})
-        self.assertTrue(any(m["kind"] == "source" and m["key"] == url for m in out["memory"]))
+        self.assertTrue(any(m["kind"] == "source" and m["evidence"] == url for m in out["memory"]))
         # another phone, another research job on the same subject: the checked source comes in its packet
         agent.web_search = lambda run, q, n=5: []   # search finds nothing this time
         read.clear()
         self.hub.submit({"type": "research", "prompt": "Which phones used the Cortex-A73?", "worker": "P2",
                          "extra": {"template": "search-read-cite"}})
         p = self.hub.next_for(self.ws[1])
-        self.assertTrue(any(m.get("key") == url for m in p["extra"]["memory"]))
+        self.assertTrue(any(m.get("evidence") == url for m in p["extra"]["memory"]))
         out = agent.research(agent.Run(), p)
         self.assertIn(url, read)
         self.assertIn(url, [s["url"] for s in out["sources"]])
@@ -584,6 +584,102 @@ class LightDutyTest(unittest.TestCase):
         hub.last_done["P8"] -= ah.LIGHT_REST_S + 1
         self.assertTrue(hub.next_for(w))
         self.assertEqual(hub.next_for(dict(w, low_batt=1, duty=None)), {})
+
+
+class LessonPoolTest(unittest.TestCase):
+    """The laptop's work_memory is the shared pool; each phone holds a synced copy."""
+
+    def setUp(self):
+        import sqlite3, sys
+        sys.path.insert(0, str(Path(__file__).parent / "worker-agent"))
+        import agent_hub as ah
+        import workmem
+        self.wmod = workmem
+        self.tmp = tempfile.TemporaryDirectory()
+        db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        self.ws = [{"id": f"P{i}", "token": "t", "model": "m"} for i in (1, 2)]
+        self.hub = ah.AgentHub(db, threading.RLock(), lambda: self.ws, archive=None, rng=lambda: 0.99,
+                               workmem_path=Path(self.tmp.name) / "pool.db")
+        self.phone = {p: workmem.WorkMemory(Path(self.tmp.name) / f"{p}.db") for p in ("P1", "P2")}
+
+    def tearDown(self):
+        for m in self.phone.values():
+            m.close()
+        self.hub.wm.close()
+        self.tmp.cleanup()
+
+    def sync(self, pid):
+        m = self.phone[pid]
+        while True:
+            ch = self.hub.memory_since(self.ws[int(pid[1]) - 1], m.meta("pool_ver"))
+            m.apply(ch)
+            if not ch["more"]:
+                return
+
+    def job(self, pid, memory=(), used=(), verified=True):
+        self.hub.submit({"type": "coding", "prompt": "parse roman numerals", "worker": pid})
+        w = self.ws[int(pid[1]) - 1]
+        p = self.hub.next_for(w)
+        self.hub.result(w, {"task": p["task"], "ok": True, "verified": verified, "memory": list(memory),
+                            "used": list(used)})
+
+    def test_lesson_from_one_phone_reaches_the_other(self):
+        lesson = {"kind": "fix", "topic": "roman numerals", "text": "subtract when a smaller numeral comes first",
+                  "evidence": "hidden tests"}
+        self.job("P1", [lesson])
+        self.sync("P2")
+        got = self.phone["P2"].search("roman numerals to int", ("fix",))
+        self.assertEqual([g["text"] for g in got], [lesson["text"]])
+        self.assertEqual(self.phone["P2"].items()[0]["origin"], "P1")
+        # P2 uses it and passes: one use and one win in the pool, synced back to P1 too
+        self.job("P2", used=[got[0]["hid"]])
+        self.sync("P1")
+        it = self.phone["P1"].items()[0]
+        self.assertEqual((int(it["uses"]), int(it["wins"])), (1, 1))
+
+    def test_wiped_phone_is_refilled(self):
+        self.job("P1", [{"kind": "pattern", "topic": "roman", "text": "def f(): pass", "evidence": "own tests"}])
+        self.sync("P1")
+        self.phone["P1"].close()
+        (Path(self.tmp.name) / "P1.db").unlink()
+        self.phone["P1"] = self.wmod.WorkMemory(Path(self.tmp.name) / "P1.db")
+        self.assertEqual(self.phone["P1"].count(), 0)
+        self.sync("P1")
+        self.assertEqual(self.phone["P1"].count(), 1)
+
+    def test_pruned_item_disappears_everywhere(self):
+        self.job("P1", [{"kind": "lesson", "topic": "roman", "text": "useless advice", "evidence": "task 1"}])
+        for p in ("P1", "P2"):
+            self.sync(p)
+        hid = self.phone["P2"].items()[0]["hid"]
+        for _ in range(self.wmod.DROP_AFTER_USES):  # used 5 times, never helped
+            self.job("P2", used=[hid], verified=False)
+        self.assertEqual(self.hub.wm.count(), 0)
+        for p in ("P1", "P2"):
+            self.sync(p)
+            self.assertEqual(self.phone[p].count(), 0)
+
+    def test_personal_items_never_enter_or_leave_the_pool(self):
+        self.job("P1", [{"kind": "note", "text": "ring 555-867-5309 about it"},
+                        {"kind": "note", "text": "keep functions short"}])
+        self.assertEqual(self.hub.wm.count(), 1)
+        self.hub.wm.db.execute("INSERT INTO work_memory (hid, kind, ttype, topic, text, evidence, origin, uses, "
+                               "wins, created, used, ver) VALUES ('x','note','','','mail a@b.com','','P9',0,0,0,0,999)")
+        self.sync("P2")
+        self.assertEqual([i["text"] for i in self.phone["P2"].items()], ["keep functions short"])
+
+    def test_memory_off_packet_carries_nothing(self):
+        self.job("P1", [{"kind": "fix", "topic": "roman numerals", "text": "subtract smaller", "evidence": "t"}])
+        self.hub.submit({"type": "coding", "prompt": "roman numerals", "worker": "P2", "extra": {"memory_off": True}})
+        p = self.hub.next_for(self.ws[1])
+        self.assertNotIn("memory", p["extra"])
+        self.assertTrue(p["extra"]["memory_off"])
+
+    def test_daily_backup(self):
+        self.job("P1", [{"kind": "note", "text": "keep functions short"}])
+        out = self.hub.backup_memory(Path(self.tmp.name) / "archive")
+        self.assertIn("keep functions short", out.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

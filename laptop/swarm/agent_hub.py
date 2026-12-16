@@ -56,9 +56,11 @@ CREATE INDEX IF NOT EXISTS agent_tasks_state ON agent_tasks(state);
 
 # A job reaches a worker phone as a task-scoped packet: the task, one playbook section and task files. Nothing
 # personal (memory items, contacts, mail, N30 keys) ever goes to a worker; only these fields pass.
-PACKET_EXTRA = ("hidden_tests", "template", "suite", "playbook", "files", "memory")
-MEMORY_KINDS = {"coding": ("fix", "pattern", "note", "lesson"), "research": ("source", "finding", "question"),
-                "multistep": ("source", "finding", "fix", "pattern")}
+PACKET_EXTRA = ("hidden_tests", "template", "suite", "playbook", "files", "memory", "memory_off", "hint")
+MEMORY_KINDS = {"coding": ("fix", "pattern", "failed", "lesson", "note"),
+                "research": ("source", "finding", "question", "lesson"),
+                "multistep": ("source", "finding", "fix", "pattern", "lesson"),
+                "reasoning": ("lesson",)}
 PERSONAL_TAGS = {"personal", "private", "contact", "contacts", "mail", "email", "memory", "key", "secret", "n30"}
 
 
@@ -80,6 +82,10 @@ def build_packet(task: dict, extra: dict) -> dict:
             v = [{"name": str(f.get("name", ""))[:200], "text": str(f.get("text", ""))[:100000]} for f in v]
         elif k == "memory":  # work memory only, scrubbed again on the way out
             v = workmem.scrub([m for m in v if not is_personal(m)])
+        elif k == "memory_off":
+            v = bool(v)
+        elif k == "hint":
+            v = str(v)[:workmem.MAX_TEXT]
         elif k == "playbook":
             if is_personal(v):
                 continue
@@ -219,8 +225,8 @@ class AgentHub:
                                 "AND updated < ?", (now - 900,))
                 return {}
             extra = json.loads(r["extra"] or "{}")
-            if self.wm and r["type"] in MEMORY_KINDS:  # what any phone learned that fits this job
-                extra["memory"] = self.wm.search(r["prompt"], MEMORY_KINDS[r["type"]], limit=4)
+            if self.wm and r["type"] in MEMORY_KINDS and not extra.get("memory_off"):  # what any phone learned
+                extra["memory"] = self.wm.search(r["prompt"], MEMORY_KINDS[r["type"]], limit=3, ttype=r["type"])
             tpl = extra.get("template") or self.choose_template(w["id"], r["type"], w.get("model"))
             self.db.execute("UPDATE agent_tasks SET state='running', worker=?, model=?, template=?, updated=? "
                             "WHERE id=?", (w["id"], w.get("model"), tpl, now, r["id"]))
@@ -231,8 +237,6 @@ class AgentHub:
         tid = int(body.get("task") or 0)
         now = time.time()
         self.last_done[w["id"]] = now
-        if self.wm and body.get("memory"):
-            self.wm.add(body["memory"], origin=w["id"])  # scrubbed again here (deny list is laptop-only)
         with self.lock:
             r = self.db.execute("SELECT * FROM agent_tasks WHERE id=? AND worker=?", (tid, w["id"])).fetchone()
             if not r:
@@ -250,9 +254,42 @@ class AgentHub:
                             ("done" if f("ok") else "failed", json.dumps({"text": str(f("result", ""))[:50000],
                              "sources": f("sources", []), "files": f("files", [])}),
                              int(bool(f("verified"))), now, tid))
+        if self.wm:  # into the shared pool (scrubbed again here: the deny list is laptop-only), then credit
+            mem = [dict(m, ttype=r["type"]) for m in (body.get("memory") or []) if isinstance(m, dict)]
+            with self.lock:
+                if mem:
+                    self.wm.add(mem, origin=w["id"])
+                self.wm.credit(body.get("used") or [], bool(f("verified")))
         self._archive({"task": tid, "worker": w["id"], "type": r["type"], "model": r["model"],
                        "template": r["template"], **{k: v for k, v in body.items() if k != "task"}})
         return {"stored": tid}
+
+    def memory_since(self, w: dict, since) -> dict:
+        """The shared lesson pool for a phone: what changed after the version it last saw."""
+        if not self.wm:
+            return {"ver": 0, "items": [], "gone": [], "more": False}
+        try:
+            since = max(0, int(since))
+        except (TypeError, ValueError):
+            since = 0
+        with self.lock:
+            ch = self.wm.changes(since)
+        ch["items"] = [i for i in ch["items"] if workmem.scrub([i], self.wm.deny)]  # personal filter on every sync
+        return ch
+
+    def backup_memory(self, root: Path | None = None) -> Path | None:
+        """Daily copy of the pool to the archive drive (D:\\Geeg\\archive), one JSON line per item."""
+        a = root or self.archive
+        if not self.wm or not a or not Path(a.anchor or "/").exists():
+            return None
+        a.mkdir(parents=True, exist_ok=True)
+        out = a / f"work-memory-{_dt.date.today().isoformat()}.jsonl"
+        with self.lock:
+            items = self.wm.items(limit=1_000_000)
+        with open(out, "w", encoding="utf-8") as fh:
+            for it in items:
+                fh.write(json.dumps(it, ensure_ascii=False) + "\n")
+        return out
 
     def _archive(self, row: dict) -> None:
         a = self.archive
