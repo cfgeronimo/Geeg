@@ -17,7 +17,8 @@ Everything lives in the repo folder evalloop/ (made-up data only), so a new sess
     runs/<run>/results.jsonl   one line per answer and trial: {"case","trial","phone","device","model","ms","answer","fixed": pass|fail|open,
                                "cause","error"}; "fixed" comes from the code checks
     runs/<run>/packet.jsonl    what Claude judges: grouped by rubric, answers not already in the cache
-    runs/<run>/verdicts.jsonl  Claude's lines: {"key","pass": true|false|null,"why","cause"}; null = unknown
+    runs/<run>/verdicts.jsonl  Claude's lines: {"key","pass": true|false|null,"why","cause","corrected"}; null = unknown;
+                               "corrected" = a right answer for a failed one (how a failure becomes a training example)
     verdicts.jsonl         the verdict cache: one line per (case, rubric version, answer text); never judged twice
     failures.jsonl         the failure log with causes (written by hand from the diagnosis)
     NOTES.md               the short notes file read at the start of every run
@@ -155,7 +156,8 @@ def take_verdicts(root: Path, run: str) -> dict:
             raise ValueError(f"verdict {v['key']}: needs pass true/false/null and a reason")
         if v["key"] not in seen:
             added += 1
-        seen[v["key"]] = {"key": v["key"], "pass": v["pass"], "why": v["why"], "cause": v.get("cause", ""), "run": run}
+        seen[v["key"]] = {"key": v["key"], "pass": v["pass"], "why": v["why"], "cause": v.get("cause", ""), "run": run,
+                          **({"corrected": v["corrected"]} if v.get("corrected") else {})}
     dump(root / "verdicts.jsonl", [seen[k] for k in sorted(seen)])
     return {"added": added, "missing": len(wanted - set(seen))}
 
