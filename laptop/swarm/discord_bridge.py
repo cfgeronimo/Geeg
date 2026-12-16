@@ -684,6 +684,30 @@ def parse(text: str) -> dict:
     return {"cmd": "ask", "device": "geeg", "text": t}
 
 
+# cfg 19:46Z: Discord gets only the full batch report, with its requests listed inside. A lone request, yes/no item or
+# question is never posted: those are asked in chat. Held files go to outbox\held\ (not lost, not posted).
+REQUEST_NAME_RX = re.compile(r"^(request|req|ask|question|q|decision|approve|approval|yes|no|item|pending)[-_]", re.I)
+REQUEST_TEXT_RX = re.compile(r"(?i)(`(yes|no) [\w.-]+`|\breply (yes|no)\b|\bneeds? (your|cfg'?s?) (yes|ok|answer|approval)\b|"
+                             r"\bwaiting (for|on) (your|cfg'?s?) (yes|answer|approval)\b)")
+FULL_REPORT_RX = re.compile(r"(?im)^\s*(\*\*verdict\b|#{1,3}\s*verdict\b)")
+
+
+def held_reason(path: Path) -> str | None:
+    """Why an outbox file stays out of Discord, or None to post it."""
+    name = path.name.lower()
+    if REQUEST_NAME_RX.match(name):
+        return "a single request: ask it in chat"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    if name.startswith("report"):
+        return None if FULL_REPORT_RX.search(text) else "not a full batch report (no Verdict)"
+    if REQUEST_TEXT_RX.search(text):
+        return "asks cfg for a yes or an answer: ask it in chat"
+    return None
+
+
 class Pending:
     """Commands waiting for cfg's "confirm <code>", each for 60 s."""
 
@@ -1282,6 +1306,12 @@ class Bridge:
         if not self.outbox.is_dir():
             return 0
         for p in sorted(self.outbox.glob("*.md")):
+            why = held_reason(p)
+            if why:      # cfg 19:46Z: only full batch reports go to Discord; requests are asked in chat
+                (self.outbox / "held").mkdir(exist_ok=True)
+                os.replace(p, self.outbox / "held" / f"{time.strftime('%Y%m%d-%H%M%S')}-{p.name}")
+                print("outbox: held", p.name, "-", why, flush=True)
+                continue
             try:
                 self.post_file(p)
             except (HttpError, RuntimeError, OSError) as e:

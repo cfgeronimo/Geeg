@@ -29,7 +29,10 @@ Write a Markdown file into `C:\Geeg\discord\outbox\` on the laptop:
 - `report-<anything>.md` → #batch-reports as a card. Use cfg's bold sections: `**Ran**`, `**Results**`, `**Phones**`,
   `**Problems**`, `**Changes I'd make**`, `**Decisions for next batch**`, `**Tokens**`. A first line `# Batch 3` becomes the title.
 - `dev-<anything>.md` → #geeg-dev.  Anything else → #geeg-docs.
-Posted files move to `outbox\sent\`. Every file is cleaned (keys, tokens, emails, phone numbers, home paths, LAN addresses).
+Only full batch reports go to Discord (cfg, Dec 16 19:46Z): a `report-*.md` needs a **Verdict** line, with any requests
+listed inside it. A lone request, yes/no item or question (named `request-`, `ask-`, `question-`, `decision-`, `approve-`,
+`yes-`, `no-`, `item-`, `q-`…, or a non-report file that asks for cfg's yes) is not posted: it moves to `outbox\held\`,
+and the question is asked in chat instead. Posted files move to `outbox\sent\`. Every file is cleaned (keys, tokens, emails, phone numbers, home paths, LAN addresses).
 
 ## Steering
 Only Discord user ids in `owner_ids` are obeyed. Commands (see `docs/discord/03-steering.md`): plain text → `POST /handoff`

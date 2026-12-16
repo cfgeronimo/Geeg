@@ -563,13 +563,19 @@ class BridgeTest(unittest.TestCase):
     def test_outbox_and_docs(self):
         out = self.root / "outbox"
         out.mkdir()
-        (out / "report-batch2.md").write_text("# Batch 2\n**Ran** 8 phones\n**Problems** none", encoding="utf-8")
+        (out / "report-batch2.md").write_text("# Batch 2\n**Verdict:** passed\n**Ran** 8 phones\n**Problems** none", encoding="utf-8")
+        (out / "report-q7.md").write_text("# Needs a yes\nKey test q7 wants to spend", encoding="utf-8")
+        (out / "request-q8.md").write_text("Use the paid key?", encoding="utf-8")
+        (out / "dev-q9.md").write_text("Loop paused. Reply `yes q9` or `no q9`.", encoding="utf-8")
         (out / "dev-pr7.md").write_text("PR 7 opened: Discord hub", encoding="utf-8")
         self.assertEqual(self.b.drain_outbox(), 2)
         rep = self.dc.posted(self.dc.thread("Batch 2"))[0]
         self.assertEqual(rep["embeds"][0]["title"], "🧪 Batch 2")
         self.assertIn("PR 7", self.dc.posted(self.b.ch("geeg-dev"))[0]["embeds"][0]["description"])
         self.assertTrue((out / "sent").is_dir())
+        held = sorted(f.name.split("-", 2)[2] for f in (out / "held").iterdir())
+        self.assertEqual(held, ["dev-q9.md", "report-q7.md", "request-q8.md"])
+        self.assertFalse(any("Needs a yes" in t["name"] for t in self.dc.threads))
         docs = self.root / "docs"
         docs.mkdir()
         (docs / "01-welcome.md").write_text("# Start\nsee <#steer>", encoding="utf-8")
