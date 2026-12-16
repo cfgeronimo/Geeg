@@ -73,7 +73,7 @@ def switch_cmds(kind: str, on: bool, level: int) -> tuple[str, str]:
     if kind == "oneplus":
         return (f"echo {1 if on else 0} > {OP}/charging_enabled" + (f"; [ -f {OP}/input_suspend ] && echo 0 > {OP}/input_suspend" if on else ""),
                 f"echo {0 if on else 1} > {OP}/charging_enabled")
-    stop = HIGH if on else max(level, ALWAYS_BELOW)
+    stop = HIGH if on else max(min(level, HIGH - 1), ALWAYS_BELOW)  # under 80, so it reads as paused
     if kind == "pixel":
         start = LOW if on else max(stop - 1, LOW)
         return (f"echo {stop} > {PIXEL}/charge_stop_level; echo {start} > {PIXEL}/charge_start_level",
