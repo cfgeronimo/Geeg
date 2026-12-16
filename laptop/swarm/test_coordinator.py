@@ -759,34 +759,38 @@ class TeacherTest(unittest.TestCase):
         self.assertIn("write-test-fix+hint1", self.hub.hints("coding"))
         self.assertEqual(t.run_once(self.hub.wm), [])  # taught once
 
-    def test_falls_back_to_local_when_claude_is_unavailable(self):
+    def test_laptop_model_is_never_called_and_lessons_wait(self):
         self.failed_job()
         self.teacher._helm_token, old = (lambda: "x" * 30), self.teacher._helm_token
         try:
-            for code in (429, 503, 502, 404, 599):
-                self.db.execute("DELETE FROM teacher_done") if code != 429 else None
-                t = self.teacher.Teacher(self.db, self.lock, mode="claude", post=self.fake_post(code), fallback="local")
-                out = t.run_once(self.hub.wm)
-                self.assertEqual(out[0]["model"], "local:Qwen-9B", code)
+            for mode, fb in (("claude", "local"), ("claude", "none"), ("local", "none"), ("local", "local")):
+                for code in (429, 503, 502, 404, 599):
+                    self.calls.clear()
+                    t = self.teacher.Teacher(self.db, self.lock, mode=mode, post=self.fake_post(code), fallback=fb)
+                    out = t.run_once(self.hub.wm)
+                    self.assertIn("error", out[0], (mode, fb, code))          # not taught: stays queued
+                    self.assertFalse([u for u, _ in self.calls if ":8091" in u or "8091" in u], (mode, fb, code))
+            self.assertEqual(self.db.execute("SELECT COUNT(*) FROM teacher_done").fetchone()[0], 0)
         finally:
             self.teacher._helm_token = old
+        self.assertEqual(self.teacher.FALLBACK, "none")
 
     def test_daily_cap_and_off(self):
         self.failed_job()
-        t = self.teacher.Teacher(self.db, self.lock, mode="claude", post=self.fake_post(200), cap=0, fallback="local")
-        self.assertEqual(t.run_once(self.hub.wm)[0]["model"], "local:Qwen-9B")
-        self.db.execute("DELETE FROM teacher_done")
         t = self.teacher.Teacher(self.db, self.lock, mode="claude", post=self.fake_post(200), cap=0, fallback="none")
         self.assertEqual(t.run_once(self.hub.wm)[0]["error"], "daily cap reached")
-        import heavylock
-        heavylock.LOCK.write_text(json.dumps({"who": "laptop deploy", "what": "x", "at": int(time.time())}))
-        t = self.teacher.Teacher(self.db, self.lock, mode="claude", post=self.fake_post(200), cap=0, fallback="local")
-        self.assertEqual(t.run_once(self.hub.wm)[0]["error"], "heavy.lock held")   # waits, not taught
-        self.assertIn("laptop deploy", heavylock.LOCK.read_text())                 # someone else's lock kept
-        heavylock.LOCK.unlink()
         self.assertFalse(any("helm" in u for u, _ in self.calls))
-        self.db.execute("DELETE FROM teacher_done")
         self.assertEqual(self.teacher.Teacher(self.db, self.lock, mode="off").run_once(self.hub.wm), [])
+
+    def test_no_swarm_code_names_the_laptop_model_port(self):
+        import re
+        import subprocess
+        here = Path(__file__).resolve().parent
+        files = subprocess.run(["git", "ls-files", "*.py", "*.pyw", "*.sh", "*.json"], cwd=here, capture_output=True,
+                               text=True).stdout.split()
+        hits = [f for f in files if not Path(f).name.startswith("test_")
+                and re.search(r"(?<![0-9a-fA-F])8091(?![0-9a-fA-F])", (here / f).read_text(encoding="utf-8", errors="replace"))]
+        self.assertEqual(hits, [])
 
     def test_hint_template_reaches_phone_as_base_template_plus_tip(self):
         self.teacher.Teacher(self.db, self.lock, mode="off")

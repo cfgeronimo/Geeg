@@ -7,7 +7,7 @@ teacher is off. Only work packets reach the teacher (task, the phone's attempt, 
   TEACHER=claude  (default) Claude through the laptop app's /helm/complete route on cfg's plan, at most
                   TEACHER_DAILY_CAP calls a day; when Claude is off, resting or capped it falls back to the local
                   model only if it can take C:\Geeg\heavy.lock, else the job waits (TEACHER_FALLBACK=none: never)
-  TEACHER=local   the laptop's own model (llama-server on :8091)
+  TEACHER=local   the laptop's own model, only through a gated route from the laptop app (none yet: unavailable)
   TEACHER=off     no teacher; lessons already in the pool keep working
 
   py teacher.py run [N]     teach up to N waiting jobs now (the coordinator also does this every 2 minutes)
@@ -26,12 +26,12 @@ import urllib.request
 from pathlib import Path
 
 MODE = os.environ.get("TEACHER", "claude").lower()
-# Claude first; the laptop's own model only while this process holds heavy.lock (taken when free, else the
-# job waits for a later pass). TEACHER_FALLBACK=none turns the fallback off.
-FALLBACK = os.environ.get("TEACHER_FALLBACK", "local").lower()
+# Claude only. The laptop's own model is never called straight on its port (laptop load rule, 2026-12-16: the
+# laptop cut out while its model answered a direct request); until the laptop app offers a gated route,
+# "local" is unavailable and the job waits for a later pass. TEACHER_FALLBACK=local only tries that route.
+FALLBACK = os.environ.get("TEACHER_FALLBACK", "none").lower()
 DAILY_CAP = int(os.environ.get("TEACHER_DAILY_CAP", "200"))
 HELM_URL = os.environ.get("TEACHER_HELM_URL", "http://127.0.0.1:8770/helm/complete")
-LOCAL_URL = os.environ.get("TEACHER_LOCAL_URL", "http://127.0.0.1:8091/v1/chat/completions")
 LAPTOP_CONF = Path(os.environ.get("GEEG_ROOT", r"C:\Geeg")) / "laptop.json"
 SLOW_S = 300            # a job slower than this is worth a look even if it passed
 PER_PASS = 2            # jobs taught per pass, one call at a time
@@ -98,16 +98,8 @@ class Teacher:
         return body.get("text", ""), "claude:" + str(body.get("model") or "opus")
 
     def local(self, messages: list[dict]) -> tuple[str, str]:
-        import heavylock
-        with heavylock.try_heavy("teacher on the laptop model") as mine:
-            if not mine:  # the laptop's model is heavy work: not while another heavy job runs
-                raise Unavailable("heavy.lock held")
-            code, body = self.post(LOCAL_URL, {"messages": messages, "max_tokens": 600, "temperature": 0.2,
-                                               "chat_template_kwargs": {"enable_thinking": False}}, None, timeout=600)
-        if code != 200:
-            raise Unavailable(f"local {code}")
-        name = Path(str(body.get("model") or "local")).stem
-        return body["choices"][0]["message"]["content"] or "", "local:" + name
+        """No gated route to the laptop model exists yet: never post to its port. The lesson stays queued."""
+        raise Unavailable("laptop model: no gated route yet")
 
     def ask(self, messages: list[dict]) -> tuple[str, str]:
         order = {"claude": (self.claude,) + ((self.local,) if self.fallback == "local" else ()),
