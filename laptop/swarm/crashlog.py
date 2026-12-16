@@ -142,7 +142,7 @@ def power() -> dict:
 
 
 def adb_count(run=subprocess.run) -> str:
-    out = _run(["adb", "devices"], 8, run)
+    out = _run([os.environ.get("GEEG_ADB") or (r"C:\Android\sdk\platform-tools\adb.exe" if os.name == "nt" else "adb"), "devices"], 8, run)
     if "List of devices" not in out:
         return ""
     return str(sum(1 for ln in out.splitlines()[1:] if ln.strip().endswith("\tdevice")))

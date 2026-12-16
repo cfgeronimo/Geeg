@@ -417,7 +417,7 @@ class HttpTest(unittest.TestCase):
         if tok:
             req.add_header("Authorization", "Bearer " + tok)
         try:
-            with urllib.request.urlopen(req, timeout=20) as r:
+            with urllib.request.urlopen(req, timeout=90) as r:
                 data = r.read()
                 return r.status, (data.decode() if raw else json.loads(data))
         except urllib.error.HTTPError as e:

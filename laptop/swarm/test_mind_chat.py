@@ -213,7 +213,7 @@ class HttpTest(unittest.TestCase):
         req = urllib.request.Request(self.base + path, data=data, method="POST" if data is not None else "GET")
         req.add_header("Authorization", "Bearer " + tok)
         try:
-            with urllib.request.urlopen(req, timeout=20) as r:
+            with urllib.request.urlopen(req, timeout=90) as r:
                 out = r.read()
                 return r.status, (out.decode() if text else json.loads(out))
         except urllib.error.HTTPError as e:

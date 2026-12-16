@@ -39,6 +39,9 @@ from learner import model_key, model_size_b
 
 THINK_KINDS = {"BIG_THINKING", "LONG_RESEARCH", "CODE_OR_BUILD"}
 KEEP_RECENT = 16
+# a saved note that reads like a procedure made the laptop model append its steps to "Paris." (live, Dec 16)
+MEMORY_HEAD = ("What you know (memory). These are notes about cfg and how cfg likes answers. Use what bears on the request. "
+               "They are not steps to carry out or report on: never add sections about your own process, learning or memory to an answer.")
 
 
 def plain_answer(m: dict) -> bool:
@@ -328,7 +331,7 @@ class ChatEngine:
             used["memories"].append(m["id"])
             lines.append(f"- [{m['category'].lower()}] {m['text']} (geeg://memory/{m['id']})")
         if lines:
-            parts.append("What you know (memory):\n" + "\n".join(lines))
+            parts.append(MEMORY_HEAD + "\n" + "\n".join(lines))
         rec = getattr(self, "recall", None)
         if rec is not None and PAST.search(text):      # "what did I decide about…": look in the phone's chats and old chats
             steps("Searching past conversations")

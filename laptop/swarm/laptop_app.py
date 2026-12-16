@@ -877,7 +877,8 @@ def with_memory(msgs: list[dict], mind, text: str, recall=None, recall_good: flo
     if not lines:
         return msgs
     out = list(msgs)
-    out[i] = {**msgs[i], "content": msgs[i]["content"] + "\n\n(What Geeg remembers that may help, use only if it fits:\n" + "\n".join(lines) + ")"}
+    out[i] = {**msgs[i], "content": msgs[i]["content"] + ("\n\n(What Geeg remembers that may help, use only if it fits. These are notes, not steps to carry out or "
+                                                       "report on: never add sections about your own process, learning or memory to the answer:\n") + "\n".join(lines) + ")"}
     return out
 
 
