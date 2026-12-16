@@ -1,6 +1,7 @@
 package app.geeg.mind
 
 import app.geeg.providers.ChatMessage
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 
@@ -9,32 +10,55 @@ import java.time.ZoneId
  * the model as a few short lines. Kept tiny: the N30 reads about 13 tokens a second.
  */
 object Playbook {
-    const val BASE = "Working through a task: know the goal, take the steps in order, check the result, then say what happened in one line."
+    private const val PATH = "mind/playbook.md"
 
-    private val sections = listOf(
-        Regex("""\b(calculate|how (much|many|long)|percent|total|average|divided|times|plus|minus|split)\b|\d+\s*[-+*/x]\s*\d+""") to
-            "Numbers: list the numbers given, plan the steps, work them out one at a time, then check the result a second way.",
-        Regex("""^(why|how (does|do|did|come|can))\b""") to
-            "Why/how: first name the general principle behind it in one line, then apply it to this case.",
-        Regex("""\b(research|look into|find out|what'?s the best|best way to)\b""") to
-            "Research: split it into two or three smaller questions, answer each, compare, then give the answer with how sure you are and what's unknown.",
-        Regex("""\b(plan|organi[sz]e|schedule|roadmap|steps? (for|to)|project)\b""") to
-            "Planning: name the goal, list at most three next steps, say which one comes first and why.",
-        Regex("""\b(broken|not working|doesn'?t work|error|crash(es|ed)?|fix|bug|stuck|won'?t (start|turn|load|connect))\b""") to
-            "Fixing: ask or assume what changed last, try the simplest likely cause first, one step at a time, and say how to check it worked.",
-        Regex("""\b(buy|price|cost|cheap(est)?|worth it|deal|budget|order)\b""") to
-            "Buying: say the best pick for cfg's need first, one alternative, and what would change the choice. No invented prices.",
-        Regex("""\b(write|draft|reply to|text|message|email|word(ing)?)\b""") to
-            "Writing for cfg: match cfg's casual voice, keep it short, give the text ready to send; never send it without asking cfg first.",
-        Regex("""\b(compare|vs\.?|versus|better|difference|pros and cons|which (one|is))\b""") to
-            "Comparing: give the verdict first, then the one or two differences that matter. Say when you're unsure or facts may be out of date.",
-    )
+    private class Parsed(val base: String, val sections: List<Pair<Regex, String>>)
+
+    @Volatile private var parsed: Parsed? = null
+
+    /** The app gives the asset's text at start. Unit tests on the laptop read the same file from the source tree. */
+    fun use(markdown: String) {
+        parsed = parse(markdown)
+    }
+
+    private fun current(): Parsed = parsed ?: parse(
+        listOf("src/main/assets/$PATH", "app/src/main/assets/$PATH").map(::File).firstOrNull { it.isFile }?.readText().orEmpty(),
+    ).also { parsed = it }
+
+    /**
+     * The one playbook file, shared with the laptop app (assets/mind/playbook.md): "## name", an optional
+     * "when:" line (a regular expression tested against the lowercased request), then the text. The
+     * phone takes "base" and the sections that have a "when:"; "work:" lines are for worker phones.
+     */
+    private fun parse(markdown: String): Parsed {
+        var base = ""
+        val sections = ArrayList<Pair<Regex, String>>()
+        for (block in markdown.split(Regex("""(?m)^## """)).drop(1)) {
+            val lines = block.lines()
+            val name = lines.first().trim()
+            val body = lines.drop(1).map { it.trim() }.filter { it.isNotEmpty() }
+            val text = body.filterNot { it.startsWith("when:") || it.startsWith("work:") }.joinToString(" ")
+            val whenLine = body.firstOrNull { it.startsWith("when:") }?.removePrefix("when:")?.trim()
+            when {
+                name == "base" -> base = text
+                whenLine != null && text.isNotEmpty() -> runCatching { Regex(whenLine) }.getOrNull()?.let { sections += it to text }
+            }
+        }
+        return Parsed(base, sections)
+    }
+
+    val base: String get() = current().base
 
     /** The one section that fits [text], or null. */
     fun sectionFor(text: String): String? {
         val t = text.lowercase()
-        return sections.firstOrNull { it.first.containsMatchIn(t) }?.second
+        return current().sections.firstOrNull { it.first.containsMatchIn(t) }?.second
     }
+
+    /** Every "when:" section in file order, for tests. */
+    internal fun sections(): List<Pair<String, String>> = current().sections.map { it.first.pattern to it.second }
+
+    const val ASSET = PATH
 }
 
 class Cues(private val zone: ZoneId = ZoneId.systemDefault()) {

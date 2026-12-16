@@ -172,6 +172,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     fun watchLaptopHandoff() {
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
             laptopLinks.importFrom(File(appContext.filesDir, "laptop_link.json"))
+            runCatching { app.geeg.mind.Playbook.use(appContext.assets.open(app.geeg.mind.Playbook.ASSET).bufferedReader().use { it.readText() }) }
             launch { handoff.watch({ url -> app.geeg.laptop.Handoff.httpReachable(url) }) }
             launch {
                 memorySync.run(
