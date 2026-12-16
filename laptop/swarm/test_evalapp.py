@@ -240,3 +240,24 @@ class SplitAndFieldsTest(unittest.TestCase):
     def test_tools_field_reaches_the_phone(self):
         got = ea.phone_cases([{"id": "c", "kind": "chat", "say": "made-up", "tools": True, "expect": {"all": ["x"]}}])
         self.assertEqual(got, [{"id": "c", "kind": "chat", "say": "made-up", "tools": True}])
+
+
+class TokenTest(EvalAppTest):
+    def test_token_counts_are_copied_when_the_app_gives_them(self):
+        class TokApi(Api):
+            def results(self, ph):
+                return [dict(r, prompt_tokens=120, completion_tokens=40) for r in super().results(ph)]
+        self.go(TokApi())
+        self.assertTrue(all(r.get("prompt_tokens") == 120 and r.get("completion_tokens") == 40 for r in self.rows()))
+
+    def test_no_counts_no_fields(self):
+        self.go(Api())
+        self.assertFalse(any("prompt_tokens" in r for r in self.rows()))
+
+
+class TokenFlagTest(unittest.TestCase):
+    def test_tokens_object_kept_and_a_huge_line_flagged(self):
+        rows = [{"tokens": {"prompt": 900, "reused": 600, "written": 40, "answers": 1}} for _ in range(6)]
+        rows.append({"tokens": {"prompt": 9000, "reused": 0, "written": 40, "answers": 1}})
+        ea.flag_tokens(rows)
+        self.assertEqual([("tokens_flag" in r) for r in rows], [False] * 6 + [True])

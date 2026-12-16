@@ -87,6 +87,24 @@ def split_by_area(items: list[dict], phones: list[str]) -> dict[str, list[dict]]
     return {p: v for p, v in load.items() if v}
 
 
+def flag_tokens(rows: list[dict], times: float = 4.0, floor: int = 2000) -> None:
+    """A background warm-up during a case is counted in that case: a line reading more than `times` the run's median
+    (and over `floor`) gets "tokens_flag", so it can be left out of the token sums."""
+    def read(r):
+        t = r.get("tokens") if isinstance(r.get("tokens"), dict) else {}
+        if t.get("prompt") is not None:
+            return int(t["prompt"]) - int(t.get("reused") or 0)
+        return r.get("prompt_tokens")
+    vals = sorted(v for v in (read(r) for r in rows) if v is not None)
+    if len(vals) < 5:
+        return
+    med = vals[len(vals) // 2]
+    for r in rows:
+        v = read(r)
+        if v is not None and v > max(floor, times * med):
+            r["tokens_flag"] = f"read {v} tokens, over {times:g}x the run's median {med} (warm-up during the case?)"
+
+
 def code_of(answer: str) -> str:
     m = re.search(r"```(?:python|py)?\s*\n(.*?)```", answer or "", re.S | re.I)
     return m.group(1) if m else (answer or "")
@@ -481,8 +499,10 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
             rows.append({"case": item["_case"], "trial": item["_trial"], "phone": pid, "answer": got or None,
                          "ms": r.get("ms"), "fixed": fixed, "cause": cause or None, "error": err,
                          "model": model.name[:-5] if model.name.endswith(".gguf") else model.name,
-                         "device": devices.get(pid, pid), "route": r.get("route")})
+                         "device": devices.get(pid, pid), "route": r.get("route"),
+                         **{k: r[k] for k in ("prompt_tokens", "completion_tokens", "tokens") if r.get(k) is not None}})
     rows.sort(key=lambda r: (r["case"], r["trial"]))
+    flag_tokens(rows)
     ef.write_results(run_id, rows, root)
     if small:  # the app's own non-model cases from the small phones, apart from the bank's results
         (root / "runs" / run_id / "app_cases.json").write_text(json.dumps(
