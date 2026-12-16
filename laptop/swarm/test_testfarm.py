@@ -115,10 +115,19 @@ class FarmTest(unittest.TestCase):
     def test_n30_busy_hot_low_and_dropped_phones_are_not_taken(self):
         self.assertEqual(tf.eligible(phone(1, serial="de55e241")), "live N30")
         self.assertEqual(tf.eligible(phone(2, busy=True)), "busy")
-        self.assertEqual(tf.eligible(phone(3, cpu_c=75)), "hot")
+        self.assertEqual(tf.eligible(phone(3, cpu_c=86)), "hot")
         self.assertEqual(tf.eligible(phone(4, batt_level=20)), "low_battery")
         self.assertEqual(tf.eligible(phone(5, state="offline")), "dropped")
         self.assertIsNone(tf.eligible(phone(6)))
+
+    def test_heat_follows_the_85_45_rule_with_70_40_resume(self):
+        tf._HOT.clear()
+        self.assertIsNone(tf.eligible(phone(7, cpu_c=75, batt_c=41)))   # warm, charging: still taken
+        self.assertEqual(tf.eligible(phone(7, batt_c=45)), "hot")
+        self.assertEqual(tf.eligible(phone(7, cpu_c=60, batt_c=42)), "hot")  # held until cool
+        self.assertIsNone(tf.eligible(phone(7, cpu_c=60, batt_c=39)))
+        self.assertIsNone(tf.eligible(phone(7, cpu_c=75, batt_c=41)))
+        tf._HOT.clear()
 
     def test_green_run_shards_side_by_side_and_writes_the_report(self):
         fake = FakePhones([phone(i) for i in range(1, 9)] + [phone(9, serial="de55e241")])
