@@ -29,7 +29,7 @@ import coordinator as c
 from learner import MIN_MODEL_B, model_key
 from mind import CATEGORIES
 
-PREFIXES = ("mind", "chat", "knobs", "models", "arena")
+PREFIXES = ("mind", "chat", "knobs", "models", "arena", "devices")
 
 
 def wants(parts: list[str]) -> bool:
@@ -62,6 +62,10 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
             ws = [{"id": w["id"], "model": model_key(w.get("model")), "up": c.is_available(w, now)} for w in store.workers()]
             paid = [{"id": f"cloud-{n}", "label": f"{n} (paid)"} for n, v in cloud.available().items() if v["key_set"] and v["model"]]
             return send(200, {"workers": ws, "paid": paid})
+
+        # ---------- devices: what each one is doing, its log, hold, steer, its own chat ----------
+        if parts and parts[0] == "devices":
+            return devices(send, method, parts[1:], q, b, mind, learner, store)
 
         # ---------- chat ----------
         if parts == ["chat", "conversations"]:
@@ -196,6 +200,96 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
         return send(400, {"error": str(e)[:200]})
 
 
+def _prompt(req: dict) -> str:
+    if req.get("prompt"):
+        return str(req["prompt"])
+    return next((m.get("content", "") for m in reversed(req.get("messages") or []) if m.get("role") == "user"), "")
+
+
+def devices(send, method, parts, q, b, mind, learner, store):
+    ws = {w["id"]: w for w in store.workers()}
+    now = time.time()
+    held = learner.held
+    if not parts:
+        with store.lock:
+            running = [dict(r) for r in store.db.execute(
+                "SELECT id, state, request, worker, updated FROM tasks WHERE state IN ('assigned','running') AND worker IS NOT NULL")]
+            waiting = [dict(r) for r in store.db.execute(
+                "SELECT want_worker w, COUNT(*) n FROM tasks WHERE state='queued' AND want_worker IS NOT NULL GROUP BY want_worker")]
+            day = [dict(r) for r in store.db.execute(
+                "SELECT worker w, SUM(state='completed') ok, SUM(state='failed') bad FROM tasks "
+                "WHERE worker IS NOT NULL AND updated>? GROUP BY worker", (now - 86400,))]
+        speed = {r["worker"]: r for r in learner.table()["speed"]}
+        out = []
+        for wid, w in ws.items():
+            cur = next((t for t in running if t["worker"] == wid), None)
+            doing = None
+            if cur:
+                req = json.loads(cur["request"])
+                doing = {"task": cur["id"], "kind": req.get("kind"), "job": req.get("job"),
+                         "prompt": _prompt(req)[:200], "seconds": round(now - cur["updated"])}
+            sp = speed.get(wid) or {}
+            up = c.is_available(w, now)
+            out.append({"id": wid, "model": model_key(w.get("model")), "ram_gb": w.get("ram_gb"), "up": up,
+                        "note": w.get("last_error"), "last_seen": w.get("last_seen"), "held": wid in held,
+                        "status": "off" if not up else "working" if doing else "on hold" if wid in held else "idle",
+                        "doing": doing, "temp_c": sp.get("temp_c"), "tg_tps": sp.get("tg_tps"),
+                        "waiting": next((x["n"] for x in waiting if x["w"] == wid), 0),
+                        "day": next(({"ok": x["ok"] or 0, "bad": x["bad"] or 0} for x in day if x["w"] == wid), {"ok": 0, "bad": 0})})
+        return send(200, out)
+    wid = parts[0]
+    if wid not in ws:
+        return send(404, {"error": "no such device"})
+    act = parts[1] if len(parts) > 1 else ""
+    if act == "log" and method == "GET":
+        after = float(q.get("after") or 0)
+        with store.lock:
+            rows = [dict(r) for r in store.db.execute(
+                "SELECT e.at, e.task_id, e.from_state, e.to_state, e.note, t.request, t.error FROM task_events e "
+                "JOIN tasks t ON t.id=e.task_id WHERE (t.worker=? OR t.want_worker=?) AND e.at>? ORDER BY e.at DESC LIMIT 200",
+                (wid, wid, after))]
+        out = []
+        for r in reversed(rows):
+            req = json.loads(r["request"])
+            out.append({"at": r["at"], "task": r["task_id"], "from": r["from_state"], "to": r["to_state"], "note": r["note"],
+                        "kind": req.get("kind"), "prompt": _prompt(req)[:120],
+                        "error": r["error"] if r["to_state"] in ("failed", "queued") else None})
+        return send(200, out)
+    if method != "POST":
+        return send(404, {"error": "not found"})
+    if act == "hold":
+        k = dict(learner.knobs)
+        hs = set(k.get("held") or [])
+        hs.add(wid) if b.get("on", True) else hs.discard(wid)
+        k["held"] = sorted(hs)
+        learner.knobs = k
+        mind.set_setting("knobs", k)
+        return send(200, {"id": wid, "held": wid in hs})
+    if act == "task":
+        text = str(b.get("prompt") or "").strip()
+        if not text:
+            return send(400, {"error": "need prompt"})
+        tid = store.add_task({"prompt": text, "kind": str(b.get("kind") or "chat"),
+                              "max_tokens": int(b.get("max_tokens") or 400), "source": "manual"}, want_worker=wid, max_attempts=1)
+        return send(201, {"task": tid})
+    if act == "stop":      # cancel what it is doing and what waits for it by name; other work is re-queued elsewhere by the next pick
+        with store.lock:
+            ids = [r["id"] for r in store.db.execute(
+                "SELECT id FROM tasks WHERE (worker=? AND state IN ('assigned','running')) OR (want_worker=? AND state='queued')",
+                (wid, wid))]
+        done = [t for t in ids if store.transition(t, "cancelled", f"stopped on {wid} by cfg", expect=set(c.STATES) - c.FINAL)]
+        return send(200, {"cancelled": done})
+    if act == "chat":      # this device's own chat: one conversation per device, kept
+        chats = mind.setting("device_chats", {}) or {}
+        conv = mind.conversation(int(chats[wid])) if chats.get(wid) else None
+        if not conv or b.get("new"):
+            conv = mind.new_conversation(f"Direct: {wid}")
+            chats[wid] = conv["id"]
+            mind.set_setting("device_chats", chats)
+        return send(200, conv)
+    return send(404, {"error": "not found"})
+
+
 def stream_turn(h, engine, cid: int, text: str, b: dict):
     h.send_response(200)
     h.send_header("Content-Type", "text/event-stream")
@@ -215,6 +309,6 @@ def stream_turn(h, engine, cid: int, text: str, b: dict):
         except OSError:
             stop.set()     # the page pressed Stop or closed: end the model stream too
 
-    opts = {"model": b.get("model") or "auto", "thinking": b.get("thinking", "auto"), "web": bool(b.get("web")),
+    opts = {"raw": bool(b.get("raw")), "model": b.get("model") or "auto", "thinking": b.get("thinking", "auto"), "web": bool(b.get("web")),
             "max_tokens": b.get("max_tokens") or (3000 if b.get("thinking") is True else 1200)}
     engine.turn(cid, text, opts, emit, stop)

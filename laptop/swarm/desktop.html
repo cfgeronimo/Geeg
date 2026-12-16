@@ -53,6 +53,18 @@
   .dot { width:8px; height:8px; border-radius:50%; background:var(--clay); animation:pulse 1.2s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity:.3; } }
   @media (prefers-reduced-motion: reduce) { .dot { animation:none; } }
+  /* devices */
+  .devs { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:10px; }
+  .dev { text-align:left; background:var(--surface); border:1px solid var(--line); border-radius:var(--r); padding:12px 14px; color:var(--fg); min-height:104px; }
+  .dev:hover, .dev[aria-pressed="true"] { border-color:var(--clay); }
+  .dev b { font-size:15px; } .dev .st { float:right; font-size:12px; border-radius:999px; padding:1px 9px; background:var(--raised); color:var(--mute); }
+  .dev .st.working { color:var(--clay); } .dev .st.idle { color:var(--ok); } .dev .st.off { color:var(--bad); } .dev .st.hold { color:var(--warn); }
+  .dev small { display:block; color:var(--mute); margin-top:4px; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .devgrid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:14px; } @media (max-width:900px) { .devgrid { grid-template-columns:1fr; } }
+  .log { font:12.5px/1.5 ui-monospace, Consolas, monospace; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; height:300px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .log .t { color:var(--mute); } .log .e { color:var(--bad); } .log .g { color:var(--ok); }
+  .dchat { border:1px solid var(--line); border-radius:8px; height:300px; overflow:auto; padding:10px 12px; background:var(--bg); }
+  .dchat .msg { margin-bottom:12px; }
   /* chat */
   #chat { display:flex; height:100%; }
   .convs { width:250px; flex:none; border-right:1px solid var(--line); overflow:auto; padding:14px 10px; }
@@ -210,7 +222,26 @@
 
   <!-- WORKERS -->
   <section id="workers" hidden><div class="page">
-    <h1>Workers</h1><p class="sub">The laptop's model (L1) and the phones, and who would get each kind of task.</p>
+    <h1>Workers</h1><p class="sub">What each device is doing right now. Pick one to see its live log, steer it, or chat with it directly.</p>
+    <div class="devs" id="devs"></div>
+    <div class="card" id="devpanel" hidden>
+      <div class="row" style="align-items:center">
+        <div style="flex:2 1 260px"><b id="dvname"></b> <span class="mute" id="dvmeta"></span><div id="dvdoing" class="mute" style="margin-top:4px"></div></div>
+        <div style="flex:0 0 auto; display:flex; gap:8px; flex-wrap:wrap">
+          <button class="btn small" id="dvhold"></button>
+          <button class="btn small" id="dvstop">Stop its current task</button>
+          <button class="btn small ghost" id="dvclose">Close</button>
+        </div>
+      </div>
+      <div class="devgrid" style="margin-top:12px">
+        <div><label style="margin-top:0">Live log</label><div class="log" id="dvlog" aria-live="polite"></div>
+          <label for="dvtask">Give it a task (goes only to this device)</label>
+          <div class="row"><input id="dvtask" placeholder="For example: summarize this in two lines…" style="flex:3 1 200px"><button class="btn small primary" id="dvsend" style="flex:0 0 auto">Send task</button></div></div>
+        <div><label style="margin-top:0">Direct chat <span class="mute">(straight to this model, no memory or persona)</span></label><div class="dchat" id="dvchat"></div>
+          <div class="row"><input id="dvsay" placeholder="Message this device" style="flex:3 1 200px"><button class="btn small primary" id="dvsaybtn" style="flex:0 0 auto">Send</button><button class="btn small ghost" id="dvnew" style="flex:0 0 auto">New chat</button></div></div>
+      </div>
+    </div>
+    <h2>Who would get each kind of task</h2>
     <div class="row"><div style="flex:0 1 300px"><label for="kind">Kind of task</label><select id="kind"></select></div></div>
     <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Worker</th><th>Model</th><th>Up</th><th>Fits</th><th>Heat</th><th>Quality</th><th>Tries</th><th>Est. s</th><th>Score</th></tr></thead><tbody id="wt"></tbody></table></div>
     <h2>What it has learned</h2>
@@ -319,7 +350,7 @@ async function refresh() {
 /* ---------- chat ---------- */
 async function loadChatSide() {
   const [cs, ms, ps] = await Promise.all([api("/chat/conversations"), api("/models"), api("/mind/projects")]);
-  $("convlist").innerHTML = cs.map(c => `<button class="item" data-c="${c.id}" aria-current="${CONV === c.id}">${esc(c.title)}</button>`).join("") || '<p class="mute" style="padding:8px">No chats yet.</p>';
+  $("convlist").innerHTML = cs.filter(c => !c.title.startsWith("Direct: ")).map(c => `<button class="item" data-c="${c.id}" aria-current="${CONV === c.id}">${esc(c.title)}</button>`).join("") || '<p class="mute" style="padding:8px">No chats yet.</p>';
   for (const b of $("convlist").querySelectorAll("[data-c]")) b.onclick = () => openConv(+b.dataset.c);
   const keep = $("cmodel").value;
   $("cmodel").innerHTML = '<option value="auto">Best available</option>' +
@@ -541,7 +572,68 @@ $("ctadd").onclick = async () => {
 };
 
 /* ---------- workers, tasks, settings ---------- */
+let DEV = null, DEVCONV = null, DEVLOGAT = 0, DEVBUSY = false;
+const stamp = at => new Date(at * 1000).toLocaleTimeString([], { hour12: false });
+async function loadDevices() {
+  const ds = await api("/devices");
+  $("devs").innerHTML = ds.map(d => { const cls = d.status === "on hold" ? "hold" : d.status;
+    const line = d.doing ? `${esc(kl(d.doing.kind || "task"))} · ${d.doing.seconds} s · ${esc(cut(d.doing.prompt, 70))}` : d.up ? (d.held ? "Takes only what you send it." : "Ready.") : esc(cut(d.note || "Not answering.", 70));
+    return `<button class="dev" data-d="${esc(d.id)}" aria-pressed="${DEV === d.id}"><span class="st ${cls}">${esc(d.status)}</span><b>${esc(d.id)}</b>
+      <small>${esc(d.model)}</small><small>${line}</small>
+      <small>${d.temp_c != null ? Math.round(d.temp_c) + " °C · " : ""}${d.tg_tps ? d.tg_tps.toFixed(1) + " t/s · " : ""}today ${d.day.ok} done${d.day.bad ? ", " + d.day.bad + " failed" : ""}${d.waiting ? " · " + d.waiting + " waiting" : ""}</small></button>`; }).join("");
+  for (const b of $("devs").querySelectorAll("[data-d]")) b.onclick = () => openDevice(b.dataset.d);
+  const d = ds.find(x => x.id === DEV); if (!d) { $("devpanel").hidden = true; return; }
+  $("dvname").textContent = d.id; $("dvmeta").textContent = `${d.model} · ${d.status}`;
+  $("dvdoing").textContent = d.doing ? `Now: task ${d.doing.task}${d.doing.job ? " (job " + d.doing.job + ")" : ""}, ${kl(d.doing.kind || "task")}, ${d.doing.seconds} s: ${cut(d.doing.prompt, 160)}` : "Nothing running.";
+  $("dvhold").textContent = d.held ? "Release (take automatic work again)" : "Hold (no automatic work)"; $("dvhold").dataset.on = d.held ? "0" : "1";
+  $("dvstop").disabled = !d.doing && !d.waiting;
+}
+async function loadDevLog() {
+  if (!DEV) return;
+  const rows = await api(`/devices/${DEV}/log?after=${DEVLOGAT}`); if (!rows.length) return;
+  DEVLOGAT = rows[rows.length - 1].at;
+  const box = $("dvlog"), stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  box.insertAdjacentHTML("beforeend", rows.map(r => `<div><span class="t">${stamp(r.at)}</span> #${r.task} <span class="${r.to === "failed" ? "e" : r.to === "completed" ? "g" : ""}">${esc(r.to)}</span>${r.note ? " · " + esc(r.note) : ""}${r.to === "assigned" || r.to === "queued" ? ' <span class="t">' + esc(kl(r.kind || "")) + ": " + esc(cut(r.prompt, 80)) + "</span>" : ""}${r.error ? ' <span class="e">' + esc(cut(r.error, 160)) + "</span>" : ""}</div>`).join(""));
+  if (stick) box.scrollTop = box.scrollHeight;
+}
+function devChatRender(msgs) {
+  $("dvchat").innerHTML = msgs.map(m => m.role === "user" ? `<div class="msg user"><div class="bubble">${esc(m.content)}</div></div>` :
+    `<div class="msg assistant"><div class="bubble">${md(m.content)}</div><div class="tools"><span>${m.meta?.seconds ?? ""} s${m.meta?.tg_tps ? " · " + m.meta.tg_tps.toFixed(1) + " t/s" : ""}</span></div></div>`).join("") || '<p class="mute">Say something to this device.</p>';
+  $("dvchat").scrollTop = $("dvchat").scrollHeight;
+}
+async function openDevice(id, fresh) {
+  DEV = id; DEVLOGAT = 0; $("dvlog").innerHTML = ""; $("devpanel").hidden = false;
+  const conv = await api(`/devices/${id}/chat`, fresh ? { new: true } : {}); DEVCONV = conv.id; devChatRender(conv.messages || []);
+  await Promise.all([loadDevices(), loadDevLog()]);
+}
+$("dvclose").onclick = () => { DEV = null; $("devpanel").hidden = true; loadDevices(); };
+$("dvnew").onclick = () => DEV && openDevice(DEV, true);
+$("dvhold").onclick = async () => { await api(`/devices/${DEV}/hold`, { on: $("dvhold").dataset.on === "1" }); toast($("dvhold").dataset.on === "1" ? "On hold. It only takes what you send it." : "Released."); loadDevices(); };
+$("dvstop").onclick = async () => { const r = await api(`/devices/${DEV}/stop`, {}); toast(r.cancelled.length ? `Stopped ${r.cancelled.length} task${r.cancelled.length > 1 ? "s" : ""}.` : "Nothing to stop."); loadDevices(); loadDevLog(); };
+$("dvsend").onclick = async () => { const t = $("dvtask").value.trim(); if (!t) return; const r = await api(`/devices/${DEV}/task`, { prompt: t }); $("dvtask").value = ""; toast(`Task ${r.task} sent to ${DEV}.`); loadDevLog(); };
+$("dvtask").addEventListener("keydown", e => { if (e.key === "Enter") $("dvsend").click(); });
+async function devSay() {
+  const text = $("dvsay").value.trim(); if (!text || DEVBUSY || !DEV) return; DEVBUSY = true; $("dvsay").value = "";
+  const box = $("dvchat"); if (box.querySelector("p.mute")) box.innerHTML = "";
+  box.insertAdjacentHTML("beforeend", `<div class="msg user"><div class="bubble">${esc(text)}</div></div><div class="msg assistant"><div class="bubble" id="dvlive"><span class="mute">…</span></div></div>`);
+  box.scrollTop = box.scrollHeight; let answer = "";
+  try {
+    const r = await fetch(`/chat/conversations/${DEVCONV}/send`, { method: "POST", headers: H(), body: JSON.stringify({ text, model: DEV, raw: true, thinking: false, max_tokens: 600 }) });
+    const reader = r.body.getReader(), dec = new TextDecoder(); let buf = "";
+    while (true) { const { value, done } = await reader.read(); if (done) break; buf += dec.decode(value, { stream: true });
+      let i; while ((i = buf.indexOf("\n\n")) >= 0) { const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+        const ev = (chunk.match(/^event: (.*)$/m) || [])[1], data = JSON.parse((chunk.match(/^data: (.*)$/m) || [, "{}"])[1]);
+        if (ev === "token") { answer += data.text; $("dvlive").innerHTML = md(answer); }
+        else if (ev === "error") $("dvlive").innerHTML = `<span class="bad">${esc(data.message)}</span>`;
+        box.scrollTop = box.scrollHeight; } }
+  } catch (e) { $("dvlive").innerHTML = `<span class="bad">${esc(e.message)}</span>`; }
+  DEVBUSY = false; const conv = await api(`/chat/conversations/${DEVCONV}`); devChatRender(conv.messages || []);
+}
+$("dvsaybtn").onclick = devSay; $("dvsay").addEventListener("keydown", e => { if (e.key === "Enter") devSay(); });
+setInterval(() => { if (page === "workers") { loadDevices().catch(() => {}); loadDevLog().catch(() => {}); } }, 2000);
+
 async function loadWorkers() {
+  loadDevices().catch(e => toast(e.message));
   const [ws, l, all] = await Promise.all([api("/workers"), api("/learning?kind=" + $("kind").value), api("/learning")]);
   const up = Object.fromEntries(ws.map(w => [w.id, w.available]));
   $("wt").innerHTML = l.explain.map(r => `<tr><td>${esc(r.worker)}</td><td>${esc(r.model)}</td><td class="${up[r.worker] ? "ok" : "bad"}">${up[r.worker] ? "yes" : "no"}</td>

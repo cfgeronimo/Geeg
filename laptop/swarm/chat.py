@@ -176,9 +176,9 @@ class ChatEngine:
         if want and want not in ("auto", "") and not want.startswith("cloud-"):
             w = ws.get(want)
             return w if w and c.is_available(w, now) else None
-        if "L1" in ws and c.is_available(ws["L1"], now):
+        if "L1" in ws and c.is_available(ws["L1"], now) and "L1" not in self.learner.held:
             return ws["L1"]
-        live = [w for w in ws.values() if c.is_available(w, now)]
+        live = [w for w in ws.values() if c.is_available(w, now) and w["id"] not in self.learner.held]
         return self.learner.pick({"request": {"kind": "chat", "prompt": "x"}}, live) if live else None
 
     def ctx_for(self, w: dict) -> int:
@@ -255,7 +255,8 @@ class ChatEngine:
             emit("error", {"message": "That chat no longer exists."})
             return {}
         self.mind.add_message(cid, "user", text)
-        m = REMEMBER.match(text) or TEACH.match(text)
+        raw = bool(opts.get("raw"))     # a device's own chat: straight to that model, no persona or memory
+        m = None if raw else (REMEMBER.match(text) or TEACH.match(text))
         if m:
             cat = "LESSON" if TEACH.match(text) else None
             item = self.mind.add(cat, (text if cat else m.group(1)).strip().rstrip("."), source="chat")
@@ -275,8 +276,12 @@ class ChatEngine:
             emit("step", {"text": "Searching the web"})
             web = self.search(text)
             emit("sources", {"web": web})
-        keep, used = self.context(conv, text, web, lambda s: emit("step", {"text": s}))
-        msgs = self.messages(conv, keep)
+        if raw:
+            keep, used = "", {"memories": [], "files": [], "web": []}
+            msgs = self.messages(conv, keep)[1:]
+        else:
+            keep, used = self.context(conv, text, web, lambda s: emit("step", {"text": s}))
+            msgs = self.messages(conv, keep)
         want = opts.get("model") or "auto"
         reasoning, answer = [], []
         meta = {"kind": kind, "thinking": think, **used}
@@ -332,7 +337,8 @@ class ChatEngine:
         if text_out or reasoning:
             meta["message_id"] = self.mind.add_message(cid, "assistant", text_out or "(stopped while thinking)", meta)
         emit("done", meta)
-        threading.Thread(target=self.maybe_summarize, args=(cid,), daemon=True).start()
+        if not raw:
+            threading.Thread(target=self.maybe_summarize, args=(cid,), daemon=True).start()
         return meta
 
     # ----- background: rolling summary + archive copy on the 5 TB drive -----

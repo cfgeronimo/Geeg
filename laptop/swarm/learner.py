@@ -181,6 +181,11 @@ class Learner:
         t = t if t is not None else w.get("temp_c")
         return t is not None and t >= self.knob("hot_c", HOT_C)
 
+    @property
+    def held(self) -> set:
+        """Workers cfg put on hold from the Devices page: no automatic work goes to them."""
+        return set(self.knobs.get("held") or [])
+
     def size_prior(self, model: str | None) -> float:
         b = model_size_b(model)
         return min(4.0, max(0.0, math.log2(b)) * float(self.knob("size_prior", 1.5))) if b and b > 0 else 0.0

@@ -188,3 +188,16 @@ From the research brief `LAPTOP_TASK_LOGIC_BRIEF.md` (items 1 and 3; items 2 and
   biggest model that is up, then fails. Every failed try counts against the producer in the learner.
 - **Plan and merge on the biggest model** that is up (`"biggest": true` on the task), waiting for it if busy.
 - **Head start for bigger models** in the router before there is feedback (`size_prior` knob, Memory & teaching page).
+
+## Devices: see, steer and chat with each worker (2026-12-16)
+
+The Workers page opens with a card per device (L1 and the phones): idle, working, on hold or off, what it is
+doing, heat, speed and today's counts. Picking one shows:
+
+- **Live log** of every task step on that device (`GET /devices/<id>/log?after=<time>`, polled every 2 s).
+- **Hold / Release** (`POST /devices/<id>/hold {on}`): a held device gets no automatic work, only what cfg sends it.
+- **Stop its current task** (`POST /devices/<id>/stop`) and **Give it a task** (`POST /devices/<id>/task {prompt}`).
+- **Direct chat**: one kept conversation per device, sent raw to that model with no persona or memory
+  (`POST /devices/<id>/chat`, then the normal chat send with `model: <id>, raw: true`).
+
+`GET /devices` returns the cards' data. Held devices are stored with the routing knobs.

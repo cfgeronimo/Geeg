@@ -212,6 +212,41 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(r["memory"]["category"], "LESSON")
         self.assertEqual(self.l.quality("QUICK_ANSWER", full["messages"][1]["meta"]["model"])[1], 2.0)
 
+    def test_devices_status_hold_steer_log_and_direct_chat(self):
+        code, ds = self.call("/devices")
+        self.assertEqual(code, 200)
+        wid = ds[0]["id"]
+        self.assertIn(ds[0]["status"], ("idle", "off"))
+        # hold: no automatic work, but a task sent by name still runs there
+        self.assertEqual(self.call(f"/devices/{wid}/hold", {"on": True})[1], {"id": wid, "held": True})
+        self.assertIn(wid, self.l.held)
+        d = a.LearningDispatcher(self.s, self.l, fetch=lambda url, tok, body=None, timeout=5:
+                                 {"choices": [{"message": {"content": "done"}}], "timings": {}})
+        auto = self.s.add_task({"prompt": "anything", "kind": "chat"})
+        code, r = self.call(f"/devices/{wid}/task", {"prompt": "do this one"})
+        self.assertEqual(code, 201)
+        for th in d.tick():
+            th.join()
+        self.assertEqual(self.s.get(r["task"])["worker"], wid)
+        self.assertNotEqual(self.s.get(auto)["worker"], wid)
+        code, log = self.call(f"/devices/{wid}/log")
+        self.assertTrue(any(e["task"] == r["task"] and e["to"] == "completed" for e in log))
+        self.assertEqual(self.call(f"/devices/{wid}/log?after={log[-1]['at']}")[1], [])
+        # stop cancels what waits for it
+        code, r2 = self.call(f"/devices/{wid}/task", {"prompt": "never mind"})
+        self.assertEqual(self.call(f"/devices/{wid}/stop", {})[1], {"cancelled": [r2["task"]]})
+        self.assertEqual(self.call(f"/devices/{wid}/hold", {"on": False})[1]["held"], False)
+        # its own chat: one kept conversation, sent raw (no persona, no memory)
+        code, conv = self.call(f"/devices/{wid}/chat", {})
+        self.assertEqual(self.call(f"/devices/{wid}/chat", {})[1]["id"], conv["id"])
+        self.m.add("FACT", "cfg likes ramen")
+        fs = self.eng.streamer
+        code, sse = self.call(f"/chat/conversations/{conv['id']}/send", {"text": "hello device", "model": wid, "raw": True}, text=True)
+        self.assertIn("event: done", sse)
+        self.assertEqual([m["role"] for m in fs.bodies[-1]["messages"]], ["user"])
+        self.assertEqual(self.call("/devices/NOPE/hold", {})[0], 404)
+        self.assertEqual(self.call("/devices", tok=PHONE)[0], 200)
+
     def test_memory_projects_files_knobs_tests(self):
         code, m = self.call("/mind/memory", {"text": "I live in San Diego"})
         self.assertEqual((code, m["category"]), (201, "FACT"))

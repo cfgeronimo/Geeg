@@ -197,10 +197,11 @@ class LearningDispatcher(c.Dispatcher):
         started = []
         for t in self.store.next_queued(now):
             avoid = set(t["request"].get("avoid") or [])
+            held = self.learner.held      # on hold: only work cfg sends to that device by name
             free = [w for wid, w in workers.items() if wid not in busy and wid not in avoid
-                    and c.is_available(w, now) and (not t["want_worker"] or wid == t["want_worker"])]
+                    and c.is_available(w, now) and (wid == t["want_worker"] if t["want_worker"] else wid not in held)]
             req = t["request"]
-            live = [w for wid, w in workers.items() if wid not in avoid and c.is_available(w, now)]
+            live = [w for wid, w in workers.items() if wid not in avoid and wid not in held and c.is_available(w, now)]
             if req.get("biggest") and live:       # merges, plans, escalations: the strongest model, wait for it
                 top = max(model_size_b(w.get("model")) for w in live)
                 free = [w for w in free if model_size_b(w.get("model")) >= top]
