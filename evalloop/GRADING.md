@@ -82,3 +82,12 @@ The report has a **Tokens** section before Decisions. `evalbrain score` writes i
   regression rate); a try with no answer is a failure tagged "no answer" (a privacy-gate refusal is tagged safety);
   persona vs plain prompt on a fixed slice of 10 cases ("persona_ab": run again with the persona off; summary.json
   "persona_ab"); the held-out set runs every batch.
+
+## Report layout (cfg Dec 16 14:40Z, AGENTS.md rule 10)
+Verdict (one line); What we tested; per device group used (Swarm phones, N30, Laptop): Results, What got better
+(before -> after), Problems, Decisions already made, and for the swarm the phones run/dropped with reasons and one line
+per phone; Tokens; Questions and decisions for you, grouped as Models, Tests, Builds, Safety, Workflow and
+architecture, one line each with evidence, options, pick first. Plain words, no hashes.
+`python evalbrain.py report --run <run> --prev <last run>` drafts the swarm part from summary.json; the lines marked
+"(fill in)" are written after the diagnosis. Never re-run `score` on an old run after the bank or rubrics changed: it
+would rescore it against today's bank. Sample: /mnt/project-files/geeg/reports/SAMPLE_REPORT_LAYOUT.md.

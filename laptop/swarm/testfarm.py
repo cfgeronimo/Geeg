@@ -12,7 +12,7 @@ Two kinds of shard:
   python   the laptop app's tests (sandbox.py list / tests), split by file, run in Termux on the phone from a clean
            copy of that commit's laptop/ tree (~/farm/<run>, removed after).
 
-A phone is taken only when it is idle (no agent job running), cool (CPU < 70 C, battery < 40 C) and charged (>= 35%);
+A phone is taken only when it is idle (no agent job running), not hot (pause at CPU >= 85 C or battery >= 45 C, as the coordinator; a phone refused as hot waits until it is under 70 C / 40 C) and charged (>= 35%);
 while the farm has it, the coordinator gives it no jobs (C:\\Geeg\\farm\\hold.json). The live N30 is never a test
 device. A shard whose phone drops, runs hot, runs low or times out is rerun on the laptop (python; under
 C:\\Geeg\\heavy.lock) or on another phone (android: the laptop has no Android device). Green only if every shard is green.
@@ -56,7 +56,10 @@ LOCK = _NoLock()  # main() sets a heavylock.Brief: heavy.lock only for the steps
 RUNNER = f"{TEST_PKG}/androidx.test.runner.AndroidJUnitRunner"
 N30_RESULTS = f"/sdcard/Android/data/{APP_PKG}/files/farm_results.jsonl"
 SANDBOX_PORT = 8779
-MIN_BATT, MAX_CPU_C, MAX_BATT_C = 35, 70.0, 40.0
+MIN_BATT = 35
+# Same rule as coordinator.py: pause at 85 C CPU / 45 C battery, resume under 70 C / 40 C.
+MAX_CPU_C, MAX_BATT_C, COOL_CPU_C, COOL_BATT_C = 85.0, 45.0, 70.0, 40.0
+_HOT: set[str] = set()   # phones refused as hot in this process, held until cool again
 MIN_SDK = int(os.environ.get("GEEG_FARM_MIN_SDK", "28"))  # the farm build's minSdk (P4 is Android 9 = 28)
 TERMUX_HOME = "/data/data/com.termux/files/home"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -141,8 +144,14 @@ def eligible(phone: dict) -> str | None:
         return "busy"
     if (phone.get("batt_level") or 0) < MIN_BATT:
         return "low_battery"
-    if (phone.get("cpu_c") or 0) >= MAX_CPU_C or (phone.get("batt_c") or 0) >= MAX_BATT_C:
+    cpu, bat, key = phone.get("cpu_c") or 0, phone.get("batt_c") or 0, phone.get("serial") or phone.get("id")
+    if cpu >= MAX_CPU_C or bat >= MAX_BATT_C:
+        _HOT.add(key)
         return "hot"
+    if key in _HOT:
+        if cpu >= COOL_CPU_C or bat >= COOL_BATT_C:
+            return "hot"
+        _HOT.discard(key)
     return None
 
 

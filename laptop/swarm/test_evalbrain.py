@@ -82,6 +82,10 @@ class Brain(unittest.TestCase):
         dv = eb.score(self.root, "r2")["devices"]["P1"]
         self.assertIn("chat", dv["area"])
         self.assertIsNotNone(dv["first_try_pass"])
+        rep = eb.report(self.root, "r2", "r1")
+        self.assertIn("**Verdict:**", rep)
+        self.assertIn("## Questions and decisions for you", rep)
+        self.assertIn("→", rep)
         tl = eb.token_lines(self.root, "r2")
         self.assertEqual(len(tl), len(rows) - 1)            # nothing to judge in r2, so no judge line
         self.assertEqual({x["brain"] for x in tl}, {"P1"})
