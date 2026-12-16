@@ -866,7 +866,9 @@ def with_memory(msgs: list[dict], mind, text: str, recall=None, recall_good: flo
             seen = {m["text"][:80] for m in hits}
             for h in recall.search(text, 3):
                 if h["score"] >= recall_good and h["text"][:80] not in seen:
-                    hits.append({"text": h["text"][:500]})
+                    when = time.strftime("%Y-%m-%d", time.localtime(h["at"])) if h.get("at") else "undated"
+                    # said plainly where it is from: live, Claude answered "I have no record" with the right chat line in front of it
+                    hits.append({"text": f"(from a past conversation, {when}; the same thing in other words counts as a record) " + h["text"][:500]})
         except Exception:
             pass
     i = max((k for k, m in enumerate(msgs) if isinstance(m, dict) and m.get("role") == "user"), default=None)
