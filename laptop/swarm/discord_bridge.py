@@ -786,16 +786,28 @@ class App:
 # ---------------------------------------------------------------- files
 
 def load_json(p: Path, default):
-    try:
-        return json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return default
+    """The file, else its .bak (a power cut can leave the newest write half done), else `default`."""
+    for q in (p, p.with_name(p.name + ".bak")):
+        try:
+            return json.loads(q.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+    return default
 
 
 def save_json(p: Path, d) -> None:
+    """Written to the disk itself (flush + fsync) and swapped in whole; the last good copy stays as .bak."""
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
+    tmp = p.with_name(p.name + ".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        f.write(json.dumps(d, indent=1))
+        f.flush()
+        os.fsync(f.fileno())
+    try:
+        json.loads(p.read_text(encoding="utf-8"))      # only a file that still reads becomes the backup
+        os.replace(p, p.with_name(p.name + ".bak"))
+    except (OSError, ValueError):
+        pass
     os.replace(tmp, p)
 
 
@@ -908,6 +920,7 @@ class Bridge:
         chans = {k: v for k, v in chans.items() if k in LAYOUT}
         self.state.update(channels=chans, category=cat["id"])
         self.save()
+        self.find_threads(["N30"] + list(device_ids))
         for wid in ["N30"] + [w for w in device_ids if w.upper() != "N30"]:
             self.thread_for(f"dev:{wid}", "devices", self.title(wid),
                             [{"title": self.title(wid), "color": BLUE,
@@ -975,6 +988,34 @@ class Bridge:
         self.save()
         return out
 
+    def find_threads(self, device_ids: list[str]) -> int:
+        """Lost state (a power cut): the device threads already in the forum are found again by name ("P3 · ...",
+        or the older "P3 log ..."), so nothing is made twice."""
+        forum = self.ch("devices")
+        known = self.state.setdefault("threads", {})
+        if not forum:
+            return 0
+        found = []
+        try:
+            act = self.dc.call("GET", f"/guilds/{self.cfg['guild_id']}/threads/active") or {}
+            found += [t for t in act.get("threads") or [] if t.get("parent_id") == forum]
+            arc = self.dc.call("GET", f"/channels/{forum}/threads/archived/public?limit=100") or {}
+            found += arc.get("threads") or []
+        except HttpError:
+            return 0
+        n = 0
+        for wid in device_ids:
+            key = f"dev:{wid}"
+            if known.get(key):
+                continue
+            t = next((t for t in found if re.match(rf"^{re.escape(wid)}( ·| log\b)", t.get("name") or "")), None)
+            if t:
+                known[key] = t["id"]
+                self.state.setdefault("thread_titles", {})[t["id"]] = t["name"]
+                n += 1
+        self.save()
+        return n
+
     def thread_for(self, key: str, forum: str, title: str, first: list[dict] | None = None) -> str | None:
         """A forum post (a thread) kept by key: made once with a first card, found again by its id after that."""
         threads_ = self.state.setdefault("threads", {})
@@ -1011,6 +1052,16 @@ class Bridge:
         row, age = last_trace_row()
         msgs = {"health": [health_embed(row, up, age, tokens)], "board": [board_embed(devices)]}
         ids = self.state.setdefault("panel", {})
+        if not ids.get("health") or not ids.get("board"):      # lost state: the pinned cards are found again
+            try:
+                for m in self.dc.call("GET", f"/channels/{chan}/pins") or []:
+                    t = ((m.get("embeds") or [{}])[0].get("title") or "")
+                    if t.startswith("🖥️ Laptop") and not ids.get("health"):
+                        ids["health"] = m["id"]
+                    elif t.startswith("📟 Devices") and not ids.get("board"):
+                        ids["board"] = m["id"]
+            except HttpError:
+                pass
         for key, embeds in msgs.items():
             if ids.get(key):
                 try:

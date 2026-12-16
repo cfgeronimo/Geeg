@@ -206,6 +206,7 @@ class FakeDiscord:
 
     def __init__(self):
         self.channels, self.messages, self.calls, self.n, self.limited, self.threads = [], {}, [], 100, False, []
+        self.pins = set()
 
     def nid(self):
         self.n += 1
@@ -223,6 +224,8 @@ class FakeDiscord:
         p = path.split("?")[0].strip("/").split("/")
         if p == ["users", "@me"]:
             out = {"id": "999"}
+        elif p[0] == "guilds" and p[2] == "threads":
+            out = {"threads": [t for t in self.threads if not t.get("archived")]}
         elif p[0] == "guilds" and p[2] == "channels":
             if method == "GET":
                 out = self.channels
@@ -236,6 +239,8 @@ class FakeDiscord:
             c = next(c for c in self.channels + self.threads if c["id"] == p[1])
             c.update(body or {})
             out = c
+        elif p[0] == "channels" and p[2] == "threads" and method == "GET":
+            out = {"threads": [t for t in self.threads if t.get("archived") and t["parent_id"] == p[1]]}
         elif p[0] == "channels" and p[2] == "threads":
             tid = self.nid()
             out = {"id": tid, "name": body["name"], "parent_id": p[1], "type": 11}
@@ -262,7 +267,11 @@ class FakeDiscord:
                 self.messages[p[1]] = [m for m in msgs if m["id"] != p[3]]
                 return 204, {}, b""
         elif p[0] == "channels" and p[2] == "pins":
-            return 204, {}, b""
+            if method == "GET":
+                out = [m for m in self.messages.get(p[1], []) if m["id"] in self.pins]
+            else:
+                self.pins.add(p[3])
+                return 204, {}, b""
         return 200, {}, json.dumps(out).encode()
 
     def say(self, chan, text, author="42"):
@@ -505,6 +514,18 @@ class BridgeTest(unittest.TestCase):
         self.assertGreater(self.b.state["retitle_after"], time.time())
         self.assertEqual(self.b.retitle([{"id": "P1", "model": "x"}]), [])      # waits its turn without calling
 
+    def test_lost_state_finds_the_same_threads_and_cards(self):
+        before = dict(self.b.state["threads"])
+        self.b.panel()
+        panel = dict(self.b.state["panel"])
+        n = len(self.dc.threads)
+        self.b.state = {"channels": {}}      # the state file came back empty after a cut
+        self.b.setup(self.ids)
+        self.assertEqual(len(self.dc.threads), n)      # no thread made twice
+        self.assertEqual(self.b.state["threads"], before)
+        self.b.panel()
+        self.assertEqual(self.b.state["panel"], panel)
+
     def test_rate_limit_is_waited_out(self):
         self.dc.limited = True
         self.b.dc.post(self.b.ch("geeg-dev"), "hello")
@@ -605,6 +626,15 @@ class AlwaysOn(unittest.TestCase):
         self.assertIn("MINUTE", got[0])
         self.assertIn("ONLOGON", got[1])
         self.assertTrue(got[0][got[0].index("/TR") + 1].endswith('discord_bridge.py" run'))
+
+    def test_state_survives_a_cut_write(self):
+        p = Path(tempfile.mkdtemp()) / "s.json"
+        d.save_json(p, {"a": 1})
+        d.save_json(p, {"a": 2})
+        p.write_text('{"a": 3, "chan', encoding="utf-8")      # what a power cut mid-write leaves
+        self.assertEqual(d.load_json(p, {}), {"a": 1})          # the .bak: the last good copy before the newest
+        d.save_json(p, {"a": 4})                                # a broken file never becomes the backup
+        self.assertEqual(d.load_json(p.with_name("s.json.bak"), {}), {"a": 1})
 
     def test_log_file_is_kept_small(self):
         p = Path(tempfile.mkdtemp()) / "logs" / "b.log"
