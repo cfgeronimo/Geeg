@@ -32,7 +32,11 @@ data class MemoryItem(
     val uses: Int = 0,
     val updated: Long = at,
     val source: String = SOURCE_CFG,
+    /** When a newer item on the same subject replaced this one (0 = still current). Kept, never sent to the model. */
+    val superseded: Long = 0,
 ) {
+    val current: Boolean get() = superseded == 0L
+
     /** True for what cfg said directly; the rest is Geeg's or the laptop's own note and less sure. */
     val fromCfg: Boolean get() = source == SOURCE_CFG || source == SOURCE_SEED
 
@@ -58,6 +62,25 @@ interface MemoryStore {
     /** Adds the laptop's use counts ([id] to how often it used the item) before the next clean-up. */
     fun addUses(counts: Map<Long, Int>) = counts.forEach { (id, n) -> repeat(n.coerceIn(0, 50)) { used(listOf(id)) } }
     fun all(): List<MemoryItem>
+
+    /** The items the model may see: everything not replaced by a newer item ([MemoryItem.superseded]). */
+    fun current(): List<MemoryItem> = all().filter { it.current }
+
+    /** Marks [id] as replaced at [at]; it stays in the store (and on the Memory screen), but never reaches the model. */
+    fun supersede(id: Long, at: Long) {}
+
+    /**
+     * Adds an item and retires older current items it replaces (Mem0's ADD/UPDATE idea): same
+     * category and exactly the same subject ([Supersede.subject]), e.g. "water the plants every 4
+     * days" replaces "… every 3 days". Two items with different subjects ("Sam from work's
+     * birthday" and "Sam my cousin's birthday") are both kept. Returns the new id.
+     */
+    fun addReplacing(category: MemoryCategory, text: String, at: Long, noteId: Long? = null): Long {
+        val replaced = Supersede.replaced(current(), category, text)
+        val id = add(category, text, at, noteId)
+        replaced.forEach { supersede(it.id, at) }
+        return id
+    }
     fun used(ids: Collection<Long>)
     fun forgetNote(noteId: Long)
     /** Removes one item. Only Geeg's own lessons are removed without asking (by [Reflection]). */
@@ -66,13 +89,13 @@ interface MemoryStore {
     fun update(id: Long, category: MemoryCategory, text: String)
 
     fun list(category: MemoryCategory, limit: Int = 5): List<MemoryItem> =
-        all().filter { it.category == category }.sortedByDescending { it.at }.take(limit)
+        current().filter { it.category == category }.sortedByDescending { it.at }.take(limit)
 
     /** Keyword match ranked by overlap, then category, then how recent it is, then how often it was used. */
     fun search(query: String, limit: Int = 3, categories: Set<MemoryCategory>? = null): List<MemoryItem> {
         val words = MemoryText.words(query)
         if (words.isEmpty()) return emptyList()
-        return all()
+        return current()
             .filter { categories == null || it.category in categories }
             .map { it to MemoryText.words(it.text).count { w -> w in words } }
             .filter { it.second > 0 }
@@ -89,7 +112,7 @@ interface MemoryStore {
 
     /** Core memory (Letta's idea): the few things about cfg that always go to the model. */
     fun core(limit: Int = 3): List<MemoryItem> =
-        all().filter { it.category in CORE && isAboutCfg(it.text) }
+        current().filter { it.category in CORE && isAboutCfg(it.text) }
             .sortedWith(compareByDescending<MemoryItem> { it.importance }.thenByDescending { it.uses }.thenByDescending { it.at })
             .take(limit)
 
@@ -104,6 +127,30 @@ interface MemoryStore {
         val CORE = setOf(MemoryCategory.FACT, MemoryCategory.PERSON, MemoryCategory.PREFERENCE)
         const val CORE_CHARS = 200
         val ORDERS = Regex("""\b(workflow|after every|after each|step \d|steps?:|you must|you should always|instructions?|checklist|template)\b|^[A-Z][\w ]{2,30}: (here|this) is\b""", RegexOption.IGNORE_CASE)
+    }
+}
+
+/**
+ * When a new item replaces an old one. The subject is the words before the first "is / are / was /
+ * every / costs / lives / works" (small words like "my" and "the" left out); the rest is the value.
+ * Only an exact subject match in the same category replaces, so a guess never retires a fact.
+ */
+object Supersede {
+    private val VERB = Regex("""\b(is|are|was|were|every|costs?|lives|works)\b""", RegexOption.IGNORE_CASE)
+    private val SMALL = setOf("my", "the", "a", "an", "our", "i", "that", "remember", "note")
+
+    fun subject(text: String): Set<String>? {
+        val m = VERB.find(text) ?: return null
+        val value = text.substring(m.range.last + 1).trim()
+        if (value.isEmpty()) return null
+        val words = text.substring(0, m.range.first).lowercase().replace(Regex("[^\\p{L}\\p{N}' ]"), " ")
+            .split(' ').map { it.trim('\'') }.filter { it.isNotEmpty() && it !in SMALL }
+        return words.toSet().takeIf { it.isNotEmpty() && words.size <= 6 }
+    }
+
+    fun replaced(items: List<MemoryItem>, category: MemoryCategory, text: String): List<MemoryItem> {
+        val key = subject(text) ?: return emptyList()
+        return items.filter { it.current && it.category == category && !it.text.equals(text, ignoreCase = true) && subject(it.text) == key }
     }
 }
 
@@ -158,6 +205,9 @@ class MemoryItems : MemoryStore {
     override fun update(id: Long, category: MemoryCategory, text: String) {
         items.replaceAll { (m, n) -> (if (m.id == id) m.copy(category = category, text = text, updated = now()) else m) to n }
     }
+    override fun supersede(id: Long, at: Long) {
+        items.replaceAll { (m, n) -> (if (m.id == id) m.copy(superseded = at) else m) to n }
+    }
 }
 
 /**
@@ -166,7 +216,7 @@ class MemoryItems : MemoryStore {
  */
 class FiledNotes(private val notes: NotesStore, private val memory: MemoryStore, private val forgotten: Forgotten? = null) : NotesStore {
     override fun add(text: String, at: Long): Long =
-        notes.add(text, at).also { id -> runCatching { memory.add(MemoryText.categorize(text), text, at, id) } }
+        notes.add(text, at).also { id -> runCatching { memory.addReplacing(MemoryText.categorize(text), text, at, id) } }
     override fun search(query: String, limit: Int) = notes.search(query, limit)
     override fun recent(limit: Int) = notes.recent(limit)
     override fun delete(id: Long): Boolean {
@@ -208,13 +258,13 @@ class SqliteMemory(
     private val existing: NotesStore?,
     /** The starter pack by version; each database version adds one pack. */
     private val seed: (Int) -> List<Pair<MemoryCategory, String>> = { Seed.load(context, it) },
-) : SQLiteOpenHelper(context, "geeg_memory.db", null, 4), MemoryStore {
+) : SQLiteOpenHelper(context, "geeg_memory.db", null, 5), MemoryStore {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE memory (id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL, text TEXT NOT NULL, " +
                 "at INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, note_id INTEGER, source TEXT NOT NULL DEFAULT 'cfg', " +
-                "updated INTEGER NOT NULL DEFAULT 0)",
+                "updated INTEGER NOT NULL DEFAULT 0, superseded INTEGER NOT NULL DEFAULT 0)",
         )
         runCatching { existing?.recent(Int.MAX_VALUE) }.getOrNull().orEmpty().forEach { note: Note ->
             db.insert("memory", null, row(MemoryText.categorize(note.text), note.text, note.savedAt, note.id))
@@ -223,7 +273,12 @@ class SqliteMemory(
         addSeed(db, 2)
     }
 
-    /** Keeps every row: v2 added the source column and pack 1, v3 pack 2, v4 the edit time (0 = never edited). */
+    /**
+     * Keeps every row: v2 added the source column and pack 1, v3 pack 2, v4 the edit time (0 = never
+     * edited), v5 the superseded time (0 = current) and a tidy-up: an exact repeat of another item
+     * (same category and text, case and punctuation aside) is marked superseded, never deleted; cfg's
+     * own copy is kept over a seed or laptop copy, else the oldest.
+     */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             db.execSQL("ALTER TABLE memory ADD COLUMN source TEXT NOT NULL DEFAULT 'cfg'")
@@ -235,7 +290,26 @@ class SqliteMemory(
             // Lessons were always Geeg's own notes; until now they were filed as cfg's.
             db.execSQL("UPDATE memory SET source = 'geeg' WHERE category = 'LESSON' AND source = 'cfg'")
         }
+        if (oldVersion < 5) {
+            db.execSQL("ALTER TABLE memory ADD COLUMN superseded INTEGER NOT NULL DEFAULT 0")
+            tidy(db)
+        }
     }
+
+    /** The v5 tidy-up; the count goes to files/memory_tidy.log (ids only, never text). */
+    private fun tidy(db: SQLiteDatabase) {
+        val rows = db.rawQuery("SELECT id, category, text, source, at FROM memory", null).use { c ->
+            buildList { while (c.moveToNext()) add(TidyRow(c.getLong(0), c.getString(1), c.getString(2), c.getString(3) ?: "cfg", c.getLong(4))) }
+        }
+        val repeats = MemoryTidy.repeats(rows)
+        val now = System.currentTimeMillis()
+        repeats.forEach { db.execSQL("UPDATE memory SET superseded = $now WHERE id = ${it}") }
+        runCatching {
+            java.io.File(logDir, "memory_tidy.log").appendText("$now v5 tidy: ${rows.size} items, ${repeats.size} exact repeats marked superseded: ids ${repeats.joinToString(",")}\n")
+        }
+    }
+
+    private val logDir: java.io.File = context.filesDir
 
     private fun addSeed(db: SQLiteDatabase, version: Int) {
         val at = System.currentTimeMillis()
@@ -263,12 +337,12 @@ class SqliteMemory(
     }
 
     override fun all(): List<MemoryItem> =
-        readableDatabase.rawQuery("SELECT id, category, text, at, uses, updated, source FROM memory", null).use { c ->
+        readableDatabase.rawQuery("SELECT id, category, text, at, uses, updated, source, superseded FROM memory", null).use { c ->
             buildList {
                 while (c.moveToNext()) {
                     val category = runCatching { MemoryCategory.valueOf(c.getString(1)) }.getOrDefault(MemoryCategory.NOTE)
                     val at = c.getLong(3)
-                    add(MemoryItem(c.getLong(0), category, c.getString(2), at, c.getInt(4), c.getLong(5).takeIf { it > 0 } ?: at, c.getString(6) ?: MemoryItem.SOURCE_CFG))
+                    add(MemoryItem(c.getLong(0), category, c.getString(2), at, c.getInt(4), c.getLong(5).takeIf { it > 0 } ?: at, c.getString(6) ?: MemoryItem.SOURCE_CFG, c.getLong(7)))
                 }
             }
         }
@@ -286,6 +360,10 @@ class SqliteMemory(
         writableDatabase.delete("memory", "id = ?", arrayOf(id.toString()))
     }
 
+    override fun supersede(id: Long, at: Long) {
+        writableDatabase.execSQL("UPDATE memory SET superseded = $at WHERE id = $id")
+    }
+
     override fun update(id: Long, category: MemoryCategory, text: String) {
         writableDatabase.update(
             "memory",
@@ -294,4 +372,19 @@ class SqliteMemory(
             arrayOf(id.toString()),
         )
     }
+}
+
+/** One row as the v5 tidy-up reads it. */
+data class TidyRow(val id: Long, val category: String, val text: String, val source: String, val at: Long)
+
+object MemoryTidy {
+    private fun norm(text: String) = text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+
+    /** Ids to mark superseded: every exact repeat but one per (category, text). cfg's copy wins, then the oldest. */
+    fun repeats(rows: List<TidyRow>): List<Long> = rows.groupBy { it.category to norm(it.text) }.values
+        .filter { it.size > 1 }
+        .flatMap { same ->
+            val keep = same.sortedWith(compareBy<TidyRow> { if (it.source == MemoryItem.SOURCE_CFG) 0 else 1 }.thenBy { it.at }.thenBy { it.id }).first()
+            same.filter { it.id != keep.id }.map { it.id }
+        }
 }

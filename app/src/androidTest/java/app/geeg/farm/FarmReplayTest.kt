@@ -98,6 +98,7 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
                     val turns = case.optJSONArray("turns")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: listOf(say)
                     val talk = ArrayList<ChatMessage>()
                     val answers = ArrayList<String>()
+                    turnMs.clear()
                     for (turn in turns) {
                         // "[new chat]": a fresh conversation (new chat id, no earlier turns in the prompt)
                         // with the memory store kept, so recall is tested from memory, not from the chat.
@@ -107,11 +108,13 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
                             continue
                         }
                         talk += user(turn)
+                        val turnStart = System.nanoTime()
                         val answer = when (val r = runBlocking { app.container.chatSend(talk, Provider.ON_PHONE) }) {
                             is RouteResult.Answered -> r.text
                             else -> "[no answer: $r]"
                         }
                         answers += answer
+                        turnMs += (System.nanoTime() - turnStart) / 1_000_000
                         talk += ChatMessage(ChatMessage.Role.ASSISTANT, answer)
                     }
                     answers.joinToString("\n---\n")
@@ -135,11 +138,23 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
                             JSONObject().put("prompt", t[0] - tokensBefore[0]).put("reused", t[1] - tokensBefore[1])
                                 .put("written", t[2] - tokensBefore[2]).put("answers", t[3] - tokensBefore[3])
                         })
+                        .apply {
+                            if (turnMs.isNotEmpty()) put("turn_ms", org.json.JSONArray(turnMs))
+                            // Speed cases: "limit_ms" is the N30's target for the last turn. Worker phones are
+                            // slower, so it is recorded, never failed here; the batch report compares.
+                            if (case.has("limit_ms")) {
+                                val last = turnMs.lastOrNull() ?: ms
+                                put("limit_ms", case.getLong("limit_ms")).put("over_limit", last > case.getLong("limit_ms"))
+                            }
+                        }
                         .put("device", android.os.Build.MODEL).apply { Farm.modelFile?.let { put("model", it) } }.toString() + "\n",
                 )
             }
         }
     }
+
+    /** How long each answered turn of a chat case took, in order (speed cases read the last one). */
+    private val turnMs = ArrayList<Long>()
 
     private fun check(kind: String, expect: JSONObject, got: String) {
         fun list(key: String) = expect.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()

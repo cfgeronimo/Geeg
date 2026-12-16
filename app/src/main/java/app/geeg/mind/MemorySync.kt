@@ -141,6 +141,8 @@ class MemorySync(
         .put("category", item.category.name).put("text", item.text.take(MAX_TEXT))
         .put("source", "n30").put("pinned", false)
         .put("created", item.at / 1000).put("updated", item.updated / 1000).put("origin", item.source)
+        // Replaced by a newer item: the laptop shows it as superseded, not deleted.
+        .apply { if (!item.current) put("superseded", item.superseded / 1000) }
 
     private fun forget(seq: Long, id: Long, v: Int) =
         JSONObject().put("seq", seq).put("op", FORGET).put("id", id.toString()).put("v", v)
@@ -232,7 +234,10 @@ class MemorySync(
         val AUTO_ACCEPT = setOf(MemoryCategory.LESSON, MemoryCategory.DOC, MemoryCategory.SCRIPT, MemoryCategory.NOTE)
 
         /** What counts as a change: the category and the words. Use counts and times do not. */
-        fun hashOf(item: MemoryItem): Int = 31 * item.category.name.hashCode() + item.text.hashCode()
+        fun hashOf(item: MemoryItem): Int = (31 * item.category.name.hashCode() + item.text.hashCode()).let { h ->
+            // Unchanged for current items, so the upgrade doesn't make every item look edited.
+            if (item.current) h else 31 * h + item.superseded.hashCode()
+        }
     }
 }
 
