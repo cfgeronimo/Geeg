@@ -110,8 +110,11 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
        from the last batch and the biggest spenders with ideas to cut them. Where a number can't be
        measured, write "not measured" and why.
      - **Questions and decisions for you:** every open question from the device sections, grouped
-       under **Models**, **Tests**, **Builds** and **Safety** (leave out empty groups). One line
-       each: the question, 2 to 4 options, the pick first. Mark anything that needs cfg's hands at a
+       under **Models**, **Tests**, **Builds**, **Safety** and **Workflow and architecture** (leave
+       out empty groups). One line each: the question, 2 to 4 options, the pick first.
+       **Workflow and architecture** (cfg, 6:42 AM PT) holds the questions the run raises about the
+       models' efficiency: how work splits between the phones, the N30 and the laptop, routing,
+       memory use, speed and tokens. Each line also gives the evidence from the run. Mark anything that needs cfg's hands at a
        device with [cfg] and name the device. Nothing in this section appears only higher up.
    - The next batch waits on large decisions until cfg answers: a model swap, a download, dropping
      a phone for good, hardware, or a change in what gets tested. Small choices stay with the owner.
