@@ -81,6 +81,7 @@ fun SettingsRoute(viewModel: SettingsViewModel, onBack: () -> Unit) {
         onProjectsMemory = viewModel::setProjectsMemory,
         wakeWord = wakeWordSwitch(),
         onLaptopHandoff = viewModel::setLaptopHandoff,
+        onMemorySync = viewModel::setMemorySync,
         onSaveLaptopLink = viewModel::saveLaptopLink,
         onUnlinkLaptop = viewModel::unlinkLaptop,
     )
@@ -148,6 +149,7 @@ fun SettingsScreen(
     /** The wake word's state and switch; no card when null (tests, previews). */
     wakeWord: Pair<Boolean, (Boolean) -> Unit>? = null,
     onLaptopHandoff: (Boolean) -> Unit = {},
+    onMemorySync: (Boolean) -> Unit = {},
     onSaveLaptopLink: (String, String) -> Unit = { _, _ -> },
     onUnlinkLaptop: () -> Unit = {},
 ) {
@@ -187,6 +189,7 @@ fun SettingsScreen(
                 SwitchCard(R.string.wake_title, R.string.wake_detail, on, onChange)
             }
             SwitchCard(R.string.laptop_handoff_title, R.string.laptop_handoff_detail, state.laptopHandoff, onLaptopHandoff)
+            SwitchCard(R.string.memory_sync_title, R.string.memory_sync_detail, state.memorySync, onMemorySync)
             LaptopLinkCard(state.laptopUrl, state.laptopState, onSaveLaptopLink, onUnlinkLaptop)
             state.cards.forEach { card ->
                 ProviderCardView(
