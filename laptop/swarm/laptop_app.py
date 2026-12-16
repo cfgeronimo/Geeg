@@ -805,7 +805,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             if model == "geeg-auto" and helm is not None and helm.ready():
                 # Claude at the helm (cfg, 2026-12-16): the N30's hand-offs go to it first, local models are the fallback
                 try:
-                    r = helm.complete(with_persona(msgs, vault))
+                    r = helm.complete(with_persona(msgs, vault), max(mt, 1024))
                     v = {"id": "h0", "state": "completed", "progress": "completed", "worker": "Claude",
                          "text": r["text"], "error": None, "final": True, "helm_model": r["model"]}
                 except Exception as e:
@@ -947,7 +947,8 @@ def main() -> int:
     vault.teach_sink = lambda t: mind.add("LESSON", t, source="teach")
     vault.lesson_source = lambda: [m["text"] for m in mind.list("LESSON", limit=30)]
     tests = TestRunner(store, learner, exps, mind)
-    helm = Helm(lambda: mind.setting("helm", {}), lambda d: mind.set_setting("helm", d))
+    helm = Helm(lambda: mind.setting("helm", {}), lambda d: mind.set_setting("helm", d),
+                keyfile=Path(os.environ.get("GEEG_KEYS") or c.GEEG_ROOT / "keys.json"))
     engine = ChatEngine(mind, vault, learner, store, classify, helm=helm)
     print(f"experiments seeded: {exps.seed(HERE / 'experiments-seed.json')}")
     print(f"storage: {vault.usage()}")

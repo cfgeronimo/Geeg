@@ -72,7 +72,8 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
             if method == "POST":
                 if not h.gate(False):      # switching the brain is cfg's call, from the Desktop only
                     return
-                return send(200, helm.set(b.get("on") if "on" in b else None, b.get("model"), b.get("args")))
+                return send(200, helm.set(b.get("on") if "on" in b else None, b.get("model"),
+                                           str(b["key"]) if isinstance(b.get("key"), str) else None))
             return send(200, helm.status())
 
         # ---------- devices: what each one is doing, its log, hold, steer, its own chat ----------

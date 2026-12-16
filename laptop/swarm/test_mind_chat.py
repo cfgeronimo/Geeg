@@ -3,6 +3,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -280,64 +281,66 @@ class HttpTest(unittest.TestCase):
 
 
 class FakeClaude:
-    """Stands in for `claude -p`: prints stream-json lines like the real command."""
+    """Stands in for Anthropic's streaming API: yields SSE lines, or raises like a refused request."""
 
-    def __init__(self, lines, code=0):
-        self.lines, self.code, self.calls = lines, code, []
+    def __init__(self, texts=(), error=None):
+        self.texts, self.error, self.bodies, self.keys = texts, error, [], []
 
-    def __call__(self, cmd, **kw):
-        import io
-        self.calls.append(cmd)
-        outer = self
-
-        class P:
-            stdin = io.StringIO()
-            stdout = io.StringIO("\n".join(json.dumps(x) for x in outer.lines) + "\n")
-            stderr = io.StringIO("")
-            returncode = outer.code
-
-            def wait(self, timeout=None):
-                return outer.code
-
-            def kill(self):
-                pass
-        P.stdin.close = lambda: None
-        self.proc = P()
-        return self.proc
+    def __call__(self, key, body, timeout):
+        import contextlib
+        self.keys.append(key)
+        self.bodies.append(body)
+        if self.error:
+            raise self.error
+        lines = [b"event: content_block_delta", *[("data: " + json.dumps(
+            {"type": "content_block_delta", "delta": {"type": "text_delta", "text": t}})).encode() for t in self.texts],
+            b'data: {"type": "message_stop"}']
+        return contextlib.nullcontext(iter(lines))
 
 
-def delta(t):
-    return {"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": t}}}
+def refused(code, msg):
+    import io
+    return urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(json.dumps({"error": {"message": msg}}).encode()))
 
 
 class HelmTest(unittest.TestCase):
-    def make(self, fake, on=True):
+    def make(self, fake, on=True, key="sk-ant-test-0000000000001234"):
         from helm import Helm
         box = {"on": on}
-        return Helm(lambda: box, box.update, popen=fake, which=lambda n: "/usr/bin/claude"), box
+        kf = Path(tempfile.mkdtemp()) / "keys.json"
+        h = Helm(lambda: box, box.update, keyfile=kf, opener=fake)
+        if key:
+            h.set(key=key)
+        return h, box
 
-    def test_streams_an_answer_and_sends_persona_as_system_prompt(self):
-        fake = FakeClaude([delta("Hi "), delta("los"), {"type": "result", "is_error": False, "result": "Hi los"}])
+    def test_streams_an_answer_with_persona_as_system(self):
+        fake = FakeClaude(["Hi ", "los"])
         h, _ = self.make(fake)
         got = []
-        r = h.stream([{"role": "system", "content": "You are Geeg."}, {"role": "user", "content": "a"},
-                      {"role": "assistant", "content": "b"}, {"role": "user", "content": "hello"}], got.append)
+        r = h.stream([{"role": "system", "content": "You are Geeg."}, {"role": "system", "content": "Keep in mind: x"},
+                      {"role": "assistant", "content": "stray"}, {"role": "user", "content": "a"},
+                      {"role": "user", "content": "hello"}], got.append)
         self.assertEqual((r["text"], "".join(got), r["model"]), ("Hi los", "Hi los", "claude-opus-5-5"))
-        cmd = fake.calls[0]
-        self.assertEqual(cmd[cmd.index("--model") + 1], "claude-opus-5-5")
-        self.assertEqual(cmd[cmd.index("--system-prompt") + 1], "You are Geeg.")
-        self.assertIn("cfg: a", fake.proc.stdin.getvalue())
-        self.assertTrue(fake.proc.stdin.getvalue().endswith("hello"))
+        body = fake.bodies[0]
+        self.assertEqual(body["system"], "You are Geeg.\n\nKeep in mind: x")
+        self.assertEqual(body["messages"], [{"role": "user", "content": "a\n\nhello"}])
+        self.assertTrue(body["stream"])
+        st = h.status()
+        self.assertEqual((st["key_set"], st["key_end"]), (True, "1234"))
+        self.assertNotIn("sk-ant", json.dumps(st))
 
-    def test_an_error_rests_the_helm_so_local_models_answer(self):
+    def test_no_key_or_an_error_leaves_local_models_in_charge(self):
         from helm import HelmError
-        h, _ = self.make(FakeClaude([{"type": "result", "is_error": True, "result": "Usage limit reached"}], 1))
+        nokey, _ = self.make(FakeClaude(["x"]), key=None)
+        with mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": ""}):
+            self.assertFalse(nokey.ready())
+        h, _ = self.make(FakeClaude(error=refused(429, "credit balance is too low")))
         with self.assertRaises(HelmError):
             h.complete([{"role": "user", "content": "x"}])
         self.assertFalse(h.ready())
-        self.assertIn("Usage limit", h.status()["last_error"])
-        self.assertEqual(h.set(on=True)["ready"], True)      # switching it on again tries straight away
-        off, _ = self.make(FakeClaude([]), on=False)
+        self.assertIn("credit balance", h.status()["last_error"])
+        self.assertTrue(h.set(on=True)["ready"])      # switching it on again tries straight away
+        off, _ = self.make(FakeClaude(["x"]), on=False)
         self.assertFalse(off.ready())
 
     def test_chat_uses_the_helm_for_auto_and_falls_back(self):
@@ -345,7 +348,7 @@ class HelmTest(unittest.TestCase):
         root = tempfile.mkdtemp()
         m = Mind(root)
         fs = FakeStream("", "local answer")
-        h, _ = self.make(FakeClaude([delta("from Claude"), {"type": "result", "is_error": False, "result": "from Claude"}]))
+        h, _ = self.make(FakeClaude(["from ", "Claude"]))
         e = ChatEngine(m, Vault(root), l, s, a.classify, post=FakeFetch(), streamer=fs, helm=h)
         cid = m.new_conversation()["id"]
         meta = e.turn(cid, "what is 2+2?", {}, lambda ev, d: None)
@@ -354,11 +357,16 @@ class HelmTest(unittest.TestCase):
         self.assertEqual(fs.bodies, [])
         meta = e.turn(cid, "and on a phone?", {"model": "P5"}, lambda ev, d: None)      # a named device skips the helm
         self.assertEqual(meta["worker"], "P5")
-        h.popen = FakeClaude([{"type": "result", "is_error": True, "result": "limit"}], 1)
+        h.opener = FakeClaude(error=refused(429, "limit"))
         evs = []
         meta = e.turn(cid, "again?", {}, lambda ev, d: evs.append((ev, d)))
         self.assertNotEqual(meta["worker"], "Claude")
         self.assertIn("limit", meta["helm_error"])
+        h.set(on=True)
+        h.opener = FakeClaude(["picked by name"])
+        self.assertEqual(e.turn(cid, "you there?", {"model": "helm"}, lambda ev, d: None)["worker"], "Claude")
+        h.set(on=False)
+        self.assertIn("switch it on", e.turn(cid, "still?", {"model": "helm"}, lambda ev, d: None)["error"])
         self.assertEqual(m.conversation(cid)["messages"][-1]["content"], "local answer")
 
 

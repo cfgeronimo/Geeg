@@ -289,13 +289,20 @@ class ChatEngine:
         meta = {"kind": kind, "thinking": think, **used}
         try:
             helmed = False
-            if want == "auto" and not raw and self.helm is not None and self.helm.ready():
+            if want == "helm" and (self.helm is None or not self.helm.ready()):
+                st = self.helm.status() if self.helm else {}
+                raise RuntimeError("Claude isn't ready: " + (st.get("last_error") or (
+                    "add an Anthropic API key in Settings" if not st.get("key_set") else "switch it on in Settings")))
+            if want in ("auto", "helm") and not raw and self.helm is not None and self.helm.ready():
                 emit("step", {"text": "Thinking", "worker": "Claude", "model": self.helm.conf()["model"]})
                 try:
-                    r = self.helm.stream(msgs, lambda s: (answer.append(s), emit("token", {"text": s})), stop)
+                    r = self.helm.stream(msgs, lambda s: (answer.append(s), emit("token", {"text": s})), stop,
+                                         int(opts.get("max_tokens") or 2000))
                     meta.update(model=r["model"], worker="Claude", helm=True)
                     helmed = True
-                except Exception as e:      # usage limit, not signed in, CLI changed: the local models take over
+                except Exception as e:      # no credit, bad key, network: the local models take over
+                    if want == "helm":
+                        raise RuntimeError(str(e)) from e
                     del answer[:]
                     emit("step", {"text": "Claude isn't available, using the laptop's own model"})
                     meta["helm_error"] = str(e)[:200]
