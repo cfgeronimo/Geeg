@@ -824,6 +824,18 @@ def main() -> int:
     threading.Thread(target=loop, args=(lambda: vitals_once(store), VITALS_EVERY_S, stop), daemon=True).start()
     threading.Thread(target=loop, args=(lambda: battery_once(store), BATTERY_EVERY_S, stop), daemon=True).start()
     threading.Thread(target=loop, args=(disp.tick, 1, stop), daemon=True).start()
+    if os.environ.get("GEEG_USB_LOG", "1") == "1":  # per minute: phones on USB (drops/returns) and charge draw
+        import charging
+        import provision
+
+        def _adb(serial, *args):
+            cmd = [str(provision.ADB)] + (["-s", serial] if serial else []) + list(args)
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=20,
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        watch = charging.UsbWatch()
+        threading.Thread(target=loop, args=(lambda: charging.once(
+            {w["id"]: w for w in load_worker_files() if w.get("serial")}, _adb, watch,
+            log=lambda m: print(time.strftime("%FT%T"), m, flush=True)), 60, stop), daemon=True).start()
     hub = AgentHub(store.db, store.lock, lambda: store.workers(with_token=True), other_busy=store.busy_workers,
                    workmem_path=os.environ.get("GEEG_SWARM_DB") or GEEG_ROOT / "swarm.db")
     hub_ref["hub"] = hub
