@@ -520,10 +520,16 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
                 if case.get("tests") and got else None
             fixed, cause = evalbrain.fixed(case, got, tests_ok, r.get("actions"))
             lim = case.get("limit_ms") or PHONE_LIMIT_MS.get((pid, case.get("area")))
-            if lim and (r.get("ms") or 0) > lim and fixed != "fail":
+            timed, note = r.get("ms"), None
+            if case.get("limit_ms") and case.get("limit_on") == "first_word":  # the limit is on the first word
+                timed = r.get("first_token_ms")
+                if timed is None:
+                    lim, note = None, "limit on first word not applied: no first_token_ms"
+            if lim and (timed or 0) > lim and fixed != "fail":
                 fixed, cause = "fail", "slow"
             rows.append({"case": item["_case"], "trial": item["_trial"], "phone": pid, "answer": got or None,
                          **({"persona": False} if item.get("_persona") is False else {}),
+                         **({"note": note} if note else {}),
                          "ms": r.get("ms"), "fixed": fixed, "cause": cause or None, "error": err,
                          "model": model.name[:-5] if model.name.endswith(".gguf") else model.name,
                          "device": devices.get(pid, pid), "route": r.get("route"),

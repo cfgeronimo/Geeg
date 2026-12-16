@@ -327,3 +327,29 @@ class PersonaAndGapsTest(EvalAppTest):
         self.go(api)
         gaps = [r for r in self.rows() if r["cause"] == "no answer"]
         self.assertTrue(gaps and all(r["fixed"] == "fail" and r["error"].startswith("no answer") for r in gaps))
+
+
+class FirstWordLimitTest(EvalAppTest):
+    def setUp(self):
+        super().setUp()
+        bank = [dict(c) for c in BANK]
+        bank[3].update(limit_ms=3000, limit_on="first_word")       # tasks-d01
+        (self.root / "bank" / "all.jsonl").write_text("".join(json.dumps(c) + "\n" for c in bank))
+
+    def test_limit_on_first_word(self):
+        class A(Api):
+            def results(self, ph):
+                return [dict(r, ms=9000, first_token_ms=800) for r in super().results(ph)]
+        self.go(A())
+        r = next(r for r in self.rows() if r["case"] == "tasks-d01")
+        self.assertEqual((r["fixed"], r["cause"]), ("pass", None))
+
+    def test_no_first_word_time_no_limit_and_noted(self):
+        class A(Api):
+            def results(self, ph):
+                return [dict(r, ms=9000) for r in super().results(ph)]
+        self.go(A())
+        r = next(r for r in self.rows() if r["case"] == "tasks-d01")
+        self.assertNotEqual(r["cause"], "slow")
+        self.assertIn("first word", r["note"])
+        self.assertIsNone(r["error"])
