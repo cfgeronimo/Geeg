@@ -158,6 +158,10 @@ class AppPhones:
         self.p.su(s, "rm -f /data/geeg/pause-until; pgrep -f '[g]eeg-worker.sh' >/dev/null || "
                      "setsid sh /data/adb/service.d/geeg-worker.sh </dev/null >/dev/null 2>&1",
                   check=False, timeout=60)
+        # cfg's kill switch is never cleared here; but a phone left with it on is said out loud, not silent
+        if str(self.p.su(s, "ls /data/geeg/disable 2>/dev/null", check=False)).strip():
+            import phonelog
+            phonelog.event(ph["id"], "worker_off", why="/data/geeg/disable is set: its model server stays off")
 
     def worker_up(self, ph) -> bool:
         return bool(str(self.p.su(ph["serial"], "pgrep -f /data/geeg/bin/llama-server", check=False)).strip())
