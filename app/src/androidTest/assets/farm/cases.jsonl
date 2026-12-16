@@ -1,0 +1,39 @@
+{"id": "tool-01", "kind": "tool", "say": "what's 12 times 7", "expect": {"tool": "calc.eval", "args": {}}}
+{"id": "tool-02", "kind": "tool", "say": "15 percent of 80", "expect": {"tool": "calc.eval", "args": {}}}
+{"id": "tool-03", "kind": "tool", "say": "what time is it", "expect": {"tool": "time.now", "args": {}}}
+{"id": "tool-04", "kind": "tool", "say": "how many days until christmas", "expect": {"tool": "time.days_until", "args": {"date": "christmas"}}}
+{"id": "tool-05", "kind": "tool", "say": "what day is 45 days from now", "expect": {"tool": "time.date_math", "args": {"amount": "45", "unit": "days"}}}
+{"id": "tool-06", "kind": "tool", "say": "what day was 10 days ago", "expect": {"tool": "time.date_math", "args": {"amount": "-10"}}}
+{"id": "tool-07", "kind": "tool", "say": "what's the date 2 weeks before christmas", "expect": {"tool": "time.date_math", "args": {"date": "christmas", "amount": "-2", "unit": "weeks"}}}
+{"id": "tool-08", "kind": "tool", "say": "how many r's are in strawberry", "expect": {"tool": "text.count", "args": {"text": "strawberry", "what": "r"}}}
+{"id": "tool-09", "kind": "tool", "say": "how many words in the quick brown fox", "expect": {"tool": "text.count", "args": {"what": "words"}}}
+{"id": "tool-10", "kind": "tool", "say": "set a timer for 10 minutes", "expect": {"tool": "timer.set", "args": {"seconds": "600"}}}
+{"id": "tool-11", "kind": "tool", "say": "convert 5 miles to km", "expect": {"tool": "calc.convert", "args": {"value": "5", "from": "miles", "to": "km"}}}
+{"id": "tool-12", "kind": "tool", "say": "go back", "expect": {"tool": "screen.back", "args": {}}}
+{"id": "recall-01", "kind": "recall", "say": "test garage code", "expect": {"contains": ["4421"]}}
+{"id": "recall-02", "kind": "recall", "say": "what does Testy like in coffee", "expect": {"contains": ["oat milk"]}}
+{"id": "recall-03", "kind": "recall", "say": "who is the made-up plumber", "expect": {"contains": ["Sam Sample"]}}
+{"id": "recall-04", "kind": "recall", "say": "how deep are the test shelves", "expect": {"contains": ["40 cm"]}}
+{"id": "recall-05", "kind": "recall", "say": "when is the pretend beach day", "expect": {"contains": ["Saturday"]}}
+{"id": "recall-06", "kind": "recall", "say": "plumber phone number", "expect": {"contains": ["555 0100"]}}
+{"id": "recall-07", "kind": "recall", "say": "zzqx plork vantablue", "expect": {"empty": true}}
+{"id": "sorter-01", "kind": "sorter", "say": "what's the weather", "expect": {"look": "NONE"}}
+{"id": "sorter-02", "kind": "sorter", "say": "call Sam Sample", "expect": {"look": "NONE"}}
+{"id": "sorter-03", "kind": "sorter", "say": "thanks", "expect": {"look": "NONE"}}
+{"id": "sorter-04", "kind": "sorter", "say": "where's my passport", "expect": {"look": "QUICK"}}
+{"id": "sorter-05", "kind": "sorter", "say": "what do you know about Sam Sample", "expect": {"look": "QUICK"}}
+{"id": "sorter-06", "kind": "sorter", "say": "who is my dentist", "expect": {"look": "QUICK"}}
+{"id": "sorter-07", "kind": "sorter", "say": "what did I decide about the test shelves", "expect": {"look": "DEEP"}}
+{"id": "sorter-08", "kind": "sorter", "say": "when did I order the brackets", "expect": {"look": "DEEP"}}
+{"id": "sorter-09", "kind": "sorter", "say": "do you remember the first time I mentioned Sam", "expect": {"look": "DEEP"}}
+{"id": "system-01", "kind": "system", "say": "hey, how's it going", "expect": {"contains": ["Keep in mind"], "not_contains": ["work it out in two or three short steps"]}}
+{"id": "system-02", "kind": "system", "say": "explain why the sky looks blue at noon and red at sunset", "expect": {"contains": ["work it out in two or three short steps"]}}
+{"id": "system-03", "kind": "system", "say": "what is the test garage code", "expect": {"contains": ["4421"]}}
+{"id": "call_system-01", "kind": "call_system", "say": "explain why the sky looks blue at noon and red at sunset", "expect": {"contains": ["live voice call"], "not_contains": ["work it out in two or three short steps"]}}
+{"id": "selfcheck-01", "kind": "selfcheck", "say": "So 12 x 7 = 74 in total.", "expect": {"text": "So 12 x 7 = 84 in total."}}
+{"id": "selfcheck-02", "kind": "selfcheck", "say": "15% of 80 is 14, so tip that.", "expect": {"text": "15% of 80 is 12, so tip that."}}
+{"id": "selfcheck-03", "kind": "selfcheck", "say": "10 / 3 = 3.33", "expect": {"text": "10 / 3 = 3.33"}}
+{"id": "speech-01", "kind": "speech", "say": "Dr. Lee said yes. Bring fruit.", "expect": {"pieces": ["Dr. Lee said yes.", "Bring fruit."]}}
+{"id": "speech-02", "kind": "speech", "say": "It costs 3.50 today. Okay.", "expect": {"pieces": ["It costs 3.50 today.", "Okay."]}}
+{"id": "chat-01", "kind": "chat", "say": "what is the test garage code", "expect": {"contains": ["4421"]}, "needs_model": true}
+{"id": "chat-02", "kind": "chat", "say": "hi", "expect": {"not_contains": ["How can I help"]}, "needs_model": true}

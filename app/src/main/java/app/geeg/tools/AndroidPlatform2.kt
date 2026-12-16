@@ -48,19 +48,44 @@ class AndroidMusic(private val context: Context) : MusicApp {
         false
     }
 
-    companion object { const val SPOTIFY = "com.spotify.music" }
+    // On the N30 (Dec 15) Spotify answered the intent with its search page and played nothing, also
+    // when asked through its media session. Tapping the first song there plays it.
+    override suspend fun playFirstSong(query: String): Boolean = withContext(Dispatchers.IO) {
+        val until = android.os.SystemClock.uptimeMillis() + RESULTS_WAIT_MS
+        while (android.os.SystemClock.uptimeMillis() < until) {
+            // Only while Geeg's accessibility service is on (phone tools); this never turns it on.
+            val screen = GeegAccessibility.instance ?: return@withContext false
+            if (screen.tapFirstSpotifySong(query)) return@withContext true
+            Thread.sleep(300)
+        }
+        false
+    }
+
+    companion object {
+        const val SPOTIFY = "com.spotify.music"
+        private const val RESULTS_WAIT_MS = 8_000L
+    }
 }
 
 class OkHttpGet : Http {
-    private val client = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build()
+    // On the N30 (Dec 15) the first two weather asks after an install each failed on the 5 s connect
+    // timeout and the third answered in 0.7 s: a stalled first connection. A shorter connect wait and
+    // one fresh try get past it, still within about 6 s.
+    private val client = OkHttpClient.Builder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build()
 
     override suspend fun get(url: String): String? = withContext(Dispatchers.IO) {
-        runCatching {
-            client.newCall(Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (Linux; Android 14)").build()).execute().use { r ->
-                if (r.isSuccessful) r.body?.string() else null
-            }
-        }.getOrNull()
+        val first = runCatching { fetch(url) }
+        if (first.exceptionOrNull() is java.io.IOException && first.exceptionOrNull() !is java.net.UnknownHostException) {
+            runCatching { fetch(url) }.getOrNull()
+        } else {
+            first.getOrNull()
+        }
     }
+
+    private fun fetch(url: String): String? =
+        client.newCall(Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (Linux; Android 14)").build()).execute().use { r ->
+            if (r.isSuccessful) r.body?.string() else null
+        }
 }
 
 /** Permission is checked (and granted through root) by [ensure] before each use. */

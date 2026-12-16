@@ -23,14 +23,22 @@ Examples: "play Hey Jude by the Beatles" -> CMD spotify.play Hey Jude The Beatle
 "pause the movie" -> CMD movie.pause
 "put on Blinding Lights" -> CMD spotify.play Blinding Lights
 "keep playing the film" -> CMD movie.resume
+"skip ahead" -> CMD movie.skip
+"go back a bit" -> CMD movie.back
+A question about a song or artist is answered, not played: "who sang Hey Jude?" -> The Beatles.
 "put on" a song or artist is music; it is a film only when the user says film, movie, show or episode, or names a well-known film.
 For anything else, answer normally and briefly."""
 
 object LocalText {
     private val think = Regex("""<think>.*?(</think>|$)""", RegexOption.DOT_MATCHES_ALL)
+    private val channel = Regex("""<\|channel>.*?(<channel\|>|$)""", RegexOption.DOT_MATCHES_ALL)
 
-    /** Drops a reasoning block some models write first, and surrounding space. */
-    fun clean(answer: String): String = answer.replace(think, "").trim()
+    /**
+     * Drops a reasoning block some models write first (Qwen's <think>, Gemma 4's thought channel),
+     * and surrounding space. A stray closing </think> means everything before it was reasoning.
+     */
+    fun clean(answer: String): String =
+        answer.substringAfterLast("</think>").replace(think, "").replace(channel, "").trim()
 
     /** A rough token count for the spend ledger (local models cost nothing either way). */
     fun approxTokens(text: String): Long = (text.length / 4 + 1).toLong()

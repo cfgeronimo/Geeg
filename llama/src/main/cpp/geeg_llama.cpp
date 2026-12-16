@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -20,9 +21,20 @@ struct Session {
     llama_batch_ext * batch = nullptr;
     std::atomic<bool> cancelled{false};
     // The model's memory after reading the start of the last conversation (the system prompt and
-    // the earlier turns), so the next turn only has to read what is new.
-    std::vector<llama_token> snapTokens;
-    std::vector<uint8_t> snapState;
+    // the earlier turns), so the next turn only has to read what is new. Two slots: [0] for the
+    // chat, [1] for answers under a grammar (tool picking). With one slot, a tool request ("make
+    // the screen a bit dimmer") replaced the chat's saved start, and the next chat question re-read
+    // all of it (N30, Dec 16: 1780 tokens, 38 s instead of under 10 s).
+    struct Snap {
+        std::vector<llama_token> tokens;
+        std::vector<uint8_t> state;
+    };
+    Snap snaps[2];
+    // Token counts of the last answer (for the token reports, cfg Dec 16): the whole prompt, how
+    // much of it came from a saved start, and how many tokens were written.
+    std::atomic<int32_t> lastPrompt{0};
+    std::atomic<int32_t> lastReused{0};
+    std::atomic<int32_t> lastProduced{0};
 };
 
 void throwIllegalState(JNIEnv * env, const char * message) {
@@ -47,10 +59,31 @@ void setTokens(llama_batch_ext * batch, const llama_token * tokens, int32_t coun
     llama_batch_ext_set_output_logits(batch, count - 1, true);
 }
 
+// Gemma 4's turn format, which llama_chat_apply_template does not know yet (it would fall back to
+// ChatML, and the model then wrote its thinking into the answer). Rendered as the model's own
+// template does with thinking off: "<|turn>role\n" text "<turn|>\n", assistant is "model".
+void formatGemma4(const std::vector<llama_chat_message> & messages, std::string & out, bool addAssistant) {
+    out.clear();
+    for (const auto & m : messages) {
+        const std::string role = m.role;
+        out += "<|turn>";
+        out += role == "assistant" ? "model" : role;
+        out += "\n";
+        out += m.content;
+        out += "<turn|>\n";
+    }
+    if (addAssistant) out += "<|turn>model\n";
+}
+
 // Formats the conversation with the model's own chat template, or ChatML if it has none we know.
 bool format(const llama_model * model, const std::vector<llama_chat_message> & messages, std::string & out,
             bool addAssistant = true) {
-    const char * candidates[2] = {llama_model_chat_template(model, nullptr), "chatml"};
+    const char * own = llama_model_chat_template(model, nullptr);
+    if (own != nullptr && std::string(own).find("<|turn>") != std::string::npos) {
+        formatGemma4(messages, out, addAssistant);
+        return true;
+    }
+    const char * candidates[2] = {own, "chatml"};
     for (const char * tmpl : candidates) {
         if (tmpl == nullptr) continue;
         std::vector<char> buf(4096);
@@ -120,6 +153,9 @@ int32_t prefixTokens(const llama_model * model, const std::vector<llama_chat_mes
     return std::equal(own.begin(), own.end(), tokens.begin()) ? n : 0;
 }
 
+// Tokens read per step before the newest message; a cancel is seen between steps (about 2 s each on the N30).
+constexpr int32_t PREFIX_CHUNK = 128;
+
 // Length of the longest prefix of [text] that does not end inside a UTF-8 character.
 size_t completeUtf8(const std::string & text) {
     size_t end = text.size();
@@ -149,8 +185,10 @@ bool emit(JNIEnv * env, jobject sink, jmethodID onPiece, std::string & pending) 
 
 }  // namespace
 
+// [grammar] (GBNF, may be null) limits what can be written, so a tool call is always valid JSON
+// that names a real tool. A grammar that cannot be read is ignored and the answer is unconstrained.
 static jbyteArray generate(JNIEnv * env, jlong handle, jobjectArray roles, jobjectArray texts, jint maxTokens,
-                           jobject sink) {
+                           jobject sink, jstring grammar = nullptr) {
     auto * s = reinterpret_cast<Session *>(handle);
     jmethodID onPiece = nullptr;
     if (sink != nullptr) {
@@ -200,42 +238,80 @@ static jbyteArray generate(JNIEnv * env, jlong handle, jobjectArray roles, jobje
         return nullptr;
     }
 
+    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "reading a prompt of %d tokens", needed);
     llama_memory_t memory = llama_get_memory(s->ctx);
     llama_memory_clear(memory, true);
     llama_sampler_reset(s->smpl);
 
+    // A constrained answer gets its own sampler: the grammar, then the most likely allowed token.
+    std::unique_ptr<llama_sampler, void (*)(llama_sampler *)> constrained(nullptr, llama_sampler_free);
+    llama_sampler * smpl = s->smpl;
+    if (grammar != nullptr) {
+        const std::string rules = toStdString(env, grammar);
+        llama_sampler * g = rules.empty() ? nullptr : llama_sampler_init_grammar(vocab, rules.c_str(), "root");
+        if (g != nullptr) {
+            constrained.reset(llama_sampler_chain_init(llama_sampler_chain_default_params()));
+            llama_sampler_chain_add(constrained.get(), g);
+            llama_sampler_chain_add(constrained.get(), llama_sampler_init_greedy());
+            smpl = constrained.get();
+        } else {
+            __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "grammar not usable; answering without it");
+        }
+    }
+
     // Start from the saved memory when this conversation begins with what it read last time.
     int32_t start = 0;
-    const auto & snap = s->snapTokens;
+    Session::Snap & slot = s->snaps[grammar != nullptr ? 1 : 0];
+    const auto & snap = slot.tokens;
     if (!snap.empty() && snap.size() < tokens.size() && std::equal(snap.begin(), snap.end(), tokens.begin())) {
-        if (llama_state_seq_set_data(s->ctx, s->snapState.data(), s->snapState.size(), 0) > 0) {
+        if (llama_state_seq_set_data(s->ctx, slot.state.data(), slot.state.size(), 0) > 0) {
             start = static_cast<int32_t>(snap.size());
         } else {
             llama_memory_clear(memory, true);
         }
     }
+    const int32_t reused = start;
     // Read up to the start of the newest message, then save that for the next turn. The longest
     // start that formats the same way wins: all earlier turns, else just the system prompt.
     int32_t mark = prefixTokens(s->model, messages, messages.size() - 1, prompt, tokens);
     if (mark == 0) mark = prefixTokens(s->model, messages, 1, prompt, tokens);
     if (mark > start) {
-        setTokens(s->batch, tokens.data() + start, mark - start, start);
-        if (llama_process(s->ctx, LLAMA_PROCESS_TYPE_DECODE, s->batch) != 0) {
-            throwIllegalState(env, "The model stopped with an error");
-            return nullptr;
+        // In pieces, so a cancel (a warm-up giving way to a real request) stops within a piece.
+        // What was read before the cancel is still saved and reused.
+        int32_t done = start;
+        while (done < mark && !s->cancelled.load()) {
+            const int32_t n = std::min(PREFIX_CHUNK, mark - done);
+            setTokens(s->batch, tokens.data() + done, n, done);
+            if (llama_process(s->ctx, LLAMA_PROCESS_TYPE_DECODE, s->batch) != 0) {
+                throwIllegalState(env, "The model stopped with an error");
+                return nullptr;
+            }
+            done += n;
         }
-        const size_t size = llama_state_seq_get_size(s->ctx, 0);
-        s->snapState.resize(size);
-        if (size > 0 && llama_state_seq_get_data(s->ctx, s->snapState.data(), size, 0) == size) {
-            s->snapTokens.assign(tokens.begin(), tokens.begin() + mark);
-        } else {
-            s->snapTokens.clear();
-            s->snapState.clear();
+        if (done > start) {
+            const size_t size = llama_state_seq_get_size(s->ctx, 0);
+            slot.state.resize(size);
+            if (size > 0 && llama_state_seq_get_data(s->ctx, slot.state.data(), size, 0) == size) {
+                slot.tokens.assign(tokens.begin(), tokens.begin() + done);
+            } else {
+                slot.tokens.clear();
+                slot.state.clear();
+            }
         }
-        start = mark;
+        start = done;
     }
-    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "prompt %d tokens, %d already read", needed, start);
+    // reused: taken from the saved memory of the last turn; the rest of the prompt was read now.
+    if (s->cancelled.load()) {
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "stopped after reading %d of %d tokens (%d reused)", start, needed,
+                            reused);
+    } else {
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "prompt %d tokens, %d reused, %d read now", needed, reused,
+                            needed - reused);
+    }
 
+    s->lastPrompt = needed;
+    s->lastReused = reused;
+    s->lastProduced = 0;
     std::string answer;
     std::string pending;
     const llama_token * next = tokens.data() + start;
@@ -249,8 +325,9 @@ static jbyteArray generate(JNIEnv * env, jlong handle, jobjectArray roles, jobje
             return nullptr;
         }
         pos += nextCount;
-        token = llama_sampler_sample(s->smpl, s->ctx, -1);
+        token = llama_sampler_sample(smpl, s->ctx, -1);
         if (llama_vocab_is_eog(vocab, token)) break;
+        s->lastProduced = produced + 1;
         char piece[256];
         const int32_t n = llama_token_to_piece(vocab, token, piece, sizeof(piece), 0, false);
         if (n > 0) {
@@ -284,6 +361,23 @@ extern "C" JNIEXPORT jbyteArray JNICALL
 Java_app_geeg_llama_LlamaNative_chatStream(JNIEnv * env, jobject, jlong handle, jobjectArray roles,
                                             jobjectArray texts, jint maxTokens, jobject sink) {
     return generate(env, handle, roles, texts, maxTokens, sink);
+}
+
+// As chat, with the answer held to a GBNF grammar (tool calls).
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_app_geeg_llama_LlamaNative_chatGrammar(JNIEnv * env, jobject, jlong handle, jobjectArray roles,
+                                             jobjectArray texts, jint maxTokens, jstring grammar) {
+    return generate(env, handle, roles, texts, maxTokens, nullptr, grammar);
+}
+
+// {prompt tokens, of them reused from a saved start, tokens written} for the last answer.
+extern "C" JNIEXPORT jintArray JNICALL
+Java_app_geeg_llama_LlamaNative_lastTokens(JNIEnv * env, jobject, jlong handle) {
+    auto * s = reinterpret_cast<Session *>(handle);
+    const jint values[3] = {s->lastPrompt.load(), s->lastReused.load(), s->lastProduced.load()};
+    jintArray out = env->NewIntArray(3);
+    env->SetIntArrayRegion(out, 0, 3, values);
+    return out;
 }
 
 extern "C" JNIEXPORT void JNICALL

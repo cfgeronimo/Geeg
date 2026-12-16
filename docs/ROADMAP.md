@@ -556,6 +556,28 @@ What the Huihui Qwen3.5 4B can and can't do as Geeg's only brain on the phone: [
 The full tool list, reliability on a 4B, costs, offline status, thinking-mode cost and the
 recommended order are in [TOOLS.md](TOOLS.md). It's research only, with nothing built.
 
+## Borrowed from open-source assistants (cfg, 2026-12-15)
+
+cfg asked what already exists like Geeg and to build the useful parts in, local to the N30. Nothing
+out there matches Geeg as a whole; these parts were taken (Apache/MIT only; GPL or unlicensed
+projects such as Dicio and Aide are ideas only).
+
+- **speech-android hearing (soniqo, Apache-2.0), a call switch, off by default.** Parakeet-EOU 120M
+  streaming speech-to-text plus Smart Turn end-of-turn (`SoniqoEars`). Its files (~500 MB) download
+  once from Hugging Face, then it runs offline. Its ONNX Runtime clashes with sherpa-onnx's, so the
+  build patches its copy (`fetchSoniqoSpeech`). Needs Kotlin 2.3. **Hearing test** (`HearingTestActivity`,
+  adb + root): the same clips through Geeg's hearing and speech-android's (CPU and NNAPI), word error
+  rate and end-of-turn delay. Whichever wins becomes the default. Remove: switch off, delete
+  `SoniqoEars`, the task and its AAR line.
+- **Assistant button.** Geeg answers `ASSIST`/`VOICE_COMMAND`, so once picked as the digital
+  assistant app (Settings > Apps > Default apps), a long-press on power opens a call. (Idea from Aether.)
+- **Phase 3 wake word, built.** "Hey Geeg" with sherpa-onnx's keyword spotter (3.3M zipformer,
+  Apache-2.0) instead of a trained openWakeWord model: it needs no training and no second ONNX
+  Runtime. An openWakeWord model can replace it if it wakes by mistake or misses. Switch in Settings,
+  off by default. Files (~6 MB) in `<app files>/wakeword/`.
+- **Screen control (wave 4 tools, PokeClaw's pattern).** Tap by the button's words (code finds the
+  button, never x/y), type, scroll, back, home; one step per request. Taps that send, pay, delete,
+  call, install or post are tier C (clear yes first). Uses the existing accessibility service.
 ## Architecture audit and revised plan (2026-12-15)
 
 An audit of the code as built, with a revised, prioritised plan that works around the work in progress (benchmark, PR 1 update, PR 3): `GEEG_ARCHITECTURE_AUDIT.md`, `GEEG_INFRASTRUCTURE_IMPROVEMENTS.md`, `GEEG_DEVELOPMENT_ROADMAP.md`, `GEEG_TESTING_MATRIX.md`, `GEEG_TECHNICAL_DECISIONS.md`. Nothing above is removed or renumbered; the new items point back at these phases.
@@ -644,7 +666,6 @@ not fit the laptop with 16 GB RAM; skip until more RAM. Total download for the l
 4. Then the swarm: phase 17 on one phone of each kind (P1, P2, P5, P7) before the rest → 18 → 19 →
    20 → 21 → 22 → 23.
 
-<<<<<<< HEAD
 ### Laptop app status (2026-12-15, branch claude/project-thread-5m2v38, on top of PR 5)
 
 *Built, tested (46 unit tests), not yet run on the laptop.* `laptop/swarm/laptop_app.py` adds to the
@@ -654,7 +675,6 @@ sampling on quality per task kind and model, measured speed per worker), phase 2
 feedback, OpenAI-compatible `/v1` with `geeg-<TaskPlacement.Job>` models, phone-scoped token) and a
 first phase 20 Desktop page. The N30 side of phase 22 is unchanged (`phoneOnly` stays on). Details:
 `docs/LAPTOP_APP.md`.
-=======
 ### Swarm tuning and split model (2026-12-15)
 
 - All 8 workers serve (P3, P4, P6, P8 set up; P8 picked 2B Q8_0, 4B is 3.3 t/s). `tune.py` turns
@@ -667,4 +687,50 @@ first phase 20 Desktop page. The N30 side of phase 22 is unchanged (`phoneOnly` 
   phone, 1.8 on two (USB), 0.95 on Wi-Fi, 1.4 on four; 27B 2.3 t/s on the laptop, 0.54 with phones
   added. Swarm design stays one task per phone, big models on the laptop (`laptop/swarm/results/split-model.md`).
 - Kept on the phones on purpose: Play services, Play Store, location and the owner's own apps.
->>>>>>> origin/claude/project-thread-p51jdw
+## Conversation and project memory (cfg's spec, 2026-12-15 13:32)
+
+Status: built in `app.geeg.mind`, switches "Smart conversation" and "Projects and memory" (off by default).
+Covers: persona and clarification rules, short context from notes / project / older turns, projects with
+tasks and decisions, "where were we". Not yet: agentic multi-step workflows, laptop project work (waits
+for the laptop expansion), embeddings search (keyword match for now).
+
+### Phase 12 — conversational call (2026-12-15)
+Built: greeting, thinking filler, faster first words, voice hang-up, phone tools and project memory in
+calls, screen-off calls (foreground service), phone-talk prompt. Next: backchannel while cfg talks,
+model-picked tools under 8 s.
+
+## Geeg's mind (cfg, 2026-12-15 20:33): see docs/MIND_SPEC.md
+M1 playbook knowledge, M2 personality that grows (bounded, logged, resettable), M3 categorised memory
+in one SQLite store (merges with "Safe and measurable"), M4 conversation signals and follow-ups,
+M5 cfg's voice (word fixes, then a voice-sample screen, then a Moonshine fine-tune on the laptop, each
+kept only if WER drops). Build after the conversational call, before the swarm.
+
+## What is next, exact order with sources (2026-12-15 20:45Z): see docs/NEXT_STEPS.md
+
+## Base memory starter pack (2026-12-15): see docs/BASE_MEMORY.md
+Built: seed_v1 (self, about cfg, 22 learning/thinking how-tos) loaded into geeg_memory.db. Next: Kiwix offline lookup, nightly reflection.
+
+## Finish plan to Geeg v1 (Dec 16, 2026): the one plan everything now follows
+
+cfg asked for every piece in progress to come together into one finished product. The full plan,
+with owners, starting points, done-when checks and live status, is **docs/FINISH_PLAN.md**. It is
+the master for the work from here: new work goes in there as a step. In order:
+
+1. One N30 app: PR 3 (hearing, power-button call, screen control) merged and installed. The wake
+   word stays off (cfg's choice) and moves to after v1.
+   - 1b: safety pieces (backup before every install, diagnostics, tool calls under 8 s).
+   - 1c: command fixes from a 195-phrase replay.
+2. Phone fast on its own (about 3 s to the first word with the laptop away).
+3. The laptop app as the main hub. It delegates, writes a prompt per model and delivers whole
+   products, including images, Spotify and HomeHub by voice. Item 10 is the routing ladder: fastest
+   first while cfg waits (cfg confirmed this on Dec 15 at 10:48 PM). The phones do checks, job
+   parts, overnight work and practice runs, and every real answer is checked on another device
+   before it counts. Sources: docs/research/ROUTING_LADDER_RESEARCH.md.
+4. Worker phones as capable devices: tuned, models picked by tests, coding and research in Termux,
+   a per-phone work memory, and a teacher loop.
+5. The Together test: spoken requests go from the N30 to the laptop and the swarm and come back
+   spoken. The bars include cache reuse, USB and Wi-Fi switching, and cfg's blind scoring against
+   the Claude and ChatGPT voice apps.
+6. One code line: merge the PR stack into main (needs cfg's yes) and tag Geeg v1.
+7. One mind across the three devices (docs/MIND_THREE_DEVICES.md, approved by cfg). The N30 is the
+   master, the laptop is the thinker and the workers are the hands.

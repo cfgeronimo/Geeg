@@ -53,6 +53,14 @@ data class CallState(
     val phase: CallPhase = CallPhase.LISTENING,
     val heard: String = "",
     val said: String = "",
+    /** This call's finished turns, oldest first, for the live transcript. */
+    val lines: List<ChatMessage> = emptyList(),
+    /** What Geeg is doing while it thinks ("Checking the weather"); empty when nothing was reported. */
+    val step: String = "",
+    /** cfg paused the call: Geeg neither listens nor speaks until Resume. */
+    val paused: Boolean = false,
+    /** The last turn failed; Try again asks the same thing once more. */
+    val canRetry: Boolean = false,
 )
 
 /**
@@ -69,6 +77,13 @@ class CallSession(
     seed: List<ChatMessage> = emptyList(),
     /** Called with each line the call adds, to keep the shared history. */
     private val onRemember: (ChatMessage) -> Unit = {},
+    /** Said as soon as the call opens, like picking up the phone. Null for none. */
+    private val greeting: String? = null,
+    /** If no words are ready by then, Geeg says a short filler so the line never goes dead. 0 = off. */
+    private val fillerAfterMillis: Long = 0,
+    /** Called after cfg says goodbye and Geeg answers it. */
+    private val onHangUp: () -> Unit = {},
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val _state = MutableStateFlow(CallState())
     val state: StateFlow<CallState> = _state.asStateFlow()
@@ -78,13 +93,79 @@ class CallSession(
 
     private var turn: Job? = null
 
-    fun start(): Job = scope.launch { ears.hear().collect(::onHeard) }
+    fun start(): Job = scope.launch {
+        greeting?.let { hello ->
+            synchronized(answer) { answer.setLength(0); answer.append(hello) }
+            _state.update { it.copy(phase = CallPhase.SPEAKING, heard = "", said = hello) }
+            turn = launch {
+                mouth.say(hello)
+                // The greeting stays on screen as the first line of the transcript (not in the model's history).
+                _state.update {
+                    it.copy(
+                        phase = CallPhase.LISTENING,
+                        said = hello,
+                        lines = (it.lines + ChatMessage(ChatMessage.Role.ASSISTANT, hello)).takeLast(MAX_LINES),
+                    )
+                }
+            }
+        }
+        try {
+            ears.hear().collect(::onHeard)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The microphone could not be opened (busy, or the permission was taken away): say so
+            // instead of sitting on a silent call.
+            CallLog.problem("microphone did not start", e)
+            turn?.join()
+            _state.update { it.copy(phase = CallPhase.SPEAKING, heard = "", said = MIC_PROBLEM) }
+            mouth.say(MIC_PROBLEM)
+            _state.update { it.copy(phase = CallPhase.LISTENING) }
+        }
+    }
 
     /** Everything Geeg has written for the current turn, to tell its own echo from cfg's words. */
     private val answer = StringBuilder()
 
+    /** Pause: stop talking at once and ignore the microphone until [resume]. */
+    fun pause() {
+        if (_state.value.paused) return
+        bargeIn()
+        persistPendingUser()
+        _state.update { it.copy(paused = true, heard = "", step = "") }
+    }
+
+    fun resume() {
+        _state.update { it.copy(paused = false, phase = CallPhase.LISTENING) }
+    }
+
+    /** Asks the last thing cfg said again, after a turn failed. */
+    fun retry() {
+        if (_state.value.paused || _state.value.phase != CallPhase.LISTENING) return
+        val last = synchronized(_history) { _history.lastOrNull() }?.takeIf { it.role == ChatMessage.Role.USER } ?: return
+        startTurn(last.text, alreadyRemembered = true)
+    }
+
+    /** When the current turn started, and whether anything of its answer has been spoken yet. */
+    private var turnStartedAt = 0L
+    @Volatile private var turnSpoke = false
+
     private fun onHeard(heard: Heard) {
+        if (_state.value.paused) return
         val busy = _state.value.phase != CallPhase.LISTENING
+        // cfg paused mid-sentence and the rest arrived while Geeg was still thinking: one turn, not two.
+        if (heard is Heard.Final && heard.text.isNotBlank() && busy && !turnSpoke &&
+            now() - turnStartedAt < MERGE_MILLIS
+        ) {
+            val earlier = synchronized(_history) { _history.lastOrNull() }?.takeIf { it.role == ChatMessage.Role.USER }
+            if (earlier != null) {
+                bargeIn()
+                val joined = earlier.text.trimEnd('.', ' ') + " " + heard.text.trim()
+                replaceLastUser(joined)
+                startTurn(joined, alreadyRemembered = true)
+                return
+            }
+        }
         when (heard) {
             // Voice activity alone never interrupts: a cough, the TV or Geeg's own echo would cut
             // every answer off. Only recognised words that are not Geeg's own do.
@@ -125,26 +206,59 @@ class CallSession(
         _state.update { it.copy(phase = CallPhase.LISTENING) }
     }
 
-    private fun startTurn(text: String) {
-        remember(ChatMessage(ChatMessage.Role.USER, text))
+    private fun startTurn(text: String, alreadyRemembered: Boolean = false) {
+        if (!alreadyRemembered && GOODBYE.matches(text.trim().lowercase())) {
+            remember(ChatMessage(ChatMessage.Role.USER, text))
+            _state.update { it.copy(phase = CallPhase.SPEAKING, heard = text, said = BYE) }
+            turn = scope.launch {
+                runCatching { mouth.say(BYE) }
+                remember(ChatMessage(ChatMessage.Role.ASSISTANT, BYE))
+                onHangUp()
+            }
+            return
+        }
+        // The shared history gets cfg's line once Geeg answers it, so a sentence that is joined
+        // with its second half (see onHeard) is saved once, whole.
+        if (!alreadyRemembered) remember(ChatMessage(ChatMessage.Role.USER, text), persist = false)
         synchronized(answer) { answer.setLength(0) }
-        _state.value = CallState(CallPhase.THINKING, heard = text)
+        turnStartedAt = now()
+        turnSpoke = false
+        _state.update { it.copy(phase = CallPhase.THINKING, heard = text, said = "", step = "", canRetry = false) }
         val pieces = Channel<String>(Channel.UNLIMITED)
         val spoken = StringBuilder()
         turn = scope.launch {
             val speaker = launch {
                 for (piece in pieces) {
                     _state.update { it.copy(phase = CallPhase.SPEAKING) }
+                    if (piece.startsWith(FILLER_MARK)) {
+                        mouth.say(piece.removePrefix(FILLER_MARK))
+                        continue
+                    }
+                    if (!turnSpoke) {
+                        turnSpoke = true
+                        persistPendingUser()
+                    }
                     mouth.say(piece)
                     synchronized(spoken) { spoken.append(piece).append(' ') }
                     _state.update { it.copy(said = synchronized(spoken) { spoken.toString().trim() }) }
                 }
             }
+            val filler = if (fillerAfterMillis > 0) launch {
+                kotlinx.coroutines.delay(fillerAfterMillis)
+                val words = FILLERS[(fillerCount++) % FILLERS.size]
+                synchronized(answer) { answer.append(' ').append(words) } // so its echo never counts as cfg
+                pieces.trySend(FILLER_MARK + words)
+            } else null
+            fun send(piece: String) {
+                filler?.cancel()
+                pieces.trySend(piece)
+            }
             try {
-                val chunker = SentenceChunker()
+                val chunker = SentenceChunker(firstMinWords = 4)
                 val head = StringBuilder()
                 var isCommand: Boolean? = null
-                val full = brain.reply(history) { piece ->
+                val progress = app.geeg.providers.Progress { step -> _state.update { it.copy(step = step) } }
+                val full = kotlinx.coroutines.withContext(progress) { brain.reply(history) { piece ->
                     synchronized(answer) { answer.append(piece) }
                     when (isCommand) {
                         // Hold the first characters back until it is clear whether this is a CMD line.
@@ -153,20 +267,21 @@ class CallSession(
                             val start = head.trimStart(' ', '\n', '`', '*')
                             if (start.length >= 3) {
                                 isCommand = start.startsWith("CMD")
-                                if (isCommand == false) chunker.add(head.toString()).forEach { pieces.trySend(it) }
+                                if (isCommand == false) chunker.add(head.toString()).forEach { send(it) }
                             }
                         }
-                        false -> chunker.add(piece).forEach { pieces.trySend(it) }
+                        false -> chunker.add(piece).forEach { send(it) }
                         true -> Unit
                     }
-                }
+                } }
                 val command = CommandParser.parse(LocalText.clean(full))
                 if (command != null) {
-                    pieces.trySend(commands.run(command).message)
+                    send(commands.run(command).message)
                 } else {
-                    if (isCommand == null) chunker.add(head.toString()).forEach { pieces.trySend(it) }
-                    chunker.finish()?.let { pieces.trySend(it) }
+                    if (isCommand == null) chunker.add(head.toString()).forEach { send(it) }
+                    chunker.finish()?.let { send(it) }
                 }
+                filler?.cancel()
                 pieces.close()
                 speaker.join()
                 _state.update { it.copy(phase = CallPhase.LISTENING) }
@@ -177,9 +292,11 @@ class CallSession(
                 CallLog.problem("turn failed", e)
                 speaker.cancel()
                 runCatching { mouth.say("Sorry, something went wrong on my side.") }
-                _state.update { it.copy(phase = CallPhase.LISTENING) }
+                _state.update { it.copy(phase = CallPhase.LISTENING, canRetry = true) }
             } finally {
                 pieces.close()
+                // A cancelled turn (barge-in, pause, a joined sentence) leaves cfg's line for the next one.
+                if (turnSpoke || coroutineContext[Job]?.isCancelled != true) persistPendingUser()
                 // Only what was actually spoken counts as Geeg's turn, also after a barge-in.
                 val said = synchronized(spoken) { spoken.toString().trim() }
                 if (said.isNotEmpty()) remember(ChatMessage(ChatMessage.Role.ASSISTANT, said))
@@ -187,15 +304,54 @@ class CallSession(
         }
     }
 
-    private fun remember(message: ChatMessage) {
-        runCatching { onRemember(message) }
+    /** cfg's line that is on screen and in the history but not yet in the shared conversation. */
+    private var pendingUser: ChatMessage? = null
+
+    private fun remember(message: ChatMessage, persist: Boolean = true) {
+        // Anything new means the earlier line is settled.
+        persistPendingUser()
+        if (persist) runCatching { onRemember(message) } else pendingUser = message
+        _state.update { it.copy(lines = (it.lines + message).takeLast(MAX_LINES)) }
         synchronized(_history) {
             _history += message
             while (_history.size > MAX_TURNS) _history.removeAt(0)
         }
     }
 
-    private companion object {
-        const val MAX_TURNS = 20
+    private fun persistPendingUser() {
+        val p = synchronized(this) { pendingUser.also { pendingUser = null } } ?: return
+        runCatching { onRemember(p) }
+    }
+
+    /** cfg's last line becomes [text] (its second half arrived): on screen, in the history and when saved. */
+    private fun replaceLastUser(text: String) {
+        val joined = ChatMessage(ChatMessage.Role.USER, text)
+        synchronized(_history) {
+            val i = _history.indexOfLast { it.role == ChatMessage.Role.USER }
+            if (i >= 0) _history[i] = joined
+        }
+        _state.update { s ->
+            val i = s.lines.indexOfLast { it.role == ChatMessage.Role.USER }
+            s.copy(lines = if (i >= 0) s.lines.toMutableList().also { it[i] = joined } else s.lines)
+        }
+        synchronized(this) { if (pendingUser != null) pendingUser = joined }
+    }
+
+    private var fillerCount = 0
+
+    companion object {
+        const val MIC_PROBLEM = "I can't hear you. The microphone didn't start, so end the call and try again in a moment."
+        private const val MAX_TURNS = 20
+        private const val MAX_LINES = 60
+
+        /** A second half that arrives this soon after the first, before Geeg has said a word, joins it. */
+        private const val MERGE_MILLIS = 4_000L
+        private const val FILLER_MARK = "\u0000"
+        private const val BYE = "Okay, talk soon."
+        private val FILLERS = listOf("Mm, one sec.", "Let me think.", "Okay, hang on.", "Hmm, good question.")
+        private val GOODBYE = Regex(
+            "^(?:ok(?:ay)?,? )?(?:bye|bye bye|goodbye|good bye|hang up|end (?:the )?call|talk (?:to you )?later|" +
+                "see you(?: later)?|see ya|that'?s all(?: for now)?|i'?m done)(?:,? geeg)?[.!]*$",
+        )
     }
 }

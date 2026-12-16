@@ -51,6 +51,18 @@ class ConversationStore(private val file: File, private val clock: () -> Long = 
         line
     }
 
+    /** The highest line id, 0 when empty. */
+    val lastId: Long get() = synchronized(lock) { all.lastOrNull()?.id ?: 0L }
+
+    /**
+     * A number that changes when the history is cleared and started again: the time of its first
+     * line (0 while empty). The laptop drops its copy of the phone's chats when this changes.
+     */
+    val historyId: Long get() = synchronized(lock) { all.firstOrNull()?.atMillis ?: 0L }
+
+    /** Up to [limit] lines with an id above [id], oldest first, every conversation (for the laptop's read-only copy). */
+    fun linesAfter(id: Long, limit: Int): List<Line> = synchronized(lock) { all.asSequence().filter { it.id > id }.take(limit).toList() }
+
     /** Starts a new conversation; the old one stays in the file. */
     fun newConversation() = synchronized(lock) {
         currentId = conversationId + 1

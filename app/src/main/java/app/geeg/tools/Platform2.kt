@@ -10,6 +10,19 @@ fun interface Http {
 interface MusicApp {
     /** Asks Spotify to find and play [query]. False when Spotify isn't installed. */
     fun playFromSearch(query: String): Boolean
+
+    /**
+     * Spotify answers that search by showing its results without playing, so the first song there is
+     * tapped. False when no song row could be tapped in time.
+     */
+    suspend fun playFirstSong(query: String): Boolean = true
+}
+
+/** Picks the row to tap on Spotify's search results: the first song, not an artist or playlist. */
+object SpotifyResults {
+    /** [rows] are each result's subtitle ("Song • The Beatles", "Artist", "Playlist • Spotify"). */
+    fun firstSong(rows: List<String>): Int? =
+        rows.indexOfFirst { it.trim().startsWith("Song") }.takeIf { it >= 0 }
 }
 
 data class Place(val name: String, val lat: Double, val lon: Double)
