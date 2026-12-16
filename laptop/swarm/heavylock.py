@@ -41,6 +41,7 @@ def _beating(who: str):
         yield
     finally:
         stop.set()
+        t.join(10)  # no refresh may land after the lock is given back
 
 
 def others_waiting(who: str) -> bool:

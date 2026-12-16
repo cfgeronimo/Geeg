@@ -12,9 +12,10 @@ BAD_INSTR = ("There was 1 failure:\n1) seededFailure(app.geeg.farm.FarmSmokeTest
              "FAILURES!!!\nTests run: 4,  Failures: 1\n")
 
 
-def py_lines(files, bad=()):
-    return "\n".join(json.dumps({"file": f, "ok": f not in bad, "ran": 3, "seconds": 0.1,
-                                 "why": "AssertionError" if f in bad else ""}) for f in files)
+def py_lines(files, bad=(), done=True):
+    return "\n".join([json.dumps({"file": f, "ok": f not in bad, "ran": 3, "seconds": 0.1,
+                                  "why": "AssertionError" if f in bad else ""}) for f in files]
+                     + ([json.dumps({"done": True, "files": len(files), "failed": len(bad)})] if done else []))
 
 
 class FakePhones:
@@ -446,7 +447,7 @@ class ReviewFixesTest(unittest.TestCase):
         self.assertEqual([c for c in fake.calls if c[0] == "python"], [])
         self.assertNotIn("python", [s["kind"] for s in rep["shards"]])
 
-        def seeded_tar(tree, commit, run_id):
+        def seeded_tar(tree, commit, run_id, files=None):
             import io
             import tarfile
             p = Path(self.tmp.name) / "farm.tar"
@@ -476,8 +477,8 @@ class ReviewFixesTest(unittest.TestCase):
         self.assertEqual(tf.held(self.farm / "hold.json"), set())
         self.assertTrue((self.farm / "reports" / ("f" * 40 + ".json")).exists())
         self.assertIn("runner error", tf.gate("f" * 40, farm=self.farm)[1])
-        self.assertEqual(tf.parse_python(json.dumps({"file": "a.py", "ok": True, "ran": "Ran 3 tests in 0.1s"})),
-                         (True, 3, []))                                        # text "ran" is read, not a crash
+        self.assertEqual(tf.parse_python(json.dumps({"file": "a.py", "ok": True, "ran": "Ran 3 tests in 0.1s"})
+                                         + "\n" + json.dumps({"done": True, "files": 1, "failed": 0})), (True, 3, []))                                        # text "ran" is read, not a crash
 
     def test_4_partial_python_output_never_opens_the_gate(self):
         g, n, failed = tf.parse_python(py_lines(["a.py"]), ["a.py", "b.py"])
@@ -522,6 +523,109 @@ class ReviewFixesTest(unittest.TestCase):
         out = raw(["a.B#x"]).replace("INSTRUMENTATION_CODE: -1", "INSTRUMENTATION_CODE: 0")
         self.assertFalse(tf.parse_raw(out)[0])
         self.assertIn("instrumentation did not finish", tf.parse_raw(out)[2])
+
+
+class SecondReviewTest(unittest.TestCase):
+    """The second code review (09:57Z): one test per real finding."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        d = Path(self.tmp.name)
+        self.farm, self.tree = d / "farm", d / "tree"
+        (self.tree / "laptop" / "swarm").mkdir(parents=True)
+        self.apk, self.tapk = d / "app.apk", d / "test.apk"
+        mkapk(self.apk, {"assets/farm/cases.jsonl": '{"id": "t1"}\n'})
+        mkapk(self.tapk, {"classes.dex": "made-up tests"})
+
+    def go(self, fake, **kw):
+        return tf.run("e" * 40, self.tree, fake, str(self.apk), str(self.tapk), shard_timeout=60, pause=0,
+                      farm=self.farm, **kw)
+
+    def test_2_the_report_file_carries_the_final_verdict(self):
+        src = Path(tf.__file__).read_text(encoding="utf-8")
+        i = src.index('rep["green"] = rep["green"] and not rs["failed"]')
+        self.assertIn("write_report(rep)", src[i:i + 300])
+
+    def test_3_python_closing_line_tests_field_and_pinned_list(self):
+        out = "\n".join([json.dumps({"file": "a.py", "ok": True, "tests": 4}),
+                         json.dumps({"done": True, "files": 1, "failed": 0})])
+        self.assertEqual(tf.parse_python(out, ["a.py"]), (True, 4, []))
+        g, _, failed = tf.parse_python(py_lines(["a.py"], done=False), ["a.py"])
+        self.assertFalse(g)
+        self.assertEqual(failed, ["not finished: no closing line"])
+        with self.assertRaises(tf.Refused):
+            tf.python_list(self.tree, Path(self.tmp.name) / "none.json")
+        (self.tree / "laptop" / "swarm" / "test_a.py").write_text("import unittest\n")
+        pins = Path(self.tmp.name) / "pins.json"
+        pins.write_text(json.dumps({"files": {"laptop/swarm/test_a.py": tf.sha256(self.tree / "laptop/swarm/test_a.py")}}))
+        self.assertEqual(tf.python_list(self.tree, pins), ["laptop/swarm/test_a.py"])
+        (self.tree / "laptop" / "swarm" / "test_a.py").write_text("changed\n")
+        with self.assertRaises(tf.Refused):
+            tf.python_list(self.tree, pins)
+
+    def test_4_a_crash_is_recorded_and_its_mates_still_run(self):
+        class P(FakePhones):
+            def run_android(s, ph, tests, token, timeout):
+                s.calls.append(("android", ph["id"], tuple(tests)))
+                bad = s.TESTS[0]
+                if bad in tests and len(tests) > 1:   # this one test kills the process whenever it shares a run
+                    t = bad
+                    c, m = t.split("#")
+                    return (f"INSTRUMENTATION_STATUS: class={c}\nINSTRUMENTATION_STATUS: test={m}\n"
+                            "INSTRUMENTATION_STATUS_CODE: 1\nProcess crashed.\n")
+                return raw(tests, skip=s.skip)
+        fake = P([phone(1)])
+        rep = self.go(fake)
+        row = rep["shards"][0]
+        self.assertEqual(len(row["crashed"]), 1)
+        self.assertEqual(rep["crashed"], row["crashed"])
+        runs = [c[2] for c in fake.calls if c[0] == "android"]
+        self.assertEqual(runs[1], tuple(row["crashed"]))           # the crasher alone
+        self.assertEqual(len(runs[2]), len(runs[0]) - 1)           # then all its mates
+
+    def test_5_install_failure_sweep_and_moved_shard(self):
+        class Bad(FakePhones):
+            def install(s, ph, apk, test_apk):
+                s.calls.append(("install", ph["id"]))
+                return ph["id"] != "P2"
+        rep = self.go(Bad([phone(1), phone(2)]))
+        self.assertFalse(rep["green"])
+        self.assertIn("install failed on P2", rep["error"])
+
+        class Sw(FakePhones):
+            def sweep(s, ph):
+                s.calls.append(("sweep", ph["id"]))
+        fake = Sw([phone(1)])
+        self.go(fake)
+        kinds = [c[0] for c in fake.calls]
+        self.assertLess(kinds.index("sweep"), kinds.index("install"))
+
+        class Mv(FakePhones):
+            def alive(s, ph):
+                return "dropped" if ph["id"] == "P2" else None
+
+            def run_android(s, ph, tests, token, timeout):
+                s.calls.append(("android", ph["id"], tuple(tests)))
+                if ph["id"] == "P2":
+                    return ""
+                return raw(tests, skip=s.skip)
+        self.farm = Path(self.tmp.name) / "farm2"          # fresh timings: the seeded failure lands on P2's share
+        fake = Mv([phone(1), phone(2)])
+        fake.TESTS = [t for t in FakePhones.TESTS if "seeded" not in t]
+        rep = self.go(fake)
+        moved = [r for r in rep["shards"] if r["first_device"] == "P2"][0]
+        self.assertEqual(moved["device"], "P1")
+        src = Path(tf.__file__).read_text(encoding="utf-8")
+        self.assertIn("if o.laptop_alone and lst:", src)
+
+    def test_6_gating_run_takes_the_three_fastest_healthy_phones(self):
+        self.farm.mkdir(parents=True, exist_ok=True)
+        (self.farm / "latest.json").write_text(json.dumps({"shards": [
+            {"kind": "android", "device": f"P{i}", "tests": 7, "seconds": s}
+            for i, s in ((1, 12.6), (2, 12.3), (4, 14.0), (5, 6.0), (6, 5.9), (7, 7.8))]}))
+        phones = [phone(i) for i in (1, 2, 4, 5, 6, 7)] + [phone(8, batt=10)]
+        self.assertEqual(tf.fastest(phones, 3, self.farm), ["P6", "P5", "P7"])
 
 
 if __name__ == "__main__":

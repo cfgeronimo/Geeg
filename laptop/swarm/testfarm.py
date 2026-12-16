@@ -71,12 +71,15 @@ class Shard:
     done: list = field(default_factory=list)
     not_finished: list = field(default_factory=list)
     rerun: list = field(default_factory=list)
+    crashed: list = field(default_factory=list)     # tests running when the process died (even if a rerun passed)
+    first_device: str | None = None                 # where the shard started, when it moved
 
     def row(self) -> dict:
         return {"index": self.index, "kind": self.kind, "device": self.device, "green": self.green,
                 "tests": self.tests, "failed": self.failed, "seconds": round(self.seconds, 1),
                 "rerun_on_laptop": self.rerun_on_laptop, "reason": self.reason, "skipped": self.skipped,
-                "not_finished": self.not_finished, "rerun": self.rerun}
+                "not_finished": self.not_finished, "rerun": self.rerun, "crashed": self.crashed,
+                "first_device": self.first_device or self.device}
 
 
 TIMINGS = FARM / "timings.json"
@@ -275,7 +278,7 @@ def scan_apk(path, allowed: list | None = None, allow: dict | None = None) -> li
 def parse_python(lines: str, expected: list[str] | None = None) -> tuple[bool, int, list[str]]:
     """sandbox.py tests: one JSON line per file {"file","ok","ran","seconds","why"} ("ran" may be text such as
     "Ran 3 tests in 0.1s"). Every file sent must come back: a missing one is "not finished", never a pass."""
-    ran, failed, seen = 0, [], set()
+    ran, failed, seen, done = 0, [], set(), None
     for line in lines.splitlines():
         line = line.strip()
         if not line.startswith("{"):
@@ -284,8 +287,13 @@ def parse_python(lines: str, expected: list[str] | None = None) -> tuple[bool, i
             r = json.loads(line)
         except ValueError:
             continue
+        if r.get("done"):                       # sandbox.py's closing line {"done", "files", "failed"}
+            done = r
+            continue
+        if "file" not in r:
+            continue
         seen.add(r.get("file"))
-        m = re.search(r"\d+", str(r.get("ran") or "0"))
+        m = re.search(r"\d+", str(r.get("tests", r.get("ran")) or "0"))
         ran += int(m.group()) if m else 0
         if not r.get("ok"):
             failed.append(f"{r.get('file')}: {str(r.get('why') or '')[:200]}")
@@ -295,6 +303,8 @@ def parse_python(lines: str, expected: list[str] | None = None) -> tuple[bool, i
             failed.append("not finished: " + ", ".join(missing))
     elif not seen:
         failed.append("no result")
+    if seen and done is None:
+        failed.append("not finished: no closing line")
     return bool(seen) and not failed, ran, failed
 
 
@@ -312,6 +322,19 @@ def report(commit: str, shards: list[Shard], started: float, apk: dict, laptop_a
     return {"commit": commit, "green": bool(shards) and all(s.green for s in shards),
             "started": started, "finished": time.time(), "apk_sha256": apk,
             "shards": [s.row() for s in shards], "laptop_alone_seconds": laptop_alone}
+
+
+def fastest(phones: list[dict], n: int = 3, farm: Path = FARM) -> list[str]:
+    """The n healthy phones with the fewest seconds per test in the last report (unknown ones last)."""
+    speed = {}
+    try:
+        for r in json.loads((farm / "latest.json").read_text(encoding="utf-8")).get("shards", []):
+            if r.get("kind") == "android" and r.get("tests"):
+                speed[r["device"]] = r["seconds"] / r["tests"]
+    except (OSError, ValueError):
+        pass
+    ok = [p["id"] for p in phones if eligible(p) is None]
+    return sorted(ok, key=lambda i: speed.get(i, 1e9))[:n]
 
 
 def write_report(rep: dict, farm: Path = FARM) -> Path:
@@ -460,9 +483,18 @@ class Phones:
                 f.unlink()
             tmp.rmdir()
 
-    def install(self, ph: dict, apk: str, test_apk: str) -> None:
+    def install(self, ph: dict, apk: str, test_apk: str) -> bool:
+        ok = True
         for a in (apk, test_apk):
-            self.p.adb(ph["serial"], "install", "-r", "-t", a, check=False, timeout=300)
+            out = str(self.p.adb(ph["serial"], "install", "-r", "-t", a, check=False, timeout=300))
+            ok = ok and "Success" in out
+        return ok
+
+    def sweep(self, ph: dict) -> None:
+        """Before a run: uninstall test apps an earlier run may have left behind."""
+        left = str(self.p.adb(ph["serial"], "shell", f"pm list packages {APP_PKG}", check=False))
+        if APP_PKG in left:
+            self.uninstall(ph)
 
     def uninstall(self, ph: dict) -> None:
         """Nothing of the farm stays on the phone: both packages, their data, the reverse port."""
@@ -547,13 +579,48 @@ def finished_names(out: str) -> set[str]:
     return done
 
 
-def make_tarball(tree: Path, commit: str, run_id: str) -> Path:
+def started_names(out: str) -> list[str]:
+    """Tests that reported a start (status 1) but no end: the one running when the process died."""
+    cur, started = {}, []
+    for line in out.splitlines():
+        m = re.match(r"INSTRUMENTATION_STATUS: (class|test)=(.*)", line)
+        if m:
+            cur[m.group(1)] = m.group(2).strip()
+            continue
+        m = re.match(r"INSTRUMENTATION_STATUS_CODE: (-?\d+)", line)
+        if m:
+            if cur.get("test"):
+                name = f"{cur.get('class', '')}#{cur['test']}"
+                if int(m.group(1)) == 1:
+                    started.append(name)
+                elif name in started:
+                    started.remove(name)
+            cur = {}
+    return started
+
+
+PY_LIST = HERE / "farm_python.json"   # {"files": {"laptop/swarm/test_x.py": "<sha256>", ...}}: the only files sent
+
+
+def python_list(tree: Path, path: Path = PY_LIST) -> list[str]:
+    """The named, hash-pinned python files; Refused if the list is missing or a file differs from its pin."""
+    if not path.exists():
+        raise Refused("python shards need a named, hash-pinned file list (farm_python.json); none yet")
+    pins = json.loads(path.read_text(encoding="utf-8")).get("files") or {}
+    bad = [f for f, h in pins.items() if sha256(tree / f) != h]
+    if bad:
+        raise Refused("python files differ from their pins: " + ", ".join(bad[:5]))
+    return sorted(pins)
+
+
+def make_tarball(tree: Path, commit: str, run_id: str, files: list[str] | None = None) -> Path:
     tarball = Path(tempfile.gettempdir()) / f"farm-{run_id}.tar"
+    paths = list(files) if files else ["laptop"]
     if (tree / ".git").exists():
-        subprocess.run(["git", "-C", str(tree), "archive", "-o", str(tarball), commit, "laptop"], check=False,
+        subprocess.run(["git", "-C", str(tree), "archive", "-o", str(tarball), commit, "--", *paths], check=False,
                        creationflags=NO_WINDOW)
     else:
-        subprocess.run(["tar", "cf", str(tarball), "-C", str(tree), "laptop"], check=False, creationflags=NO_WINDOW)
+        subprocess.run(["tar", "cf", str(tarball), "-C", str(tree), *paths], check=False, creationflags=NO_WINDOW)
     return tarball
 
 
@@ -580,16 +647,23 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
         hold([p["id"] for p in free], farm)  # before any install: no job lands on a phone mid-install
         files = list(python_files or []) if python else []
         if files and free:
-            tarball = tar_maker(tree, commit, run_id)
+            tarball = tar_maker(tree, commit, run_id, files)
             bad = scan_apk(tarball, allowed)
             if bad:
                 raise Refused(bad)
         if apk and test_apk:
             adev = [p for p in free if phones_api.sdk(p) >= MIN_SDK]
+            for p in adev:  # leftovers of an earlier run go first
+                if hasattr(phones_api, "sweep"):
+                    phones_api.sweep(p)
+            failed_installs = []
             for p in adev:  # one phone at a time, with a pause: no burst of parallel installs on the hub
-                phones_api.install(p, apk, test_apk)
+                if phones_api.install(p, apk, test_apk) is False:
+                    failed_installs.append(p["id"])
                 if pause:
                     time.sleep(pause)
+            if failed_installs:
+                raise RuntimeError("install failed on " + ", ".join(failed_installs))
             listed = list(phones_api.list_tests(adev[0])) if adev else []
             for i, part in enumerate(split(listed, len(adev), load_timings(farm / "timings.json"))):
                 shards.append(Shard(i, "android", files=part, device=adev[i]["id"]))
@@ -602,6 +676,7 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
             sh.tripped += list(getattr(phones_api, "tripped", []) or [])
             _, n, failed, skipped = parse_raw(out)
             fin = finished_names(out)
+            sh.crashed += [t for t in started_names(out) if t not in sh.crashed]
             sh.tests += n
             # a cut-off run (nothing finished, or no closing code) leaves its tests "not finished", not failed
             sh.failed += [x for x in failed if x not in ("no result", "instrumentation did not finish",
@@ -656,10 +731,15 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
                     ph = next((byid[x.device] for x in shards if x.kind == "android" and x is not sh
                                and x.done and not x.failed and not x.not_finished), None)
                     if ph is not None:
+                        sh.first_device = sh.first_device or sh.device
                         sh.device = ph["id"]
                 if ph is not None:
                     sh.rerun = list(sh.not_finished)
-                    android(sh, ph, sh.rerun)
+                    # the test that killed the process runs on its own, so a second crash cannot take its mates
+                    alone = [t for t in sh.rerun if t in sh.crashed]
+                    rest = [t for t in sh.rerun if t not in alone]
+                    for part in ([alone] if alone else []) + ([rest] if rest else []):
+                        android(sh, ph, part)
             sh.seconds += time.time() - t0
             if sh.kind == "android":
                 sh.green = not sh.failed and not sh.not_finished and not sh.tripped and bool(sh.done)
@@ -677,6 +757,7 @@ def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: s
             if sorted(seen) != sorted(listed) or len(listed) - run_n - len(skipped) != 0 or run_n <= 0 \
                     or odd_skips or not_run:
                 rep["green"] = False
+        rep["crashed"] = sorted({t for x in shards for t in x.crashed})
         tripped = [i for s in shards for i in s.tripped]
         if tripped:  # a pulled result tripped the privacy gate: red, case ids only
             rep.update(green=False, privacy_tripped=tripped)
@@ -809,6 +890,7 @@ def main(argv: list[str]) -> int:
     a.add_argument("--apk")
     a.add_argument("--test-apk")
     a.add_argument("--phones")
+    a.add_argument("--all-phones", action="store_true", help="every free phone (default: the 3 fastest healthy)")
     a.add_argument("--shard-timeout", type=float, default=900)
     a.add_argument("--laptop-alone", action="store_true")
     a.add_argument("--python", action="store_true", help="also python shards (off by default; scanned like the APKs)")
@@ -816,8 +898,11 @@ def main(argv: list[str]) -> int:
     a.add_argument("--token-file", help="sandbox.json holding the made-up phone_token (never printed)")
     o = a.parse_args(argv)
     tree = Path(o.tree)
-    lst = subprocess.run([sys.executable, "sandbox.py", "list"], cwd=tree / "laptop" / "swarm", capture_output=True,
-                         text=True, creationflags=NO_WINDOW).stdout.split() if o.python else []
+    try:
+        lst = python_list(tree) if o.python else []
+    except Refused as e:
+        print(json.dumps({"green": False, "refused": e.args[0]}))
+        return 1
     token, sandbox = "", None
     if o.token_file:
         token = json.loads(Path(o.token_file).read_text())["phone_token"]
@@ -832,7 +917,7 @@ def main(argv: list[str]) -> int:
             time.sleep(1)
         token = json.loads((sroot / "sandbox.json").read_text())["phone_token"]
     alone = None
-    if o.laptop_alone:
+    if o.laptop_alone and lst:  # no python files: nothing to time
         t0 = time.time()
         run_python_on_laptop(tree, lst, 3600)
         alone = round(time.time() - t0, 1)
@@ -840,13 +925,16 @@ def main(argv: list[str]) -> int:
     lock = heavy(f"test farm run {o.commit[:12]}")   # a farm run is a heavy job: the whole run holds the lock
     lock.__enter__()
     try:
-        rep = run(o.commit, tree, Phones(), o.apk, o.test_apk, o.phones.split(",") if o.phones else None,
+        only = o.phones.split(",") if o.phones else None if o.all_phones else fastest(Phones().list(), 3)
+        rep = run(o.commit, tree, Phones(), o.apk, o.test_apk, only,
                   o.shard_timeout, python_files=lst, token=token, laptop_alone=alone, python=o.python)
         regression = load_cases(REGRESSION)
         if regression and rep["green"]:  # the laptop thread's regression cases ride along with every farm run
             rs = replay(regression, Phones(), run_id=f"{o.commit[:12]}-regression")
             print(json.dumps({"regression": {k: rs[k] for k in ("cases", "passed", "failed", "hard")}}))
             rep["green"] = rep["green"] and not rs["failed"] and not rs["hard"]
+            rep["regression"] = {k: rs[k] for k in ("cases", "passed", "failed", "hard")}
+            write_report(rep)  # the file both gates read carries the final verdict
     finally:
         if sandbox:
             sandbox.terminate()
