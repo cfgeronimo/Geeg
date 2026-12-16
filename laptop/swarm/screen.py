@@ -74,11 +74,28 @@ def names_from(items: list[str]) -> list[str]:
     return sorted(out.values(), key=str.lower)
 
 
+# in SELF and FACT items only a word that is plainly a name counts: a capitalised word in every fact would stop too much
+NAMED = re.compile(r"\b(?:name is|named|called|known as|I am|I'm|lives? (?:in|on|at)|moved to|from|works? (?:at|for)|born in|"
+                   r"(?:wife|husband|partner|mother|mom|mum|father|dad|sister|brother|son|daughter|friend|boss|landlord|doctor|dentist|neighbou?r)"
+                   r"(?: is|,)?)\s+(?:(?:Dr|Mr|Mrs|Ms|Miss)\.?\s+)?((?:[A-Z][a-zA-Z'’-]{2,}\s?){1,3})")
+
+
+def names_named(items: list[str]) -> list[str]:
+    out = []
+    for text in items:
+        for m in NAMED.finditer(text or ""):
+            out += names_from([m.group(1)])
+    return out
+
+
 def write_names(mind, p: Path | None = None) -> int:
-    """Rebuilds the list from the memory's PERSON items. -> how many names. The file never leaves the laptop."""
+    """Rebuilds the list from the memory: every name in a PERSON item, and names, places and contacts that a SELF or
+    FACT item introduces ("my name is ...", "lives in ...", "my dentist ..."). "cfg" and "los" are placeholders and
+    stay out. -> how many names. The file never leaves the laptop."""
     p = p or path()
     rows = mind.q("SELECT text FROM memory WHERE forgotten=0 AND category='PERSON'")
-    got = names_from([r["text"] for r in rows])
+    other = mind.q("SELECT text FROM memory WHERE forgotten=0 AND category IN ('SELF','FACT')")
+    got = sorted({n.lower(): n for n in names_from([r["text"] for r in rows]) + names_named([r["text"] for r in other])}.values(), key=str.lower)
     try:
         old = p.read_text(encoding="utf-8") if p.exists() else None
         new = "\n".join(got) + ("\n" if got else "")

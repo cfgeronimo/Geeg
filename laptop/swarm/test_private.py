@@ -53,6 +53,16 @@ class NothingPersonalToWorkers(Names):
         self.assertIsNone(screen.check_messages([{"role": "system", "content": "You are Geeg, cfg's assistant. zed@example.org"},
                                                  {"role": "user", "content": "hello"}]))      # the app's own wording is not screened
 
+    def test_names_and_places_in_self_and_fact_items_are_listed_too(self):
+        self.mind.add("SELF", "My name is Carlosando and I live in Quimbytown near the river")
+        self.mind.add("FACT", "My dentist Dr Velmora is open on Fridays; the Dune book is on the top shelf")
+        screen.write_names(self.mind)
+        got = screen.names()
+        for n in ("Carlosando", "Quimbytown", "Velmora", "Zorander"):
+            self.assertIn(n, got)
+        for n in ("Dune", "Fridays", "cfg", "los"):
+            self.assertNotIn(n, got)
+
     def test_a_memory_sync_rebuilds_the_name_list(self):
         from memsync import Sync
         s = Sync(self.mind)

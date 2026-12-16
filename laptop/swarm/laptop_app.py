@@ -418,7 +418,7 @@ class LearningDispatcher(c.Dispatcher):
             return
         result = json.dumps({"text": r["answer"], "worker": r.get("worker") or w["id"],
                              "ctx": {"bytes_sent": r.get("bytes_sent"), "bytes_referenced": r.get("bytes_referenced"),
-                                     "cached_share": r.get("cached_share"), "job": r.get("id") or r.get("job_id")}})
+                                     "cached_share": r.get("cached_share"), "job": r.get("job") or r.get("id") or r.get("job_id")}})
         to = "awaiting_verification" if t["verify"] else "completed"
         self.store.transition(tid, to, w["id"], expect={"running"}, result=result, error=None)
         if to == "completed":
