@@ -1,0 +1,90 @@
+{
+ "run": "20261216-bake-b-qwen35-2B-Q4_K_M",
+ "model": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M.gguf",
+ "phones": [
+  "P5",
+  "P6"
+ ],
+ "sets": [
+  "dev",
+  "regression",
+  "heldout"
+ ],
+ "build": "8ecd995",
+ "memory_tier": 1,
+ "memory_items": 5,
+ "name": "bake-off (b)",
+ "slice": "evalloop/bake/slice60.json",
+ "persona_ab": "skipped: the farm build has no persona flag yet (1 cases)",
+ "shards": {
+  "rotation": 0,
+  "P5": [
+   "chat",
+   "memory",
+   "tasks"
+  ],
+  "P6": [
+   "coding",
+   "complexity",
+   "personality"
+  ]
+ },
+ "phone_log": {
+  "P1": {
+   "crashes": 0,
+   "adb_drops": 0,
+   "guard_pauses": 0,
+   "memory_stops": 0,
+   "sigill": 0
+  },
+  "P2": {
+   "crashes": 0,
+   "adb_drops": 0,
+   "guard_pauses": 0,
+   "memory_stops": 1,
+   "sigill": 0
+  },
+  "P3": {
+   "crashes": 0,
+   "adb_drops": 0,
+   "guard_pauses": 0,
+   "memory_stops": 0,
+   "sigill": 0
+  },
+  "P4": {
+   "crashes": 0,
+   "adb_drops": 0,
+   "guard_pauses": 0,
+   "memory_stops": 0,
+   "sigill": 0
+  },
+  "P5": {
+   "crashes": 0,
+   "adb_drops": 0,
+   "guard_pauses": 0,
+   "memory_stops": 0,
+   "sigill": 0
+  },
+  "P6": {
+   "crashes": 0,
+   "adb_drops": 0,
+   "guard_pauses": 0,
+   "memory_stops": 0,
+   "sigill": 0
+  },
+  "P7": {
+   "crashes": 0,
+   "adb_drops": 0,
+   "guard_pauses": 0,
+   "memory_stops": 0,
+   "sigill": 0
+  },
+  "P8": {
+   "crashes": 0,
+   "adb_drops": 0,
+   "guard_pauses": 0,
+   "memory_stops": 0,
+   "sigill": 0
+  }
+ }
+}
