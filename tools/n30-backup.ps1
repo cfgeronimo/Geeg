@@ -2,7 +2,8 @@
 # Run it before every install. Read-only on the phone except a temporary tar in /data/local/tmp,
 # which it deletes. Keeps the newest 10 backups. Holds no secrets.
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\n30-backup.ps1 [-Commit <installed commit>]
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\n30-backup.ps1 [-Commit <installed commit>] [-RestoreTest]
+# After a checked backup it writes the time (epoch ms) to files/last_backup.txt on the phone.
 #
 # Not backed up (re-fetched or re-copied instead): downloaded speech models in files/models,
 # and the big model folders models/ and call/ on shared storage (copies live in C:\Models).
@@ -10,7 +11,9 @@ param(
     [string]$Commit = "",
     [string]$Serial = "de55e241",
     [string]$Root = "D:\Geeg\backups\n30",
-    [int]$Keep = 10
+    [int]$Keep = 10,
+    # Also unpack the backup into a fresh temp folder on the laptop and check the counts match.
+    [switch]$RestoreTest
 )
 $ErrorActionPreference = "Stop"
 $adb = "C:\Android\sdk\platform-tools\adb.exe"
@@ -79,9 +82,21 @@ Restoring this backup to the N30 (phone $Serial, rooted)
 5. Re-copy models if they are missing (from C:\Models), re-enter API keys, re-link the laptop.
 "@ | Set-Content -Encoding utf8 (Join-Path $dir "RESTORE.txt")
 
-# 4. Keep the newest $Keep backups.
-Get-ChildItem $Root -Directory | Sort-Object Name -Descending | Select-Object -Skip $Keep | Remove-Item -Recurse -Force
-
 Write-Output "Backup: $dir ($sizeMb MB)"
 $check | Write-Output
 if (-not $checkOk) { throw "backup check failed" }
+
+# 4. Tell the phone when it was last backed up (Geeg's Diagnostics tab reads it).
+$ms = [DateTimeOffset]::Now.ToUnixTimeMilliseconds()
+Su "echo $ms > /data/data/app.geeg/files/last_backup.txt && chown ${owner} /data/data/app.geeg/files/last_backup.txt && chmod 600 /data/data/app.geeg/files/last_backup.txt && restorecon /data/data/app.geeg/files/last_backup.txt 2>/dev/null" | Out-Null
+
+# 5. Optional: restore onto a copy on the laptop (not the phone) and compare the counts.
+if ($RestoreTest) {
+    $again = & $py -I (Join-Path $PSScriptRoot "n30-backup-check.py") $dir
+    $same = ($LASTEXITCODE -eq 0) -and ((Compare-Object ($check | Where-Object { $_ -notmatch "^tar entries" }) ($again | Where-Object { $_ -notmatch "^tar entries" })) -eq $null)
+    "Restore test (fresh copy on the laptop): " + $(if ($same) { "OK, same counts" } else { "DIFFERENT" }) | Tee-Object -Append (Join-Path $dir "BACKUP.txt")
+    if (-not $same) { throw "restore test failed" }
+}
+
+# 6. Keep the newest $Keep backups.
+Get-ChildItem $Root -Directory | Sort-Object Name -Descending | Select-Object -Skip $Keep | Remove-Item -Recurse -Force
