@@ -79,6 +79,11 @@ class Brain(unittest.TestCase):
         self.assertEqual(t["claude_judge"]["in_est"], 0)   # same answers as r1: all cached, nothing to judge
         self.assertEqual(t["vs_last"]["run"], "r1")
         self.assertEqual(t["vs_last"]["phone"], 110 * (len(rows) - 1))
+        tl = eb.token_lines(self.root, "r2")
+        self.assertEqual(len(tl), len(rows) - 1)            # nothing to judge in r2, so no judge line
+        self.assertEqual({x["brain"] for x in tl}, {"P1"})
+        self.assertEqual(set(tl[0]) >= {"brain", "prompt", "completion", "cached", "seconds", "source", "kind", "task"}, True)
+        self.assertTrue(any(x["brain"] == "claude-judge" and x["estimated"] for x in eb.token_lines(self.root, "r1")))
 
     def test_cases_outside_the_bank_reach_the_packet_with_cases(self):
         extra = [{"id": "together-01", "area": "tasks", "set": "dev", "say": "made-up", "rubric": "short", "level": 1, "tag": "tool choice"}]

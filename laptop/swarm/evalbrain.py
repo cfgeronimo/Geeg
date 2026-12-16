@@ -334,6 +334,26 @@ def tokens(root: Path, run: str, cases: dict | None = None) -> dict:
             "claude_judge": judge}
 
 
+def token_lines(root: Path, run: str) -> list[dict]:
+    """The run's token use as lines in the laptop's token log format (C:\\Geeg\\logs\\tokens-YYYY-MM-DD.jsonl, laptop
+    cbb9123): brain, prompt, completion, cached, seconds, source, kind, task. One line per measured result (brain = the
+    phone, source "eval", task = the case id) and one estimated line for Claude's judging (brain "claude-judge")."""
+    out = []
+    for r in lines(root / "runs" / run / "results.jsonl"):
+        if r.get("prompt_tokens") is None and r.get("completion_tokens") is None:
+            continue
+        t = r.get("tokens") or {}
+        out.append({"brain": r.get("phone") or "?", "prompt": r.get("prompt_tokens") or 0,
+                    "completion": r.get("completion_tokens") or 0, "cached": t.get("reused", 0),
+                    "seconds": round((r.get("ms") or 0) / 1000, 1), "source": "eval", "kind": r.get("model") or "",
+                    "task": r.get("case"), "run": run})
+    j = tokens(root, run)["claude_judge"]
+    if j["in_est"] or j["out_est"]:
+        out.append({"brain": "claude-judge", "prompt": j["in_est"], "completion": j["out_est"], "cached": 0,
+                    "seconds": 0, "source": "eval", "kind": "judge", "task": run, "run": run, "estimated": True})
+    return out
+
+
 def rate(cell) -> float | None:
     return cell[0] / cell[1] if cell[1] else None
 
@@ -472,7 +492,7 @@ def memory_pack(items: int, seed: int = 7) -> list[dict]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="The eval loop's brain side: judging packets, verdict cache, scores, stable gate.")
-    ap.add_argument("cmd", choices=("packet", "verdicts", "score", "gate", "picks", "pack"))
+    ap.add_argument("cmd", choices=("packet", "verdicts", "score", "gate", "picks", "pack", "tokenlog"))
     ap.add_argument("--items", type=int, default=0, help="pack: how many made-up memory items")
     ap.add_argument("--run")
     ap.add_argument("--root", default=str(ROOT))
@@ -486,6 +506,10 @@ def main(argv=None) -> int:
         return 0
     if a.cmd not in ("gate", "picks") and not a.run:
         ap.error("--run is needed")
+    if a.cmd == "tokenlog":                       # lines to append to the laptop's token log
+        for row in token_lines(root, a.run):
+            print(json.dumps(row))
+        return 0
     out = {"packet": lambda: packet(root, a.run), "verdicts": lambda: take_verdicts(root, a.run),
            "score": lambda: score(root, a.run), "gate": lambda: gate(root), "picks": lambda: picks(root)}[a.cmd]()
     print(json.dumps(out, indent=1, sort_keys=True))
