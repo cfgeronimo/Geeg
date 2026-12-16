@@ -1,0 +1,13 @@
+# Changes to Geeg's shared memory bank
+
+The manager thread logs every change here (AGENTS.md rule 11, cfg, Dec 16, 3:33 AM PT). That
+covers the shared playbook, personality traits, synced mind memory, worker work memory and lessons,
+and the standing rules.
+
+- One line per change, newest last.
+- To undo a change, apply its "Undo" column and log the undo as a new line.
+- Nothing personal goes into the workers' part of the bank.
+
+| When (UTC) | Batch | Part | What changed | Where | Why (the result that showed it) | Undo |
+|---|---|---|---|---|---|---|
+| 2026-12-16 11:35 | before batch 1 | rules | Added rule 10 (testing in batches) and rule 11 (the manager's duty, this log) | AGENTS.md | cfg's asks at 3:02–3:33 AM PT | Revert the AGENTS.md commits bb6eb1d and the one that adds this file |

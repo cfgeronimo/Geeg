@@ -101,6 +101,26 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
    - The next batch waits on large decisions until cfg answers: a model swap, a download, dropping
      a phone for good, hardware, or a change in what gets tested. Small choices stay with the owner.
 
+11. **The manager's standing duty after every batch** (cfg, Dec 16, 3:33 AM PT). This is the "Geeg -
+   Project Development Manager and Executive" thread, also called "Bring Geeg together".
+   - **Assess:** read the logs and current build state of all three parts: the per-phone logs and
+     farm and eval reports for the swarm phones, the install, backup and live-check results for the
+     N30, and the crash trace, heavy log and test results for the laptop app.
+   - **Research:** look for local, free or open-source improvements that fit what the logs show.
+     Small ones go under "Changes I'd make". Big ones become numbered "Decisions for next batch".
+     Model swaps, downloads and weight changes still need cfg's yes.
+   - **One shared memory bank for all three parts:**
+     - the shared playbook, `app/src/main/assets/mind/playbook.md` and
+       `laptop/swarm/mind-seed/playbook.md`, which stay identical;
+     - personality traits (M2 on the N30);
+     - the synced mind memory (N30 master, laptop copy);
+     - the workers' work memory and lesson pool;
+     - these rules.
+   - **Changes to the bank:** add or remove information, rules or personality traits when batch
+     results show it helps. Log every change in `docs/MIND_CHANGES.md` with the batch, what changed,
+     where, why (the result that showed it) and how to undo it. List the batch's changes in its
+     report so cfg can undo any of them. Nothing personal goes into the workers' part of the bank.
+
 ## Quick answers
 - **Who may install on the N30?** Only the N30 thread, after a verified backup and green tests.
 - **What must you hold before a heavy laptop job?** `C:\Geeg\heavy.lock`, and every job waits
