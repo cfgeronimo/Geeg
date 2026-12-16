@@ -1,0 +1,324 @@
+"""Eval loop run on the worker phones' sandbox N30 build (app.geeg.test, FarmReplayTest) with a real chat model.
+
+    py evalapp.py run --run 20261216-01 --commit <sha> --apk A --test-apk T --model GGUF [--phones P1,P2,P3,P4,P7]
+
+Per phone, one at a time for everything that moves bytes (install, model push), side by side for the cases:
+  1. hold the phone from jobs, check RAM (>= 3 GB free once its worker model server is stopped) and storage
+  2. install both farm APKs (scanned first), stop the worker's llama-server (touch /data/geeg/disable)
+  3. push the model into the test app's files/models/ and the cases file into files/ (tmp, su mv, chown to the
+     test app's uid:gid, restorecon); the cases file carries only id, kind, say/turns, area, rubric (no expect,
+     ideal, tests or set) and passes privacy.gate first
+  4. am instrument -e class app.geeg.farm.FarmReplayTest -e cases <file>, in chunks; a phone whose answer takes
+     over 180 s or whose app cannot load the model is stopped and named
+  5. pull farm_results.jsonl; a case with "tests" has its first Python code block (or the whole answer) run with
+     the tests appended, 10 s limit, in Termux as the unprivileged Termux user on that same phone
+  6. cleanup: uninstall both test apps (their files folder and the model go with them; checked), delete pushed
+     files, clear logs, remove the disable flag and restart the worker's llama-server, release the phone
+Then evalloop/runs/<run>/results.jsonl (case, trial, phone, answer, ms, fixed, cause, error; every answer through
+privacy.gate), `py evalbrain.py packet --run <run>`, commit and push evalloop/runs/<run>/.
+No call to the laptop model or to any judge model.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import re
+import shlex
+import statistics
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import evalfarm as ef  # noqa: E402
+import testfarm as tf  # noqa: E402
+
+FILES = f"/sdcard/Android/data/{tf.APP_PKG}/files"
+CASE_FIELDS = ("id", "kind", "say", "turns", "area", "rubric")
+CASE_LIMIT_MS = 180_000
+CHUNK = 8
+MIN_FREE_KB = 3_000_000
+MODEL_PHONES = ("P1", "P2", "P3", "P4", "P7")
+
+
+def phone_cases(items: list[dict]) -> list[dict]:
+    """What may go to a phone: only id, kind, say/turns, area, rubric; through the privacy gate."""
+    import privacy
+    out = []
+    for it in items:
+        c = {k: it[k] for k in CASE_FIELDS if k in it}
+        privacy.gate(c, "evalloop cases")
+        out.append(c)
+    return out
+
+
+def split_by_area(items: list[dict], phones: list[str]) -> dict[str, list[dict]]:
+    """Whole areas to a phone where possible (biggest first onto the least loaded), so answers of one area
+    come from one device."""
+    by: dict[str, list[dict]] = {}
+    for it in items:
+        by.setdefault(it.get("area") or "chat", []).append(it)
+    load = {p: [] for p in phones}
+    for area in sorted(by, key=lambda a: -len(by[a])):
+        p = min(load, key=lambda x: len(load[x]))
+        load[p] += by[area]
+    # even out: move the tail of the biggest share to the smallest while that helps
+    while True:
+        big, small = max(load, key=lambda x: len(load[x])), min(load, key=lambda x: len(load[x]))
+        if len(load[big]) - len(load[small]) <= max(2, len(items) // (len(phones) * 4)):
+            break
+        load[small].append(load[big].pop())
+    return {p: v for p, v in load.items() if v}
+
+
+def code_of(answer: str) -> str:
+    m = re.search(r"```(?:python|py)?\s*\n(.*?)```", answer or "", re.S | re.I)
+    return m.group(1) if m else (answer or "")
+
+
+class AppPhones:
+    """adb side of the run (a fake replaces it in tests)."""
+
+    def __init__(self):
+        import provision as p
+        self.p = p
+
+    def free_kb(self, ph) -> int:
+        out = self.p.su(ph["serial"], "sed -n 's/^MemAvailable: *\\([0-9]*\\).*/\\1/p' /proc/meminfo", check=False)
+        try:
+            return int(str(out).strip().split()[0])
+        except (ValueError, IndexError):
+            return 0
+
+    def storage_kb(self, ph) -> int:
+        out = str(self.p.adb(ph["serial"], "shell", "df -k /sdcard | tail -1", check=False)).split()
+        try:
+            return int(out[3])
+        except (ValueError, IndexError):
+            return 0
+
+    def stop_worker(self, ph) -> None:
+        self.p.su(ph["serial"], "touch /data/geeg/disable; sleep 16; pkill -f /data/geeg/bin/llama-server", check=False,
+                  timeout=60)
+
+    def start_worker(self, ph) -> None:
+        s = ph["serial"]
+        self.p.su(s, "rm -f /data/geeg/disable; setsid sh /data/adb/service.d/geeg-worker.sh </dev/null >/dev/null 2>&1",
+                  check=False, timeout=60)
+
+    def worker_up(self, ph) -> bool:
+        return bool(str(self.p.su(ph["serial"], "pgrep -f /data/geeg/bin/llama-server", check=False)).strip())
+
+    def _owner(self, ph) -> str:
+        return str(self.p.su(ph["serial"], f"stat -c '%u:%g' {FILES}", check=False)).strip()
+
+    def push_file(self, ph, local: Path, remote_dir: str, name: str) -> None:
+        s = ph["serial"]
+        self.p.adb(s, "shell", f"am start -W -n {tf.APP_PKG}/app.geeg.MainActivity >/dev/null 2>&1; "
+                               f"am force-stop {tf.APP_PKG}", check=False)  # makes the app's files folder
+        self.p.adb(s, "push", str(local), f"/data/local/tmp/{name}", check=False, timeout=1800)
+        own = self._owner(ph)
+        self.p.su(s, f"mkdir -p {remote_dir} && mv /data/local/tmp/{name} {remote_dir}/{name} && "
+                     f"chown -R {own} {FILES} && restorecon -R {FILES}", check=False, timeout=300)
+
+    def run_cases(self, ph, name: str, timeout: float) -> str:
+        return str(self.p.adb(ph["serial"], "shell", "am", "instrument", "-w", "-r", "-e", "class",
+                              "app.geeg.farm.FarmReplayTest", "-e", "cases", name, tf.RUNNER,
+                              check=False, timeout=timeout))
+
+    def results(self, ph) -> list[dict]:
+        out = str(self.p.su(ph["serial"], f"cat {FILES}/farm_results.jsonl 2>/dev/null; "
+                                          f"rm -f {FILES}/farm_results.jsonl", check=False))
+        rows = []
+        for line in out.splitlines():
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                pass
+        return rows
+
+    def run_tests(self, ph, code: str) -> bool:
+        """Termux python as the Termux user (tx.sh drops root), 10 s limit; exit code 0 = tests pass."""
+        s, b64 = ph["serial"], base64.b64encode(code.encode()).decode()
+        t = tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False, newline="\n")
+        t.write(f"cd $HOME && echo {b64} | base64 -d > evalt.py && timeout 10 python evalt.py >/dev/null 2>&1; "
+                f"echo EXIT=$?; rm -f evalt.py\n")
+        t.close()
+        try:
+            self.p.adb(s, "push", t.name, "/data/local/tmp/evalt.sh", check=False)
+            self.p.su(s, "chmod 644 /data/local/tmp/evalt.sh", check=False)
+            out = str(self.p.su(s, "sh /data/geeg/tx.sh /data/local/tmp/evalt.sh; rm -f /data/local/tmp/evalt.sh",
+                                check=False, timeout=60))
+        finally:
+            Path(t.name).unlink()
+        return "EXIT=0" in out
+
+    def cleanup(self, ph) -> bool:
+        """Both test apps off (their files folder, cases and model go with them), logs cleared. True when clean."""
+        phones = tf.Phones()
+        phones.uninstall(ph)
+        self.p.su(ph["serial"], f"rm -rf /sdcard/Android/data/{tf.APP_PKG} /data/local/tmp/*.gguf "
+                                f"/data/local/tmp/cases-*.jsonl /data/local/tmp/evalt.sh", check=False)
+        left = str(self.p.adb(ph["serial"], "shell", f"pm list packages | grep {tf.APP_PKG}; "
+                                                     f"ls /sdcard/Android/data/{tf.APP_PKG} 2>/dev/null", check=False))
+        return not left.strip()
+
+
+def device_name(ph: dict) -> str:
+    """e.g. "ONEPLUS A5010 8GB" from workers.json."""
+    try:
+        import provision as p
+        w = p.load_workers().get(ph["id"], {})
+        return f"{w.get('model') or ph['id']} {w.get('ram_gb') or '?'}GB"
+    except Exception:  # noqa: BLE001
+        return ph["id"]
+
+
+def prepare(ph, apk, test_apk, model: Path, api, tfp) -> str | None:
+    """Install, stop the worker server, check RAM and storage, push the model. None when ready, else why not."""
+    tfp.install(ph, apk, test_apk)
+    api.stop_worker(ph)
+    if api.free_kb(ph) < MIN_FREE_KB:
+        return "not enough free RAM for the model"
+    if api.storage_kb(ph) < model.stat().st_size // 1024 + 500_000:
+        return "not enough storage for the model"
+    api.push_file(ph, model, f"{FILES}/models", model.name)
+    return None
+
+
+def play(ph, items, api, tfp, run_id, log) -> dict:
+    """The phone's share of cases in chunks; stops the phone on no answers or an answer over 180 s."""
+    st = {"phone": ph["id"], "rows": [], "stopped": None}
+    name = f"cases-{run_id}-{ph['id']}.jsonl"
+    cases_file = Path(tempfile.gettempdir()) / name
+    try:
+        tfp.wake(ph)
+        for i in range(0, len(items), CHUNK):
+            part = items[i:i + CHUNK]
+            cases_file.write_text("".join(json.dumps(c) + "\n" for c in phone_cases(part)), encoding="utf-8")
+            api.push_file(ph, cases_file, FILES, name)
+            api.run_cases(ph, name, timeout=CASE_LIMIT_MS / 1000 * len(part) + 120)
+            got = api.results(ph)
+            st["rows"] += got
+            if not got:
+                st["stopped"] = "the app gave no answers (model not loaded?)"
+                break
+            if any((r.get("ms") or 0) > CASE_LIMIT_MS for r in got):
+                st["stopped"] = "an answer took over 180 s"
+                break
+        log(f"{ph['id']}: {len(st['rows'])} answers")
+        return st
+    finally:
+        cases_file.unlink(missing_ok=True)
+
+
+def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, phones=MODEL_PHONES,
+        root: Path = ef.ROOT, sh=ef._sh, push: bool = True, farm: Path = tf.FARM, log=print) -> dict:
+    allowed: list = []
+    bad = tf.scan_apk(apk, allowed) + tf.scan_apk(test_apk, allowed)
+    if bad:
+        return {"refused": bad}
+    api, tfp = api or AppPhones(), tfp or tf.Phones()
+    cases = {c["id"]: c for c in ef.load_bank(root)}
+    items = ef.trials(list(cases.values()))
+    free = [p for p in tfp.list() if p["id"] in phones and tf.eligible(p) in (None, "busy")
+            and (p.get("batt_level") or 0) >= 20]
+    shares = split_by_area(items, [p["id"] for p in free])
+    byid = {p["id"]: p for p in free}
+    states: dict[str, dict] = {}
+    tf.hold(list(shares), farm)
+    t0 = time.time()
+    try:
+        # bytes one phone at a time (install, model push), then the cases side by side
+        ready = []
+        for pid in shares:
+            why = prepare(byid[pid], apk, test_apk, model, api, tfp)
+            if why:
+                states[pid] = {"phone": pid, "rows": [], "stopped": why}
+            else:
+                ready.append(pid)
+
+        def one(pid):
+            states[pid] = play(byid[pid], shares[pid], api, tfp, run_id, log)
+        threads = [threading.Thread(target=one, args=(pid,), daemon=True) for pid in ready]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join(CASE_LIMIT_MS / 1000 * 60)
+    finally:
+        clean = {}
+        for pid in shares:
+            ph = byid[pid]
+            try:
+                clean[pid] = api.cleanup(ph)
+            finally:
+                api.start_worker(ph)
+        tf.hold([], farm)
+    # results: code checks (tests on the phone that answered), privacy gate, file, packet, push
+    import evalbrain
+    import privacy
+    devices = {pid: device_name(byid[pid]) for pid in shares}
+    rows = []
+    for pid, st in states.items():
+        for r in st["rows"]:
+            item = next((i for i in items if i["id"] == r.get("id")), None)
+            if item is None:
+                continue
+            case = cases[item["_case"]]
+            got = r.get("got") or ""
+            err = None if got else "no answer"
+            try:
+                privacy.gate(got, "evalloop results")
+            except privacy.Refused:
+                got, err = "", "privacy gate"
+            tests_ok = api.run_tests(byid[pid], code_of(got) + "\n\n" + case["tests"]) \
+                if case.get("tests") and got else None
+            fixed, cause = evalbrain.fixed(case, got, tests_ok)
+            rows.append({"case": item["_case"], "trial": item["_trial"], "phone": pid, "answer": got or None,
+                         "ms": r.get("ms"), "fixed": fixed, "cause": cause or None, "error": err,
+                         "model": model.name[:-5] if model.name.endswith(".gguf") else model.name,
+                         "device": devices.get(pid, pid)})
+    rows.sort(key=lambda r: (r["case"], r["trial"]))
+    ef.write_results(run_id, rows, root)
+    sh([sys.executable, "evalbrain.py", "packet", "--run", run_id], HERE)
+    if push:
+        repo = root.parent
+        sh(["git", "add", f"evalloop/runs/{run_id}"], repo)
+        sh(["git", "commit", "-q", "-m", f"Eval loop run {run_id}: answers from the farm build, code checks"], repo)
+        sh(["git", "push", "-q"], repo)
+    per = {}
+    for pid, st in states.items():
+        ms = [r.get("ms") or 0 for r in st["rows"]]
+        per[pid] = {"answers": len(st["rows"]), "stopped": st["stopped"], "clean": clean.get(pid),
+                    "median_s": round(statistics.median(ms) / 1000, 1) if ms else None,
+                    "worst_s": round(max(ms) / 1000, 1) if ms else None}
+    return {"run": run_id, "phones": per, "items": len(items), "answers": len(rows),
+            "errors": sum(1 for r in rows if r["error"]),
+            "pass": sum(r["fixed"] == "pass" for r in rows), "fail": sum(r["fixed"] == "fail" for r in rows),
+            "open": sum(r["fixed"] == "open" for r in rows), "seconds": round(time.time() - t0, 1),
+            "allowed_files": allowed}
+
+
+def main(argv: list[str]) -> int:
+    import argparse
+    a = argparse.ArgumentParser()
+    a.add_argument("cmd", choices=("run",))
+    a.add_argument("--run", required=True)
+    a.add_argument("--apk", required=True)
+    a.add_argument("--test-apk", required=True)
+    a.add_argument("--model", required=True)
+    a.add_argument("--phones", default=",".join(MODEL_PHONES))
+    a.add_argument("--no-push", action="store_true")
+    o = a.parse_args(argv)
+    from heavylock import heavy
+    with heavy(f"eval loop run {o.run} (farm build, model on the phones)"):
+        out = run(o.run, o.apk, o.test_apk, Path(o.model), phones=tuple(o.phones.split(",")), push=not o.no_push)
+    print(json.dumps(out))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
