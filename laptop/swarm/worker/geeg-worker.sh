@@ -18,9 +18,44 @@
 #               (swap.py, or a request's "model" field), at most MODELS_MAX at once (default 1; least recently used
 #               goes first). The guards act on every llama-server process (router and its model instance).
 #               Undo: remove the ROUTER line and pkill -f $G/bin/llama-server.
+# Speed (plan /mnt/project-files/geeg/research/SWARM_SPEED_RESEARCH.md; all off unless set in serve.conf):
+#               SPEC=ngram-mod      speculative decoding from text already in the prompt (no extra model)
+#               DRAFT=<file>.gguf   a small model from $G/models that guesses ahead for MODEL (same vocabulary only:
+#                                   never for the coder); adds draft-simple to SPEC; SPEC_N = tokens guessed (default 3)
+#               PARALLEL=2          two jobs at once; CTX stays the per-job context (the server gets CTX x PARALLEL,
+#                                   /props reports CTX per slot)
+#               In router mode SPEC goes to every model ([*] in router.ini) and DRAFT only to MODEL's section.
+#               Undo: remove the lines and pkill -f $G/bin/llama-server.
 # Remove:       su -c rm /data/adb/service.d/geeg-worker.sh ; su -c pkill -f /data/geeg/bin/llama-server
 
-G=/data/geeg
+G=${G:-/data/geeg}
+
+# speed-begin (tested by test_speed.py)
+# speed_setup: from serve.conf's PARALLEL, CTX, SPEC, SPEC_N, DRAFT sets CTXALL, SPECALL and SP (single-model flags)
+speed_setup() {
+  case "$PARALLEL" in [1-4]) ;; *) PARALLEL=1 ;; esac
+  CTXALL=$((CTX * PARALLEL))
+  # a missing draft file is skipped (logged), never a failed start
+  if [ -n "$DRAFT" ] && [ ! -f "$G/models/$DRAFT" ]; then
+    echo "$(date) draft $DRAFT missing, running without it" >> ${LOG:-/dev/null}; DRAFT=""
+  fi
+  case "$SPEC_N" in [1-9]|1[0-6]) ;; *) SPEC_N=3 ;; esac
+  SPECALL=$SPEC; [ -n "$DRAFT" ] && SPECALL="draft-simple${SPEC:+,$SPEC}"
+  SP=""; [ -n "$SPECALL" ] && SP="--spec-type $SPECALL --spec-draft-n-max $SPEC_N"
+  [ -n "$DRAFT" ] && SP="$SP -md $G/models/$DRAFT"
+  return 0
+}
+# router_ini: the router preset; SPEC for every model ([*]), the draft only for MODEL (the coder has another vocabulary)
+router_ini() {
+  echo 'version = 1'
+  [ -n "$SPEC" ] && printf '[*]\nspec-type = %s\nspec-draft-n-max = %s\n' "$SPEC" "$SPEC_N"
+  printf '[%s]\nload-on-startup = true\n' "${MODEL%.gguf}"
+  [ -n "$DRAFT" ] && printf 'spec-type = %s\nspec-draft-n-max = %s\nmodel-draft = %s\n' "$SPECALL" "$SPEC_N" "$G/models/$DRAFT"
+  return 0
+}
+# speed-end
+
+[ -n "$GEEG_TEST" ] && return 0 2>/dev/null
 [ -f $G/disable ] && exit 0
 
 (
@@ -75,7 +110,7 @@ G=/data/geeg
     fi
     if [ -z "$PID" ] && [ -n "$IP" ]; then
       MODEL=""; THREADS=4; CPUMASK=""; CTX=4096; LOADMODE=""; HOST=""; ALLOW_MLOCK=""; MINFREE_KB=300000
-      ROUTER=""; MODELS_MAX=1
+      ROUTER=""; MODELS_MAX=1; SPEC=""; DRAFT=""; SPEC_N=3; PARALLEL=1
       # llama-server keeps up to 8 GB of old prompts in RAM by default (--cache-ram 8192); the agent barely reuses
       # prompts, so keep at most 128 MB, none on phones with 4 GB or less (serve.conf may set CACHERAM)
       MT=$(sed -n 's/^MemTotal: *\([0-9]*\).*/\1/p' /proc/meminfo); CACHERAM=128; [ "${MT:-0}" -le 4500000 ] && CACHERAM=0
@@ -86,17 +121,19 @@ G=/data/geeg
         RUN_IP=$IP
         echo "$TOKEN" > $G/api-key; chmod 600 $G/api-key   # a file, so the token is not in `ps`
         TS=""; [ -n "$CPUMASK" ] && TS="taskset $CPUMASK"; LM=""; [ -n "$LOADMODE" ] && LM="-lm $LOADMODE"
+        speed_setup
         if [ "$ROUTER" = 1 ]; then
           # the start model loads at once; every other GGUF in $G/models is listed and loads by name
-          printf 'version = 1\n[%s]\nload-on-startup = true\n' "${MODEL%.gguf}" > $G/router.ini
-          echo "$(date) starting router ($MODEL loaded, max $MODELS_MAX) on $IP:8092 threads=$THREADS mask=$CPUMASK" >> $LOG
+          # speed settings go in the preset, not the command line (command-line values would override every model's)
+          router_ini > $G/router.ini
+          echo "$(date) starting router ($MODEL loaded, max $MODELS_MAX) on $IP:8092 threads=$THREADS mask=$CPUMASK parallel=$PARALLEL spec=${SPECALL:-off}" >> $LOG
           $TS $G/bin/llama-server --models-dir $G/models --models-preset $G/router.ini --models-max "$MODELS_MAX" \
-            --host "$IP" --port 8092 --api-key-file $G/api-key -t "$THREADS" -c "$CTX" --parallel 1 --no-webui \
+            --host "$IP" --port 8092 --api-key-file $G/api-key -t "$THREADS" -c "$CTXALL" --parallel "$PARALLEL" --no-webui \
             --cache-ram "$CACHERAM" $LM >> $G/server.log 2>&1 &
         else
-        echo "$(date) starting $MODEL on $IP:8092 threads=$THREADS mask=$CPUMASK cache-ram=${CACHERAM}MB" >> $LOG
+        echo "$(date) starting $MODEL on $IP:8092 threads=$THREADS mask=$CPUMASK cache-ram=${CACHERAM}MB parallel=$PARALLEL spec=${SPECALL:-off}" >> $LOG
         $TS $G/bin/llama-server -m "$G/models/$MODEL" --host "$IP" --port 8092 \
-          --api-key-file $G/api-key -t "$THREADS" -c "$CTX" --parallel 1 --no-webui --cache-ram "$CACHERAM" $LM \
+          --api-key-file $G/api-key -t "$THREADS" -c "$CTXALL" --parallel "$PARALLEL" --no-webui --cache-ram "$CACHERAM" $LM $SP \
           >> $G/server.log 2>&1 &
         fi
       else

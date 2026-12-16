@@ -3,6 +3,8 @@
   py tune.py apply  P1|all      debloat, settings, boot tuning script; writes undo.sh (phone + laptop)
   py tune.py undo   P1|all      run /data/geeg/tune/undo.sh on the phone (then reboot it yourself)
   py tune.py status P1|all      what is applied: disabled count, swappiness, charge limit, last temps
+  py tune.py clocks on|off P1|all   speed plan step A: hold the fast cores and memory bus at max while the model
+                                server works (saved values come back at idle, on "off" and in undo.sh)
 
 Every change is reversible. The phone keeps /data/geeg/tune/undo.sh (one line per change, in
 reverse) and a copy goes to C:\\Geeg\\workers\\<ID>\\undo.sh. Apps are disabled (pm disable-user),
@@ -132,7 +134,8 @@ def apply(wid: str, w: dict) -> dict:
     cc_cpu, cc_min = CORECTL[mask]
     if not p.su(s, f"cat /sys/devices/system/cpu/cpu{cc_cpu}/core_ctl/min_cpus 2>/dev/null", check=False).strip():
         cc_cpu = cc_min = ""
-    conf = f'SWAPPINESS="{swap}"\nBIGMASK="{mask}"\nCORECTL_CPU="{cc_cpu}"\nCORECTL_MIN="{cc_min}"\nCHARGE={charge}\nCHG_LOW=40\nCHG_HIGH=80\nNICE=-10\n'
+    clocks = "1" if conf_value(p.su(s, f"cat {TUNE_DIR}/tune.conf 2>/dev/null", check=False), "CLOCKS") == "1" else "0"
+    conf = f'SWAPPINESS="{swap}"\nBIGMASK="{mask}"\nCORECTL_CPU="{cc_cpu}"\nCORECTL_MIN="{cc_min}"\nCHARGE={charge}\nCHG_LOW=40\nCHG_HIGH=80\nNICE=-10\nCLOCKS={clocks}\n'
     body = "#!/system/bin/sh\n# geeg-tune undo: run as root, then reboot. Newest change first.\n" + \
         "\n".join(reversed(undo)) + "\n" + "\n".join(l for l in old_undo.splitlines()
                   if l.strip() and not l.startswith("#!") and "geeg-tune undo:" not in l) + "\n"
@@ -165,6 +168,49 @@ def apply(wid: str, w: dict) -> dict:
     return {"id": wid, "disabled": len(disabled), "mask": mask, "swappiness": swap or "unchanged", "charge": charge}
 
 
+def conf_value(text: str, key: str) -> str:
+    """The last KEY=value in a tune.conf / serve.conf text, without quotes ("" when absent)."""
+    val = ""
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith(key + "="):
+            val = line[len(key) + 1:].strip().strip('"').strip("'")
+    return val
+
+
+def set_conf(text: str, key: str, value: str) -> str:
+    """tune.conf text with KEY set to value (old KEY lines dropped, the new one last)."""
+    lines = [l for l in text.splitlines() if l.strip() and not l.strip().startswith(key + "=")]
+    return "\n".join(lines + [f"{key}={value}"]) + "\n"
+
+
+CLOCKS_UNDO = f"[ -f {TUNE_DIR}/clocks-restore.sh ] && sh {TUNE_DIR}/clocks-restore.sh  # geeg-tune clocks"
+
+
+def clocks(wid: str, w: dict, on: bool) -> dict:
+    s = w["serial"]
+    conf = p.su(s, f"cat {TUNE_DIR}/tune.conf", check=False)
+    if "BIGMASK=" not in conf:
+        raise RuntimeError("tune is not applied on this phone (py tune.py apply first)")
+    if not on:
+        p.su(s, f"[ -f {TUNE_DIR}/clocks-restore.sh ] && sh {TUNE_DIR}/clocks-restore.sh", check=False)
+    new = set_conf(conf, "CLOCKS", "1" if on else "0")
+    tmp = p.HERE / f".tune-{wid}.conf"
+    tmp.write_text(new, newline="\n")
+    try:
+        p.adb(s, "push", str(tmp), "/data/local/tmp/geeg-tune.conf")
+    finally:
+        tmp.unlink()
+    undo_text = p.su(s, f"cat {TUNE_DIR}/undo.sh", check=False)
+    add = "" if "geeg-tune clocks" in undo_text else \
+        f" && sed -i '2a {CLOCKS_UNDO}' {TUNE_DIR}/undo.sh"   # first lines of undo run first
+    p.su(s, f"mv /data/local/tmp/geeg-tune.conf {TUNE_DIR}/tune.conf && chown 0:0 {TUNE_DIR}/tune.conf{add}")
+    p.su(s, "pkill -f [g]eeg-tune.sh; sleep 1", check=False)
+    p.su(s, "setsid sh /data/adb/service.d/geeg-tune.sh </dev/null >/dev/null 2>&1", check=False, timeout=60)
+    saved = p.su(s, f"cat {TUNE_DIR}/clocks.orig 2>/dev/null", check=False).strip().splitlines()
+    return {"id": wid, "clocks": "on" if on else "off", "nodes_saved": len(saved)}
+
+
 def undo(wid: str, w: dict) -> dict:
     out = p.su(w["serial"], f"sh {TUNE_DIR}/undo.sh 2>&1 | tail -3", check=False, timeout=300)
     return {"id": wid, "undo": out.strip(), "next": "reboot the phone"}
@@ -178,10 +224,18 @@ def status(wid: str, w: dict) -> dict:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 2 or argv[0] not in ("apply", "undo", "status"):
+    if argv and argv[0] == "clocks":
+        if len(argv) < 3 or argv[1] not in ("on", "off"):
+            print(__doc__)
+            return 2
+        on = argv[1] == "on"
+        argv = ["clocks", argv[2]]
+        fn = lambda wid, w: clocks(wid, w, on)  # noqa: E731
+    elif len(argv) < 2 or argv[0] not in ("apply", "undo", "status"):
         print(__doc__)
         return 2
-    fn = {"apply": apply, "undo": undo, "status": status}[argv[0]]
+    else:
+        fn = {"apply": apply, "undo": undo, "status": status}[argv[0]]
     for wid, w in p.targets(argv[1]):
         try:
             print(json.dumps(fn(wid, w)))
