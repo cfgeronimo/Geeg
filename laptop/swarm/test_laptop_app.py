@@ -576,5 +576,48 @@ class PhoneLinkTest(unittest.TestCase):
         self.assertEqual(a.ensure_phone_link("de55e241", 8770, boom), "error")
 
 
+
+class CtxJobsTest(unittest.TestCase):
+    """With the knob on, a job part for a phone goes out with its context by fingerprint."""
+
+    class Sender:
+        def __init__(self, reply):
+            self.reply, self.calls = reply, []
+
+        def send(self, kind, text, blocks, worker=None, max_tokens=600, wait=True, timeout=600, lane="real"):
+            self.calls.append({"kind": kind, "text": text, "blocks": blocks, "worker": worker})
+            return dict(self.reply)
+
+    def part(self, s):
+        spec = {"kind": "research", "goal": "Compare language apps.", "constraints": ["Facts only."], "output": {"words": 150},
+                "context": [{"title": "The whole job this part belongs to (for orientation only)", "text": "Three ways to learn Spanish"},
+                            {"title": "Result of an earlier part (tutors)", "text": "Tutors cost more."}]}
+        tid = s.add_task({"prompt": "Compare language apps.", "spec": spec, "kind": "research", "max_tokens": 200, "job": 1})
+        s.transition(tid, "assigned", "P1", expect={"queued"}, worker="P1")
+        return s.get(tid)
+
+    def test_part_goes_by_fingerprint_and_a_failure_is_retried(self):
+        s, l = fresh()
+        d = a.LearningDispatcher(s, l, fetch=FakeFetch())
+        w = next(x for x in s.workers(with_token=True) if x["id"] == "P1")
+        d.ctx_jobs = self.Sender({"status": 200, "state": "done", "answer": "Apps are cheap.", "worker": "P1", "bytes_sent": 900, "bytes_referenced": 0})
+        t = self.part(s)
+        d.run(t, w)                                              # knob off: the old way, straight to the phone
+        self.assertEqual(d.ctx_jobs.calls, [])
+        l.knobs["ctx_jobs"] = 1
+        t = self.part(s)
+        d.run(t, w)
+        call = d.ctx_jobs.calls[0]
+        self.assertEqual((call["kind"], call["worker"]), ("research", "P1"))
+        self.assertIn("task", [b["kind"] for b in call["blocks"]])
+        self.assertIn("Tutors cost more.", call["text"])         # an earlier part's result stays with the part's own text
+        self.assertNotIn("Three ways to learn Spanish", call["text"])
+        after = s.get(t["id"])
+        self.assertEqual(json.loads(after["result"])["text"], "Apps are cheap.")
+        d.ctx_jobs = self.Sender({"status": 200, "state": "failed"})
+        t = self.part(s)
+        d.run(t, w)
+        self.assertEqual(s.get(t["id"])["state"], "queued")      # failed there: back in the queue for another worker
+
 if __name__ == "__main__":
     unittest.main()

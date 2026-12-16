@@ -490,3 +490,13 @@ takes the heavy lock. None of this text goes to a worker phone or a cloud model.
 under `D:\Geeg\tuning\<date>`: one question-and-answer example per line, secrets blanked (keys, passwords, long
 numbers, emails, phone numbers), refusals, duplicates and one-sided exchanges left out, split by conversation.
 It prints numbers only. It trains nothing and uploads nothing; training a model on it needs cfg's yes.
+
+## Job parts with context by fingerprint (`ctxsend.py`)
+
+With the knob `ctx_jobs` on, a job part for a phone goes to the swarm coordinator's `POST /jobs`
+(`GEEG_CTX_JOBS_URL`, default `http://127.0.0.1:8771`) instead of straight to the phone's llama-server. The
+playbook section and the job's task travel as blocks named by the sha256 of their text: with the text the first
+time a phone sees them, by fingerprint alone after that. The order is fixed (playbook, task, work items by
+fingerprint, the part's own text last) so the phone's prompt cache holds. An earlier part's result changes with
+every part, so it stays in the part's own text. Only work text goes this way; nothing from cfg's memory or chats.
+The coordinator's byte counts are kept with each part's result. Off by default until it is timed live.

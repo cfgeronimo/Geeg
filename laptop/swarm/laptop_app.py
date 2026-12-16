@@ -66,6 +66,7 @@ import prompts
 import products
 import l1ctl
 import heavy
+import ctxsend
 from imagegen import Images
 from memsync import Sync
 import ladder as ladder_mod
@@ -353,10 +354,54 @@ class LearningDispatcher(c.Dispatcher):
         self.store.transition(tid, "awaiting_verification" if t["verify"] else "completed", "Claude", expect={"running"},
                               result=result, error=None)
 
+    ctx_jobs = None      # ctxsend.Sender: job parts for phones go through the swarm coordinator's POST /jobs when the knob is on
+
+    CTX_KIND = {"code": "code", "CODE_OR_BUILD": "code", "research": "research", "LONG_RESEARCH": "research", "summarize": "summary",
+                "summary": "summary", "extract": "extract"}
+
+    def run_ctx(self, t: dict, w: dict):
+        """A job part sent with its context by fingerprint: the playbook section and the job's task travel once per
+        phone, then only their sha256, so the phone does not read them again. Only work text goes this way."""
+        tid, req = t["id"], t["request"]
+        spec = req["spec"]
+        if not self.store.transition(tid, "running", expect={"assigned"}, attempts=t["attempts"] + 1):
+            return
+        blocks = []
+        pb = prompts.playbook_for(kind=str(spec.get("kind") or ""))
+        if pb:
+            blocks.append(ctxsend.block("playbook", pb))
+        text = [str(spec.get("goal") or req.get("prompt") or "")]
+        for cx in spec.get("context") or []:
+            if str(cx.get("title", "")).startswith("The whole job"):
+                blocks.append(ctxsend.block("task", "The whole job this part belongs to (for orientation only):\n" + str(cx.get("text") or "")))
+            else:      # the result of an earlier part: different for every part, so it stays with the part's own text
+                text.append(f"{cx.get('title')}:\n{cx.get('text')}")
+        text += [str(x) for x in spec.get("constraints") or []]
+        if (spec.get("output") or {}).get("words"):
+            text.append(f"At most {spec['output']['words']} words.")
+        try:
+            r = self.ctx_jobs.send(self.CTX_KIND.get(str(spec.get("kind")), "chat"), "\n\n".join(x for x in text if x), blocks, worker=w["id"],
+                                   max_tokens=int(req.get("max_tokens", 256)), timeout=PART_DEADLINE_S)
+        except (OSError, ValueError) as e:
+            r = {"status": 0, "error": str(e)}
+        if r.get("status") != 200 or r.get("state") != "done" or not r.get("answer"):
+            self.fail(tid, t["attempts"] + 1, t["max_attempts"], f"{w['id']} by fingerprint: {r.get('error') or r.get('state') or r.get('status')}"[:500])
+            self.learner.record_quality(spec.get("kind") or DEFAULT_KIND, w.get("model"), False, 0.5, req_tokens(req))
+            return
+        result = json.dumps({"text": r["answer"], "worker": r.get("worker") or w["id"],
+                             "ctx": {"bytes_sent": r.get("bytes_sent"), "bytes_referenced": r.get("bytes_referenced")}})
+        to = "awaiting_verification" if t["verify"] else "completed"
+        self.store.transition(tid, to, w["id"], expect={"running"}, result=result, error=None)
+        if to == "completed":
+            self.learner.record_quality(spec.get("kind") or DEFAULT_KIND, w.get("model"), True, 0.5, req_tokens(req))
+
     def run(self, t: dict, w: dict):
+        req = t["request"]
+        if (self.ctx_jobs is not None and self.learner.knob("ctx_jobs", False) and req.get("job") and isinstance(req.get("spec"), dict)
+                and not req.get("response_format") and not req.get("biggest") and re.fullmatch(r"P\d+", w["id"])):
+            return self.run_ctx(t, w)
         # phones often run a 2,048-token window: trim persona + history so the prompt fits
         n_ctx = chat.ctx_for(w, self.fetch, self.__dict__.setdefault("_ctx", {}))
-        req = t["request"]
         if isinstance(req.get("spec"), dict):      # shaped for this worker's model family, with only the context that fits
             built = prompts.build(req["spec"], w.get("model"), n_ctx, min(int(req.get("max_tokens", 256)), max(96, n_ctx // 3)))
             req = {**{k: v for k, v in req.items() if k != "prompt"}, "messages": built["messages"]}
@@ -1438,6 +1483,8 @@ def main() -> int:
     if os.environ.get("GEEG_REFLECT", "1") == "1":
         threading.Thread(target=c.loop, args=(reflect_tick, 600, stop), daemon=True).start()
     disp.helm = helm
+    # job parts with context by fingerprint: the swarm thread's coordinator serves POST /jobs (knob ctx_jobs turns it on)
+    disp.ctx_jobs = ctxsend.Sender(os.environ.get("GEEG_CTX_JOBS_URL") or "http://127.0.0.1:8771", token)
     handler = make_app_handler(store, learner, jobs, token, phone_token, vault, exps, tests,
                                                                  mind, engine, triage, hub)
     srv = ThreadingHTTPServer((c.HOST, c.PORT), handler)
