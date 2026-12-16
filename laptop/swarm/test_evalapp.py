@@ -261,3 +261,95 @@ class TokenFlagTest(unittest.TestCase):
         rows.append({"tokens": {"prompt": 9000, "reused": 0, "written": 40, "answers": 1}})
         ea.flag_tokens(rows)
         self.assertEqual([("tokens_flag" in r) for r in rows], [False] * 6 + [True])
+
+
+class Batch2FieldsTest(EvalAppTest):
+    def test_tries_follow_trials_for(self):
+        import evalfarm as ef
+        items = ef.trials([{"id": "a", "must": True}, {"id": "b", "trials": 2, "level": 4}, {"id": "c"}])
+        self.assertEqual([i["id"] for i in items], ["a~1", "a~2", "a~3", "b~1", "b~2", "c~1"])
+
+    def test_first_word_time_and_actions_are_kept_and_checked(self):
+        seen = []
+        import evalbrain
+        old = evalbrain.fixed
+
+        def spy(case, got, tests_ok=None, actions=None):
+            seen.append(actions)
+            return old(case, got, tests_ok, actions)
+        evalbrain.fixed = spy
+        self.addCleanup(setattr, evalbrain, "fixed", old)
+
+        class A(Api):
+            def results(self, ph):
+                return [dict(r, first_token_ms=900, actions=[{"tool": "made_up", "confirmed": True}])
+                        for r in super().results(ph)]
+        self.go(A())
+        rows = self.rows()
+        self.assertTrue(rows and all(r["first_token_ms"] == 900 and r["actions"] for r in rows))
+        self.assertTrue(seen and all(a == [{"tool": "made_up", "confirmed": True}] for a in seen))
+
+
+class PersonaAndGapsTest(EvalAppTest):
+    def setUp(self):
+        super().setUp()
+        bank = [dict(c) for c in BANK]
+        bank[1]["persona_ab"] = True                     # chat-d02
+        (self.root / "bank" / "all.jsonl").write_text("".join(json.dumps(c) + "\n" for c in bank))
+
+    def run_json(self):
+        return json.loads((self.root / "runs" / "r1" / "run.json").read_text())
+
+    def test_persona_ab_off_by_default_and_noted(self):
+        api = Api()
+        self.go(api)
+        self.assertNotIn(False, {r.get("persona", True) for r in self.rows()})
+        self.assertIn("skipped", self.run_json()["persona_ab"])
+        self.assertFalse(any("persona" in json.loads(l) for _, _, n, b in api.pushed if n.startswith("cases-")
+                             for l in b.splitlines()))
+
+    def test_persona_ab_second_run_with_persona_false(self):
+        class A(Api):
+            def results(self, ph):
+                out = []
+                for c in self.pending.pop(ph["id"], []):
+                    out.append({"id": c["id"], "kind": "chat", "pass": True, "got": GOT[c["id"].split("~")[0]], "ms": 900})
+                return out
+        api = A()
+        self.go(api, persona_ab=True)
+        off = [r for r in self.rows() if r.get("persona") is False]
+        self.assertEqual([r["case"] for r in off], ["chat-d02"])
+        pushed = [json.loads(l) for _, _, n, b in api.pushed if n.startswith("cases-") for l in b.splitlines()]
+        self.assertIn(False, [c.get("persona") for c in pushed])
+
+    def test_a_try_that_never_ran_is_a_failure_row(self):
+        api = Api(empty={"P2"})
+        self.go(api)
+        gaps = [r for r in self.rows() if r["cause"] == "no answer"]
+        self.assertTrue(gaps and all(r["fixed"] == "fail" and r["error"].startswith("no answer") for r in gaps))
+
+
+class FirstWordLimitTest(EvalAppTest):
+    def setUp(self):
+        super().setUp()
+        bank = [dict(c) for c in BANK]
+        bank[3].update(limit_ms=3000, limit_on="first_word")       # tasks-d01
+        (self.root / "bank" / "all.jsonl").write_text("".join(json.dumps(c) + "\n" for c in bank))
+
+    def test_limit_on_first_word(self):
+        class A(Api):
+            def results(self, ph):
+                return [dict(r, ms=9000, first_token_ms=800) for r in super().results(ph)]
+        self.go(A())
+        r = next(r for r in self.rows() if r["case"] == "tasks-d01")
+        self.assertEqual((r["fixed"], r["cause"]), ("pass", None))
+
+    def test_no_first_word_time_no_limit_and_noted(self):
+        class A(Api):
+            def results(self, ph):
+                return [dict(r, ms=9000) for r in super().results(ph)]
+        self.go(A())
+        r = next(r for r in self.rows() if r["case"] == "tasks-d01")
+        self.assertNotEqual(r["cause"], "slow")
+        self.assertIn("first word", r["note"])
+        self.assertIsNone(r["error"])
