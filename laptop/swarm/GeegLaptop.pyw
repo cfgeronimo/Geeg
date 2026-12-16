@@ -97,7 +97,33 @@ def hide_child_consoles():
     subprocess.Popen._geeg_hidden = True
 
 
-def run_server(conf: dict) -> int:
+def supervise(conf: dict, spawn=None, sleep=time.sleep, max_restarts: int | None = None) -> int:
+    """`--server`: keep the service up. Runs it as a hidden child (`--serve`) and starts it again if it
+    dies. `--stop` kills this process and the child together, so a stop stays stopped."""
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    PIDFILE.write_text(str(os.getpid()))
+    exe = Path(sys.executable)
+    cmd = [str(exe), str(HERE / "GeegLaptop.pyw"), "--serve"]
+    spawn = spawn or (lambda: subprocess.call(cmd, cwd=str(HERE), creationflags=0x08000000 if os.name == "nt" else 0))
+    restarts, wait = 0, 2
+    try:
+        while True:
+            t0 = time.time()
+            code = spawn()
+            if code == 0:
+                return 0
+            restarts += 1
+            if max_restarts is not None and restarts > max_restarts:
+                return code
+            wait = 2 if time.time() - t0 > 300 else min(wait * 2, 60)   # back off only on crash loops
+            with open(LOG, "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} service ended (code {code}); restarting in {wait} s\n")
+            sleep(wait)
+    finally:
+        PIDFILE.unlink(missing_ok=True)
+
+
+def run_server(conf: dict, own_pid: bool = True) -> int:
     hide_child_consoles()
     LOG.parent.mkdir(parents=True, exist_ok=True)
     if sys.stdout is None or sys.executable.lower().endswith("pythonw.exe"):
@@ -105,7 +131,8 @@ def run_server(conf: dict) -> int:
         sys.stdout = sys.stderr = log
     os.environ.update({"GEEG_SWARM_TOKEN": conf["swarm_token"], "GEEG_PHONE_TOKEN": conf["phone_token"],
                        "GEEG_SWARM_HOST": conf["host"], "GEEG_SWARM_PORT": str(PORT)})
-    PIDFILE.write_text(str(os.getpid()))
+    if own_pid:
+        PIDFILE.write_text(str(os.getpid()))
     sys.path.insert(0, str(HERE))
     os.chdir(HERE)
     print(time.strftime("%Y-%m-%d %H:%M:%S"), "starting Geeg laptop service")
@@ -113,7 +140,8 @@ def run_server(conf: dict) -> int:
     try:
         return laptop_app.main()
     finally:
-        PIDFILE.unlink(missing_ok=True)
+        if own_pid:
+            PIDFILE.unlink(missing_ok=True)
 
 
 def start_server_detached():
@@ -149,8 +177,10 @@ def main(argv: list[str]) -> int:
     conf = config()
     if "--stop" in argv:
         return stop_server()
+    if "--serve" in argv:
+        return run_server(conf, own_pid=False)
     if "--server" in argv:
-        return run_server(conf)
+        return supervise(conf)
     svc = health(conf)
     if svc == "geeg-swarm":
         message("coordinator.py is already running on port 8770. Geeg Laptop includes it, so stop that one "

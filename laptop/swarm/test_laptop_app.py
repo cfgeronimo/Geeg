@@ -314,5 +314,36 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.call(f"/tasks/{t['id']}")[0], 200)
 
 
+class PhoneLinkTest(unittest.TestCase):
+    """The N30 reaches the laptop over USB through `adb reverse`; the service keeps that link alive."""
+
+    def fake(self, devices, have=""):
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd[1:])
+            out = devices if cmd[1] == "devices" else (have if cmd[-1] == "--list" else "")
+            return type("R", (), {"stdout": out, "returncode": 0})()
+        return run, calls
+
+    def test_links_when_missing_and_leaves_it_when_present(self):
+        run, calls = self.fake("List of devices attached\nde55e241\tdevice\n4aa30875\tdevice\n")
+        self.assertEqual(a.ensure_phone_link("de55e241", 8770, run), "linked")
+        self.assertEqual(calls[-1], ["-s", "de55e241", "reverse", "tcp:8770", "tcp:8770"])
+        run, calls = self.fake("de55e241\tdevice\n", "UsbFfs tcp:8770 tcp:8770\n")
+        self.assertEqual(a.ensure_phone_link("de55e241", 8770, run), "ok")
+        self.assertEqual(len(calls), 2)
+
+    def test_does_nothing_when_the_phone_is_unplugged_or_unauthorized(self):
+        for devs in ("List of devices attached\n4aa30875\tdevice\n", "de55e241\tunauthorized\n", "de55e241\toffline\n"):
+            run, calls = self.fake(devs)
+            self.assertEqual(a.ensure_phone_link("de55e241", 8770, run), "absent")
+            self.assertEqual(calls, [["devices"]])
+
+        def boom(cmd, **kw):
+            raise OSError("no adb")
+        self.assertEqual(a.ensure_phone_link("de55e241", 8770, boom), "error")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -117,6 +117,21 @@ class LauncherTest(unittest.TestCase):
         self.assertNotEqual(c1["swarm_token"], c1["phone_token"])
         self.assertEqual(c1["host"], "192.168.1.7")
 
+    def test_supervisor_restarts_a_crashed_service_and_stops_on_clean_exit(self):
+        import importlib.util
+        from importlib.machinery import SourceFileLoader
+        loader = SourceFileLoader("geeglaptop3", str(Path(__file__).parent / "GeegLaptop.pyw"))
+        m = importlib.util.module_from_spec(importlib.util.spec_from_loader("geeglaptop3", loader))
+        loader.exec_module(m)
+        d = Path(tempfile.mkdtemp())
+        codes, naps = [1, 1, 0], []
+        with mock.patch.object(m, "LOG", d / "log" / "service.log"), mock.patch.object(m, "PIDFILE", d / "pid"):
+            self.assertEqual(m.supervise({}, spawn=lambda: codes.pop(0), sleep=naps.append), 0)
+            self.assertEqual(len(naps), 2)
+            self.assertIn("restarting", (d / "log" / "service.log").read_text())
+            self.assertFalse((d / "pid").exists())
+            self.assertEqual(m.supervise({}, spawn=lambda: 3, sleep=naps.append, max_restarts=1), 3)
+
     def test_hide_child_consoles_adds_no_window_flag(self):
         import importlib.util
         import subprocess

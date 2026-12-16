@@ -160,3 +160,16 @@ Storage: `GEEG_STORE` (default `D:\Geeg`).
 - Splitting one model across devices: [exo](https://www.cnx-software.com/2025/02/18/exo-software-a-distributed-llm-solution-running-on-a-cluster-of-computers-smartphones-or-sbcs/),
   [prima.cpp](https://arxiv.org/html/2504.08791v2), [distributed-llama](https://raw.githubusercontent.com/b4rtaz/distributed-llama/main/README.md).
   Not used yet (link speed), noted for a later experiment with the laptop + P1.
+
+## Staying connected to the N30 (2026-12-16)
+
+- **Two routes.** The N30 tries `http://192.168.1.7:8770` (Wi-Fi) and `http://127.0.0.1:8770` (USB). The
+  service keeps the USB route alive: every 15 s it checks `adb reverse --list` for the N30 and re-creates
+  `tcp:8770 → tcp:8770` when the phone was re-plugged or adb restarted (`ensure_phone_link`; it sets the
+  port link only and never changes the phone; `GEEG_PHONE_LINK=0` turns it off, `GEEG_N30_SERIAL` names the phone).
+- **Self-restart.** `GeegLaptop.pyw --server` is now a small supervisor: it runs the service as a hidden
+  child (`--serve`) and starts it again if it dies (2 s, doubling to 60 s on a crash loop). `--stop` ends both.
+  The Startup shortcut already starts it hidden at sign-in.
+- **Fits small phones.** Chat and `/v1` read each worker's context size from llama-server `/props` and trim
+  the prompt (oldest turns, then memory lines, then persona) so a 2,048-token phone never refuses it.
+- `/v1/chat/completions` returns `model` as `"<worker> <model>"`, which the N30 shows as who answered.

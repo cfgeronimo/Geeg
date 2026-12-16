@@ -44,6 +44,7 @@ import hmac
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -708,6 +709,30 @@ def cpu_temp(zones: dict) -> float | None:
     return max(cpu) if cpu else (max(zones.values()) if zones else None)
 
 
+N30_SERIAL = os.environ.get("GEEG_N30_SERIAL", "de55e241")
+PHONE_LINK_EVERY_S = 15
+
+
+def ensure_phone_link(serial: str = "", port: int = 0, run=subprocess.run) -> str:
+    """Keep `adb reverse tcp:<port> tcp:<port>` on the N30, so the phone reaches this service at
+    http://127.0.0.1:<port> over USB when Wi-Fi drops. The link is lost when the phone reconnects or
+    adb restarts, so this runs every few seconds. It only sets the port link; it never changes the phone.
+    Returns "absent" | "ok" | "linked" | "error"."""
+    serial, port = serial or N30_SERIAL, port or c.PORT
+    kw = {"capture_output": True, "text": True, "timeout": 10, "creationflags": c.NO_WINDOW}
+    try:
+        devs = run([c.ADB, "devices"], **kw).stdout
+        if not re.search(rf"^{re.escape(serial)}\s+device\b", devs, re.M):
+            return "absent"
+        want = f"tcp:{port} tcp:{port}"
+        if want in run([c.ADB, "-s", serial, "reverse", "--list"], **kw).stdout:
+            return "ok"
+        r = run([c.ADB, "-s", serial, "reverse", f"tcp:{port}", f"tcp:{port}"], **kw)
+        return "linked" if r.returncode == 0 else "error"
+    except (OSError, subprocess.SubprocessError):
+        return "error"
+
+
 def heat_once(store: c.Store, learner: Learner, su=None, parse=None):
     """Hottest CPU zone of each phone worker over USB (adb + su). Never touches the N30."""
     if su is None or parse is None:
@@ -766,6 +791,15 @@ def main() -> int:
     threading.Thread(target=c.loop, args=(disp.tick, 1, stop), daemon=True).start()
     threading.Thread(target=c.loop, args=(jobs.tick, 1, stop), daemon=True).start()
     threading.Thread(target=c.loop, args=(tests.tick, 2, stop), daemon=True).start()
+    if os.environ.get("GEEG_PHONE_LINK", "1") == "1":
+        last = [""]
+
+        def phone_link():
+            state = ensure_phone_link()
+            if state != last[0]:
+                print(time.strftime("%H:%M:%S"), "N30 USB link:", state, flush=True)
+                last[0] = state
+        threading.Thread(target=c.loop, args=(phone_link, PHONE_LINK_EVERY_S, stop), daemon=True).start()
     if os.environ.get("GEEG_HEAT", "1") == "1":
         threading.Thread(target=c.loop, args=(lambda: heat_once(store, learner), HEAT_EVERY_S, stop), daemon=True).start()
     srv = ThreadingHTTPServer((c.HOST, c.PORT), make_app_handler(store, learner, jobs, token, phone_token, vault, exps, tests,
