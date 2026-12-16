@@ -102,7 +102,7 @@ class FarmTest(unittest.TestCase):
         return py_lines(files)
 
     def go(self, fake, **kw):
-        return tf.run("c0ffee" * 6 + "abcd", self.tree, fake, str(self.apk), str(self.tapk), shard_timeout=60, pause=0,
+        return tf.run("c0ffee" * 6 + "abcd", self.tree, fake, str(self.apk), str(self.tapk), shard_timeout=60, pause=0, python=True,
                       laptop_rerun=self.laptop, python_files=self.files, farm=self.farm, **kw)
 
     def test_split_even_and_complete(self):
@@ -321,8 +321,6 @@ class FarmTest(unittest.TestCase):
         self.assertEqual(tf.parse_python("")[2], ["no result"])
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class ReplayTest(unittest.TestCase):
@@ -392,3 +390,121 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(summ["needs_judge"], ["tone-1"])
         self.assertTrue((out / "r1" / "P1.jsonl").exists() and (out / "r1" / "summary.json").exists())
         self.assertIn("mem-1", json.loads((farm / "timings.json").read_text()))
+
+
+class ReviewFixesTest(unittest.TestCase):
+    """The code review of 8920207: one test per fix."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        d = Path(self.tmp.name)
+        self.farm, self.tree = d / "farm", d / "tree"
+        (self.tree / "laptop" / "swarm").mkdir(parents=True)
+        (self.tree / "laptop" / "swarm" / "test_a.py").write_text("import unittest\n")
+        self.apk, self.tapk = d / "app.apk", d / "test.apk"
+        mkapk(self.apk, {"assets/farm/cases.jsonl": '{"id": "t1"}\n'})
+        mkapk(self.tapk, {"classes.dex": "made-up tests"})
+
+    def go(self, fake, **kw):
+        kw.setdefault("laptop_rerun", lambda tree, files, timeout: py_lines(files))
+        return tf.run("f" * 40, self.tree, fake, str(self.apk), str(self.tapk), shard_timeout=60, pause=0,
+                      farm=self.farm, **kw)
+
+    def test_1_phones_are_held_before_any_install(self):
+        farm = self.farm
+
+        class P(FakePhones):
+            def install(s, ph, apk, test_apk):
+                s.calls.append(("install", ph["id"], tf.held(farm / "hold.json")))
+        fake = P([phone(1), phone(2)])
+        self.go(fake)
+        self.assertTrue(all(c[1] in c[2] for c in fake.calls if c[0] == "install"))
+        self.assertEqual(tf.held(self.farm / "hold.json"), set())
+
+    def test_2_python_shards_are_off_by_default_and_their_tarball_is_scanned(self):
+        fake = FakePhones([phone(1), phone(2)])
+        rep = self.go(fake, python_files=["test_a.py"])
+        self.assertEqual([c for c in fake.calls if c[0] == "python"], [])
+        self.assertNotIn("python", [s["kind"] for s in rep["shards"]])
+
+        def seeded_tar(tree, commit, run_id):
+            import io
+            import tarfile
+            p = Path(self.tmp.name) / "farm.tar"
+            with tarfile.open(p, "w") as t:
+                for name, body in (("laptop/swarm/test_a.py", b"import unittest\n"),
+                                   ("laptop/swarm/mind-seed/seed_v1.tsv", b"fact\tmade-up\n")):
+                    info = tarfile.TarInfo(name)
+                    info.size = len(body)
+                    t.addfile(info, io.BytesIO(body))
+            return p
+        fake = FakePhones([phone(1), phone(2)])
+        rep = self.go(fake, python_files=["test_a.py"], python=True, tar_maker=seeded_tar)
+        self.assertFalse(rep["green"])
+        self.assertIn("seed", rep["refused"][0])
+        self.assertEqual([c for c in fake.calls if c[0] in ("python", "install")], [])
+        self.assertFalse((Path(self.tmp.name) / "farm.tar").exists())           # the tarball is removed
+
+    def test_3_a_runner_crash_still_cleans_up_and_writes_a_red_report(self):
+        def boom(tree, files, timeout):
+            raise ValueError("invalid literal for int() with base 10: 'Ran 3 tests'")
+        fake = FakePhones([phone(1), phone(2)], drop={"P2"})
+        rep = self.go(fake, python_files=["test_a.py", "test_b.py"], python=True, laptop_rerun=boom,
+                      tar_maker=lambda *a: self.apk)
+        self.assertFalse(rep["green"])
+        self.assertIn("ValueError", rep["error"])
+        self.assertEqual(sorted(c[1] for c in fake.calls if c[0] == "uninstall"), ["P1", "P2"])
+        self.assertEqual(tf.held(self.farm / "hold.json"), set())
+        self.assertTrue((self.farm / "reports" / ("f" * 40 + ".json")).exists())
+        self.assertIn("runner error", tf.gate("f" * 40, farm=self.farm)[1])
+        self.assertEqual(tf.parse_python(json.dumps({"file": "a.py", "ok": True, "ran": "Ran 3 tests in 0.1s"})),
+                         (True, 3, []))                                        # text "ran" is read, not a crash
+
+    def test_4_partial_python_output_never_opens_the_gate(self):
+        g, n, failed = tf.parse_python(py_lines(["a.py"]), ["a.py", "b.py"])
+        self.assertFalse(g)
+        self.assertEqual(failed, ["not finished: b.py"])
+
+    def test_5_a_cut_off_shard_reruns_only_its_unfinished_tests_on_the_same_phone(self):
+        class P(FakePhones):
+            first = True
+
+            def run_android(s, ph, tests, token, timeout):
+                s.calls.append(("android", ph["id"], tuple(tests)))
+                if ph["id"] == "P2" and P.first:           # cut off half way: no closing code
+                    P.first = False
+                    return raw(tests[:1], skip=s.skip).replace("INSTRUMENTATION_CODE: -1", "")
+                return raw(tests, skip=s.skip)
+        fake = P([phone(1), phone(2)])
+        rep = self.go(fake)
+        p2 = [c for c in fake.calls if c[0] == "android" and c[1] == "P2"]
+        self.assertEqual(len(p2), 2)
+        self.assertEqual(set(p2[1][2]), set(p2[0][2]) - {p2[0][2][0]})        # only the unfinished ones
+        self.assertTrue(rep["green"])
+        row = [s for s in rep["shards"] if s["device"] == "P2"][0]
+        self.assertEqual(row["rerun"], list(p2[1][2]))
+
+        class Q(P):
+            def alive(s, ph):
+                return "dropped" if ph["id"] == "P2" else None
+
+            def run_android(s, ph, tests, token, timeout):
+                s.calls.append(("android", ph["id"], tuple(tests)))
+                if ph["id"] == "P2":
+                    return raw(tests[:1], skip=s.skip).replace("INSTRUMENTATION_CODE: -1", "")
+                return "" if s.calls.count(("android", ph["id"], tuple(tests))) > 1 else raw(tests, skip=s.skip)
+        rep = self.go(Q([phone(2)]))                       # nowhere to rerun: red, the rest named "not run"
+        self.assertFalse(rep["green"])
+        self.assertTrue(rep["not_run"])
+        self.assertFalse([s for s in rep["shards"] if s["green"] and s["not_finished"]])
+        self.assertIn("not_run", tf.gate("f" * 40, farm=self.farm)[1])
+
+    def test_6_a_run_without_the_closing_code_is_not_finished(self):
+        out = raw(["a.B#x"]).replace("INSTRUMENTATION_CODE: -1", "INSTRUMENTATION_CODE: 0")
+        self.assertFalse(tf.parse_raw(out)[0])
+        self.assertIn("instrumentation did not finish", tf.parse_raw(out)[2])
+
+
+if __name__ == "__main__":
+    unittest.main()
