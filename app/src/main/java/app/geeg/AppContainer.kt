@@ -105,9 +105,44 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         PreferenceDataStoreFactory.create { appContext.preferencesDataStoreFile("geeg_assist") },
     )
 
+    @Volatile private var memorySyncOn = false
+
+    /** The phone side of the memory sync to the laptop app (switch "Share memory with the laptop"). */
+    val memorySync by lazy {
+        app.geeg.mind.MemorySync(memory, app.geeg.mind.SqliteSyncStore(appContext), post = { body -> postToLaptop("/mind/sync", body) })
+    }
+
+    /** POSTs JSON to the linked laptop app over the route that works (Wi-Fi address, then USB). Null when none answers. */
+    private fun postToLaptop(path: String, body: String): app.geeg.mind.MemorySync.Reply? {
+        val link = handoff.active() ?: return null
+        for (url in handoff.routes(link)) {
+            if (url != app.geeg.laptop.Handoff.USB_URL && !homeNetwork.onWifi()) continue
+            try {
+                val c = java.net.URL(url + path).openConnection() as java.net.HttpURLConnection
+                try {
+                    c.requestMethod = "POST"
+                    c.connectTimeout = 3_000
+                    c.readTimeout = 20_000
+                    c.doOutput = true
+                    c.setRequestProperty("Authorization", "Bearer ${link.token.value}")
+                    c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                    val code = c.responseCode
+                    val text = (if (code in 200..299) c.inputStream else c.errorStream)?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+                    return app.geeg.mind.MemorySync.Reply(code, text)
+                } finally {
+                    c.disconnect()
+                }
+            } catch (e: java.io.IOException) {
+                continue
+            }
+        }
+        return null
+    }
+
     /** The read-only Diagnostics tab (finish plan step 1b). */
     val diagnostics by lazy {
-        app.geeg.diag.Diagnostics(
+        app.geeg.diagnostics.Diagnostics(
             model = { kotlinx.coroutines.runBlocking { settingsStore.get(Provider.ON_PHONE).modelId } },
             handoffOn = { handoffOn },
             link = { handoff.state.value },
@@ -125,7 +160,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
                 (appContext.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(info)
                 info.availMem
             },
-            toolLog = { phoneTools.log.recent(app.geeg.diag.Diagnostics.TOOL_RUNS) },
+            toolLog = { phoneTools.log.recent(app.geeg.diagnostics.Diagnostics.TOOL_RUNS) },
         )
     }
 
@@ -138,7 +173,16 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
             laptopLinks.importFrom(File(appContext.filesDir, "laptop_link.json"))
             launch { handoff.watch({ url -> app.geeg.laptop.Handoff.httpReachable(url) }) }
-            assistSettings.settings.collect { handoffOn = it.laptopHandoff }
+            launch {
+                memorySync.run(
+                    enabled = { handoffOn && memorySyncOn && laptopLinks.get() != null },
+                    connected = { handoff.state.value.let { it == app.geeg.laptop.LinkState.WIFI || it == app.geeg.laptop.LinkState.USB } },
+                )
+            }
+            assistSettings.settings.collect {
+                handoffOn = it.laptopHandoff
+                memorySyncOn = it.memorySync
+            }
         }
     }
 

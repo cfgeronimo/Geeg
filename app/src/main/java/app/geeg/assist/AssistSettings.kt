@@ -35,6 +35,8 @@ data class AssistSettings(
     val projectsMemory: Boolean = false,
     /** Hands harder chat work to the Geeg Laptop app (phone first for quick work; no paid models). */
     val laptopHandoff: Boolean = false,
+    /** Keeps a read copy of Geeg's memory on the Geeg Laptop app (needs Laptop hand-off). */
+    val memorySync: Boolean = false,
 )
 
 class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
@@ -52,6 +54,7 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
             smartConversation = prefs[SMART] ?: false,
             projectsMemory = prefs[PROJECTS] ?: false,
             laptopHandoff = prefs[HANDOFF] ?: false,
+            memorySync = prefs[MEMORY_SYNC] ?: false,
         )
     }
 
@@ -70,6 +73,7 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
             it[SMART] = value.smartConversation
             it[PROJECTS] = value.projectsMemory
             it[HANDOFF] = value.laptopHandoff
+            it[MEMORY_SYNC] = value.memorySync
         }
     }
 
@@ -85,5 +89,6 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
         val SMART = booleanPreferencesKey("assist_smart_conversation")
         val PROJECTS = booleanPreferencesKey("assist_projects_memory")
         val HANDOFF = booleanPreferencesKey("assist_laptop_handoff")
+        val MEMORY_SYNC = booleanPreferencesKey("assist_memory_sync")
     }
 }

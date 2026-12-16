@@ -68,7 +68,7 @@ class SettingsViewModel(
         }
         assist?.let { store ->
             viewModelScope.launch {
-                store.settings.collect { a -> _state.update { it.copy(phoneTools = a.phoneTools, smartConversation = a.smartConversation, projectsMemory = a.projectsMemory, laptopHandoff = a.laptopHandoff) } }
+                store.settings.collect { a -> _state.update { it.copy(phoneTools = a.phoneTools, smartConversation = a.smartConversation, projectsMemory = a.projectsMemory, laptopHandoff = a.laptopHandoff, memorySync = a.memorySync) } }
             }
         }
         laptopState?.let { flow ->
@@ -161,6 +161,12 @@ class SettingsViewModel(
     fun setLaptopHandoff(on: Boolean) {
         val store = assist ?: return
         viewModelScope.launch { store.set(store.get().copy(laptopHandoff = on)) }
+    }
+
+    /** Turns the memory copy on the laptop on or off. */
+    fun setMemorySync(on: Boolean) {
+        val store = assist ?: return
+        viewModelScope.launch { store.set(store.get().copy(memorySync = on)) }
     }
 
     /** Saves the laptop app's URL and phone token (encrypted). The token is not kept in the state. */

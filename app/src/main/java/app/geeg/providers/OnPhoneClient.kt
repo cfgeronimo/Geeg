@@ -45,7 +45,7 @@ class OnPhoneClient(
         }
         val text = LocalText.clean(answer)
         if (text.isEmpty()) return emptyFailure(NAME)
-        app.geeg.diag.PhoneSpeed.record(phoneModel.id, System.currentTimeMillis() - startedAt, LocalText.approxTokens(text))
+        app.geeg.diagnostics.PhoneSpeed.record(phoneModel.id, System.currentTimeMillis() - startedAt, LocalText.approxTokens(text))
         val inputTokens = prompt.sumOf { LocalText.approxTokens(it.second) }
         return ProviderResult.Success(text, inputTokens, LocalText.approxTokens(text), phoneModel.id)
     }
