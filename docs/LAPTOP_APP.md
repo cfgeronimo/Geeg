@@ -424,6 +424,15 @@ While cfg waits in a chat or a call the laptop model goes first when it is free 
 answers and take job parts and background work. The knob `live_phones` lets a phone try first again. Pass rates are
 read and written per prompt length, and an answer the server cut at its length limit counts as a fail.
 
+A phone goes first only when the laptop model is busy, hot, held or off. **Practice runs:** while the laptop model
+answers, one idle phone (not hot, not low, not held) answers the same request out of sight; the laptop model
+judges it when free and the phone's record for that kind grows. No practice for a request that needs cfg's memory
+or files, and Claude's plan is never spent on it. Practice shows in the hub log with source `practice`; the knob
+`practice` (0) turns it off. The time guess uses each kind's real average answer length once five answers are
+recorded. Without Claude, the laptop model's answers are judged by a phone of another model family, or failing
+that by the biggest free phone. The swarm-against-laptop comparison also keeps the seconds of both, and a kind
+that is slower and wins fewer than half the comparisons stops going to the swarm.
+
 Time budget: 60 s in chat, 20 s in a call. The top level is never skipped for lack of time. Phones and free cloud
 models get no memory, project files or cue lines, so a request that needs them starts on the laptop model.
 

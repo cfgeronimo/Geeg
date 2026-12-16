@@ -30,7 +30,7 @@ import ladder as ladder_mod
 import media as media_mod
 import prompts
 import products
-from learner import model_key
+from learner import model_key, model_size_b
 
 THINK_KINDS = {"BIG_THINKING", "LONG_RESEARCH", "CODE_OR_BUILD"}
 KEEP_RECENT = 16
@@ -418,7 +418,12 @@ class ChatEngine:
                 if diff >= 1:
                     lr = self.climb(text, route["kind"] if route["route"] == "worker" else kind, msgs, bare, diff, helper, emit, stop,
                                     float(opts.get("budget_s") or ladder_mod.BUDGET_S), int(opts.get("max_tokens") or 700))
+                    if bare is not None and not (lr and lr.get("level") == "phone"):
+                        threading.Thread(target=self._practice_quietly, args=(text, route["kind"] if route["route"] == "worker" else kind, bare),
+                                         daemon=True).start()
                     if lr is not None:
+                        if lr.get("text"):
+                            self.learner.record_answer_len(route["kind"] if route["route"] == "worker" else kind, len(lr["text"]) / 4)
                         meta["ladder"] = {"difficulty": diff, "climbs": lr["climbs"]}
                         if lr["text"]:
                             answer.append(lr["text"])
@@ -572,13 +577,15 @@ class ChatEngine:
         l1 = ws.get("L1") if "L1" in ws and c.is_available(ws["L1"], now) and "L1" not in self.learner.held and not self.learner.too_hot(ws["L1"]) else None
         helm = self.helm if self.helm is not None and self.helm.ready() else None
         # the wait is judged on the length an answer of this difficulty really has, not on the most it may use
-        est = {"prompt": question, "max_tokens": min(max_tokens, ladder_mod.ANSWER_TOKENS.get(diff, 300))}
+        est = {"prompt": question, "max_tokens": min(max_tokens, int(self.learner.answer_len(kind, ladder_mod.ANSWER_TOKENS.get(diff, 300))))}
         tokens = len(json.dumps(full)) / 4
         helm_judge = (lambda msgs, mt, fmt=None: helm.complete(msgs, mt, where="job", effort="low")["text"]) if helm else None
         rungs = []
-        # cfg's pick (Dec 16): while cfg waits, the laptop model goes first; phones check, and take job parts and
-        # background work. The knob "live_phones" lets a phone try first again.
-        if bare is not None and self.hub is not None and self.learner.knob("live_phones", False):
+        # cfg's pick (Dec 16): while cfg waits, the laptop model goes first when it is free; a phone goes first only when
+        # the laptop model is busy, hot, held or off. Phones also check, take job parts and do practice runs.
+        # The knob "live_phones" lets a phone always try first.
+        l1_free = l1 is not None and "L1" not in self.store.busy_workers()
+        if bare is not None and self.hub is not None and (not l1_free or self.learner.knob("live_phones", False)):
             ids = [d["id"] for d in self.hub.usable(kind)]
             phones = sorted((ws[i] for i in ids if i in ws and self.learner.expected_seconds(ws[i], est) <= budget / 2),
                             key=lambda w: self.learner.expected_seconds(w, est))
@@ -594,7 +601,10 @@ class ChatEngine:
             other = None
             if not helm and self.hub is not None:      # no Claude: a phone of another model family gives the second opinion
                 fam = prompts.family(l1.get("model"))
-                other = next((ws[d["id"]] for d in self.hub.usable("check") if d["id"] in ws and prompts.family(ws[d["id"]].get("model")) != fam), None)
+                checkers = [ws[d["id"]] for d in self.hub.usable("check") if d["id"] in ws]
+                # another family first; failing that the biggest phone still catches slips, though not shared mistakes
+                other = next((w for w in checkers if prompts.family(w.get("model")) != fam), None) \
+                    or max(checkers, key=lambda w: model_size_b(w.get("model")), default=None)
             rungs.append({"level": "L1", "model": model_key(l1.get("model")), "label": "L1", "expect_s": self.learner.expected_seconds(l1, est),
                           "ask": lambda q: self.worker_ask(l1, stop, True)(full, max_tokens), "retry": None,
                           "check": helm_judge or (self.worker_ask(other, stop) if other else None),
@@ -607,6 +617,67 @@ class ChatEngine:
                               tokens=tokens)
         r["top_label"] = rungs[-1]["label"]
         return r
+
+    def _practice_quietly(self, question: str, kind: str, bare: list[dict]):
+        try:
+            self.practice(question, kind, bare)
+        except Exception as e:      # practice is never allowed to break anything
+            print("practice error:", str(e)[:200], flush=True)
+
+    # ----- practice runs: an idle phone answers the same request out of sight, and the judge scores it -----
+    def practice(self, question: str, kind: str, bare: list[dict], max_tokens: int = 300, wait_s: float = 90) -> dict | None:
+        """Never for a request that needs cfg's memory or files (the caller passes `bare` only when it does not),
+        and never on a phone that is busy, hot or low on battery. The laptop model judges once it is free; Claude's
+        plan usage is not spent on practice. -> what happened, or None when there was nobody to practise."""
+        if self.hub is None or self.ladder is None or not self.learner.knob("practice", True):
+            return None
+        lock = self.__dict__.setdefault("_practice_lock", threading.Lock())
+        if not lock.acquire(blocking=False):      # one at a time: practice must never crowd out real work
+            return None
+        try:
+            now = time.time()
+            ws = {w["id"]: w for w in self.store.workers(with_token=True)}
+            busy = self.store.busy_workers()
+            phones = [ws[d["id"]] for d in self.hub.usable(kind) if d["id"] in ws and d["id"] not in busy
+                      and re.fullmatch(r"P\d+", d["id"]) and not self.learner.too_hot(ws[d["id"]]) and d["id"] not in self.learner.held]
+            l1 = ws.get("L1") if "L1" in ws and c.is_available(ws["L1"], now) and "L1" not in self.learner.held else None
+            if not phones or l1 is None:
+                return None
+            # the phone with the thinnest record for this kind learns the most from the run
+            w = min(phones, key=lambda p: sum(self.learner.quality(kind, p.get("model"))))
+            model, tokens, stop = model_key(w.get("model")), len(json.dumps(bare)) / 4, threading.Event()
+            hid = self.hub.log("practice", question[:400], None, route="worker", kind=kind, worker=w["id"], model=model)
+            t0, why, checked = time.time(), None, ""
+            try:
+                text = (self.worker_ask(w, stop, True)(bare, max_tokens) or "").strip()
+                why = ladder_mod.cheap_check(question, text)
+            except ladder_mod.CutOff:
+                text, why = "", "cut off at the length limit"
+            except Exception as e:
+                self.hub.finish(hid, seconds=round(time.time() - t0, 1), ok=False, note=("practice: " + str(e))[:200])
+                return {"by": w["id"], "result": "error"}
+            took = round(time.time() - t0, 1)
+            if why is None:
+                end = time.time() + wait_s
+                l1_busy = lambda: "L1" in self.store.busy_workers() or "L1" in self.learner.reserved()      # noqa: E731
+                while l1_busy() and time.time() < end:      # cfg's own requests come first
+                    time.sleep(1)
+                if l1_busy() or self.learner.too_hot(l1):
+                    self.hub.finish(hid, seconds=took, note="practice: no judge free, not scored")
+                    return {"by": w["id"], "result": "unscored"}
+                verdict, jwhy = ladder_mod.judge(self.worker_ask(l1, stop), question, text)
+                if verdict is None:
+                    self.hub.finish(hid, seconds=took, note="practice: the judge gave no verdict")
+                    return {"by": w["id"], "result": "unscored"}
+                checked, why = "L1", (None if verdict else jwhy or "failed the check")
+            ok = why is None
+            self.learner.record_quality(kind, model, ok, tokens=tokens)
+            if ok:
+                self.learner.record_answer_len(kind, len(text) / 4)
+            self.hub.finish(hid, seconds=took, ok=ok, note=("practice: " + ("pass" if ok else why) + (", checked by " + checked if checked else ""))[:200])
+            return {"by": w["id"], "result": "pass" if ok else "fail", "why": why, "seconds": took}
+        finally:
+            lock.release()
 
     # ----- a product: document, spreadsheet or code project -----
     def product_ladder(self, want: str, stop: threading.Event) -> list:

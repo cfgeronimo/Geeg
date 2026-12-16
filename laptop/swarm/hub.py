@@ -30,8 +30,10 @@ IMAGE = re.compile(r"\b(draw|sketch|paint|illustrat\w+|generate (an? )?(image|pi
 SHEET = re.compile(r"\b(spreadsheet|excel|\.xlsx|\.csv|csv file|budget sheet|as a sheet|in a sheet)\b", re.I)
 DOC = re.compile(r"\b(write|draft|prepare|put together|create|make)\b.{0,40}\b(report|document|guide|manual|letter|essay|proposal|memo|"
                  r"article|cover letter|resume|handbook|checklist|plan document|blog post|one-pager)\b|\b(as a|in a) (pdf|word doc\w*|markdown file)\b", re.I | re.S)
-CODE = re.compile(r"\b(write|build|create|make|code|implement|program)\b.{0,60}\b(script|program|app|function|class|module|project|cli|"
-                  r"command[- ]line tool|library|bot|game|website|web page|api|parser|unit tests?)\b", re.I | re.S)
+CODE = re.compile(r"\b(write|build|create|make|code|implement|program)\b.{0,60}(\b(script|program|app|function|class|module|project|cli|"
+                  r"command[- ]line tool|library|bot|game|website|web page|api|parser|unit ?tests?)\b|\b\w+\([\w\s,=*:]*\))"
+                  r"|\b(write|build|create|make|code|implement)\b.{0,80}\bin (python|javascript|typescript|rust|go|java|c\+\+|c#|bash)\b(?! style)",
+                  re.I | re.S)
 CALC = re.compile(r"^\s*(what(?:'s| is)|calculate|compute|how much is|work out|solve)?\s*[:,]?\s*([-+(]?\s*\d[\d\s.,]*(?:\s*(?:[-+*/x×÷^%]|\*\*|plus|minus|times|"
                   r"multiplied by|divided by|over|to the power of|percent of|% of)\s*[-+(]?\s*\d[\d\s.,)]*)+)\s*\??\s*$", re.I)
 CLOCK = re.compile(r"\b(what(?:'s| is) the (time|date)|what time is it|what day is it|today'?s date|what(?:'s| is) today)\b", re.I)

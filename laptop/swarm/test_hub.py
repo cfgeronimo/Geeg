@@ -205,5 +205,13 @@ class HubWiringTest(unittest.TestCase):
         self.assertIn("too slow on P1", p["note"])
 
 
+
+class CodeProductWords(unittest.TestCase):
+    def test_a_signature_or_a_language_makes_it_a_code_product(self):
+        import hub
+        self.assertEqual(hub.product_of("Write slugify(text) in Python with unittest tests"), "code")
+        self.assertEqual(hub.product_of("Create fizzbuzz in Rust"), "code")
+        self.assertEqual(hub.product_of("write tests for my patience"), "answer")
+
 if __name__ == "__main__":
     unittest.main()

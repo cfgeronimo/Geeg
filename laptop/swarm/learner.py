@@ -161,12 +161,47 @@ class Learner:
                 self.db.execute(f"UPDATE learn_quality_len SET {col}={col}+? WHERE kind=? AND model=? AND bucket=?",
                                 (weight, kind, model_key(model), b))
 
+    # ---------- small facts kept as JSON ----------
+    def _meta(self, key: str, default=None):
+        with self.lock:
+            r = self.db.execute("SELECT value FROM learn_meta WHERE key=?", (key,)).fetchone()
+        try:
+            return json.loads(r[0]) if r else default
+        except (ValueError, TypeError):
+            return default
+
+    def _set_meta(self, key: str, value):
+        with self.lock:
+            self.db.execute("INSERT OR REPLACE INTO learn_meta(key, value) VALUES(?, ?)", (key, json.dumps(value)))
+
+    # ---------- how long an answer of each kind really is ----------
+    def record_answer_len(self, kind: str, tokens: float):
+        """A running average of the answer length per kind, so the time guess is not a fixed 300 tokens."""
+        if tokens <= 0:
+            return
+        m = self._meta("anslen:" + kind) or {"avg": float(tokens), "n": 0}
+        m["avg"] = round(m["avg"] + (tokens - m["avg"]) / min(m["n"] + 1, 20), 1)
+        m["n"] += 1
+        self._set_meta("anslen:" + kind, m)
+
+    def answer_len(self, kind: str, default: float) -> float:
+        m = self._meta("anslen:" + kind)
+        return m["avg"] if m and m.get("n", 0) >= 5 else default
+
     # ---------- swarm against the laptop model alone ----------
-    def record_baseline(self, kind: str, winner: str):
+    def record_baseline(self, kind: str, winner: str, swarm_s: float | None = None, l1_s: float | None = None):
         col = winner if winner in ("swarm", "l1") else "same"
         with self.lock:
             self.db.execute("INSERT INTO learn_baseline(kind) VALUES(?) ON CONFLICT DO NOTHING", (kind,))
             self.db.execute(f"UPDATE learn_baseline SET {col}={col}+1 WHERE kind=?", (kind,))
+        if swarm_s and l1_s:      # the seconds of both, so a kind that is slower and no better stops going to the swarm
+            m = self._meta("base_s:" + kind) or {"swarm": 0.0, "l1": 0.0, "n": 0}
+            self._set_meta("base_s:" + kind, {"swarm": round(m["swarm"] + swarm_s, 1), "l1": round(m["l1"] + l1_s, 1), "n": m["n"] + 1})
+
+    def baseline_seconds(self, kind: str) -> dict | None:
+        """{"swarm": average s, "l1": average s, "n"} from the comparisons that were timed, or None."""
+        m = self._meta("base_s:" + kind)
+        return {"swarm": round(m["swarm"] / m["n"], 1), "l1": round(m["l1"] / m["n"], 1), "n": m["n"]} if m and m.get("n") else None
 
     def baseline(self) -> list[dict]:
         with self.lock:
@@ -185,7 +220,12 @@ class Learner:
         if not row:
             return False
         total = row["swarm"] + row["l1"] + row["same"]
-        return total >= self.knob("baseline_min", BASELINE_MIN) and row["l1"] > row["swarm"]
+        if total < self.knob("baseline_min", BASELINE_MIN):
+            return False
+        if row["l1"] > row["swarm"]:
+            return True
+        t = self.baseline_seconds(kind)      # slower and not clearly better: the laptop model alone is the better deal
+        return bool(t and t["n"] >= 3 and t["swarm"] > t["l1"] and row["swarm"] <= total / 2)
 
     def want_baseline(self) -> bool:
         return self.rng.random() < self.knob("baseline_rate", BASELINE_RATE)

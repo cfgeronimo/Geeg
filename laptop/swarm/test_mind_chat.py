@@ -767,5 +767,78 @@ class FitTest(unittest.TestCase):
         self.assertEqual([m["role"] for m in chat.fit_request(two, 2048)["messages"]], ["system", "user"])
 
 
+
+class PracticeTest(unittest.TestCase):
+    """An idle phone answers the same request out of sight; the laptop model scores it."""
+
+    class Hub:
+        def __init__(self, ids):
+            self.ids, self.rows = ids, {}
+
+        def usable(self, kind):
+            return [{"id": i} for i in self.ids]
+
+        def log(self, source, text, decision=None, **f):
+            self.rows[len(self.rows) + 1] = dict(f, source=source)
+            return len(self.rows)
+
+        def finish(self, hid, **f):
+            self.rows[hid].update(f)
+
+    def make(self, phone_says, judge_says):
+        from ladder import Ladder
+        s, l = fresh([{"id": "P1", "ip": "127.0.0.1", "port": 9001, "model": "Qwen3.5-2B.Q4_K_M.gguf"},
+                      {"id": "L1", "ip": "127.0.0.1", "port": 8091, "model": "Qwen3.5-9B.Q4_K_M.gguf"}])
+        calls = []
+
+        def streamer(url, token, body, on_reason, on_text, stop, timeout=600):
+            calls.append((url, body))
+            on_text(judge_says if ":8091" in url else phone_says)
+            return {}
+        root = tempfile.mkdtemp()
+        e = ChatEngine(Mind(root), Vault(root), l, s, a.classify, post=FakeFetch(), search=lambda q: [], streamer=streamer)
+        e.hub, e.ladder = self.Hub(["P1"]), Ladder(l)
+        e.ctx_for = lambda w: 2048
+        l.release = lambda wid, linger=0: None      # no linger in tests: the judge is free at once
+        return e, l, calls
+
+    BARE = [{"role": "user", "content": "Who wrote Dune?"}]
+
+    def test_a_pass_and_a_fail_are_recorded_for_the_phone(self):
+        e, l, calls = self.make("Frank Herbert wrote Dune.", '{"pass": true, "why": ""}')
+        r = e.practice("Who wrote Dune?", "QUICK_ANSWER", self.BARE)
+        self.assertEqual((r["by"], r["result"]), ("P1", "pass"))
+        self.assertEqual(l.quality("QUICK_ANSWER", "Qwen3.5-2B.Q4_K_M.gguf"), (1, 0))
+        self.assertEqual(e.hub.rows[1]["source"], "practice")
+        self.assertIn("checked by L1", e.hub.rows[1]["note"])
+        e, l, _ = self.make("Isaac Asimov wrote Dune.", '{"pass": false, "why": "wrong author"}')
+        self.assertEqual(e.practice("Who wrote Dune?", "QUICK_ANSWER", self.BARE)["result"], "fail")
+        self.assertEqual(l.quality("QUICK_ANSWER", "Qwen3.5-2B.Q4_K_M.gguf"), (0, 1))
+
+    def test_no_practice_on_a_held_phone_or_when_switched_off(self):
+        e, l, calls = self.make("x", "{}")
+        l.knobs["held"] = ["P1"]
+        self.assertIsNone(e.practice("Who wrote Dune?", "QUICK_ANSWER", self.BARE))
+        l.knobs["held"] = []
+        l.knobs["practice"] = 0
+        self.assertIsNone(e.practice("Who wrote Dune?", "QUICK_ANSWER", self.BARE))
+        self.assertEqual(calls, [])
+
+
+class LearnerTimesTest(unittest.TestCase):
+    def test_answer_length_and_timed_comparisons(self):
+        s, l = fresh()
+        self.assertEqual(l.answer_len("QUICK_ANSWER", 90), 90)
+        for n in (40, 40, 40, 40, 40):
+            l.record_answer_len("QUICK_ANSWER", n)
+        self.assertEqual(l.answer_len("QUICK_ANSWER", 90), 40)
+        for _ in range(21):
+            l.record_baseline("research", "same", 99.0, 9.0)
+        self.assertEqual(l.baseline_seconds("research")["l1"], 9.0)
+        self.assertTrue(l.swarm_loses("research"))          # slower and no better
+        for _ in range(40):
+            l.record_baseline("code", "swarm", 99.0, 9.0)
+        self.assertFalse(l.swarm_loses("code"))             # slower but better: it keeps going to the swarm
+
 if __name__ == "__main__":
     unittest.main()

@@ -560,7 +560,14 @@ class Jobs:
             return self._set(jid, base_verdict="void")
         a_is = j["base_verdict"][2:]
         winner = "same" if m.group(1) == "same" else a_is if m.group(1) == "A" else ("l1" if a_is == "swarm" else "swarm")
-        self.learner.record_baseline(j["kind"], winner)
+        def took(t):
+            try:
+                return max(0.0, float(t["updated"]) - float(t["created"])) if t and t.get("updated") and t.get("created") else None
+            except (TypeError, ValueError, KeyError):
+                return None
+        merged = self.store.get(j["merge_task"]) if j.get("merge_task") else None      # the job ends when its merge does
+        swarm_s = (float(merged["updated"]) - float(j["created"])) if merged and merged.get("updated") and j.get("created") else None
+        self.learner.record_baseline(j["kind"], winner, swarm_s, took(base))
         self._set(jid, base_verdict=winner)
 
     def _step(self, j: dict):
