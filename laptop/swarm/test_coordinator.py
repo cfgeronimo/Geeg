@@ -1042,6 +1042,13 @@ class ContextJobTest(unittest.TestCase):
         self.assertTrue(self.prompts[1]["cache_prompt"])
         self.assertEqual(self.prompts[0]["messages"][0], self.prompts[1]["messages"][0])
 
+    def test_job_id_aliases(self):
+        r = self.hub.job({"kind": "chat", "text": "hi", "add_memory": False}, wait=False)
+        self.assertEqual(r["job"], r["id"])
+        self.assertEqual(r["job"], r["job_id"])
+        t = self.hub.task(r["job"])
+        self.assertEqual((t["id"], t["job"], t["job_id"]), (r["job"],) * 3)
+
     def test_unknown_hash_is_409_and_personal_is_422(self):
         with self.assertRaises(self.cj.Reject) as e:
             self.hub.job({"kind": "code", "text": "x", "context": [{"h": "a" * 64}]}, wait=False)

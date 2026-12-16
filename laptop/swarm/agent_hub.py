@@ -244,6 +244,7 @@ class AgentHub:
         if not r:
             return None
         d = dict(r)
+        d["job"] = d["job_id"] = d["id"]  # the laptop app reads "id" or "job_id"; /jobs replies say "job"
         d["result"] = json.loads(d["result"]) if d["result"] else None
         for lg in logs:
             lg.pop("raw", None)
@@ -533,15 +534,15 @@ class AgentHub:
                            "extra": {"ctx": [b["h"] for b in blocks], "max_tokens": int(body.get("max_tokens", 600)),
                                      "ctx_mem": mem_map}})["id"]
         if not wait:
-            return {"job": tid, "state": "pending"}
+            return {"job": tid, "id": tid, "job_id": tid, "state": "pending"}
         end = time.time() + timeout
         while time.time() < end:
             t = self.task(tid)
             if t and t["state"] in ("done", "failed"):
-                return {"job": tid, "state": t["state"], "answer": (t.get("result") or {}).get("text", ""),
+                return {"job": tid, "id": tid, "job_id": tid, "state": t["state"], "answer": (t.get("result") or {}).get("text", ""),
                         "worker": t["worker"], "model": t["model"], **self.ctx.stats(tid)}
             time.sleep(poll)
-        return {"job": tid, "state": "pending"}
+        return {"job": tid, "id": tid, "job_id": tid, "state": "pending"}
 
     def job_outcome(self, tid: int, passed: bool) -> dict:
         """POST /jobs/<id>/outcome: the caller says whether the part's answer was good; the pool items it carried
