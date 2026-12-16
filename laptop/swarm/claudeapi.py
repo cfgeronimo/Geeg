@@ -185,6 +185,12 @@ def _settle(rid: str | None, usd: float, tag: str) -> None:
         _save(d)
 
 
+def record(usd: float, tag: str) -> None:
+    """Spend made outside this module on the same key (the helm's `claude -p` runs on the API key)."""
+    if usd and usd > 0:
+        _settle(None, float(usd), tag)
+
+
 def spent(tag: str | None = None) -> float:
     """All-time spend in USD, for one tag or everything."""
     d = _load()

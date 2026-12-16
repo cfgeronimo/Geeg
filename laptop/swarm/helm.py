@@ -14,6 +14,13 @@ nothing saved as a Claude Code session, an empty working folder (no project inst
 window. The system text goes in a temporary file, never on the command line. The sign-in is checked
 every few hours (`claude auth status`): anything but the plan sign-in stops the helm, so it can never
 bill somewhere else unseen. This file never reads the plan's sign-in token.
+
+Auto-switch to the API key (cfg, 2026-12-16 17:54Z: "Yes, auto-switch"): when the plan's usage window passes the
+hand-over share, or a run fails on the plan's usage limit, the helm moves to cfg's Anthropic API key instead of resting,
+if C:\\Tools\\claude-api\\key.dat can be read. The key is decrypted for that one run and given only to that child
+process's environment; nothing else changes (same flags, no tools). The helm stays on the key until the plan's window
+resets (or HANDOVER_REST_S, when no reset time is known), then tries the plan again. Each run's cost goes into the
+shared ledger (claudeapi, tag "helm"). Setting "api_fallback": false turns this off.
 What is asked, the persona and the memories picked for that turn leave the laptop.
 """
 from __future__ import annotations
@@ -25,7 +32,10 @@ import subprocess
 import tempfile
 import threading
 import time
+import re
 import tokenlog
+import cloud
+import claudeapi
 
 DEFAULT_MODEL = "claude-opus-5-5"
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -43,6 +53,7 @@ AUTH_EVERY_S = 3 * 3600
 EFFORTS = ("low", "medium", "high")
 HANDOVER_AT = 0.85       # share of the plan's usage window at which Geeg steps back, so builds keep their share
 HANDOVER_REST_S = 1800   # then look again after this long
+LIMIT_WORDS = re.compile(r"usage limit|limit reached|rate limit|out of (usage|credits)|hit your limit|quota", re.I)
 # Where Claude is and what it can do there. Without this it took the phone's persona at its word and
 # offered alarms and Wi-Fi switches from the laptop.
 WHERE = {
@@ -77,7 +88,7 @@ def render(messages: list[dict], where: str = "") -> tuple[str, str]:
 
 
 class Helm:
-    def __init__(self, settings=None, save=None, popen=subprocess.Popen, which=shutil.which):
+    def __init__(self, settings=None, save=None, popen=subprocess.Popen, which=shutil.which, api_key=None):
         self._get = settings or (lambda: {})
         self._save = save or (lambda d: None)
         self.popen, self.which = popen, which
@@ -88,14 +99,18 @@ class Helm:
         self.loaded: dict = {}            # what the last run started with: tools, connectors, plugins (all should be 0)
         self.used = {"day": "", "turns": 0, "input": 0, "output": 0, "last": {}}     # what Geeg cost the plan today
         self.plan: dict = {}              # the plan's own usage window, as the command reports it: {"used", "resets_at", "status"}
+        self.api_until = 0.0              # on the API key until then (auto-switch); 0 = on the plan
+        self.api_why = ""
+        self._api_key = api_key or (lambda: cloud._from_keydat("claude"))
+        self.api_used = {"day": "", "turns": 0, "usd": 0.0}
 
     # ----- settings -----
     def conf(self) -> dict:
-        d = {"on": False, "model": DEFAULT_MODEL, "handover_at": HANDOVER_AT, **(self._get() or {})}
+        d = {"on": False, "model": DEFAULT_MODEL, "handover_at": HANDOVER_AT, "api_fallback": True, **(self._get() or {})}
         return d
 
     def set(self, on: bool | None = None, model: str | None = None, args: list | None = None,
-            handover_at: float | None = None) -> dict:
+            handover_at: float | None = None, api_fallback: bool | None = None) -> dict:
         d = self.conf()
         if on is not None:
             d["on"] = bool(on)
@@ -106,7 +121,11 @@ class Helm:
             d["args"] = [str(a) for a in args][:40]
         if isinstance(handover_at, (int, float)) and not isinstance(handover_at, bool):
             d["handover_at"] = min(1.0, max(0.3, float(handover_at)))
-        self._save({k: d[k] for k in ("on", "model", "args", "handover_at") if k in d and (k != "args" or d[k])})
+        if api_fallback is not None:
+            d["api_fallback"] = bool(api_fallback)
+            if not d["api_fallback"]:
+                self.api_until = 0.0
+        self._save({k: d[k] for k in ("on", "model", "args", "handover_at", "api_fallback") if k in d and (k != "args" or d[k])})
         return self.status()
 
     def exe(self) -> str | None:
@@ -123,13 +142,39 @@ class Helm:
         resting = max(0, round(self.rest_until - time.time()))
         return {"on": d["on"], "model": d["model"], "args": d.get("args") or DEFAULT_ARGS, "installed": bool(self.exe()), "ready": self.ready(),
                 "resting_s": resting, "last_error": self.last_error, "sign_in": self.auth["method"],
-                "loaded": self.loaded, "used": self.used, "plan": self.plan, "handover_at": d["handover_at"]}
+                "loaded": self.loaded, "used": self.used, "plan": self.plan, "handover_at": d["handover_at"],
+                "api_fallback": d["api_fallback"], "on_api_key": self.on_api(), "api_why": self.api_why if self.on_api() else "",
+                "api_used": self.api_used}
 
     def ready(self) -> bool:
         return bool(self.conf()["on"] and self.exe() and time.time() >= self.rest_until)
 
     def label(self) -> str:
-        return f"Claude ({self.conf()['model']})"
+        return f"Claude ({self.conf()['model']}{', API key' if self.on_api() else ''})"
+
+    # ----- the API key, when the plan runs low -----
+    def on_api(self) -> bool:
+        return bool(self.conf().get("api_fallback")) and time.time() < self.api_until
+
+    def to_api(self, why: str) -> bool:
+        """Move to the API key until the plan's window resets. -> False when that can't be done (off, no key)."""
+        if not self.conf().get("api_fallback") or not self._api_key():
+            return False
+        now = time.time()
+        reset = self.plan.get("resets_at") if isinstance(self.plan.get("resets_at"), (int, float)) else None
+        self.api_until = reset if reset and now < reset < now + 8 * 86400 else now + HANDOVER_REST_S
+        self.api_why = why
+        self.rest_until, self.last_error = 0.0, ""
+        return True
+
+    def _child_env(self, api: bool) -> dict | None:
+        env = {k: v for k, v in os.environ.items() if k not in STRIP_ENV}
+        if api:
+            key = self._api_key()
+            if not key:
+                return None
+            env["ANTHROPIC_API_KEY"] = key
+        return env
 
     @staticmethod
     def workdir() -> str:
@@ -223,8 +268,22 @@ class Helm:
             raise HelmError("nothing to ask")
         model = model or self.conf()["model"]
         t0 = time.time()
+        try:
+            return self._run(system, prompt, on_text, stop, timeout, effort, model, t0)
+        except HelmError as e:
+            if not self.on_api() and LIMIT_WORDS.search(str(e)) and self.to_api(f"the plan's usage limit was hit ({str(e)[:80]})"):
+                return self._run(system, prompt, on_text, stop, timeout, effort, model, t0)
+            raise
+
+    def _run(self, system, prompt, on_text, stop, timeout, effort, model, t0) -> dict:
+        api = self.on_api()
         with self.lock:
-            self.check_sign_in()
+            if not api:
+                self.check_sign_in()
+            env = self._child_env(api)
+            if env is None:
+                self.api_until = 0.0
+                return self._fail("the API key in key.dat could not be read")
             sysfile = ""
             if system:      # in a file, not on the command line: it carries memories and web snippets
                 fd, sysfile = tempfile.mkstemp(prefix="geeg-sys-", suffix=".txt")
@@ -233,8 +292,8 @@ class Helm:
             try:
                 p = self.popen([self.exe(), *self.args(model, sysfile, effort)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
-                               creationflags=NO_WINDOW, cwd=self.workdir(),
-                               env={k: v for k, v in os.environ.items() if k not in STRIP_ENV})
+                               creationflags=NO_WINDOW, cwd=self.workdir(), env=env)
+                env = None
             except OSError as e:
                 self._drop(sysfile)
                 return self._fail(f"could not start Claude: {e}")
@@ -266,7 +325,7 @@ class Helm:
                                 on_text(d["text"])
                     elif t == "result":
                         final = ev
-                    elif t == "rate_limit_event":
+                    elif t == "rate_limit_event" and not api:
                         self._plan(ev.get("rate_limit_info"))
                     elif t == "system" and ev.get("subtype") == "init":
                         self.loaded = {k: len(ev.get(k) or []) for k in ("tools", "mcp_servers", "plugins", "skills",
@@ -282,6 +341,8 @@ class Helm:
         usage = {}
         if final is not None:
             usage = self._note(final)
+            if api:
+                self._api_cost(final)
             if final.get("is_error"):
                 return self._fail(str(final.get("result") or final.get("subtype") or "Claude returned an error")[:300])
             whole = str(final.get("result") or "").strip()
@@ -295,12 +356,30 @@ class Helm:
             return self._fail((err or f"Claude gave no answer (exit {p.returncode})").strip()[:300])
         self.last_error = ""
         at = float(self.conf()["handover_at"])
-        if self.plan and (self.plan.get("used", 0) >= at or self.plan.get("status") not in (None, "allowed")):
+        if not api and self.plan and (self.plan.get("used", 0) >= at or self.plan.get("status") not in (None, "allowed")) \
+                and self.to_api(f"your plan's usage is at {round(self.plan.get('used', 0) * 100)}%"):
+            pass      # this answer stands; the next ones go on the API key
+        elif not api and self.plan and (self.plan.get("used", 0) >= at or self.plan.get("status") not in (None, "allowed")):
             # this answer stands; the next ones go to the laptop model until the plan has room again
             self.last_error = (f"Your Claude plan's usage is at {round(self.plan.get('used', 0) * 100)}%, so the laptop model "
                                f"answers for now and builds keep their share.")
             self.rest_until = time.time() + HANDOVER_REST_S
-        return {"text": text, "model": model, "label": self.label(), "seconds": round(time.time() - t0, 1), "usage": usage}
+        return {"text": text, "model": model, "label": self.label() if not api else f"Claude ({model}, API key)",
+                "seconds": round(time.time() - t0, 1), "usage": usage, "api_key": api}
+
+    def _api_cost(self, final: dict) -> None:
+        usd = final.get("total_cost_usd")
+        if not isinstance(usd, (int, float)) or isinstance(usd, bool):
+            return
+        day = time.strftime("%Y-%m-%d")
+        if self.api_used["day"] != day:
+            self.api_used = {"day": day, "turns": 0, "usd": 0.0}
+        self.api_used["turns"] += 1
+        self.api_used["usd"] = round(self.api_used["usd"] + float(usd), 6)
+        try:
+            claudeapi.record(float(usd), "helm")
+        except Exception as e:      # the ledger must never stop an answer
+            print("helm: ledger:", str(e)[:120], flush=True)
 
     def complete(self, messages: list[dict], max_tokens: int = 0, timeout: float = 300, where: str = "handoff",
                  effort: str = "low", model: str | None = None) -> dict:
