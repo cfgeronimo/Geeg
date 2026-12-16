@@ -105,10 +105,13 @@ Claude never counts.
     - Recorded call results are copied in if they exist.
     - The run name goes to Grader and Swarm.
 19. **Grade.** Owner: Grader.
-    - Sonnet judges every answer, and Opus re-judges the close calls.
-    - One answer in ten is double-checked, and agreement must stay at 0.9 or higher.
-    - The results go in runs/\<run>/grading.json. That file says who judged what, the tokens per
-      judge and the flips.
+    - Code checks decide what they can.
+    - Opus judges the must-pass, safety, confirm, and level 4–5 cases from the start.
+    - Sonnet judges the rest. Opus then re-judges Sonnet's 2s and unknowns, plus 1 answer in 10 as
+      an audit. Agreement must stay at 0.9 or higher.
+    - Verdicts go to `evalbrain verdicts` and `score`. runs/\<run>/grading.json says who judged
+      what, the tokens per judge, the flips and the audit agreement.
+    - The grader pushes the run and sends the run name to Swarm. That starts step 20.
 20. **Diagnose.** Owners: Swarm, Laptop and N30, each for its own part.
     - Each owner sorts the failures by type and level, then proposes fixes.
 21. **Update the device files.** Owner: Manager.
@@ -146,4 +149,5 @@ Claude never counts.
 
 | When | Batch | Change | Why | Undo |
 |---|---|---|---|---|
+| 2026-12-16 14:58Z | before batch 2 | Step 19 corrected: Opus judges hard cases from the start, Sonnet the rest | Grader's correction | Restore the first version's step 19 |
 | 2026-12-16 14:55Z | before batch 2 | First version, built from how batch 1 ran and cfg's rules so far | cfg 14:45Z: "write down exactly what will happen before, during and after testing" | Delete this file and the line in AGENTS.md rule 10 |
