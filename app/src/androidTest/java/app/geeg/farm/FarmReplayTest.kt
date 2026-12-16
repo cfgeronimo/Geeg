@@ -40,6 +40,7 @@ import java.io.File
  * In "turns", a turn that is exactly "[new chat]" starts a fresh conversation and keeps the memory
  * store; it gets no answer of its own. (The in-process "Earlier today cfg mentioned" small-talk cue
  * survives it, as it does in the app.)
+ * `-e memory_pack <file>.jsonl` loads made-up memory items once per install before the first case.
  */
 @RunWith(Parameterized::class)
 class FarmReplayTest(private val id: String, private val case: JSONObject) {
@@ -81,6 +82,15 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
                         if (now.modelId != model!!.id) store.set(Provider.ON_PHONE, now.copy(modelId = model.id))
                     }
                     // "turns": several things said in a row in one conversation; each answer is kept.
+                    // "tools": true runs the case the way the live N30 does, with the Phone tools switch on, so
+                    // the tier C confirm layer answers ("Call Sam Sample? Yes or no?") and nothing is placed
+                    // or sent without a yes. Default off: the answer is the phone model's own text, and no
+                    // tool runs on the worker phone at all.
+                    val tools = case.optBoolean("tools", false)
+                    runBlocking {
+                        val switches = app.container.assistSettings
+                        switches.set(switches.get().copy(phoneTools = tools))
+                    }
                     val turns = case.optJSONArray("turns")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: listOf(say)
                     val talk = ArrayList<ChatMessage>()
                     val answers = ArrayList<String>()
@@ -143,6 +153,24 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
         const val MAX_GOT = 8_000
         const val NEW_CHAT = "[new chat]"
 
+        /**
+         * `-e memory_pack <file>.jsonl`: made-up memory items loaded after the farm seed and before the
+         * first case, once per install (see Farm.loadPack). Looked up like the cases file.
+         */
+        private fun loadMemoryPack() {
+            val path = InstrumentationRegistry.getArguments().getString("memory_pack")?.takeIf { it.isNotBlank() } ?: return
+            val app = ApplicationProvider.getApplicationContext<GeegApplication>()
+            val file = File(path).takeIf { it.isAbsolute && it.canRead() } ?: File(app.getExternalFilesDir(null), File(path).name)
+            val start = System.nanoTime()
+            val added = file.bufferedReader().useLines { Farm.loadPack(app, app.container.memory, file.name, it) }
+            val ms = (System.nanoTime() - start) / 1_000_000
+            File(app.getExternalFilesDir(null), "farm_results.jsonl").appendText(
+                JSONObject().put("id", "_memory_pack").put("kind", "setup").put("pass", true).put("ms", ms)
+                    .put("got", "pack ${file.name}: $added added, ${app.container.memory.all().size} items in memory")
+                    .put("device", android.os.Build.MODEL).toString() + "\n",
+            )
+        }
+
         @JvmStatic
         @Parameterized.Parameters(name = "{0}")
         fun cases(): List<Array<Any>> {
@@ -152,6 +180,7 @@ class FarmReplayTest(private val id: String, private val case: JSONObject) {
             // A bare file name is looked up in the test app's own files folder, which adb (or su) can write to.
             else (File(path).takeIf { it.isAbsolute && it.canRead() }
                 ?: File(ApplicationProvider.getApplicationContext<GeegApplication>().getExternalFilesDir(null), File(path).name)).readText()
+            loadMemoryPack()
             return text.lineSequence().map { it.trim() }.filter { it.startsWith("{") }
                 .map { JSONObject(it) }.map { arrayOf<Any>(it.getString("id"), it) }.toList()
         }

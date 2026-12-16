@@ -30,6 +30,30 @@ object Farm {
         MemoryCategory.EVENT to "The pretend beach day is on Saturday",
     )
 
+    /** Categories a pushed memory pack may use (`-e memory_pack`). */
+    val PACK_CATEGORIES = setOf(MemoryCategory.PERSON, MemoryCategory.FACT, MemoryCategory.NOTE, MemoryCategory.PREFERENCE, MemoryCategory.EVENT)
+
+    /**
+     * Loads a made-up memory pack (JSON lines {"category", "text"}, from the swarm's evalbrain.py)
+     * into the memory store, once per install and pack (name plus line count). Memory search here is
+     * by key words, with no embedding per item, so a pack costs one database insert per line.
+     * Returns how many items were added (0 when this pack was already loaded).
+     */
+    fun loadPack(context: Context, memory: MemoryStore, name: String, lines: Sequence<String>, now: Long = System.currentTimeMillis()): Int {
+        check(ON) { "memory packs are for the farm build only" }
+        val items = lines.map { it.trim() }.filter { it.startsWith("{") }.map { org.json.JSONObject(it) }.map { o ->
+            val category = MemoryCategory.valueOf(o.getString("category").trim().uppercase())
+            require(category in PACK_CATEGORIES) { "memory pack: category $category is not allowed" }
+            category to o.getString("text").trim().take(500)
+        }.filter { it.second.isNotEmpty() }.toList()
+        val prefs = context.getSharedPreferences("geeg_farm", Context.MODE_PRIVATE)
+        val key = "pack:$name:${items.size}"
+        if (prefs.getBoolean(key, false)) return 0
+        items.forEachIndexed { i, (category, text) -> memory.add(category, text, now - (items.size - i)) }
+        prefs.edit().putBoolean(key, true).apply()
+        return items.size
+    }
+
     /** Adds [SEED] once per install. */
     fun seed(context: Context, memory: MemoryStore, now: Long = System.currentTimeMillis()) {
         val prefs = context.getSharedPreferences("geeg_farm", Context.MODE_PRIVATE)
