@@ -112,7 +112,8 @@ def _names(node, keys: tuple, limit: int = 3) -> list[dict]:
                 ticks = (n.get("UserData") or {}).get("PlaybackPositionTicks") or n.get("position_ticks") or 0
                 secs = n.get("position_s") or n.get("resume_s") or (ticks / 10_000_000 if ticks else 0)
                 found.append({"name": name, "pos": int(secs or 0), "year": n.get("ProductionYear") or n.get("year"),
-                              "show": n.get("SeriesName") or n.get("series") or ""})
+                              "show": n.get("SeriesName") or n.get("series")
+                              or (n.get("subtitle") if str(n.get("type") or "").lower() == "episode" else "") or ""})
                 return
             for k, v in n.items():
                 walk(v, hit or any(x in str(k).lower() for x in keys))

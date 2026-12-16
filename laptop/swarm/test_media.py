@@ -106,5 +106,18 @@ class RunTest(unittest.TestCase):
         self.assertEqual(self.media(conf={"on": False}).run("movie.pause")["text"], "Media control is switched off in Settings.")
 
 
+
+class HomeHubShape(unittest.TestCase):
+    def test_an_episode_is_named_with_its_show(self):
+        data = {"ok": True, "continue": [{"id": "1", "name": "Pilot", "subtitle": "Some Show", "year": 2020, "type": "Episode", "played": 0.4, "image": "/x"},
+                                         {"id": "2", "name": "A Film", "subtitle": "2019", "year": 2019, "type": "Movie", "played": 0.1, "image": "/y"}],
+                "recent": []}
+        m = media.Media(lambda: {}, lambda d: None, fetch=lambda url: data)
+        ok, text = m.hub_home()
+        self.assertTrue(ok)
+        self.assertIn("Some Show: Pilot", text)
+        self.assertIn("A Film", text)
+        self.assertNotIn("2019: A Film", text)
+
 if __name__ == "__main__":
     unittest.main()
