@@ -10,6 +10,9 @@
 # Memory guard: MemAvailable under MINFREE_KB (300 MB) for 30 s stops the model server and waits 5 min.
 #               HOST unset: bind the Wi-Fi address only. HOST=0.0.0.0: also reachable over USB through
 #               `adb forward` (the phones stay on USB; ~2x faster than Wi-Fi in the RPC test).
+# Pause:        /data/geeg/pause-until holds an end time (epoch seconds, this phone's clock): until then the model
+#               server stays stopped (an eval run has the phone's RAM); after it the file goes and serving comes
+#               back by itself, so a run that dies leaves no phone switched off. The run renews it every few minutes.
 # Remove:       su -c rm /data/adb/service.d/geeg-worker.sh ; su -c pkill -f /data/geeg/bin/llama-server
 
 G=/data/geeg
@@ -20,6 +23,14 @@ G=/data/geeg
   echo "$(date) geeg-worker starting" > $LOG
   LOW=0; HOLD=0
   while true; do
+    if [ -f $G/pause-until ]; then
+      U=$(cat $G/pause-until 2>/dev/null); NOW=$(date +%s)
+      if [ -n "$U" ] && [ "$U" -gt "$NOW" ] 2>/dev/null; then
+        pkill -f $G/bin/llama-server && echo "$(date) paused until $U (eval run)" >> $LOG
+        sleep 15; continue
+      fi
+      rm -f $G/pause-until; echo "$(date) pause over, serving again" >> $LOG
+    fi
     if [ -f $G/disable ]; then
       pkill -f $G/bin/llama-server
       echo "$(date) disabled" >> $LOG

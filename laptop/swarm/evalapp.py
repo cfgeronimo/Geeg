@@ -100,13 +100,20 @@ class AppPhones:
         except (ValueError, IndexError):
             return 0
 
+    def pause_worker(self, ph, minutes: int = 15) -> None:
+        """Stop the worker's model server until now + minutes on the phone's own clock (renewed while the run
+        lasts); if the run dies the phone serves again by itself once the time is past."""
+        self.p.su(ph["serial"], f"echo $(( $(date +%s) + {minutes * 60} )) > /data/geeg/pause-until; "
+                                "chmod 644 /data/geeg/pause-until", check=False)
+
     def stop_worker(self, ph) -> None:
-        self.p.su(ph["serial"], "touch /data/geeg/disable; sleep 16; pkill -f /data/geeg/bin/llama-server", check=False,
-                  timeout=60)
+        self.pause_worker(ph)
+        self.p.su(ph["serial"], "sleep 16; pkill -f [/]data/geeg/bin/llama-server", check=False, timeout=60)
 
     def start_worker(self, ph) -> None:
         s = ph["serial"]
-        self.p.su(s, "rm -f /data/geeg/disable; setsid sh /data/adb/service.d/geeg-worker.sh </dev/null >/dev/null 2>&1",
+        self.p.su(s, "rm -f /data/geeg/pause-until; pgrep -f '[g]eeg-worker.sh' >/dev/null || "
+                     "setsid sh /data/adb/service.d/geeg-worker.sh </dev/null >/dev/null 2>&1",
                   check=False, timeout=60)
 
     def worker_up(self, ph) -> bool:
@@ -214,6 +221,13 @@ def play(ph, items, api, tfp, run_id, log, feed=None, model: str | None = None) 
     cases_file = Path(tempfile.gettempdir()) / name
     todo, n = list(items), 0
     feed.line(pid, "start", of=len(items), model=model)
+    stop_renew = threading.Event()
+
+    def renew():
+        while not stop_renew.wait(240):
+            if hasattr(api, "pause_worker"):
+                api.pause_worker(ph)
+    threading.Thread(target=renew, daemon=True).start()
     try:
         tfp.wake(ph)
         while todo:
@@ -260,6 +274,7 @@ def play(ph, items, api, tfp, run_id, log, feed=None, model: str | None = None) 
         feed.line(pid, "error", text=f"{type(e).__name__}")
         raise
     finally:
+        stop_renew.set()
         feed.done(pid, n=n, of=len(items))
         cases_file.unlink(missing_ok=True)
 
