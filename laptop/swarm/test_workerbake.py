@@ -137,3 +137,26 @@ class ChunkedTest(unittest.TestCase):
         self.assertEqual(out["stopped"], "someone waits")
         self.assertTrue(out["left"])
         self.assertEqual({c["area"] for c in wb.spread(cases, 40)}, {"chat", "tasks"})
+
+
+class ServingTest(unittest.TestCase):
+    def test_serving_parses_and_never_empty(self):
+        import tempfile
+        import workerbake as wb
+        d = Path(tempfile.mkdtemp())
+        (d / "workers" / "P1").mkdir(parents=True)
+        (d / "workers" / "P1" / "serve.json").write_text('{"model": "rec.gguf"}')
+
+        class P:
+            GEEG_ROOT = d
+            conf = 'MODEL="a.gguf"\nTHREADS=4\n'
+
+            def su(self, s, cmd, check=False):
+                return self.conf
+        w = wb.Worker.__new__(wb.Worker)
+        w.p, w.id, w.s = P(), "P1", "x"
+        self.assertEqual(w.serving(), "a.gguf")
+        w.p.conf = "MODEL=\nTHREADS=4\n"
+        self.assertEqual(w.serving(), "rec.gguf")
+        with self.assertRaises(ValueError):
+            w.switch("")

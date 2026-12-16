@@ -80,8 +80,16 @@ class Worker:
         local.write_text(str(out), newline="\n")
 
     def serving(self) -> str:
-        out = str(self.p.su(self.s, "sed -n 's/^MODEL=\"*\\([^\"]*\\)\"*$/\\1/p' /data/geeg/serve.conf", check=False))
-        return out.strip()
+        """The MODEL line of serve.conf; falls back to the laptop's record (serve.json) and never returns ""."""
+        out = str(self.p.su(self.s, "grep ^MODEL= /data/geeg/serve.conf", check=False))
+        m = re.search(r'^MODEL="?([^"\s]+)"?', out, re.M)
+        if m:
+            return m.group(1)
+        rec = self.p.GEEG_ROOT / "workers" / self.id / "serve.json"
+        got = json.loads(rec.read_text()).get("model") if rec.exists() else None
+        if not got:
+            raise RuntimeError(f"{self.id}: serving model unknown; not switching")
+        return got
 
     def has(self) -> set[str]:
         return set(str(self.p.su(self.s, "ls /data/geeg/models", check=False)).split())
@@ -100,6 +108,8 @@ class Worker:
         self.undo(f"bake-off pushed {model}", f"rm -f /data/geeg/models/{model}")
 
     def switch(self, model: str) -> None:
+        if not model:
+            raise ValueError("refusing to set an empty MODEL")
         old = self.serving()
         self.p.su(self.s, f"sed -i 's/^MODEL=.*/MODEL=\"{model}\"/' /data/geeg/serve.conf; "
                           "pkill -f [/]data/geeg/bin/llama-server", check=False)
