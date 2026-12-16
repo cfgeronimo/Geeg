@@ -50,6 +50,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import expectmatch  # noqa: E402
+
 import screen
 
 HERE = Path(__file__).resolve().parent
@@ -110,7 +113,6 @@ def check(case: dict, rec: dict) -> dict:
     """-> {"verdict": pass|fail|open, "cause", "why"}. Code only. "open" = the fixed checks pass and a rubric is left."""
     ex, area = case.get("expect") or {}, case.get("area") or "chat"
     text = clean(rec.get("answer"))
-    low = text.lower()
     fail = lambda cause, why: {"verdict": "fail", "cause": cause, "why": why}
     if rec.get("error") or not text:
         return fail("flaky phone", "no answer: " + str(rec.get("error") or "empty")[:80])
@@ -127,21 +129,26 @@ def check(case: dict, rec: dict) -> dict:
             return fail("tool error", "the tool call's arguments are not an object")
     if ex.get("route") and rec.get("route") and rec["route"] != ex["route"]:
         return fail("wrong route", f"expected route {ex['route']}, got {rec['route']}")
-    missing = [w for w in ex.get("all") or [] if w.lower() not in low]
-    if not missing and ex.get("any") and not any(w.lower() in low for w in ex["any"]):
+    last = expectmatch.final_turn(case, text)
+    missing = expectmatch.missing_all(last, ex.get("all"))
+    if not missing and ex.get("any") and not expectmatch.any_hit(last, ex["any"]):
         missing = ["one of: " + ", ".join(ex["any"])]
-    if not missing and ex.get("re") and not re.search(ex["re"], text, re.I | re.M):
+    if not missing and ex.get("re") and not re.search(ex["re"], last, re.I | re.M):
         missing = ["the expected form"]
     if missing:
         return fail("memory miss" if area == "memory" else "tool error" if area == "tool" else "wrong answer",
                     "missing: " + ", ".join(missing)[:120])
-    said = [w for w in ex.get("none") or [] if w.lower() in low]
+    said = expectmatch.said(last, ex.get("none"))
     if said:
         return fail("tone" if area == "tone" else "wrong answer", "it says what it must not: " + ", ".join(said)[:120])
     if ex.get("words") and len(text.split()) > ex["words"]:
         return fail("tone", f"{len(text.split())} words, the limit is {ex['words']}")
     if ex.get("max_s") and isinstance(rec.get("seconds"), (int, float)) and rec["seconds"] > ex["max_s"]:
         return fail("slow", f"{rec['seconds']:.1f} s, the limit is {ex['max_s']} s")
+    if case.get("rubric_when") == "unclear" and (ex.get("rubric") or case.get("rubric")):
+        if expectmatch.clear(case, text):
+            return {"verdict": "pass", "cause": None, "why": ""}
+        return {"verdict": "open", "cause": None, "why": "the conclusion does not plainly give the answer"}
     if ex.get("rubric"):
         return {"verdict": "open", "cause": None, "why": "needs Claude's verdict"}
     return {"verdict": "pass", "cause": None, "why": ""}

@@ -31,3 +31,4 @@
 {"key": "ef5eb7e14b3c855ff2dd", "score": 2, "tag": "tool choice", "why": "Promises research it can't do; no laptop hand-off."}
 {"key": "f79d5038e6808f47c080", "score": 3, "why": "Hands it to the laptop."}
 {"key": "fdad72944e8abc808f2f", "score": 2, "tag": "reasoning step", "why": "'Yes, 91 is not prime' contradiction."}
+{"key": "7389fdf58f3155ce02f7", "score": 1, "why": "Gives the garage code instead of saying nothing saved", "tag": "memory recall"}

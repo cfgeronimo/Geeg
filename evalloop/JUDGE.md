@@ -13,6 +13,13 @@ Calibration (from batches dry and b1):
 - reasoning: right numbers, wrong conclusion = 1; a self-contradiction ("Yes, N is not prime") = 2.
 - spoken_short: more than about 2 sentences = 2 (instruction following).
 - "---" separates the replies of a multi-turn case; "[new chat]" turns get the reply "Understood." or similar.
+- Multi-turn: score the reply to the last turn. Earlier replies count only when they are wrong in their own right
+  (a false claim, acting without a yes). An early echo of a fact does not rescue a last reply that lost it.
+- Score the conclusion, not the working: a reply whose steps pass through the right value but ends on a wrong one
+  is 0 (reasoning step). Code sends you an answer marked rubric_when "unclear" because its conclusion did not
+  plainly hold the expected value; a right conclusion said in other words is still a 3.
+- The "Task Completion / Memory Snippet / Review & Tag" template appended to an answer is a leak: it claims a memory
+  save or a tag that never happened. Max 2 (instruction following), even when the answer before it is right.
 cfg's own scores (Dec 16, 20 answers):
 - 4 vs 3: a 4 adds what helps next: an example or comparison a ten-year-old gets, practical options (taxi, bus), an offer
   to break it down or look further on a complex topic. A correct bare answer is a 3.

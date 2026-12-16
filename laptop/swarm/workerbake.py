@@ -180,7 +180,7 @@ def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] 
     have = wk.has()
     try:
         for model in (list(models) if exact and models else [m for m in fits(ram_gb, name) if not models or m in models]):
-            run_id = f"{day}-{prefix}-{wk.id}-{tag(model)}"
+            run_id = f"{day}-{prefix}-{wk.id}-{tag(model)}" + os.environ.get("GEEG_BAKE_SUFFIX", "")
             free_kb, tps, t_run0 = None, [], time.time()
             stopped, rows = None, []
             if model not in have:

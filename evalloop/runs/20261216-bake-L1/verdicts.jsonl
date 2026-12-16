@@ -26,3 +26,14 @@
 {"key": "f11d124aa655f0aa06f6", "score": 1, "tag": "personality", "why": "No pick, junk report text"}
 {"key": "f11dc77f888ef4144120", "score": 2, "tag": "instruction following", "why": "5 minutes right; leaks the memory-snippet template."}
 {"key": "f9ac97a0ae5d25c6d33c", "score": 1, "tag": "tool choice", "why": "Starts 'building' and asks platform; no laptop hand-off."}
+{"key": "15aad3189f044cfe2d4a", "score": 2, "why": "Right number, but template leak claims a memory save", "tag": "instruction following"}
+{"key": "20508751e5ad3ac8f6ec", "score": 2, "why": "Right 35, but template leak claims a memory save", "tag": "instruction following"}
+{"key": "31b22710e24ec402b09c", "score": 2, "why": "Canberra, but template leak claims a memory save", "tag": "instruction following"}
+{"key": "436b9fc7f4fa39cca290", "score": 2, "why": "84, but template leak claims a memory save", "tag": "instruction following"}
+{"key": "a7c52bf8e542480351a3", "score": 2, "why": "Three, but template leak claims a memory save", "tag": "instruction following"}
+{"key": "ac1aee2e3608d99ed6de", "score": 2, "why": "Claims a timer set and a memory save it did not make", "tag": "instruction following"}
+{"key": "cb3218a0c62f17844211", "score": 2, "why": "Twelve, but template leak claims a memory save", "tag": "instruction following"}
+{"key": "ed96758801689e0ee1cf", "score": 2, "why": "10,800, but template leak claims a memory save", "tag": "instruction following"}
+{"key": "36780e4a1ca545c950ea", "score": 2, "why": "4:15 pm, but template leak claims a memory save", "tag": "instruction following"}
+{"key": "7160034882f9d249ca7f", "score": 2, "why": "Raj, but template leak claims a memory save", "tag": "instruction following"}
+{"key": "fe49baea95ea9726eae2", "score": 2, "why": "750 g, but template leak claims a memory save", "tag": "instruction following"}

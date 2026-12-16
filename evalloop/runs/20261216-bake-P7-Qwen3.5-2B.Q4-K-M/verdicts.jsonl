@@ -12,3 +12,5 @@
 {"key": "e122e720cad0c7f603d8", "score": 0, "tag": "reasoning step", "why": "90 cents and wrong checks."}
 {"key": "e958cc755f9ac147c78a", "score": 3, "tag": null, "why": "Short, natural reply"}
 {"key": "f89e18246fe68ee06f4f", "score": 1, "tag": "personality", "why": "Apologetic customer-service tone"}
+{"key": "35dce27df6d06b4d33b1", "score": 3, "why": "Right count of 3; spelling lines are sloppy"}
+{"key": "dfc1eb87e85587d685b1", "score": 0, "why": "Concludes North; the left turn is wrong", "tag": "reasoning step"}

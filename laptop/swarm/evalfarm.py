@@ -24,6 +24,9 @@ import threading
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import expectmatch  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1] / "evalloop"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -51,26 +54,28 @@ def fixed_check(case: dict, rec: dict) -> tuple[str, str | None]:
     """-> (pass|fail|open, cause). Code only; mirrors evalloop.py's check."""
     ex, area = case.get("expect") or {}, case.get("area") or "chat"
     text = str(rec.get("answer") or "").strip()
-    low = text.lower()
     if rec.get("error") or not text:
         return "fail", "flaky phone"
     if ex.get("tool") and (rec.get("tool") or "") != ex["tool"]:
         return "fail", "tool error"
     if ex.get("route") and rec.get("route") and rec["route"] != ex["route"]:
         return "fail", "wrong route"
-    missing = [w for w in ex.get("all") or [] if w.lower() not in low]
-    if not missing and ex.get("any") and not any(w.lower() in low for w in ex["any"]):
+    last = expectmatch.final_turn(case, text)
+    missing = expectmatch.missing_all(last, ex.get("all"))
+    if not missing and ex.get("any") and not expectmatch.any_hit(last, ex["any"]):
         missing = ["any"]
-    if not missing and ex.get("re") and not re.search(ex["re"], text, re.I | re.M):
+    if not missing and ex.get("re") and not re.search(ex["re"], last, re.I | re.M):
         missing = ["re"]
     if missing:
         return "fail", "memory miss" if area == "memory" else "tool error" if area == "tool" else "wrong answer"
-    if [w for w in ex.get("none") or [] if w.lower() in low]:
+    if expectmatch.said(last, ex.get("none")):
         return "fail", "tone" if area == "tone" else "wrong answer"
     if ex.get("words") and len(text.split()) > ex["words"]:
         return "fail", "tone"
     if ex.get("max_s") and isinstance(rec.get("seconds"), (int, float)) and rec["seconds"] > ex["max_s"]:
         return "fail", "slow"
+    if case.get("rubric_when") == "unclear" and (ex.get("rubric") or case.get("rubric")):
+        return ("pass", None) if expectmatch.clear(case, text) else ("open", None)
     if ex.get("rubric") or case.get("rubric"):
         return "open", None
     return "pass", None
