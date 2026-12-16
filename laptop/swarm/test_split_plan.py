@@ -250,13 +250,119 @@ class Make(unittest.TestCase):
         replies = iter(["no plan here", json.dumps([{"id": "s1", "kind": "draft", "title": "Use P_1"}])])
         p, log = plan.make(CODE_CARD, lambda _: next(replies))
         self.assertIsNone(p)
-        self.assertEqual(log[-1], {"event": "give_up", "tag": "plan"})
+        self.assertEqual({k: log[-1][k] for k in ("event", "tag")}, {"event": "give_up", "tag": "plan"})
+        self.assertIn("L1 attempt 2: ", log[-1]["why"])               # N6: why it gave up, for the job log
+        self.assertIn("carries personal slot", log[-1]["why"])
         self.assertEqual(sum(1 for e in log if e["event"] == "plan"), 2)
+        self.assertEqual(log[0]["reply_head"], "no plan here")       # an unparsable reply is kept for the log
 
     def test_no_ask_and_no_template(self):
         p, log = plan.make(CODE_CARD)
         self.assertIsNone(p)
         self.assertEqual(log, [{"event": "no_planner"}])
+
+
+# N6: complexity-d02 fell back in arms C and D ("no valid plan") with claude-fable-5-2 planning, while A and B passed.
+RIDDLE = "If it takes 5 machines 5 minutes to make 5 parts, how long do 100 machines take to make 100 parts?"
+FABLE_STEPS = [{"id": "s1", "kind": "reason", "size": "M", "format": "short_text", "deps": [],
+                "title": "Work out how long one machine takes to make one part when 5 machines make 5 parts in "
+                         "5 minutes"},
+               {"id": "s2", "kind": "reason", "size": "M", "format": "short_text", "deps": ["s1"],
+                "title": "Using the rate from s1, work out how long 100 machines take to make 100 parts"}]
+FABLE_PLAN = {"facts": ["5 machines make 5 parts in 5 minutes"], "trap": "answering 100 minutes", "accept": [],
+              "steps": FABLE_STEPS}
+
+
+def riddle_card():
+    return intake.make_card(RIDDLE, id="j-d02", budget_s=300, test_arm="C")
+
+
+class FableStyle(unittest.TestCase):
+    """Fable-style replies: prose or thinking first, fenced json, trailing words, steps nested or keyed by id."""
+
+    def parsed(self, reply):
+        return plan.parse(reply, job="j", goal=RIDDLE, planner="helm")
+
+    def assert_plan(self, p, n=2):
+        self.assertEqual([s["id"] for s in p["steps"]][:n], [f"s{i}" for i in range(1, n + 1)])
+        self.assertEqual(p["steps"][1]["deps"], ["s1"])
+
+    def test_prose_fence_and_trailing_commentary(self):
+        reply = ("Let me think about the trap first: a quick answer says 100 minutes {not true}.\n\n```json\n"
+                 + json.dumps(FABLE_PLAN, indent=2) + "\n```\n\nThis keeps every step small; [1] see above.")
+        p = self.parsed(reply)
+        self.assert_plan(p)
+        self.assertEqual(p["trap"], "answering 100 minutes")
+
+    def test_upper_case_fence_and_no_fence_with_trailing_text(self):
+        self.assert_plan(self.parsed("```JSON\n" + json.dumps(FABLE_PLAN) + "\n```"))
+        self.assert_plan(self.parsed("Here it is: " + json.dumps(FABLE_PLAN) + " Hope this helps!"))
+
+    def test_thinking_block_sketch_is_not_the_plan(self):
+        sketch = json.dumps([{"id": "s1", "kind": "draft", "title": "just answer it"}])
+        reply = f"<thinking>A first idea: {sketch}. No, two steps is better.</thinking>\n" + json.dumps(FABLE_PLAN)
+        p = self.parsed(reply)
+        self.assertEqual(len(p["steps"]), 2)
+        self.assertIn("one machine", p["steps"][0]["title"])
+
+    def test_nested_and_keyed_steps(self):
+        self.assert_plan(self.parsed(json.dumps({"plan": FABLE_PLAN})))
+        p = self.parsed(json.dumps({"plan": {**FABLE_PLAN, "steps": {s["id"]: {k: v for k, v in s.items() if k != "id"}
+                                                                      for s in FABLE_STEPS}}}))
+        self.assert_plan(p)
+        self.assertEqual(p["facts"], FABLE_PLAN["facts"])               # the inner object's facts are kept
+        self.assert_plan(self.parsed(json.dumps({"facts": [], "subtasks": FABLE_STEPS})))
+
+    def test_trailing_commas_and_synonym_keys(self):
+        reply = ('{"facts": [], "steps": [{"id": "s1", "instruction": "Find the rate of one machine", "size": "medium",'
+                 ' "kind": "reason",}, {"id": "s2", "task": "Use it for 100 machines", "depends_on": "s1",'
+                 ' "size": "small",},],}')
+        p = self.parsed(reply)
+        self.assert_plan(p)
+        self.assertEqual([s["size"] for s in p["steps"]], ["M", "S"])
+        self.assertEqual(p["steps"][0]["title"], "Find the rate of one machine")
+
+    def test_code_able_without_an_op_goes_to_a_model(self):
+        steps = [dict(FABLE_STEPS[0], code_able=True), FABLE_STEPS[1]]
+        p = self.parsed(json.dumps({"steps": steps}))
+        self.assertFalse(p["steps"][0]["code_able"])
+        self.assertEqual(plan.check(p, riddle_card()), [])
+
+    def test_code_step_tests_under_another_key(self):
+        for key, where in (("test_cases", None), ("asserts", None), ("unit_tests", None), ("tests", "code")):
+            with self.subTest(key=key, where=where):
+                st = {"id": "s1", "kind": "code", "format": "code", "title": "Write add(a, b)"}
+                tests = ["assert add(2, 3) == 5", {"input": [1, 1], "expected": 2}]
+                if where:
+                    st[where] = {key: tests}
+                else:
+                    st[key] = tests
+                p = self.parsed(json.dumps({"steps": [st]}))
+                self.assertNotIn("untested", p)                          # F1 sees the tests: no replan needed
+                self.assertEqual(plan.step_tests(p["steps"][0]), "assert add(2, 3) == 5")
+                self.assertIn("exec", p["steps"][0]["checks"])
+
+    def test_one_step_plan_passes(self):
+        p = self.parsed(json.dumps({"steps": [{"id": "s1", "kind": "reason", "size": "L", "title": RIDDLE}]}))
+        self.assertEqual(plan.check(p, riddle_card(), expected_answer="5 minutes."), [])
+
+    def test_answer_words_in_the_goal_are_no_leak(self):
+        """The real cause of complexity-d02: the expected answer "5 minutes" is in the goal itself, so every plan
+        quoting the goal's facts was refused as "contains the expected answer", twice, then no valid plan."""
+        card = riddle_card()
+        asks = []
+
+        def fable(prompt):
+            asks.append(prompt)
+            return "Here is the plan.\n```json\n" + json.dumps(FABLE_PLAN) + "\n```\nDone."
+        p, log = plan.make(card, fable, expected_answer="5 minutes.", est_seconds=lambda s: 10, planner="helm")
+        self.assertIsNotNone(p, log)
+        self.assertEqual(len(asks), 1)
+        # a real leak is still refused: the answer words are not in the goal
+        q = plan.parse(json.dumps({"steps": [{"id": "s1", "kind": "reason", "title": "Say 7 hours"}]}), job="j",
+                       goal="How long is the trip?")
+        self.assertIn("the plan contains the expected answer",
+                      plan.check(q, {"goal": "How long is the trip?"}, expected_answer="7 hours"))
 
 
 if __name__ == "__main__":

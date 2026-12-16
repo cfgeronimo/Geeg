@@ -833,10 +833,44 @@
    ]
   },
   "subject_fable_5_2": {
-   "note": "Test subject claude-fable-5-2: it stands in for the worker phones and the laptop model and plans in arm C (helm). X1 checks with claude-sonnet-5-5 (another family). Cost paid_dev (tag split-loop).",
+   "note": "Test subject claude-fable-5-2. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then claude-fable-5-2 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-sonnet-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-fable-5-2 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
    "purpose": "test",
    "subject": "claude-fable-5-2",
+   "chain_state": "{root}/split/chain-state.json",
    "templates": {
+    "groq_20b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-20b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
+    },
+    "groq_qwen": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "qwen/qwen3.8-27b",
+     "family": "qwen",
+     "caps": {
+      "json_schema": false
+     },
+     "headroom": 300,
+     "extra": {
+      "reasoning_effort": "none"
+     }
+    },
     "subject": {
      "type": "claude_api",
      "model": "claude-fable-5-2",
@@ -845,37 +879,73 @@
      "tag": "split-loop",
      "simulated": true,
      "label": "fable_5_2"
+    },
+    "checker": {
+     "type": "claude_api",
+     "model": "claude-sonnet-5-5",
+     "effort": "low",
+     "family": "claude-sonnet",
+     "tag": "split-loop",
+     "label": "sonnet_5_5",
+     "simulated": true
     }
    },
    "adapters": [
     {
      "id": "V1",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
      "id": "V2",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
      "id": "V3",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
@@ -892,16 +962,20 @@
     },
     {
      "id": "X1",
-     "type": "claude_api",
-     "model": "claude-sonnet-5-5",
-     "effort": "low",
-     "family": "claude-sonnet",
-     "tag": "split-loop",
-     "simulated": true,
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_qwen"
+      },
+      {
+       "use": "checker"
+      }
+     ],
      "size_b": 4,
      "roles": [
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "an other-family checker phone"
     },
     {
@@ -928,10 +1002,44 @@
    ]
   },
   "subject_opus_5_5": {
-   "note": "Test subject claude-opus-5-5: it stands in for the worker phones and the laptop model and plans in arm C (helm). X1 checks with claude-sonnet-5-5 (another family). Cost paid_dev (tag split-loop).",
+   "note": "Test subject claude-opus-5-5. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then claude-opus-5-5 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-sonnet-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-opus-5-5 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
    "purpose": "test",
    "subject": "claude-opus-5-5",
+   "chain_state": "{root}/split/chain-state.json",
    "templates": {
+    "groq_20b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-20b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
+    },
+    "groq_qwen": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "qwen/qwen3.8-27b",
+     "family": "qwen",
+     "caps": {
+      "json_schema": false
+     },
+     "headroom": 300,
+     "extra": {
+      "reasoning_effort": "none"
+     }
+    },
     "subject": {
      "type": "claude_api",
      "model": "claude-opus-5-5",
@@ -940,37 +1048,73 @@
      "tag": "split-loop",
      "simulated": true,
      "label": "opus_5_5"
+    },
+    "checker": {
+     "type": "claude_api",
+     "model": "claude-sonnet-5-5",
+     "effort": "low",
+     "family": "claude-sonnet",
+     "tag": "split-loop",
+     "label": "sonnet_5_5",
+     "simulated": true
     }
    },
    "adapters": [
     {
      "id": "V1",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
      "id": "V2",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
      "id": "V3",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
@@ -987,16 +1131,20 @@
     },
     {
      "id": "X1",
-     "type": "claude_api",
-     "model": "claude-sonnet-5-5",
-     "effort": "low",
-     "family": "claude-sonnet",
-     "tag": "split-loop",
-     "simulated": true,
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_qwen"
+      },
+      {
+       "use": "checker"
+      }
+     ],
      "size_b": 4,
      "roles": [
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "an other-family checker phone"
     },
     {
@@ -1023,10 +1171,44 @@
    ]
   },
   "subject_opus_4_8": {
-   "note": "Test subject claude-opus-4-8: it stands in for the worker phones and the laptop model and plans in arm C (helm). X1 checks with claude-sonnet-5-5 (another family). Cost paid_dev (tag split-loop).",
+   "note": "Test subject claude-opus-4-8. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then claude-opus-4-8 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-sonnet-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-opus-4-8 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
    "purpose": "test",
    "subject": "claude-opus-4-8",
+   "chain_state": "{root}/split/chain-state.json",
    "templates": {
+    "groq_20b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-20b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
+    },
+    "groq_qwen": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "qwen/qwen3.8-27b",
+     "family": "qwen",
+     "caps": {
+      "json_schema": false
+     },
+     "headroom": 300,
+     "extra": {
+      "reasoning_effort": "none"
+     }
+    },
     "subject": {
      "type": "claude_api",
      "model": "claude-opus-4-8",
@@ -1035,37 +1217,73 @@
      "tag": "split-loop",
      "simulated": true,
      "label": "opus_4_8"
+    },
+    "checker": {
+     "type": "claude_api",
+     "model": "claude-sonnet-5-5",
+     "effort": "low",
+     "family": "claude-sonnet",
+     "tag": "split-loop",
+     "label": "sonnet_5_5",
+     "simulated": true
     }
    },
    "adapters": [
     {
      "id": "V1",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
      "id": "V2",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
      "id": "V3",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
@@ -1082,16 +1300,20 @@
     },
     {
      "id": "X1",
-     "type": "claude_api",
-     "model": "claude-sonnet-5-5",
-     "effort": "low",
-     "family": "claude-sonnet",
-     "tag": "split-loop",
-     "simulated": true,
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_qwen"
+      },
+      {
+       "use": "checker"
+      }
+     ],
      "size_b": 4,
      "roles": [
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "an other-family checker phone"
     },
     {
@@ -1118,10 +1340,44 @@
    ]
   },
   "subject_sonnet_5_5": {
-   "note": "Test subject claude-sonnet-5-5: it stands in for the worker phones and the laptop model and plans in arm C (helm). X1 checks with claude-haiku-5-5 (another family). Cost paid_dev (tag split-loop).",
+   "note": "Test subject claude-sonnet-5-5. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then claude-sonnet-5-5 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-haiku-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-sonnet-5-5 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
    "purpose": "test",
    "subject": "claude-sonnet-5-5",
+   "chain_state": "{root}/split/chain-state.json",
    "templates": {
+    "groq_20b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-20b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
+    },
+    "groq_qwen": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "qwen/qwen3.8-27b",
+     "family": "qwen",
+     "caps": {
+      "json_schema": false
+     },
+     "headroom": 300,
+     "extra": {
+      "reasoning_effort": "none"
+     }
+    },
     "subject": {
      "type": "claude_api",
      "model": "claude-sonnet-5-5",
@@ -1130,37 +1386,73 @@
      "tag": "split-loop",
      "simulated": true,
      "label": "sonnet_5_5"
+    },
+    "checker": {
+     "type": "claude_api",
+     "model": "claude-haiku-5-5",
+     "effort": "low",
+     "family": "claude-haiku",
+     "tag": "split-loop",
+     "label": "haiku_5_5",
+     "simulated": true
     }
    },
    "adapters": [
     {
      "id": "V1",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
      "id": "V2",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
      "id": "V3",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
@@ -1177,16 +1469,20 @@
     },
     {
      "id": "X1",
-     "type": "claude_api",
-     "model": "claude-haiku-5-5",
-     "effort": "low",
-     "family": "claude-haiku",
-     "tag": "split-loop",
-     "simulated": true,
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_qwen"
+      },
+      {
+       "use": "checker"
+      }
+     ],
      "size_b": 4,
      "roles": [
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "an other-family checker phone"
     },
     {
@@ -1213,10 +1509,44 @@
    ]
   },
   "subject_sonnet_5": {
-   "note": "Test subject claude-sonnet-5: it stands in for the worker phones and the laptop model and plans in arm C (helm). X1 checks with claude-haiku-5-5 (another family). Cost paid_dev (tag split-loop).",
+   "note": "Test subject claude-sonnet-5. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then claude-sonnet-5 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-haiku-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-sonnet-5 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
    "purpose": "test",
    "subject": "claude-sonnet-5",
+   "chain_state": "{root}/split/chain-state.json",
    "templates": {
+    "groq_20b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-20b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
+    },
+    "groq_qwen": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "qwen/qwen3.8-27b",
+     "family": "qwen",
+     "caps": {
+      "json_schema": false
+     },
+     "headroom": 300,
+     "extra": {
+      "reasoning_effort": "none"
+     }
+    },
     "subject": {
      "type": "claude_api",
      "model": "claude-sonnet-5",
@@ -1225,37 +1555,73 @@
      "tag": "split-loop",
      "simulated": true,
      "label": "sonnet_5"
+    },
+    "checker": {
+     "type": "claude_api",
+     "model": "claude-haiku-5-5",
+     "effort": "low",
+     "family": "claude-haiku",
+     "tag": "split-loop",
+     "label": "haiku_5_5",
+     "simulated": true
     }
    },
    "adapters": [
     {
      "id": "V1",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
      "id": "V2",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
      "id": "V3",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
@@ -1272,16 +1638,20 @@
     },
     {
      "id": "X1",
-     "type": "claude_api",
-     "model": "claude-haiku-5-5",
-     "effort": "low",
-     "family": "claude-haiku",
-     "tag": "split-loop",
-     "simulated": true,
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_qwen"
+      },
+      {
+       "use": "checker"
+      }
+     ],
      "size_b": 4,
      "roles": [
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "an other-family checker phone"
     },
     {
@@ -1308,10 +1678,44 @@
    ]
   },
   "subject_sonnet_4_6": {
-   "note": "Test subject claude-sonnet-4-6: it stands in for the worker phones and the laptop model and plans in arm C (helm). X1 checks with claude-haiku-5-5 (another family). Cost paid_dev (tag split-loop).",
+   "note": "Test subject claude-sonnet-4-6. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then claude-sonnet-4-6 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-haiku-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-sonnet-4-6 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
    "purpose": "test",
    "subject": "claude-sonnet-4-6",
+   "chain_state": "{root}/split/chain-state.json",
    "templates": {
+    "groq_20b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-20b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
+    },
+    "groq_qwen": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "qwen/qwen3.8-27b",
+     "family": "qwen",
+     "caps": {
+      "json_schema": false
+     },
+     "headroom": 300,
+     "extra": {
+      "reasoning_effort": "none"
+     }
+    },
     "subject": {
      "type": "claude_api",
      "model": "claude-sonnet-4-6",
@@ -1320,37 +1724,73 @@
      "tag": "split-loop",
      "simulated": true,
      "label": "sonnet_4_6"
+    },
+    "checker": {
+     "type": "claude_api",
+     "model": "claude-haiku-5-5",
+     "effort": "low",
+     "family": "claude-haiku",
+     "tag": "split-loop",
+     "label": "haiku_5_5",
+     "simulated": true
     }
    },
    "adapters": [
     {
      "id": "V1",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
      "id": "V2",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
      "id": "V3",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
@@ -1367,16 +1807,20 @@
     },
     {
      "id": "X1",
-     "type": "claude_api",
-     "model": "claude-haiku-5-5",
-     "effort": "low",
-     "family": "claude-haiku",
-     "tag": "split-loop",
-     "simulated": true,
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_qwen"
+      },
+      {
+       "use": "checker"
+      }
+     ],
      "size_b": 4,
      "roles": [
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "an other-family checker phone"
     },
     {
@@ -1403,10 +1847,44 @@
    ]
   },
   "subject_haiku_5_5": {
-   "note": "Test subject claude-haiku-5-5: it stands in for the worker phones and the laptop model and plans in arm C (helm). X1 checks with claude-sonnet-5-5 (another family). Cost paid_dev (tag split-loop).",
+   "note": "Test subject claude-haiku-5-5. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then claude-haiku-5-5 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-sonnet-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-haiku-5-5 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
    "purpose": "test",
    "subject": "claude-haiku-5-5",
+   "chain_state": "{root}/split/chain-state.json",
    "templates": {
+    "groq_20b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-20b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
+    },
+    "groq_qwen": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "qwen/qwen3.8-27b",
+     "family": "qwen",
+     "caps": {
+      "json_schema": false
+     },
+     "headroom": 300,
+     "extra": {
+      "reasoning_effort": "none"
+     }
+    },
     "subject": {
      "type": "claude_api",
      "model": "claude-haiku-5-5",
@@ -1415,37 +1893,73 @@
      "tag": "split-loop",
      "simulated": true,
      "label": "haiku_5_5"
+    },
+    "checker": {
+     "type": "claude_api",
+     "model": "claude-sonnet-5-5",
+     "effort": "low",
+     "family": "claude-sonnet",
+     "tag": "split-loop",
+     "label": "sonnet_5_5",
+     "simulated": true
     }
    },
    "adapters": [
     {
      "id": "V1",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
      "id": "V2",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
      "id": "V3",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
@@ -1462,16 +1976,20 @@
     },
     {
      "id": "X1",
-     "type": "claude_api",
-     "model": "claude-sonnet-5-5",
-     "effort": "low",
-     "family": "claude-sonnet",
-     "tag": "split-loop",
-     "simulated": true,
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_qwen"
+      },
+      {
+       "use": "checker"
+      }
+     ],
      "size_b": 4,
      "roles": [
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "an other-family checker phone"
     },
     {
@@ -1498,10 +2016,44 @@
    ]
   },
   "subject_haiku_4_5": {
-   "note": "Test subject claude-haiku-4-5: it stands in for the worker phones and the laptop model and plans in arm C (helm). X1 checks with claude-sonnet-5-5 (another family). Cost paid_dev (tag split-loop).",
+   "note": "Test subject claude-haiku-4-5. cfg's rule: free Groq first until it runs out, then Claude. The worker phones V1-V3 are chains: Groq gpt-oss-20b first, then claude-haiku-4-5 once Groq is exhausted. X1 (the other-family checker phone) is Groq qwen first, then claude-sonnet-5-5 (another family than the subject). The laptop model (L1: steps, merge) and arm C's planner (helm) are claude-haiku-4-5 itself. Groq gets nothing personal: every member runs the privacy gate before it sends. Claude cost paid_dev (tag split-loop).",
    "purpose": "test",
    "subject": "claude-haiku-4-5",
+   "chain_state": "{root}/split/chain-state.json",
    "templates": {
+    "groq_20b": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "openai/gpt-oss-20b",
+     "family": "gpt-oss",
+     "headroom": 600,
+     "extra": {
+      "reasoning_effort": "low"
+     }
+    },
+    "groq_qwen": {
+     "type": "groq",
+     "url": "https://api.groq.com/openai/v1",
+     "key_name": "groq",
+     "daily_cap": 95,
+     "usage_path": "{root}/split/groq-usage.json",
+     "simulated": true,
+     "label": "groq",
+     "model": "qwen/qwen3.8-27b",
+     "family": "qwen",
+     "caps": {
+      "json_schema": false
+     },
+     "headroom": 300,
+     "extra": {
+      "reasoning_effort": "none"
+     }
+    },
     "subject": {
      "type": "claude_api",
      "model": "claude-haiku-4-5",
@@ -1510,37 +2062,73 @@
      "tag": "split-loop",
      "simulated": true,
      "label": "haiku_4_5"
+    },
+    "checker": {
+     "type": "claude_api",
+     "model": "claude-sonnet-5-5",
+     "effort": "low",
+     "family": "claude-sonnet",
+     "tag": "split-loop",
+     "label": "sonnet_5_5",
+     "simulated": true
     }
    },
    "adapters": [
     {
      "id": "V1",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
      "id": "V2",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
      "id": "V3",
-     "use": "subject",
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_20b"
+      },
+      {
+       "use": "subject"
+      }
+     ],
      "size_b": 2,
      "roles": [
       "step",
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "a 2B worker phone"
     },
     {
@@ -1557,16 +2145,20 @@
     },
     {
      "id": "X1",
-     "type": "claude_api",
-     "model": "claude-sonnet-5-5",
-     "effort": "low",
-     "family": "claude-sonnet",
-     "tag": "split-loop",
-     "simulated": true,
+     "type": "chain",
+     "members": [
+      {
+       "use": "groq_qwen"
+      },
+      {
+       "use": "checker"
+      }
+     ],
      "size_b": 4,
      "roles": [
       "check"
      ],
+     "simulated": true,
      "stand_in_for": "an other-family checker phone"
     },
     {

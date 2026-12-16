@@ -356,7 +356,7 @@ class Ctx:
         guard_path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="\n")
-        self.outputs.append(str(path))
+        self.outputs.append(Path(path).as_posix())   # '/' on every OS, so callers and tests match on one form
         return path
 
     def write_jsonl(self, path: Path, rows: list[dict]) -> Path:
@@ -1018,7 +1018,9 @@ def profile_evaluator(profile: str, arm: str = "C", api=None):
             old = plan_mod.PLAN_PROMPT
             plan_mod.PLAN_PROMPT = template
             try:
-                rows = splitarms.run_arms(cases, ads, run="devtasks-tune", arms=(arm,), runs_dir=tmp, log=None)
+                # job_root: the tune runs' job folders go in the temp folder too, never in the real jobs root
+                rows = splitarms.run_arms(cases, ads, run="devtasks-tune", arms=(arm,), runs_dir=tmp,
+                                          job_root=Path(tmp) / "jobs", log=None)
             finally:
                 plan_mod.PLAN_PROMPT = old
         graded = [r for r in rows if r.get("pass") is not None]

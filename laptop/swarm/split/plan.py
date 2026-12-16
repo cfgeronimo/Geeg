@@ -116,34 +116,98 @@ def ops_line() -> str:
 
 
 # ---------- parse ----------
-_FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.S)
+_FENCE = re.compile(r"```[ \t]*(?:json5?|JSON)?[ \t]*\n?(.*?)```", re.S)
+# Thinking-style preambles (Fable and others): a sketch of a plan in there is not the plan.
+_THINK = re.compile(r"<(thinking|think|reasoning|scratchpad|analysis)\b[^>]*>.*?</\1\s*>", re.S | re.I)
+_TRAILING_COMMA = re.compile(r",(\s*[}\]])")
+_STEP_KEY = re.compile(r"(?:s|step[ _-]?)?\d{1,2}", re.I)
+STEP_KEYS = ("steps", "subtasks", "sub_tasks", "tasks", "plan")      # where a planner may put the step list
+
+
+def _step_list(d):
+    """The step list of a plan object (under "steps" or a synonym; a dict keyed by step id becomes a list)."""
+    for k in STEP_KEYS:
+        raw = d.get(k)
+        if isinstance(raw, dict) and raw and all(isinstance(v, dict) and _STEP_KEY.fullmatch(str(k).strip())
+                                                 for k, v in raw.items()):
+            raw = [{"id": str(i), **v} for i, v in raw.items()]
+        if isinstance(raw, list) and any(isinstance(r, dict) for r in raw):
+            return raw
+    return None
+
+
+def _unwrap(d):
+    """{"plan": {"steps": [...], "facts": ...}} and the like: the innermost object that holds the steps (two
+    levels at most), so its facts, trap and accept are kept. Steps under a synonym key move to "steps"."""
+    for _ in range(3):
+        if not isinstance(d, dict):
+            return d
+        raw = _step_list(d)
+        if raw is not None:
+            return {**d, "steps": raw}
+        inner = next((v for v in d.values() if isinstance(v, dict) and _is_plan(v)), None)
+        if inner is None:
+            return d
+        d = inner
+    return d
 
 
 def _is_plan(d) -> bool:
-    """An object with a "steps" list, or a bare list holding at least one step object."""
-    raw = d.get("steps") if isinstance(d, dict) else d
-    return isinstance(raw, list) and any(isinstance(r, dict) for r in raw)
+    """An object with a step list (see STEP_KEYS, maybe one level down), or a bare list holding at least one step
+    object."""
+    if isinstance(d, list):
+        return any(isinstance(r, dict) for r in d)
+    if not isinstance(d, dict):
+        return False
+    return _step_list(d) is not None or any(isinstance(v, dict) and _step_list(v) is not None for v in d.values())
+
+
+def _loads_lenient(chunk: str):
+    """json.loads, then once more without trailing commas (",}" / ",]"), which some planners write."""
+    try:
+        return json.loads(chunk)
+    except ValueError:
+        fixed = _TRAILING_COMMA.sub(r"\1", chunk)
+        if fixed == chunk:
+            raise
+        return json.loads(fixed)
+
+
+def _scan(chunk: str):
+    """The first plan-like JSON value in a chunk of text: the whole chunk, else from each { or [ on."""
+    chunk = chunk.strip()
+    try:
+        d = _loads_lenient(chunk)
+        if _is_plan(d):
+            return d
+    except ValueError:
+        pass
+    dec = json.JSONDecoder()
+    for i, ch in enumerate(chunk):
+        if ch in "{[":
+            try:
+                d = dec.raw_decode(chunk[i:])[0]
+            except ValueError:
+                try:
+                    d = dec.raw_decode(_TRAILING_COMMA.sub(r"\1", chunk[i:]))[0]
+                except ValueError:
+                    continue
+            if _is_plan(d):
+                return d
+    return None
 
 
 def _extract_json(text: str):
-    """The first JSON value in the reply that looks like a plan (prose like "see [1]" is skipped)."""
-    t = text or ""
-    for chunk in [m.group(1) for m in _FENCE.finditer(t)] + [t]:
-        chunk = chunk.strip()
-        try:
-            d = json.loads(chunk)
-            if _is_plan(d):
-                return d
-        except ValueError:
-            pass
-        for i, ch in enumerate(chunk):
-            if ch in "{[":
-                try:
-                    d = json.JSONDecoder().raw_decode(chunk[i:])[0]
-                except ValueError:
-                    continue
-                if _is_plan(d):
-                    return d
+    """The first JSON value in the reply that looks like a plan: fenced blocks first, then the whole reply, with
+    thinking blocks (<thinking>...</thinking>) left out; prose before or after and prose like "see [1]" are
+    skipped. Only if nothing is found outside the thinking blocks is the raw reply searched."""
+    raw = text or ""
+    clean = _THINK.sub(" ", raw)
+    for t in (clean, raw) if clean != raw else (raw,):
+        for chunk in [m.group(1) for m in _FENCE.finditer(t)] + [t]:
+            d = _scan(chunk)
+            if d is not None:
+                return _unwrap(d)
     raise contract.ContractError("no JSON plan in the reply")
 
 
@@ -152,9 +216,32 @@ def _ids_ok(raw: list[dict]) -> bool:
     return all(re.fullmatch(r"s\d{1,2}", i) for i in ids) and len(set(ids)) == len(ids)
 
 
+TEST_KEYS = ("tests", "test", "unit_tests", "unittests", "asserts", "assertions", "test_code", "tests_code",
+             "test_asserts", "test_cases", "pytest")
+TITLE_KEYS = ("title", "task", "instruction", "instructions", "question", "description", "prompt", "do")
+_SIZE_WORDS = {"small": "S", "s": "S", "medium": "M", "m": "M", "large": "L", "l": "L", "xl": "XL",
+               "extra large": "XL", "x-large": "XL", "huge": "XL"}
+
+
+def _first(r: dict, keys) -> object:
+    return next((r[k] for k in keys if r.get(k) not in (None, "", [], {})), None)
+
+
+def _step_tests(r: dict) -> str:
+    """A step's tests wherever the planner put them: "tests" or a synonym, or inside "code" / "output"."""
+    for where in (r, r.get("code") if isinstance(r.get("code"), dict) else {},
+                  r.get("output") if isinstance(r.get("output"), dict) else {}):
+        t = _tests_text(_first(where, TEST_KEYS))
+        if t:
+            return t
+    return ""
+
+
 def _one_step(r: dict, sid: str, deps: list[str], job: str) -> dict:
     kind = r.get("kind") if isinstance(r.get("kind"), str) and r["kind"] in contract.KINDS else "draft"
-    size = r.get("size") if isinstance(r.get("size"), str) and r["size"] in contract.SIZES else None
+    size = r.get("size")
+    size = _SIZE_WORDS.get(size.strip().lower(), size.strip().upper()) if isinstance(size, str) else None
+    size = size if size in contract.SIZES else None
     fmt = r.get("format") or (r.get("output") or {}).get("format")
     fmt = fmt if isinstance(fmt, str) and fmt in contract.FORMATS else "short_text"
     schema = r.get("schema") or (r.get("output") or {}).get("schema")
@@ -163,17 +250,23 @@ def _one_step(r: dict, sid: str, deps: list[str], job: str) -> dict:
     raw_checks = r.get("checks") if isinstance(r.get("checks"), list) else []
     checks = [c for c in raw_checks if isinstance(c, str) and (c in contract.CHECKS or c.startswith("exec"))] or None
     code = r.get("code") if isinstance(r.get("code"), dict) else None
+    code_able = bool(r.get("code_able")) and bool((code or {}).get("op"))      # code_able with no op: a model does it
+    if code is not None and not code.get("op"):
+        code = None
     vars_ = dict(r.get("vars")) if isinstance(r.get("vars"), dict) else {}
-    tests = _tests_text(r.get("tests"))
+    tests = _step_tests(r)
     if tests and not vars_.get("tests"):
         vars_["tests"] = tests
     try:
         max_tokens = max(1, min(2000, int(r.get("max_tokens") or 300)))
     except (TypeError, ValueError):
         max_tokens = 300
-    s = contract.step(sid, kind, str(r.get("title") or r.get("task") or "").strip(), size=size,
-                      text=str(r.get("text") or ""), deps=deps, format=fmt, schema=schema, checks=checks,
-                      code_able=bool(r.get("code_able")), code=code, max_tokens=max_tokens,
+    title = _first(r, TITLE_KEYS)
+    text = r.get("text") if r.get("text") is not None else r.get("input")
+    s = contract.step(sid, kind, str(title or "").strip(), size=size,
+                      text=str(text or "") if not isinstance(text, (dict, list)) else json.dumps(text),
+                      deps=deps, format=fmt, schema=schema, checks=checks,
+                      code_able=code_able, code=code, max_tokens=max_tokens,
                       lang=r.get("lang") if isinstance(r.get("lang"), str) else None, vars=vars_ or None)
     if is_code_step(s) and step_tests(s) and not any(str(c).startswith("exec") for c in s["checks"]):
         s["checks"].append("exec")                     # the planner gave tests: run them
@@ -185,9 +278,9 @@ def _one_step(r: dict, sid: str, deps: list[str], job: str) -> dict:
 
 
 def _tests_text(t) -> str:
-    """A step's tests as one block of Python: a string, or a list of assert lines."""
+    """A step's tests as one block of Python: a string, or a list of assert lines (other items are skipped)."""
     if isinstance(t, list):
-        return "\n".join(str(x).strip() for x in t if str(x).strip())
+        return "\n".join(x.strip() for x in t if isinstance(x, str) and x.strip())
     return t.strip() if isinstance(t, str) else ""
 
 
@@ -244,7 +337,9 @@ def parse(text: str, *, job: str, goal: str, planner: str = "L1") -> dict:
     new_id, steps = {}, []
     for n, r in enumerate(raw, 1):
         sid = str(r.get("id")) if keep_ids else f"s{n}"
-        raw_deps = r.get("deps") or r.get("depends_on") or []
+        raw_deps = _first(r, ("deps", "depends_on", "dependencies", "after", "needs")) or []
+        if isinstance(raw_deps, str):
+            raw_deps = [x for x in re.split(r"[\s,;]+", raw_deps) if x]
         raw_deps = raw_deps if isinstance(raw_deps, list) else [raw_deps]
         deps = [new_id[str(x)] for x in raw_deps if str(x) in new_id]      # earlier steps only
         steps.append(_one_step(r, sid, list(dict.fromkeys(deps)), job))
@@ -467,7 +562,10 @@ def check(p: dict, card: dict | None = None, *, secrets=(), expected_answer=None
         ans = _norm(str(expected_answer)).strip()
         whole = _norm(every + " " + " ".join(p.get("facts") or []) + " " + str(p.get("trap") or "") + " " +
                       " ".join(str(a) for a in (p.get("merge") or {}).get("accept") or []))
-        if len(ans) >= 2 and f" {ans} " in whole:
+        # When the goal itself holds the answer's words ("5 machines take 5 minutes ..." -> "5 minutes"), a plan
+        # that quotes the goal's facts is no leak: the rule can't tell the two apart, so it stands aside.
+        given = _norm(str((card or {}).get("goal") or "") + " " + str(p.get("goal") or ""))
+        if len(ans) >= 2 and f" {ans} " in whole and f" {ans} " not in given:
             bad.append("the plan contains the expected answer")
     if est_seconds and graph_ok and steps:                            # 8: time fits the budget
         budget = float((card or {}).get("budget_s") or p.get("budget_s") or 300)
@@ -646,8 +744,10 @@ def make(card: dict, ask=None, *, secrets=(), expected_answer=None, est_seconds=
     tried: list[dict] = []
     for attempt in (1, 2):
         stripped: list[str] = []
+        reply = None
         try:
-            p = mark_code_able(parse(ask(prompt), job=card.get("id") or "job", goal=card["goal"], planner=planner))
+            reply = ask(prompt)
+            p = mark_code_able(parse(reply, job=card.get("id") or "job", goal=card["goal"], planner=planner))
             stripped = strip_merge_steps(p, card)
             problems = check(p, card, **kw)
             if attempt == 1 and p.get("untested"):     # F1: ask once for the tests of every code step
@@ -658,6 +758,10 @@ def make(card: dict, ask=None, *, secrets=(), expected_answer=None, est_seconds=
         ev = {"event": "plan", "attempt": attempt, "planner": planner, "ok": not problems, "problems": problems}
         if stripped:
             ev["stripped"] = stripped
+        if p is None and isinstance(reply, str):        # unparsable: keep the reply's ends for the job log (laptop only)
+            ev["reply_chars"] = len(reply)
+            ev["reply_head"] = reply[:300]
+            ev["reply_tail"] = reply[-200:] if len(reply) > 300 else ""
         log.append(ev)
         if not problems:
             p.pop("untested", None)
@@ -670,5 +774,21 @@ def make(card: dict, ask=None, *, secrets=(), expected_answer=None, est_seconds=
         if notes and not check(p, card, **kw):
             log.append({"event": "salvaged", "fixes": notes})
             return p, log
-    log.append({"event": "give_up", "tag": "plan"})
+    log.append({"event": "give_up", "tag": "plan", "why": why_refused(log)})
     return None, log
+
+
+def why_refused(log: list[dict]) -> str:
+    """One line on why planning gave up: the last attempt's problems (and the template's, when it was tried)."""
+    plans = [e for e in log if e.get("event") == "plan" and e.get("problems")]
+    bits = []
+    if plans:
+        last = plans[-1]
+        bits.append(f"{last.get('planner') or 'planner'} attempt {last.get('attempt')}: " +
+                    "; ".join(str(x) for x in last["problems"][:6]))
+    tp = next((e for e in log if e.get("event") == "template" and e.get("problems")), None)
+    if tp:
+        bits.append("template: " + "; ".join(str(x) for x in tp["problems"][:3]))
+    if any(e.get("event") == "no_planner" for e in log):
+        bits.append("no planner")
+    return (" | ".join(bits) or "no plan")[:600]

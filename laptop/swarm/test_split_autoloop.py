@@ -213,6 +213,20 @@ class CycleTests(Base):
         self.assertTrue(l2 and all(x["judge_route"] == "score" and x["score"] == 4 for x in l2))
         self.assertIn(("judge", "claude-sonnet-5-5"), r.seen)
         self.assertIn(("planner", "claude-fable-5-2"), r.seen)
+        # N4: rows/*/split_results.jsonl carry the judges' grades too, so every result file agrees
+        files = sorted((self.root / "batches" / h[0]["batch"] / "rows").glob("*/split_results.jsonl"))
+        on_disk = {(x["run"], x["case"], x["arm"]): x for f in files for x in al.read_jsonl(f)}
+        self.assertEqual(len(on_disk), len(rows))
+        judged = [x for x in rows if x.get("judged") is True]
+        self.assertTrue(judged)
+        for x in judged:
+            y = on_disk[(x["run"], x["case"], x["arm"])]
+            self.assertIsNotNone(y["pass"])
+            self.assertEqual({k: y.get(k) for k in ("pass", "score", "judge", "judge_route", "grade")},
+                             {k: x.get(k) for k in ("pass", "score", "judge", "judge_route", "grade")})
+        self.assertFalse([f for f in files for p in f.parent.iterdir() if p.name.endswith(".tmp")])
+        self.assertFalse([y for y in on_disk.values() if y.get("grade") == "open" and y.get("judged") is True])
+        self.assertEqual(lp.sync_results(done), 0)                       # idempotent: a resume rewrites nothing
         # the report: cfg's layout, in reports/ and the outbox, no answers in it
         rep = (self.outbox / f"report-{h[0]['batch']}.md").read_text()
         for head in ("Verdict:", "## What we tested", "## Results", "## What got better", "## Problems",
@@ -268,6 +282,55 @@ class CycleTests(Base):
         lp.turn()
         self.assertEqual(len(self.outbox_files("report-yes-")), 4)      # only the second batch's new bank_add
         self.assertEqual(sum(1 for d in al.CfgYes(self.root).items().values() if d["kind"] == "model_swap"), 1)
+
+    def test_cfg_yes_trial_counts_come_from_the_files(self):
+        """N5: the planner asked to bank "the three new trial case ideas" while the batch ran none. The yes queue
+        and the report say what the files say: proposed vs ran, with ids, never the planner's prose."""
+        plan = {"focus_areas": ["coding"], "rerun_case_ids": [], "subject_models": [], "notes": "",
+                "new_cases": [{"area": "tasks", "level": 4, "idea": "a made-up picnic plan"}],
+                "prompt_changes": [],
+                "needs_yes": [{"kind": "other", "what": "bank the three new trial case ideas", "why": "they look good"},
+                              {"kind": "model_swap", "what": "put the 4B model on P3", "why": "it passed more"}]}
+        bad = [{"say": "hi", "ideal": "", "level": 2, "tag": "x", "expect": {"all": [], "any": [], "none": []},
+                "tests": ""}]                           # the writer's only case breaks the bank's rules: 0 trials
+        api = FakeClaudeApi(Responder(plan=plan, cases=bad), budget_usd=None, clock=self.clock.time)
+        lp = self.loop(api)
+        lp.ctl.play("app")
+        self.assertEqual(lp.turn(), "batch_done")
+        h = self.history()[0]
+        self.assertEqual((h["trial_cases"], h["trial_cases_ran"]), (0, 0))
+        items = list(al.CfgYes(self.root).items().values())
+        self.assertEqual([d["kind"] for d in items], ["model_swap"])
+        text = " ".join(d["what"] for d in items) + "".join((self.outbox / f).read_text()
+                                                            for f in self.outbox_files("report-yes-"))
+        self.assertNotIn("three", text)
+        rep = (self.outbox / f"report-{h['batch']}.md").read_text()
+        self.assertIn("Trial cases (made up, not in the bank): none proposed, 0 ran.", rep)
+        self.assertIn("planner yes item(s) about banking trial cases dropped", rep)
+        self.assertNotIn("New cases ran as trial cases only", rep)
+
+        # a batch whose trial case did run: one bank_add naming it, with counts from the file and the rows
+        self.clock.t += 600
+        good = [{"say": WIDE, "ideal": "food, 12 dollars, invite", "level": 4, "tag": "reasoning step",
+                 "expect": {"all": ["12"], "any": [], "none": []}, "tests": ""}]
+        api2 = FakeClaudeApi(Responder(plan=plan, cases=good), budget_usd=None, clock=self.clock.time)
+        lp2 = self.loop(api2)
+        self.assertEqual(lp2.turn(), "batch_done")
+        h2 = self.history()[1]
+        ids = [c["id"] for c in al.read_jsonl(self.root / "cases" / "proposed" / f"{h2['batch']}.jsonl")]
+        self.assertEqual(len(ids), 1)
+        self.assertEqual((h2["trial_cases"], h2["trial_cases_ran"]), (1, 1))
+        bank = [d for d in al.CfgYes(self.root).items().values() if d["kind"] == "bank_add"]
+        self.assertEqual(len(bank), 1)
+        self.assertEqual(bank[0]["what"], f"add 1 trial case to the bank: {ids[0]} "
+                                          f"(cases/proposed/{h2['batch']}.jsonl: 1 proposed, 1 ran)")
+        rep2 = (self.outbox / f"report-{h2['batch']}.md").read_text()
+        self.assertIn(f"1 proposed ({ids[0]}), 1 ran ({ids[0]}).", rep2)
+        self.assertIn(f"yes {bank[0]['id']}", rep2)
+        lp2.ask_bank_add(json.loads((self.root / "batches" / h2["batch"] / "checkpoint.done.json").read_text()),
+                         lp2.trial_facts(json.loads((self.root / "batches" / h2["batch"] /
+                                                     "checkpoint.done.json").read_text())))
+        self.assertEqual(sum(1 for d in al.CfgYes(self.root).items().values() if d["kind"] == "bank_add"), 1)
 
     def test_scrub_hides_contact_details_and_names(self):
         t = al.scrub("mail sam@example.com, call 555 010 0199, ask Robin", names=("Robin",))
@@ -626,3 +689,14 @@ class WatchdogTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AboutTrialsWordingTest(unittest.TestCase):
+    def test_any_wording_of_a_bank_ask_is_dropped_but_real_items_stay(self):
+        from split.autoloop import about_trials
+        for w in ("Add the 3 proposed cases to the case bank", "Approve 3 fresh cases for the bank",
+                  "Promote the made-up cases into the case bank", "add three cases to bank",
+                  "Accept the three proposed tasks as bank cases", "bank the three new trial case ideas"):
+            self.assertTrue(about_trials({"kind": "other", "what": w}), w)
+        self.assertFalse(about_trials({"kind": "model_swap", "what": "swap P3 to a coder model for new cases area"}))
+        self.assertFalse(about_trials({"kind": "other", "what": "merge PR 8 into main"}))

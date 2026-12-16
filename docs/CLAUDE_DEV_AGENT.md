@@ -252,6 +252,7 @@ Notes:
    - Prompt changes go to `proposals/<batch>-prompts.md`. They are proposals only.
    - With no paid API, the plan comes from code: the weakest areas, last batch's failures, and the next subject in the rotation.
 2. **Run.** Every case runs in arms A-D through `splitarms.run_arms`, on one `subject_<model>` profile per batch, rotating through all eight models.
+   - In a subject profile the worker phones (V1-V3) and the X1 checker are chains: free Groq first until it runs out, then Claude (the subject for V1-V3, another family for X1). The laptop model (L1) and the helm are the subject. Every member runs the privacy screen before it sends, so Groq never gets personal text.
    - A checkpoint is written after every case.
    - Live phones (`local_live_api_plan`) run only when all of these hold:
      - `settings.json` has `"with_devices": true`.

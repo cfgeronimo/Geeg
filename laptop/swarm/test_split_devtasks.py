@@ -401,7 +401,8 @@ class LogsAndDocsTest(Base):
         self.assertEqual(s["result"]["stats"]["P1"]["r1"]["pass"], 1)
         self.assertEqual(s["result"]["stats"]["P1"]["r1"]["mean_ms"], 1000)
         self.assertEqual(sha(docs / "P1.md"), before)
-        draft = next(p for p in s["output"] if p.endswith("/P1.md"))
+        draft = next(p for p in s["output"] if Path(p).name == "P1.md")       # separator-proof (N1)
+        self.assertNotIn("\\", draft)                    # outputs are stored with "/" on every OS (N1)
         self.assertIn("DRAFT for docs/devices/P1.md", Path(draft).read_text(encoding="utf-8"))
         self.assertIn("Runs Qwen 0.8B", fake.calls[0]["prompt"])
 
@@ -521,8 +522,12 @@ class ReviewFixesTest(Base):
             return "a made-up answer " * 50 if n["calls"] < 6 else BudgetExhausted("credit")
         fake = FakeClaudeApi(resp)
         cases = [dict(c, id=f"x{i}") for i, c in enumerate(CASES * 3)]
-        s = self.run_task("tune_plan_prompt", fake, template=str(tpl), profile="claude_mix", cases=cases,
-                          k=1, train_n=3, held_n=2)
+        sentinel = self.tmp / "sentinel-root"          # stands in for C:\\Geeg: the tune runs must not write there (N2)
+        import os
+        with mock.patch.dict(os.environ, {"GEEG_ROOT": str(sentinel), "GEEG_SPLIT_ROOT": str(sentinel / "split")}):
+            s = self.run_task("tune_plan_prompt", fake, template=str(tpl), profile="claude_mix", cases=cases,
+                              k=1, train_n=3, held_n=2)
+        self.assertFalse(sentinel.exists(), sorted(str(p) for p in sentinel.rglob("*"))[:5])
         self.assertEqual(s["status"], "ok", s.get("error"))
         self.assertEqual({c["tag"] for c in fake.calls}, {dt.TAG})
         self.assertGreater(len(fake.calls), 1)          # the evaluator did reach the API

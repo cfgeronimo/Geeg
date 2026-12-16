@@ -170,6 +170,7 @@ class Job:
         self.gate = gate
         self.lock = threading.Lock()
         self.tags: list[str] = []
+        self.plan_why = ""                              # why planning gave up, for the fallback line in job.jsonl
         self.simulated = False
         self.copies: dict[str, list[dict]] = {}
         self.verified: dict[str, dict] = {}
@@ -451,6 +452,7 @@ class Job:
                               planner=self.planner_id if planner is not None else "L1")
         for ev in events:
             self.log.event("plan_check", **{k: v for k, v in ev.items() if k != "event"}, what=ev.get("event"))
+        self.plan_why = "" if p is not None else plan.why_refused(events)
         return p
 
     def run_steps(self, p: dict, kept: dict | None = None) -> dict:
@@ -551,7 +553,8 @@ class Job:
             p = self.make_plan(card, secrets_=self.secrets)
             if p is None:
                 self.tag("plan")
-                self.log.event("fallback", status="fallback", why="no valid plan")
+                reason = self.plan_why or "no plan"
+                self.log.event("fallback", status="fallback", why=f"no valid plan: {reason}"[:700], reason=reason)
                 return {"plan": None, "answer": self.solo(self.ads.get(self.merge_id), card["goal"]), "score": None,
                         "fallback": True, "unsure": False}
             p = self.attach_rules(p, card)

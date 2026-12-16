@@ -5,7 +5,8 @@ and the test subjects the loop rotates (cfg's order of Dec 16). Standard library
     price(model) -> (USD in, USD out) per 1M tokens         cost_usd(model, tokens_in, tokens_out, batch=False)
     effort_for(model, effort) -> the effort to send, or None when the model takes no effort setting
     role(name, path=None) -> {"model", "effort"}           roles(path=None) -> every role, overrides applied
-    SUBJECTS: the eight models rotated as test subjects (phone and laptop stand-ins, and the helm)
+    SUBJECTS: the eight models rotated as test subjects (the laptop stand-in and the helm; the phone stand-ins once
+              free Groq runs out)
 
 Request rules every caller keeps (claudeapi sends these as given):
 - No temperature / top_p / top_k on any model (API version 2026-10-21 refuses them).
@@ -82,7 +83,9 @@ def by_short(name: str) -> str:
 
 
 def subject_profile(model: str) -> str:
-    """The adapters.json profile that runs every role on this model: subject_<short>."""
+    """The adapters.json profile of this test subject: subject_<short>. The laptop model (L1) and the helm are the
+    subject; the worker phones (V1-V3) and the X1 checker are chains, free Groq first and Claude after (cfg's rule:
+    test with Groq until it runs out, then Claude)."""
     return f"subject_{short(model)}"
 
 

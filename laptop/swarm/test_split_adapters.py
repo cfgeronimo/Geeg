@@ -556,18 +556,69 @@ class ClaudeApiTest(Base):
         self.assertFalse(ad.ClaudeApi("V3", api=self.api(budget_usd=0.0), dev_ok=True).health()["online"])
 
     def test_subject_profiles(self):
+        """cfg's rule (N3): free Groq first until it runs out, then Claude. Worker phones V1-V3 and the X1 checker
+        are chains (Groq first, Claude after); the laptop model L1 and the helm are the subject itself."""
         from split import models
         api = self.api()
         for m in models.SUBJECTS:
             with self.subTest(model=m):
                 d = ad.load(profile=models.subject_profile(m), api=api)
                 self.assertEqual(set(d), {"V1", "V2", "V3", "L1", "X1", "helm", "code"})
-                for k in ("V1", "V2", "V3", "L1", "helm"):
+                for k in ("V1", "V2", "V3"):
+                    ch = d[k]
+                    self.assertIsInstance(ch, ad.Chain)
+                    g, c = ch.members
+                    self.assertEqual((g.url, g.model, g.key_name), ("https://api.groq.com/openai/v1",
+                                                                   "openai/gpt-oss-20b", "groq"))
+                    self.assertEqual(Path(g.usage.path), self.dir / "split" / "groq-usage.json")
+                    self.assertIsInstance(c, ad.ClaudeApi)
+                    self.assertEqual(c.model, m)
+                    self.assertTrue(c.dev_ok and c.simulated and ch.simulated)
+                    self.assertTrue(g.guarded and c.guarded)        # both screen before they send
+                    self.assertEqual(Path(ch.state.path), self.dir / "split" / "chain-state.json")
+                x = d["X1"]
+                self.assertIsInstance(x, ad.Chain)
+                self.assertEqual(x.members[0].model, "qwen/qwen3.8-27b")
+                self.assertIsInstance(x.members[1], ad.ClaudeApi)
+                self.assertNotEqual(x.members[1].family, d["L1"].family)   # still another family than the subject
+                self.assertNotEqual(x.family, d["V1"].family)
+                for k in ("L1", "helm"):
+                    self.assertIsInstance(d[k], ad.ClaudeApi)
                     self.assertEqual(d[k].model, m)
                     self.assertTrue(d[k].dev_ok)
-                self.assertTrue(d["V1"].simulated and not d["helm"].simulated)
+                self.assertTrue(d["V1"].simulated and d["L1"].simulated and not d["helm"].simulated)
+                self.assertIn("merge", d["L1"].roles)
                 self.assertEqual(d["helm"].effort, models.effort_for(m, "medium"))
-                self.assertNotEqual(d["X1"].family, d["V1"].family)
+
+    def test_subject_profile_uses_groq_then_falls_through_to_the_subject(self):
+        from split import models
+        m = models.SUBJECTS[0]
+        api = self.api(lambda req: "from claude")
+        op = Opener((reply("from groq"),))
+        d = ad.load(profile=models.subject_profile(m), opener=op, api=api)
+        r = d["V1"].complete("What is 2 + 2?")
+        self.assertEqual((r["by"], r["text"]), ("V1/groq", "from groq"))
+        self.assertEqual(api.calls, [])                      # Groq answered: Claude was not paid
+        op2 = Opener(http429("86400"))                       # Groq's day is used up: Exhausted, the chain falls through
+        d = ad.load(profile=models.subject_profile(m), opener=op2, api=api)
+        r = d["V2"].complete("What is 2 + 2?")
+        self.assertEqual(r["text"], "from claude")
+        self.assertEqual(api.calls[-1]["model"], m)
+        self.assertIn("V2/groq", d["V2"].health()["exhausted"])
+        r = d["X1"].complete("Is 4 right?")                 # the checker too: Groq qwen, then its Claude checker
+        self.assertEqual(r["text"], "from claude")
+        self.assertNotEqual(api.calls[-1]["model"], m)
+
+    def test_subject_profile_never_sends_personal_text_to_groq(self):
+        from split import models
+        api = self.api(lambda req: "x")
+        for m in models.SUBJECTS[:2]:
+            op = Opener((reply("x"),))
+            d = ad.load(profile=models.subject_profile(m), opener=op, api=api)   # the real privacy gate
+            for k in ("V1", "V3", "X1"):
+                with self.assertRaises(ad.Refused):
+                    d[k].complete("Email the summary to bob@example.com")
+            self.assertEqual((op.calls, api.calls), ([], []))   # neither Groq nor Claude got it
 
     def test_live_profile_keeps_paid_dev_refused(self):
         e = {"id": "C9", "type": "claude_api", "model": "claude-haiku-5-5"}

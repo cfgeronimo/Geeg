@@ -513,6 +513,7 @@ Rules:
 - subject_models: model ids from the subject list only, best first.
 - prompt_changes: proposals only (target file, the change, why); nothing is applied without cfg's yes.
 - needs_yes: anything only cfg may decide (kind one of model_swap, locked_target, merge_main, download, other).
+  Never ask to add cases to the bank: the loop asks that itself, with the real counts from the files.
 - notes: one short plain sentence.
 Reply with the JSON object only."""
 
@@ -1095,11 +1096,16 @@ class AutoLoop:
             append_text(pf, f"## {p['target'] or 'prompt'}\n\nChange (proposal): {p['change']}\n\nWhy: {p['why']}\n\n")
             self.yes.add("prompt_change", f"prompt change to {p['target'] or 'a prompt'} (see {pf.name})", p["why"],
                          batch)
+        dropped = 0
         for y in plan.get("needs_yes") or []:
+            if about_trials(y):     # N5: counts and ids come from the files at the end of the batch, never the prose
+                dropped += 1
+                continue
             self.yes.add(y["kind"], y["what"], y["why"], batch)
-        if trials:
-            self.yes.add("bank_add", f"add {len(trials)} trial case(s) from cases/proposed/{batch}.jsonl to the bank",
-                         "they ran as trial cases; the bank changes only with your yes", batch)
+        if dropped:
+            cp["plan_problems"].append(f"{dropped} planner yes item(s) about banking trial cases dropped: the loop asks "
+                                       "that itself at the end of the batch, from the proposed file and the rows")
+            self.save(cp)
         self.log("info", "batch_start", batch=batch, profile=profile, cases=len(chosen), trials=len(trials),
                  planned_by=how, free=free)
         self.dev_line(f"Split loop: batch {batch} started: {len(chosen)} cases ({len(trials)} trial) on {profile}"
@@ -1337,9 +1343,34 @@ class AutoLoop:
                     continue
                 r.update(v, judged=True, grade="judge")
                 self.save(cp)
+        self.sync_results(cp)
         cp["status"] = "report"
         self.save(cp)
         return True
+
+    JUDGE_FIELDS = ("pass", "score", "judge", "judge_route", "judge_why", "grade", "judged")
+
+    def sync_results(self, cp: dict) -> int:
+        """Write the judges' grades back into the batch's rows/*/split_results.jsonl (splitarms wrote them with
+        pass=null for open answers), so those files agree with checkpoint.done.json and history.jsonl. Rows are
+        matched by (run, case, arm); each file is rewritten atomically. Returns how many rows changed."""
+        graded = {(r.get("run"), r.get("case"), r.get("arm")): r for r in cp.get("rows") or [] if r.get("judged")}
+        if not graded:
+            return 0
+        n = 0
+        for f in sorted((self.root / "batches" / cp["batch"] / "rows").glob(f"*/{splitarms.RESULTS}")):
+            rows, changed = read_jsonl(f), False
+            for row in rows:
+                g = graded.get((row.get("run"), row.get("case"), row.get("arm")))
+                if g is None:
+                    continue
+                upd = {k: g[k] for k in self.JUDGE_FIELDS if k in g and row.get(k) != g[k]}
+                if upd:
+                    row.update(upd)
+                    changed, n = True, n + 1
+            if changed:
+                atomic_write(f, "".join(json.dumps(r, ensure_ascii=False, default=str) + "\n" for r in rows))
+        return n
 
     def judge_one(self, meter, prompt: str, system: str, case: dict, rubric: str, key: str, routes: dict) -> dict | None:
         top = is_top(case, rubric, case.get("level"), routes)
@@ -1367,10 +1398,31 @@ class AutoLoop:
                 "judge_route": route, "judge_why": str(j.get("why") or "")[:200]}
 
     # ----- 4. report -----
+    def trial_facts(self, cp: dict) -> dict:
+        """The batch's trial cases as the files say: proposed (ids in cases/proposed/<batch>.jsonl) and ran (those
+        ids with at least one row that ended without an error)."""
+        f = Path(cp.get("trial_file") or self.root / "cases" / "proposed" / f"{cp['batch']}.jsonl")
+        proposed = [str(c["id"]) for c in read_jsonl(f) if c.get("id")]
+        done = {r.get("case") for r in cp.get("rows") or [] if r.get("trial") and not r.get("error")}
+        return {"file": f"cases/proposed/{f.name}", "proposed": proposed,
+                "ran": [i for i in proposed if i in done]}
+
+    def ask_bank_add(self, cp: dict, facts: dict) -> None:
+        """One cfg-yes item to bank the trial cases that actually ran, with their count and ids. Nothing to ask when
+        none ran (a re-run of this step queues nothing new: the same open item is not added twice)."""
+        if not facts["ran"]:
+            return
+        n, p = len(facts["ran"]), len(facts["proposed"])
+        self.yes.add("bank_add", f"add {n} trial case{'s' if n != 1 else ''} to the bank: {', '.join(facts['ran'])} "
+                                 f"({facts['file']}: {p} proposed, {n} ran)",
+                     "they ran only as trial cases in this batch; the bank changes only with your yes", cp["batch"])
+
     def finish(self, cp: dict) -> None:
         history = self.history()
         prev = history[-1] if history else None
         summ = summarize(cp["rows"])
+        cp["trials"] = facts = self.trial_facts(cp)
+        self.ask_bank_add(cp, facts)
         end = self.now()
         cp["ended"] = _iso(end)
         text = self.report_text(cp, summ, prev)
@@ -1381,7 +1433,8 @@ class AutoLoop:
         entry = {"batch": cp["batch"], "started": cp["started"], "ended": cp["ended"], "profile": cp["profile"],
                  "subject": cp["subject"], "free": bool(cp.get("free")), "arms_pass": summ["arms"],
                  "by_area": summ["by_area"], "failed_cases": summ["failed_cases"], "open": summ["open"],
-                 "errors": summ["errors"], "trial_cases": sum(1 for it in cp["items"] if it.get("trial")),
+                 "errors": summ["errors"], "trial_cases": len(facts["proposed"]),
+                 "trial_cases_ran": len(facts["ran"]),
                  "cases": len(cp["items"]), "cost_usd": cp.get("cost_usd", 0.0), "calls": cp.get("calls", 0),
                  "tokens_in": cp.get("tokens_in", 0), "tokens_out": cp.get("tokens_out", 0),
                  "simulated_rows": summ["simulated"], "report": str(rpath), "planned_by": cp.get("planned_by")}
@@ -1423,7 +1476,7 @@ class AutoLoop:
                                                                         if cp.get("free") else "") + f"; arms {cp['arms']}.",
              f"- Cases: {len(cp['items'])}: " + ", ".join(f"{it['case']['id']} ({it['why']})" for it in cp["items"]) + ".",
              f"- Focus: {', '.join(cp['plan'].get('focus_areas') or []) or 'rotation'}; planned by {cp.get('planned_by')}.",
-             f"- Trial cases (made up, not in the bank): {sum(1 for it in cp['items'] if it.get('trial'))}.",
+             trial_line(cp.get("trials") or self.trial_facts(cp)),
              "", "## Results"]
         for a in ("A", "B", "C", "D"):
             if a in arms:
@@ -1458,7 +1511,7 @@ class AutoLoop:
         if cp["plan"].get("prompt_changes"):
             L.append(f"- {len(cp['plan']['prompt_changes'])} prompt change(s) filed as proposals only "
                      f"(proposals/{cp['batch']}-prompts.md).")
-        if cp.get("trial_file"):
+        if (cp.get("trials") or {}).get("ran"):
             L.append("- New cases ran as trial cases only; the bank is unchanged.")
         rem = self.remaining()
         L += ["", "## Tokens and $",
@@ -1472,6 +1525,31 @@ class AutoLoop:
         L += [f"- {d['id']} ({d['kind'].replace('_', ' ')}): {d['what']}. Reply `yes {d['id']}` or `no {d['id']}`."
               for d in open_] or ["- None. The loop goes on by itself."]
         return "\n".join(L) + "\n"
+
+
+BANK_WORD = re.compile(r"\bbank\b|\bbanks\b|\bbanked\b|\bbanking\b", re.I)
+CASE_WORD = re.compile(r"\b(?:trial|proposed|new|fresh|made[- ]up)\b.{0,30}\b(?:cases?|tasks?|ideas?)\b|\bcases?\b|\bcase ideas?\b",
+                       re.I)
+
+
+def about_trials(y: dict) -> bool:
+    """A planner yes item about banking trial / new cases: the loop asks that itself, from the files (N5).
+    Only items of kind bank_add / other are filtered, so a real model_swap or locked_target item is never dropped."""
+    kind = y.get("kind")
+    if kind == "bank_add":
+        return True
+    if kind not in (None, "", "other"):
+        return False
+    what = str(y.get("what") or "")
+    return bool(BANK_WORD.search(what) and CASE_WORD.search(what))
+
+
+def trial_line(facts: dict) -> str:
+    p, r = facts.get("proposed") or [], facts.get("ran") or []
+    if not p:
+        return "- Trial cases (made up, not in the bank): none proposed, 0 ran."
+    return (f"- Trial cases (made up, not in the bank): {len(p)} proposed ({', '.join(p)}), {len(r)} ran"
+            + (f" ({', '.join(r)})" if r else "") + ".")
 
 
 def append_text(path, text: str) -> None:

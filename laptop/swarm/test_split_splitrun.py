@@ -270,6 +270,15 @@ class Fallbacks(Base):
         self.assertTrue(rep["fallback"])
         self.assertEqual(rep["tags"], ["plan"])
         self.assertEqual(rep["answer"], "Solo answer from the laptop.")
+        # N6: the job log says why the plan was refused, not just "no valid plan"
+        fb = [e for e in splitlog.load(self.dir / "job") if e["kind"] == "fallback"]
+        self.assertEqual(len(fb), 1)
+        self.assertTrue(fb[0]["why"].startswith("no valid plan: L1 attempt 2: "), fb[0]["why"])
+        self.assertIn("no JSON plan in the reply", fb[0]["reason"])
+        gave_up = [e for e in splitlog.load(self.dir / "job") if e.get("what") == "give_up"]
+        self.assertEqual(gave_up[0]["why"], fb[0]["reason"])
+        heads = [e.get("reply_head") for e in splitlog.load(self.dir / "job") if e.get("what") == "plan"]
+        self.assertEqual(heads, ["no idea", "no idea"])
 
 
 class Roles(Base):
@@ -282,6 +291,24 @@ class Roles(Base):
         self.assertGreater(rep["helm_tokens"]["out"], 0)
         self.assertNotIn("helm", rep["tokens"])
         self.assertFalse(any(c["prompt"].startswith("You plan a job") for c in ads["L1"].calls))
+
+    def test_riddle_with_the_answer_in_its_goal_plans_in_arm_c(self):
+        """N6 (complexity-d02): a Fable-style plan (prose, fenced json, trailing words) that quotes the goal's
+        "5 minutes" is no answer leak; arm C plans instead of falling back with "no valid plan"."""
+        riddle = "If it takes 5 machines 5 minutes to make 5 parts, how long do 100 machines take to make 100 parts?"
+        steps = [{"id": "s1", "kind": "reason", "size": "M", "format": "short_text",
+                  "title": "How long does one machine take to make one part, if 5 machines make 5 parts in 5 minutes?"},
+                 {"id": "s2", "kind": "reason", "size": "M", "format": "short_text", "deps": ["s1"],
+                  "title": "Using the result of s1, how long do 100 machines take to make 100 parts?"}]
+        fable = ("I'll keep each step small.\n```json\n" + json.dumps({"facts": ["5 machines, 5 minutes, 5 parts"],
+                                                                         "trap": "saying 100", "steps": steps})
+                 + "\n```\nThat should do it.")
+        ads = make_ads(helm=lambda p: fable)
+        rep = self.run_task(riddle, ads, arm="C", expected_answer="5 minutes.")
+        self.assertIsNotNone(rep["plan"], [e for e in splitlog.load(self.dir / "job") if e["kind"] == "plan_check"])
+        self.assertEqual(rep["plan"]["planner"], "helm")
+        self.assertEqual(len(ads["helm"].calls), 1)
+        self.assertNotIn("plan", rep["tags"])
 
     def test_helm_may_not_merge_or_check(self):
         ads = make_ads()
