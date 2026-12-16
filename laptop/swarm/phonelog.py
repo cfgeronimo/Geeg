@@ -20,7 +20,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-ROOT = Path(os.environ.get("GEEG_ROOT", r"C:\Geeg")) / "workers"
+ROOT = _DEFAULT = Path(os.environ.get("GEEG_ROOT", r"C:\Geeg")) / "workers"
 TEXT_KEYS = ("text", "error", "stack", "why", "line", "answer")
 _lock = threading.Lock()
 _last: dict[tuple[str, str], float] = {}
@@ -30,8 +30,13 @@ def path(wid: str, root: Path | None = None) -> Path:
     return (root or ROOT) / wid / "phone.log"
 
 
+def _under_test() -> bool:
+    """Unit tests drive the runners with made-up phones named P1..P8: they must never write the real logs."""
+    return "unittest" in sys.modules and os.environ.get("GEEG_PHONELOG_TESTS") != "real"
+
+
 def event(wid: str, kind: str, root: Path | None = None, now: float | None = None, **kw) -> None:
-    if not re.fullmatch(r"P\d", wid or ""):
+    if not re.fullmatch(r"P\d", wid or "") or (root is None and ROOT == _DEFAULT and _under_test()):
         return
     try:
         import privacy
@@ -149,7 +154,8 @@ def summary(wid: str, since: float | None = None, root: Path | None = None, now:
     except OSError:
         pass
     count = lambda *k: sum(1 for r in rows if r["event"] in k)  # noqa: E731
-    last_batt = next((r for r in reversed(rows) if r["event"] in ("battery", "vitals")), {})
+    last_batt = {**next((r for r in reversed(rows) if r["event"] == "vitals"), {}),
+                 **next((r for r in reversed(rows) if r["event"] == "battery"), {})}
     slow = sorted((r for r in rows if r["event"] == "case" and r.get("ms")), key=lambda r: -r["ms"])[:3]
     return {"id": wid, "events": len(rows), "last": rows[-1]["at"] if rows else None,
             "last_state": {k: last_batt.get(k) for k in ("level", "ma", "status", "cpu_c", "batt_c", "mem_mb")
