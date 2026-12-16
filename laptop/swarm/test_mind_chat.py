@@ -338,7 +338,8 @@ class HelmTest(unittest.TestCase):
         with self.assertRaises(HelmError):
             h.complete([{"role": "user", "content": "x"}])
         self.assertFalse(h.ready())
-        self.assertIn("credit balance", h.status()["last_error"])
+        self.assertIn("no API credit", h.status()["last_error"])
+        self.assertGreater(h.status()["resting_s"], 3600)
         self.assertTrue(h.set(on=True)["ready"])      # switching it on again tries straight away
         off, _ = self.make(FakeClaude(["x"]), on=False)
         self.assertFalse(off.ready())

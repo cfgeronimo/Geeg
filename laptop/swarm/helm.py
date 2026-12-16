@@ -141,7 +141,10 @@ class Helm:
                     msg = ""
                 why = {401: "the key was not accepted", 403: "the key may not use this model",
                        404: f"model {model} was not found", 429: "the rate or spending limit was reached"}.get(e.code, f"error {e.code}")
-                return self._fail(f"Claude: {why}" + (f" ({msg[:160]})" if msg else ""))
+                if "credit balance" in msg.lower():      # nothing will change until cfg adds credit: wait longer
+                    return self._fail("The Anthropic account has no API credit. Add credit at console.anthropic.com "
+                                      "(Plans & Billing), then press Try again.", 6 * 3600)
+                return self._fail(f"Claude: {why}" + (f" ({msg[:160]})" if msg else ""), 3600 if e.code in (401, 403) else REST_S)
             except (OSError, ValueError) as e:
                 return self._fail(f"Claude could not be reached: {str(e)[:160]}")
         text = "".join(parts).strip()
@@ -153,7 +156,7 @@ class Helm:
     def complete(self, messages: list[dict], max_tokens: int = 2000, timeout: float = 300) -> dict:
         return self.stream(messages, None, None, max_tokens, timeout)
 
-    def _fail(self, why: str):
+    def _fail(self, why: str, rest_s: float = REST_S):
         self.last_error = why
-        self.rest_until = time.time() + REST_S
+        self.rest_until = time.time() + rest_s
         raise HelmError(why)

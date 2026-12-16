@@ -588,7 +588,8 @@ async function loadHelm() {
   $("helmkey").placeholder = h.key_set ? `Key saved${h.key_end ? " (ends " + h.key_end + ")" : ""}. Paste a new one to replace it` : "Paste a key, then press Enter";
   $("helmstate").innerHTML = !h.key_set ? '<span class="warn">No key yet, so local models answer. Create one at console.anthropic.com and paste it here.</span>' :
     !h.on ? "Off. Local models answer." : h.ready ? '<span class="ok">On. Claude answers first.</span>' :
-    `<span class="warn">On, but resting for ${Math.ceil(h.resting_s / 60)} min after: ${esc(cut(h.last_error, 140))}. Local models answer meanwhile.</span>`;
+    `<span class="warn">On, but paused: ${esc(cut(h.last_error, 220))} Local models answer meanwhile.</span> <button class="btn small" id="helmretry">Try again</button>`;
+  if ($("helmretry")) $("helmretry").onclick = async () => { await api("/helm", { on: true }); toast("Claude will be tried on the next message."); loadHelm(); };
 }
 $("helmbtn").onclick = async () => { await api("/helm", { on: $("helmbtn").dataset.on === "1", model: $("helmmodel").value.trim() || undefined }); toast($("helmbtn").dataset.on === "1" ? "Claude is at the helm." : "Local models answer now."); loadHelm(); };
 $("helmkey").onchange = async () => { const k = $("helmkey").value.trim(); if (!k) return; await api("/helm", { key: k }); $("helmkey").value = ""; toast("Key saved on this laptop."); loadHelm(); };
