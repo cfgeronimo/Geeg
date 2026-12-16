@@ -742,6 +742,13 @@ class ChatEngine:
     def make_image(self, text: str, want: str, emit, stop: threading.Event) -> dict:
         """The chosen brain writes the image prompt, the image model draws it, the picture is checked."""
         step = lambda s: emit("step", {"text": s})      # noqa: E731
+        # one heavy thing at a time: this laptop shuts off when a picture lands on top of other model work
+        busy = self.store.busy_workers()
+        if "L1" in busy or self.learner.too_hot({"id": "L1"}):
+            why = "the laptop model is in the middle of other work" if "L1" in busy else "the laptop is running hot"
+            return {"ok": False, "kind": "image", "folder": "", "file": "", "files": [], "problems": [why], "by": "", "seconds": 0,
+                    "prompt": text, "prompt_by": "",
+                    "reply": f"I haven't started the picture, because {why} and this laptop can't take both at once. Ask again in a minute."}
         prompt, writer = text, ""
         ladder = self.product_ladder(want if want != "swarm" else "auto", stop)
         if ladder:
