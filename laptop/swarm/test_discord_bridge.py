@@ -183,6 +183,13 @@ class Steering(unittest.TestCase):
         self.assertEqual(d.parse("steer geeg hi")["cmd"], "error")
         self.assertEqual(d.parse("stop zz")["cmd"], "error")
         self.assertEqual(d.parse("ask P2")["cmd"], "error")
+        self.assertEqual(d.parse("loop play"), {"cmd": "loop", "op": "play"})
+        self.assertEqual(d.parse("Loop Status"), {"cmd": "loop", "op": "status"})
+        self.assertEqual(d.parse("yes q12"), {"cmd": "loop", "op": "yes", "id": "q12"})
+        self.assertEqual(d.parse("no q-3.b"), {"cmd": "loop", "op": "no", "id": "q-3.b"})
+        self.assertEqual(d.parse("loop faster")["cmd"], "error")
+        self.assertEqual(d.parse("yes")["cmd"], "error")
+        self.assertEqual(d.parse("yes ../x y")["cmd"], "error")
 
     def test_pending_lapses(self):
         t = [100.0]
@@ -451,6 +458,28 @@ class BridgeTest(unittest.TestCase):
         self.assertIn("stop", out[1])
         self.assertIn("on hold", out[2])
         self.assertIn("P5", self.l.held)
+
+    def test_loop_commands_write_inbox_files(self):
+        self.b.split_inbox = self.root / "split" / "inbox"
+        chan = self.b.ch("steer")
+        self.b.steer_poll()
+        self.dc.say(chan, "loop play", author="7")      # someone else: ignored
+        self.dc.say(chan, "loop play")
+        self.dc.say(chan, "loop pause")
+        self.dc.say(chan, "yes q12")
+        self.dc.say(chan, "no q13")
+        self.dc.say(chan, "loop status")
+        self.dc.say(chan, "loop stop")
+        self.assertEqual(self.b.steer_poll(), 6)
+        files = sorted(self.b.split_inbox.glob("*.json"))
+        got = [json.loads(f.read_text()) for f in files]
+        self.assertEqual(got, [{"cmd": "play", "by": "discord"}, {"cmd": "pause", "by": "discord"},
+                               {"cmd": "yes", "by": "discord", "id": "q12"}, {"cmd": "no", "by": "discord", "id": "q13"},
+                               {"cmd": "status", "by": "discord"}, {"cmd": "stop", "by": "discord"}])
+        self.assertEqual(list(self.b.split_inbox.glob("*.tmp")), [])
+        out = [m["content"] for m in self.dc.posted(chan)]
+        self.assertIn("play", out[0])
+        self.assertIn("q12", out[2])
 
     def test_ask_geeg_makes_a_live_handoff(self):
         chan = self.b.ch("steer")

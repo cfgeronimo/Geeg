@@ -19,3 +19,7 @@ The code lapses after **60 seconds**, the same rule as the N30's confirm. If Gee
 ## 🚫 What can't be steered here
 - **The N30.** It is cfg's live phone and never a test device. Ask `geeg` instead.
 - **Personal text to a worker phone.** It is refused and stays on the laptop; send it to `L1` or just ask Geeg.
+
+**The nonstop test loop**
+`loop play` · `loop pause` · `loop stop` · `loop status` run, pause or stop the loop, or ask where it is.
+`yes <id>` / `no <id>` answer an item the loop holds for your yes. Its reports arrive in batch-reports and dev-log.

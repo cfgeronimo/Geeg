@@ -118,6 +118,8 @@ HELP = """**Steering Geeg from Discord**
 `hold <device>` / `free <device>` · keep a device out of new work, or let it back in
 `status` · the board now
 `confirm <code>` · go ahead with a command that asked first (lapses after 60 s)
+`loop play` / `loop pause` / `loop stop` / `loop status` · run, pause or stop the nonstop test loop, or ask where it is
+`yes <id>` / `no <id>` · answer an item the test loop is holding for your yes
 -# Personal text never goes to a worker phone. The N30 is not steered from here."""
 
 
@@ -640,6 +642,8 @@ def doc_messages(md: str, source: str | None = None, branch: str = "main") -> li
 # ---------------------------------------------------------------- steering (pure parse, then actions)
 
 DEVICE_RX = re.compile(r"^(l1|p\d{1,2}|n30|geeg|laptop)$", re.I)
+LOOP_OPS = ("play", "pause", "stop", "status")
+LOOP_ID_RX = re.compile(r"^[\w.-]{1,64}$")
 
 
 def parse(text: str) -> dict:
@@ -653,6 +657,16 @@ def parse(text: str) -> dict:
         return {"cmd": "help" if w in ("help", "?") else "status"}
     if w == "confirm":
         return {"cmd": "confirm", "code": rest.strip()}
+    if w == "loop":
+        op = rest.strip().lower()
+        if op not in LOOP_OPS:
+            return {"cmd": "error", "error": "`loop` takes one of: play, pause, stop, status."}
+        return {"cmd": "loop", "op": op}
+    if w in ("yes", "no"):
+        lid = rest.strip()
+        if not LOOP_ID_RX.match(lid):
+            return {"cmd": "error", "error": f"`{w}` needs the id of the item, as the loop's report shows it, e.g. `{w} q12`."}
+        return {"cmd": "loop", "op": w, "id": lid}
     if w in ("ask", "steer", "stop", "hold", "free"):
         dev, _, body = rest.strip().partition(" ")
         if not DEVICE_RX.match(dev):
@@ -856,6 +870,7 @@ class Bridge:
         self.owners = {str(x) for x in cfg.get("owner_ids") or []}
         self.pending = Pending(now)
         self.outbox = outbox or (ROOT / "discord" / "outbox")
+        self.split_inbox = ROOT / "split" / "inbox"      # the nonstop test loop reads its commands here
         self.lock = threading.Lock()
 
     def save(self):
@@ -1388,6 +1403,8 @@ class Bridge:
             code = self.pending.add(cmd)
             return self.reply(chan, m, f"🛑 This asks for an action (call, message, send, delete, pay, buy or install).\n"
                                        f"Reply `confirm {code}` within 60 s to go ahead.")
+        if c == "loop":
+            return self.reply(chan, m, self.loop_cmd(cmd["op"], cmd.get("id")))
         if c == "stop":
             self.app.call("POST", f"/devices/{dev}/tests", {"stop": True})
             return self.reply(chan, m, f"⏹️ Told the test run on **{dev}** to stop after the case it's on.")
@@ -1432,6 +1449,21 @@ class Bridge:
             threading.Thread(target=self.follow, args=(chan, sent, f"t{r.get('task')}", "queued"), daemon=True).start()
             return sent
         return self.reply(chan, m, "❔ I didn't understand that. Type `help`.")
+
+    def loop_cmd(self, op: str, lid: str | None = None) -> str:
+        """One command file for the test loop: C:\\Geeg\\split\\inbox\\<time>-<op>.json, written whole (tmp, then rename)."""
+        body = {"cmd": op, "by": "discord"}
+        if lid:
+            body["id"] = lid
+        self.split_inbox.mkdir(parents=True, exist_ok=True)
+        name = f"{time.time_ns()}-{op}.json"
+        tmp = self.split_inbox / (name + ".tmp")
+        tmp.write_text(json.dumps(body), encoding="utf-8")
+        os.replace(tmp, self.split_inbox / name)
+        said = {"play": "Told the test loop to play.", "pause": "Told the test loop to pause after the step it's on.",
+                "stop": "Told the test loop to stop.", "status": "Asked the test loop for its status. It posts it here in Discord.",
+                "yes": f"Sent your yes for `{lid}` to the test loop.", "no": f"Sent your no for `{lid}` to the test loop."}
+        return said[op]
 
     def follow(self, chan: str, sent: dict, hid: str | None, state: str | None, limit_s: float = 1800):
         """Edits the reply as the hand-off moves, and posts the answer when it ends."""

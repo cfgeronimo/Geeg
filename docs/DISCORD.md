@@ -37,6 +37,9 @@ Only Discord user ids in `owner_ids` are obeyed. Commands (see `docs/discord/03-
 `steer <dev>` → the same route with the running task's id (a mid-answer note); `stop`, `hold`, `free`, `status`, `confirm`.
 - Tier C words (call, text, email, send, delete, pay, buy, install, …) ask for `confirm <code>`; the code lapses after 60 s.
   A hand-off Geeg itself holds for approval asks the same way, and `confirm` calls `POST /tasks/<n>/approve`.
+- Test loop: `loop play|pause|stop|status` and `yes <id>` / `no <id>` each write one file,
+  `C:\Geeg\split\inbox\<time_ns>-<cmd>.json` = `{"cmd": ..., "id": optional, "by": "discord"}` (written whole: tmp, then rename).
+  The loop reads that folder and posts its reports through the outbox.
 - Personal text never reaches a worker phone (the app's own `screen.looks_personal` rule answers 403).
 - The N30 is never steered from Discord.
 
