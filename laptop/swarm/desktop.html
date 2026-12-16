@@ -764,12 +764,15 @@ async function loadHelm() {
   $("helmbtn").textContent = h.on ? "Turn off" : "Put Claude at the helm"; $("helmbtn").dataset.on = h.on ? "0" : "1";
   if (document.activeElement !== $("helmmodel")) $("helmmodel").value = h.model;
   $("helmstate").innerHTML = !h.installed ? '<span class="warn">The Claude app isn\'t installed or signed in on this laptop, so local models answer.</span>' :
-    !h.on ? "Off. Local models answer." : h.ready ? '<span class="ok">On. Claude answers first.</span>' :
+    !h.on ? "Off. Local models answer." : h.ready && h.on_api_key ? `<span class="ok">On, using your API key because ${esc(h.api_why)}. It goes back to your plan when the plan has room.</span>` :
+    h.ready ? '<span class="ok">On. Claude answers first.</span>' :
     `<span class="warn">On, but paused: ${esc(cut(h.last_error, 220))} Local models answer meanwhile.</span> <button class="btn small" id="helmretry">Try again</button>`;
   const u = h.used || {}, l = h.loaded || {};
   if (h.on && u.turns) $("helmstate").innerHTML += `<div class="mute" style="margin-top:6px">Today on your plan: ${u.turns} answer${u.turns === 1 ? "" : "s"}, about ${(u.input + u.output).toLocaleString()} tokens. ` +
     (h.plan?.used != null ? `Your plan's usage window is ${Math.round(h.plan.used * 100)}% used; Geeg steps back to the laptop model at ${Math.round((h.handover_at || 0.85) * 100)}%. ` : "") +
     `${(l.tools || 0) + (l.mcp_servers || 0) ? '<span class="warn">Tools or connectors were loaded, which should not happen.</span>' : "No tools or connectors loaded."}</div>`;
+  if (h.on && h.api_used && h.api_used.turns) $("helmstate").innerHTML += `<div class="mute" style="margin-top:4px">Today on the API key: ${h.api_used.turns} answer${h.api_used.turns === 1 ? "" : "s"}, ` + "$" + `${h.api_used.usd.toFixed(2)}. ` +
+    `Switching to the key when the plan runs low is ${h.api_fallback ? "on" : "off"}.</div>`;
   if ($("helmretry")) $("helmretry").onclick = async () => { await api("/helm", { on: true }); toast("Claude will be tried on the next message."); loadHelm(); };
 }
 $("helmbtn").onclick = async () => { await api("/helm", { on: $("helmbtn").dataset.on === "1", model: $("helmmodel").value.trim() || undefined }); toast($("helmbtn").dataset.on === "1" ? "Claude is at the helm." : "Local models answer now."); loadHelm(); };

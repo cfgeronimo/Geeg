@@ -141,7 +141,8 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
                 if not h.gate(False):      # switching the brain is cfg's call, from the Desktop only
                     return
                 return send(200, helm.set(b.get("on") if "on" in b else None, b.get("model"),
-                                           b.get("args") if isinstance(b.get("args"), list) else None, b.get("handover_at")))
+                                           b.get("args") if isinstance(b.get("args"), list) else None, b.get("handover_at"),
+                                           b.get("api_fallback") if isinstance(b.get("api_fallback"), bool) else None))
             return send(200, helm.status())
         if parts == ["check"] and method == "POST":      # is this answer good? cheap checks, then a local judge
             if not h.gate(False):
