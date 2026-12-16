@@ -236,6 +236,8 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
                 return send(200, sync.status())
             code, out = sync.apply(b)
             return send(code, out)
+        if parts == ["mind", "today"] and method == "GET" and ctx.get("today") is not None:
+            return send(200, ctx["today"]())      # the today card: put together by code, refreshed in the nightly run
         rec = ctx.get("recall")
         if rec is not None and parts[:1] == ["mind"] and parts[1:] in (["chats"], ["search"], ["recall"]):
             if parts[1] == "chats" and method == "POST":      # the phone's chat history, read only, for the meaning index
@@ -250,7 +252,8 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
                 k = max(1, min(_int(b.get("k")) or 5, 10))
                 label = {"memory": "memory", "n30": "chat", "import": "old_chat"}
                 hits = [{"text": h["text"][:700], "source": label[h["source"]], "at": int(h["at"] * 1000) if h["at"] else None,
-                         "score": max(0.0, min(1.0, h["score"])), "title": h["title"], "by": h["by"]} for h in rec.search_wide(str(b.get("q") or ""), k)]
+                         "score": max(0.0, min(1.0, h["score"])), "title": h["title"], "by": h["by"],
+                         **({"rerank": h["rerank"]} if "rerank" in h else {})} for h in rec.search_wide(str(b.get("q") or ""), k)]
                 return send(200, {"hits": hits, "good": recall_mod.GOOD})
             if parts[1] == "recall":                          # the Desktop's view: what is indexed; POST indexes now
                 if not h.gate(False):

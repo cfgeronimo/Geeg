@@ -157,6 +157,11 @@ class RecallTest(unittest.TestCase):
         after = self.r.search("what did I decide about the garage shelves", 2)
         self.assertIn("decided on the steel", after[0]["text"])
         self.assertTrue(after[0]["by"].endswith("+rerank"))
+        self.assertEqual((after[0]["rerank"], after[1]["rerank"]), (1.0, 0.1))               # its own score, 0 to 1
+        self.r.rerank = lambda q, texts: [4.0 if "decided on the steel" in t else -4.0 for t in texts]
+        raw = self.r.search("what did I decide about the garage shelves", 2)
+        self.assertTrue(0.9 < raw[0]["rerank"] < 1 and 0 < raw[1]["rerank"] < 0.1)          # a raw logit is squashed
+        self.r.rerank = rerank
         self.assertEqual([h["score"] for h in after], [h["score"] for h in before])      # the phone's bar is unchanged
         self.r.rerank = lambda q, texts: (_ for _ in ()).throw(OSError("down"))
         self.assertEqual(len(self.r.search("what did I decide about the garage shelves", 2)), 2)      # still answers

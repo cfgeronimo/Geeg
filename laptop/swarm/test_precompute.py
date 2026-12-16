@@ -65,6 +65,9 @@ class ReadyTest(unittest.TestCase):
         for no in ("bank", "Beach", "Flight"):
             self.assertNotIn(no, a)
         self.assertEqual(self.r.refresh(), {"plan": True, "tasks": False, "decisions": False})
+        card = self.r.card()
+        self.assertEqual((card["day"], card["tasks"], card["decisions"]), ("2026-12-16", None, None))
+        self.assertIn("Dentist", card["plan"])
 
     def test_the_hub_routes_it_as_a_tool_with_no_model(self):
         p = self.m.add_project("Garage")

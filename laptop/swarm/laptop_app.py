@@ -897,7 +897,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
     mctx = {"mind": mind, "engine": engine, "learner": learner, "store": store, "tests": tests, "helm": helm,
             "relays": getattr(engine, "relays", None), "sync": getattr(engine, "sync", None), "hub": hub,
             "reflection": getattr(engine, "reflection", None),
-            "recall": getattr(engine, "recall", None), "imports": getattr(engine, "imports", None)}
+            "recall": getattr(engine, "recall", None), "today": getattr(engine, "today", None), "imports": getattr(engine, "imports", None)}
     Base = c.make_handler(store, token)
     cloud_lock = threading.Lock()   # one paid request at a time
     v1_turn = threading.Lock()      # one hand-off from the phone at a time; the next one waits its turn
@@ -1568,6 +1568,7 @@ def main() -> int:
     threading.Thread(target=c.loop, args=(lambda: hub.settle(lambda ref: handoff_view(store, jobs, ref)), 3, stop), daemon=True).start()
     ready = precompute.Ready(mind)
     engine.ready = hub.ready = ready.answer
+    engine.today = ready.card
     hub.media_parse = media_mod.parse      # films, music and HomeHub commands are a tool, not a question for a model
     engine.jobs, engine.triage, engine.hub = jobs, triage, hub
     engine.ladder = Ladder(learner)

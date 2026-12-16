@@ -41,7 +41,7 @@ CHUNK = 900                  # characters; about 220 tokens, well inside a small
 DIMS = 256                   # vectors are cut to their first 256 numbers (Matryoshka models keep their meaning there)
 BATCH = 16
 MAX_EXPORT = 800 * 2 ** 20     # a conversations file bigger than this is left alone
-RERANK_POOL, RERANK_CHARS = 4, 200      # how many of the best matches the reranker reads, and how much of each (live,
+RERANK_POOL, RERANK_CHARS = 4, 400      # how many of the best matches the reranker reads, and how much of each (live,
                                         # Dec 16: 6 x 600 characters took 2.5 s on the processor, 6 short notes 0.35 s)
 RERANK_CLEAR = 0.1                      # a best match this far ahead of the next needs no second opinion
 FORGOTTEN = "[forgotten]"                # what the phone sends in place of a new line that says a forgotten thing
@@ -481,7 +481,9 @@ class Recall:
             return hits
         order = sorted(range(len(pool)), key=lambda i: -got[i])
         scores = [h["score"] for h in pool]
-        return [dict(pool[i], score=scores[k], by=pool[i]["by"] + "+rerank") for k, i in enumerate(order)] + hits[RERANK_POOL:]
+        # the reranker's own opinion goes along as "rerank", always 0 to 1 (a raw logit is squashed)
+        own = [g if 0.0 <= g <= 1.0 else 1 / (1 + math.exp(-max(-30.0, min(30.0, g)))) for g in got]
+        return [dict(pool[i], score=scores[k], rerank=round(own[i], 3), by=pool[i]["by"] + "+rerank") for k, i in enumerate(order)] + hits[RERANK_POOL:]
 
     def status(self) -> dict:
         by = {r["source"]: r["n"] for r in self.mind.q("SELECT source, COUNT(*) AS n FROM recall_doc GROUP BY source")}

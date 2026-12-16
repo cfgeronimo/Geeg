@@ -88,6 +88,11 @@ class Ready:
         self._kept.clear()
         return {k: self.get(k) is not None for k, _ in KINDS}
 
+    def card(self) -> dict:
+        """The today card for the phone and the Desktop: the three ready answers (None where the records hold nothing)."""
+        day = datetime.date.fromtimestamp(self.now())
+        return {"day": day.isoformat(), **{k: self.get(k) for k, _ in KINDS}}
+
     def _plan(self, day):
         rows = self.mind.q("SELECT text, created, updated FROM memory WHERE forgotten=0 AND category IN ('PLAN','EVENT') ORDER BY updated DESC")
         said_on = lambda r: datetime.date.fromtimestamp(r["created"] or r["updated"] or 0)
