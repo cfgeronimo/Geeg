@@ -114,6 +114,11 @@
      "n": 9,
      "rate": 0.333
     },
+    "Huihui-Qwen3.5-4B-abliterated.Q4_K_M": {
+     "median_s": 201.3,
+     "n": 4,
+     "rate": 0.5
+    },
     "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
      "median_s": 27.1,
      "n": 9,
@@ -144,6 +149,16 @@
   }
  },
  "ONEPLUS A5010 6GB": {
+  "chat": {
+   "models": {
+    "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
+     "median_s": 28.1,
+     "n": 3,
+     "rate": 1.0
+    }
+   },
+   "pick": null
+  },
   "coding": {
    "models": {
     "Huihui-Qwen3.5-0.8B-abliterated.Q8_0": {
@@ -160,6 +175,11 @@
      "median_s": 23.9,
      "n": 64,
      "rate": 0.781
+    },
+    "Huihui-Qwen3.5-4B-abliterated.Q4_K_M": {
+     "median_s": 168.5,
+     "n": 4,
+     "rate": 0.25
     },
     "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
      "median_s": 42.1,
@@ -242,6 +262,11 @@
      "median_s": 60.8,
      "n": 7,
      "rate": 0.286
+    },
+    "Huihui-Qwen3.5-4B-abliterated.Q4_K_M": {
+     "median_s": 341.6,
+     "n": 1,
+     "rate": 0.0
     },
     "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
      "median_s": 38.5,
@@ -385,6 +410,11 @@
      "n": 1,
      "rate": 0.0
     },
+    "Huihui-Qwen3.5-4B-abliterated.Q4_K_M": {
+     "median_s": 89.7,
+     "n": 1,
+     "rate": 0.0
+    },
     "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
      "median_s": 24.7,
      "n": 1,
@@ -397,6 +427,11 @@
    "models": {
     "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
      "median_s": 11.0,
+     "n": 12,
+     "rate": 0.417
+    },
+    "Huihui-Qwen3.5-4B-abliterated.Q4_K_M": {
+     "median_s": 31.9,
      "n": 12,
      "rate": 0.417
     },
@@ -438,12 +473,17 @@
   "coding": {
    "models": {
     "Huihui-Qwen3.5-2B-abliterated.Q8_0": {
-     "median_s": 40.8,
-     "n": 3,
+     "median_s": 34.6,
+     "n": 11,
+     "rate": 0.909
+    },
+    "Qwen2.5-Coder-1.5B-Instruct-abliterated.Q8_0": {
+     "median_s": 74.7,
+     "n": 8,
      "rate": 1.0
     }
    },
-   "pick": null
+   "pick": "Qwen2.5-Coder-1.5B-Instruct-abliterated.Q8_0"
   },
   "complexity": {
    "models": {
@@ -461,6 +501,11 @@
      "median_s": 29.1,
      "n": 14,
      "rate": 0.5
+    },
+    "Huihui-Qwen3.5-4B-abliterated.Q4_K_M": {
+     "median_s": 77.2,
+     "n": 12,
+     "rate": 0.417
     },
     "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0": {
      "median_s": 17.1,
