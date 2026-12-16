@@ -29,7 +29,7 @@ import coordinator as c
 from learner import MIN_MODEL_B, model_key
 from mind import CATEGORIES
 
-PREFIXES = ("mind", "chat", "knobs", "models", "arena", "devices", "helm")
+PREFIXES = ("mind", "chat", "knobs", "models", "arena", "devices", "helm", "providers")
 
 
 def wants(parts: list[str]) -> bool:
@@ -75,6 +75,27 @@ def handle(h, method: str, parts: list[str], q: dict, ctx: dict):
                 return send(200, helm.set(b.get("on") if "on" in b else None, b.get("model"),
                                            str(b["key"]) if isinstance(b.get("key"), str) else None))
             return send(200, helm.status())
+
+        # ---------- free cloud models attached as workers C1.. ----------
+        if parts and parts[0] == "providers":
+            relays = ctx.get("relays")
+            if relays is None:
+                return send(404, {"error": "no cloud models"})
+            if not h.gate(False):          # keys and outside services: the Desktop only, never the phone token
+                return
+            import relay as relay_mod
+            if len(parts) == 1:
+                if method == "POST":
+                    try:
+                        return send(201, relays.save(b))
+                    except (ValueError, TypeError) as e:
+                        return send(400, {"error": str(e)})
+                return send(200, {"providers": relays.list(), "presets": relay_mod.PRESETS, "held": sorted(learner.held)})
+            if method == "POST" and len(parts) == 3 and parts[2] == "delete":
+                return send(200, {"removed": relays.remove(parts[1])})
+            if method == "POST" and len(parts) == 3 and parts[2] == "test":
+                return send(200, relays.test(parts[1]))
+            return send(404, {"error": "not found"})
 
         # ---------- devices: what each one is doing, its log, hold, steer, its own chat ----------
         if parts and parts[0] == "devices":

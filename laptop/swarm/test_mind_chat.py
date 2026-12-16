@@ -10,6 +10,8 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import chat
+from learner import model_size_b
+import coordinator as c
 import laptop_app as a
 from chat import ChatEngine, web_search
 from experiments import Experiments
@@ -369,6 +371,62 @@ class HelmTest(unittest.TestCase):
         self.assertEqual(e.turn(cid, "you there?", {"model": "helm"}, lambda ev, d: None)["worker"], "Claude")
         h.set(on=False)
         self.assertIn("switch it on", e.turn(cid, "still?", {"model": "helm"}, lambda ev, d: None)["error"])
+
+
+class RelayTest(unittest.TestCase):
+    """A free cloud model attached as worker C1 through a local relay that looks like llama-server."""
+
+    def setUp(self):
+        from relay import Relays
+        self.s, self.l = fresh()
+        self.sent = []
+        self.held = set()
+
+        def opener(req, timeout=0):
+            import io
+            self.sent.append((req.full_url, dict(req.header_items()), json.loads(req.data)))
+            return io.BytesIO(json.dumps({"choices": [{"message": {"content": "ready"}}],
+                                          "usage": {"completion_tokens": 5}}).encode())
+        self.r = Relays(Path(tempfile.mkdtemp()) / "keys.json", self.s,
+                        lambda wid, on: self.held.add(wid) if on else self.held.discard(wid), opener=opener)
+
+    def tearDown(self):
+        for srv in self.r.servers.values():
+            srv.shutdown()
+            srv.server_close()
+
+    def test_attach_serves_like_a_worker_counts_the_cap_and_keeps_the_key_private(self):
+        with self.assertRaises(ValueError):
+            self.r.save({"url": "http://plain.example/v1", "model": "m"})
+        p = self.r.save({"label": "Groq", "url": "https://api.groq.com/openai/v1/", "model": "openai/gpt-oss-120b",
+                         "daily": 2, "key": "gsk_test_000000000000abcd"})
+        self.assertEqual((p["id"], p["key_end"], p["used_today"]), ("C1", "abcd", 0))
+        self.assertNotIn("gsk_test", json.dumps(self.r.list()))
+        self.assertEqual(self.held, {"C1"})                       # on hold until cfg says "use automatically"
+        w = next(w for w in self.s.workers(with_token=True) if w["id"] == "C1")
+        self.assertEqual(model_size_b(w["model"]), 120.0)
+        base = c.worker_url(w)
+        self.assertEqual(c.http_json(base + "/health", w["token"])["status"], "ok")
+        self.assertEqual(c.http_json(base + "/props", w["token"])["default_generation_settings"]["n_ctx"], 32768)
+        out = c.http_json(base + "/v1/chat/completions", w["token"],
+                          {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 9,
+                           "chat_template_kwargs": {"enable_thinking": False}, "cache_prompt": True})
+        self.assertEqual(out["choices"][0]["message"]["content"], "ready")
+        self.assertIn("predicted_per_second", out["timings"])
+        url, headers, body = self.sent[0]
+        self.assertEqual(url, "https://api.groq.com/openai/v1/chat/completions")
+        self.assertEqual(headers["Authorization"], "Bearer gsk_test_000000000000abcd")
+        self.assertEqual(body, {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 9, "model": "openai/gpt-oss-120b"})
+        with self.assertRaises(urllib.error.HTTPError) as e:      # a stranger on the laptop can't use the key
+            c.http_json(base + "/v1/chat/completions", "wrong", {"messages": []})
+        self.assertEqual(e.exception.code, 401)
+        self.assertTrue(self.r.test("C1")["ok"])
+        self.assertEqual(self.r.used("C1"), 2)
+        self.assertIn("cap of 2", self.r.test("C1")["error"])     # today's allowance is never overrun
+        self.assertEqual(len(self.sent), 2)
+        self.assertTrue(self.r.remove("C1"))
+        self.assertFalse(any(w["id"] == "C1" for w in self.s.workers()))
+        self.assertEqual(self.held, set())
 
 
 class FitTest(unittest.TestCase):

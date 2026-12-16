@@ -213,3 +213,14 @@ the local models as before and the helm rests 10 minutes. A named device or `gee
 skips it. This is the one exception to "paid models only when named". What is asked, the persona and the
 memories picked for that turn leave the laptop. `/v1` answers from it carry `model: "Claude claude-opus-5-5"`.
 API use is billed to the key's account, separately from a Claude subscription.
+
+## Free cloud models as workers (2026-12-16)
+
+`relay.py`. Any hosted model with an OpenAI-compatible API and a free daily allowance can be attached in
+Settings (address, model, key, requests a day). Each becomes a worker `C1`, `C2`, … through a small relay on
+`127.0.0.1:18201+` that looks like llama-server, so chat, the Workers page, side-by-side tests and the learner
+treat it like any other worker. Keys stay in `C:\\Geeg\\keys.json`; the relay accepts only the app's own token;
+the daily cap is counted locally and a request over it is refused. A new one is **on hold** (answers only when
+picked) until "Use automatically" is pressed. Presets: Groq, OpenRouter free models, Cerebras, Gemini.
+Routes (full token only): `GET/POST /providers`, `POST /providers/<id>/test`, `POST /providers/<id>/delete`.
+Not uncensored, and what is sent leaves the laptop.

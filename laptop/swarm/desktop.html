@@ -279,6 +279,17 @@
       <div style="flex:0 1 260px"><label for="helmmodel" style="margin-top:0">Model</label><input id="helmmodel"></div>
       <div style="flex:1 1 260px"><label for="helmkey" style="margin-top:0">Anthropic API key</label><input id="helmkey" type="password" autocomplete="off" placeholder="Paste a key, then press Enter"></div></div>
     <p id="helmstate" class="mute" style="margin-top:10px"></p>
+    <h2>Free cloud models</h2>
+    <p class="sub">Attach a hosted model that has a free daily allowance (Groq, OpenRouter's free models and others). Each one shows up as a worker (C1, C2…) in chat, on the Workers page and in side-by-side tests. It answers only when you pick it, unless you turn on "Use automatically". These models aren't uncensored, and what you send them leaves the laptop.</p>
+    <div class="row">
+      <div><label for="pvpre">Provider</label><select id="pvpre"></select></div>
+      <div style="flex:2 1 260px"><label for="pvurl">Address</label><input id="pvurl" placeholder="https://…/v1"></div>
+      <div style="flex:2 1 220px"><label for="pvmodel">Model</label><input id="pvmodel"></div>
+      <div style="flex:0 1 130px"><label for="pvdaily">Requests a day</label><input id="pvdaily" type="number" min="1"></div>
+      <div style="flex:2 1 220px"><label for="pvkey">Key</label><input id="pvkey" type="password" autocomplete="off"></div>
+      <div style="flex:0 0 auto"><button class="btn primary" id="pvadd">Attach</button></div>
+    </div>
+    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Worker</th><th>Provider</th><th>Model</th><th>Today</th><th>Use</th><th></th></tr></thead><tbody id="pvt"></tbody></table></div>
     <h2>Paid models</h2><p id="paid" class="mute"></p>
   </div></section>
 </main>
@@ -580,6 +591,22 @@ $("ctadd").onclick = async () => {
 };
 
 /* ---------- workers, tasks, settings ---------- */
+let PRESETS = [];
+async function loadProviders() {
+  const r = await api("/providers"); PRESETS = r.presets;
+  if (!$("pvpre").options.length) { for (const p of PRESETS) $("pvpre").add(new Option(p.label, p.label)); $("pvpre").add(new Option("Other (OpenAI-compatible)", "")); $("pvpre").onchange(); }
+  $("pvt").innerHTML = r.providers.map(p => { const held = r.held.includes(p.id);
+    return `<tr><td>${esc(p.id)}</td><td>${esc(p.label)}</td><td>${esc(p.model)}</td><td>${p.used_today} of ${p.daily}</td>
+      <td>${p.key_set ? (held ? "Only when picked" : '<span class="ok">Automatically</span>') : '<span class="warn">Needs a key</span>'}</td>
+      <td class="nw"><button class="btn small" data-pvtest="${p.id}">Test</button> <button class="btn small" data-pvauto="${p.id}" data-on="${held ? 0 : 1}">${held ? "Use automatically" : "Only when picked"}</button> <button class="btn small ghost" data-pvdel="${p.id}">Remove</button></td></tr>`; }).join("") || '<tr><td colspan="6" class="mute">None attached yet.</td></tr>';
+  for (const b of $("pvt").querySelectorAll("[data-pvtest]")) b.onclick = async () => { b.disabled = true; const t = await api(`/providers/${b.dataset.pvtest}/test`, {}); toast(t.ok ? `It answered: ${t.text}` : t.error); loadProviders(); };
+  for (const b of $("pvt").querySelectorAll("[data-pvauto]")) b.onclick = async () => { await api(`/devices/${b.dataset.pvauto}/hold`, { on: b.dataset.on === "1" }); loadProviders(); };
+  for (const b of $("pvt").querySelectorAll("[data-pvdel]")) b.onclick = async () => { if (!confirm("Remove this cloud model and its key from the laptop?")) return; await api(`/providers/${b.dataset.pvdel}/delete`, {}); loadProviders(); };
+}
+$("pvpre").onchange = () => { const p = PRESETS.find(x => x.label === $("pvpre").value); $("pvurl").value = p?.url || ""; $("pvmodel").value = p?.model || ""; $("pvdaily").value = p?.daily || 50; };
+$("pvadd").onclick = async () => { try {
+  await api("/providers", { label: $("pvpre").value || "Cloud model", url: $("pvurl").value.trim(), model: $("pvmodel").value.trim(), daily: +$("pvdaily").value, key: $("pvkey").value.trim() });
+  $("pvkey").value = ""; toast("Attached. Press Test to check it."); loadProviders(); } catch (e) { toast(e.message); } };
 let HELM = null;
 async function loadHelm() {
   const h = await api("/helm"); HELM = h;
@@ -682,7 +709,7 @@ $("go").onclick = async () => {
   } catch (e) { $("out").textContent = "Couldn't send it: " + e.message; }
 };
 async function loadSettings() {
-  loadHelm().catch(() => {});
+  loadHelm().catch(() => {}); loadProviders().catch(() => {});
   const [st, ch, pr, cl] = await Promise.all([api("/storage"), api("/archive/chats?q=" + encodeURIComponent($("cq").value)), api("/pair"), api("/cloud")]);
   if (pr.phone_token) { $("pair").innerHTML = `Address ${esc(pr.url)} · phone key <span id="pkey">hidden</span> <button class="btn small" id="pkshow">Show</button> <button class="btn small" id="pkcopy">Copy</button><br>${esc(pr.note)}`;
     $("pkshow").onclick = () => { const on = $("pkey").textContent === "hidden"; $("pkey").textContent = on ? pr.phone_token : "hidden"; $("pkshow").textContent = on ? "Hide" : "Show"; };

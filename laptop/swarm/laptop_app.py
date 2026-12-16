@@ -63,6 +63,7 @@ import web_mind
 import chat
 from chat import ChatEngine
 from helm import Helm
+from relay import Relays
 from mind import Mind
 
 HERE = Path(__file__).resolve().parent
@@ -524,7 +525,8 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                      vault: Vault | None = None, exps: Experiments | None = None, tests: TestRunner | None = None,
                      mind: Mind | None = None, engine: ChatEngine | None = None):
     helm = getattr(engine, "helm", None)
-    mctx = {"mind": mind, "engine": engine, "learner": learner, "store": store, "tests": tests, "helm": helm}
+    mctx = {"mind": mind, "engine": engine, "learner": learner, "store": store, "tests": tests, "helm": helm,
+            "relays": getattr(engine, "relays", None)}
     Base = c.make_handler(store, token)
     cloud_lock = threading.Lock()   # one paid request at a time
     page = (HERE / "desktop.html").read_bytes() if (HERE / "desktop.html").exists() else b"<h1>Geeg</h1>"
@@ -950,6 +952,16 @@ def main() -> int:
     helm = Helm(lambda: mind.setting("helm", {}), lambda d: mind.set_setting("helm", d),
                 keyfile=Path(os.environ.get("GEEG_KEYS") or c.GEEG_ROOT / "keys.json"))
     engine = ChatEngine(mind, vault, learner, store, classify, helm=helm)
+
+    def hold(wid: str, on: bool):
+        k = dict(learner.knobs)
+        hs = set(k.get("held") or [])
+        hs.add(wid) if on else hs.discard(wid)
+        k["held"] = sorted(hs)
+        learner.knobs = k
+        mind.set_setting("knobs", k)
+    engine.relays = Relays(Path(os.environ.get("GEEG_KEYS") or c.GEEG_ROOT / "keys.json"), store, hold)
+    engine.relays.start()
     print(f"experiments seeded: {exps.seed(HERE / 'experiments-seed.json')}")
     print(f"storage: {vault.usage()}")
     print(f"recovered {store.recover()} in-flight task(s)")
