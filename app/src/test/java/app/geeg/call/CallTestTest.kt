@@ -95,7 +95,8 @@ class CallTestTest {
         val rec = CallTestRecorder(run) { t }
         rec.clipEnded(run.cases.single(), lines = 1)
         t = 1_300; rec.onState(CallState(phase = CallPhase.THINKING))
-        t = 2_100; rec.onState(CallState(phase = CallPhase.SPEAKING))
+        t = 1_400; rec.onState(CallState(phase = CallPhase.SPEAKING, said = "Mm, one sec."))
+        t = 2_100; rec.onState(CallState(phase = CallPhase.SPEAKING, said = "Mm, one sec. The Beatles."))
         val lines = listOf(
             ChatMessage(ChatMessage.Role.ASSISTANT, "Hey los."),
             ChatMessage(ChatMessage.Role.USER, "who sang hey jude"),
@@ -109,7 +110,8 @@ class CallTestTest {
         assertEquals("q1", line.getString("id"))
         assertEquals("who sang hey jude", line.getString("heard"))
         assertEquals("The Beatles.", line.getString("answer"))
-        assertEquals(1_100, line.getLong("first_sound_ms"))
+        assertEquals(400, line.getLong("first_sound_ms"))
+        assertEquals(1_100, line.getLong("first_answer_said_ms"))
         assertEquals(3_000, line.getLong("total_ms"))
         assertTrue(line.getBoolean("pass"))
     }

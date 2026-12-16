@@ -79,7 +79,7 @@ object CallTest {
 
     fun resultLine(
         run: Run, case: Case, heard: String, answer: String, firstSoundMillis: Long?, totalMillis: Long?, at: Long,
-        timedOut: Boolean,
+        timedOut: Boolean, firstAnswerMillis: Long? = null,
     ): String = JSONObject()
         .put("batch", run.batch)
         .put("id", case.id)
@@ -89,6 +89,7 @@ object CallTest {
         .put("expect", JSONArray(case.expect))
         .put("pass", !timedOut && passes(case.expect, answer))
         .put("first_sound_ms", firstSoundMillis ?: JSONObject.NULL)
+        .put("first_answer_said_ms", firstAnswerMillis ?: JSONObject.NULL)
         .put("total_ms", totalMillis ?: JSONObject.NULL)
         .put("timed_out", timedOut)
         .put("at", at)
@@ -174,12 +175,15 @@ class QueueMic(
 
 /**
  * Writes down each recorded question's answer as the call goes: what Geeg heard, what it said, how
- * long until the first sound (a filler counts) and until the answer was finished.
+ * long until the first sound (a filler like "Mm, one sec." counts), until the first piece of the real
+ * answer had been spoken (first_answer_said_ms: the call screen updates "said" after each piece, so
+ * this is the end of the first answer sentence, not its start), and until the answer was finished.
  */
 class CallTestRecorder(private val run: CallTest.Run, private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
     private var current: CallTest.Case? = null
     private var clipEnd = 0L
     private var firstSound: Long? = null
+    private var firstAnswer: Long? = null
     private var linesAtStart = 0
     private var sawThinking = false
     private val written = HashSet<String>()
@@ -190,6 +194,7 @@ class CallTestRecorder(private val run: CallTest.Run, private val now: () -> Lon
         current = case
         clipEnd = now()
         firstSound = null
+        firstAnswer = null
         linesAtStart = lines
         sawThinking = false
     }
@@ -200,10 +205,12 @@ class CallTestRecorder(private val run: CallTest.Run, private val now: () -> Lon
         val t = now()
         if (state.phase != CallPhase.LISTENING) sawThinking = true
         if (state.phase == CallPhase.SPEAKING && firstSound == null) firstSound = t - clipEnd
+        if (firstAnswer == null && state.phase != CallPhase.LISTENING && withoutFillers(state.said).isNotBlank()) firstAnswer = t - clipEnd
         val fresh = state.lines.drop(linesAtStart)
         val answerAt = fresh.indexOfLast { it.role == app.geeg.providers.ChatMessage.Role.ASSISTANT }
         if (answerAt >= 0 && state.phase == CallPhase.LISTENING && sawThinking) {
             val heard = fresh.take(answerAt).lastOrNull { it.role == app.geeg.providers.ChatMessage.Role.USER }?.text.orEmpty()
+            if (firstAnswer == null) firstAnswer = t - clipEnd
             write(case, heard, fresh[answerAt].text, firstSound, t - clipEnd, timedOut = false)
             current = null
         }
@@ -221,8 +228,13 @@ class CallTestRecorder(private val run: CallTest.Run, private val now: () -> Lon
 
     private fun write(case: CallTest.Case, heard: String, answer: String, first: Long?, total: Long?, timedOut: Boolean) {
         if (!written.add(case.id)) return
-        val line = CallTest.resultLine(run, case, heard, answer, first, total, System.currentTimeMillis(), timedOut)
+        val line = CallTest.resultLine(run, case, heard, answer, first, total, System.currentTimeMillis(), timedOut, firstAnswer)
         runCatching { run.results.appendText(line + "\n") }.onFailure { CallLog.problem("call test: result not written", it) }
         CallLog.info("call test ${case.id} (level ${case.level}): ${if (timedOut) "timed out" else "answered"} in ${total ?: "-"} ms")
     }
 }
+
+private val CALL_FILLERS = Regex("""\b(?:Mm, one sec\.|Let me think\.|Okay, hang on\.|Hmm, good question\.|Let me look further\.)""")
+
+/** What Geeg has said this turn without the filler phrases CallSession speaks while it thinks. */
+internal fun withoutFillers(said: String): String = said.replace(CALL_FILLERS, "").trim()
