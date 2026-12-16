@@ -99,6 +99,9 @@ class ToolRules {
         rule("""^copy (.+)$""") { ToolCall("clipboard.write", mapOf("text" to it.groupValues[1])) },
         // Phone status
         rule("""^(how much |what('?s| is) (my |the )?)?battery( left| level)?\??$""") { ToolCall("status.get", mapOf("what" to "battery")) },
+        // Live on the N30 (Dec 16): "is my phone charging right now" got "I don't have access to your phone's charging status."
+        rule("""^(?:can you |could you )?(?:check |tell me )?how much battery (?:do )?i (?:have|got)(?: left)?\??$""") { ToolCall("status.get", mapOf("what" to "battery")) },
+        rule("""^(?:is|are) (?:my |the )?(?:phone|battery|it) (?:charging|plugged in)(?: right now| now)?\??$""") { ToolCall("status.get", mapOf("what" to "battery")) },
         rule("""^(how much |what('?s| is) (my |the )?)?(storage|space)( left| free)?\??$""") { ToolCall("status.get", mapOf("what" to "storage")) },
         rule("""^(am i |is the phone )?(online|connected)\??$""") { ToolCall("status.get", mapOf("what" to "network")) },
         // Wave 2: music, info, people, memory
