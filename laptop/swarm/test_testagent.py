@@ -510,13 +510,16 @@ class PackTests(unittest.TestCase):
     def test_real_pack_loads_screens_and_fits(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"GEEG_ROOT": d}):
             ag = ta.Agent(Path(d) / "a", api=FakeClaudeApi(), split_root=Path(d) / "split")
-            blocks = ag.pack()
+            try:
+                blocks = ag.pack()
+                held = ag.heldout_ids()
+            finally:
+                ag.store.close()                     # Windows can't remove the folder while agent.db is open
         self.assertIn("testing agent", blocks[0]["text"])
         text = blocks[1]["text"]
         self.assertIn('<document name="Knowledge pack">', text)
         self.assertIn('<document name="docs/BATCH_FLOW.md">', text)
         self.assertNotIn("Left out of this pack", text)
-        held = ag.heldout_ids()
         self.assertTrue(held)                                              # the real bank has held-out cases
         self.assertFalse([i for i in held if i in text])
         self.assertLess(len(text), 400_000)

@@ -198,6 +198,10 @@ class Store:
             self.db.commit()
             return cur.lastrowid
 
+    def close(self) -> None:
+        with self.lock:
+            self.db.close()
+
     def add(self, conv: int, role: str, api, meta=None) -> int:
         now = time.time()
         mid = self.x("INSERT INTO messages (conv, role, api, meta, created) VALUES (?,?,?,?,?)",
