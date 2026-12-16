@@ -61,10 +61,19 @@ def web_search(query: str, n: int = 5, fetch=None) -> list[dict]:
     return out
 
 
+def one_system(msgs: list[dict]) -> list[dict]:
+    """Qwen's chat template refuses a second system message (HTTP 500 "System message must be at the
+    beginning"), so all system parts are joined into one before a request leaves for a worker."""
+    parts = [m["content"] for m in msgs if m.get("role") == "system" and m.get("content")]
+    rest = [m for m in msgs if m.get("role") != "system"]
+    return ([{"role": "system", "content": "\n\n".join(parts)}] if parts else []) + rest
+
+
 def stream_llama(url: str, token: str | None, body: dict, on_reason, on_text, stop: threading.Event,
                  timeout: float = 600) -> dict:
     """POST an OpenAI-style streaming chat to llama-server; calls on_reason/on_text per piece."""
-    req = urllib.request.Request(url + "/v1/chat/completions", data=json.dumps(dict(body, stream=True)).encode(),
+    body = dict(body, stream=True, messages=one_system(body.get("messages") or []))
+    req = urllib.request.Request(url + "/v1/chat/completions", data=json.dumps(body).encode(),
                                  method="POST", headers={"Content-Type": "application/json"})
     if token:
         req.add_header("Authorization", f"Bearer {token}")
@@ -117,7 +126,7 @@ def fit_request(req: dict, n_ctx: int) -> dict:
     if not cut and out == int(req.get("max_tokens", 256)):
         return req
     r = {k: v for k, v in req.items() if k != "prompt"}
-    r.update(messages=fitted, max_tokens=out)
+    r.update(messages=one_system(fitted), max_tokens=out)
     return r
 
 
@@ -336,7 +345,7 @@ class ChatEngine:
         msgs, _ = fit_messages(msgs, n_ctx - max_tokens - 96)
         try:
             r = self.post(c.worker_url(w) + "/v1/chat/completions", w.get("token"),
-                          {"messages": msgs, "max_tokens": max_tokens, "chat_template_kwargs": {"enable_thinking": False}},
+                          {"messages": one_system(msgs), "max_tokens": max_tokens, "chat_template_kwargs": {"enable_thinking": False}},
                           timeout=300)
             return r["choices"][0]["message"]["content"]
         except (OSError, ValueError, KeyError, IndexError, TypeError):
