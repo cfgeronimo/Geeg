@@ -68,11 +68,15 @@ class Shard:
     reason: str | None = None       # dropped | hot | low_battery | timeout | no_device | None
     skipped: list = field(default_factory=list)
     tripped: list = field(default_factory=list)
+    done: list = field(default_factory=list)
+    not_finished: list = field(default_factory=list)
+    rerun: list = field(default_factory=list)
 
     def row(self) -> dict:
         return {"index": self.index, "kind": self.kind, "device": self.device, "green": self.green,
                 "tests": self.tests, "failed": self.failed, "seconds": round(self.seconds, 1),
-                "rerun_on_laptop": self.rerun_on_laptop, "reason": self.reason, "skipped": self.skipped}
+                "rerun_on_laptop": self.rerun_on_laptop, "reason": self.reason, "skipped": self.skipped,
+                "not_finished": self.not_finished, "rerun": self.rerun}
 
 
 TIMINGS = FARM / "timings.json"
@@ -173,9 +177,10 @@ def parse_raw(out: str) -> tuple[bool, int, list[str], list[str]]:
         return g, n, failed, []
     failed = [f"{t}: {stack_of[t]}" if t in stack_of else t for t, c in done if c in (-1, -2)]
     skipped = [t for t, c in done if c in (-3, -4)]
-    crashed = "INSTRUMENTATION_FAILED" in out or "Process crashed" in out
+    # only "INSTRUMENTATION_CODE: -1" means the runner finished (code 0 also ends keyDispatchingTimedOut, attach failures)
+    crashed = "INSTRUMENTATION_FAILED" in out or "Process crashed" in out or "INSTRUMENTATION_CODE: -1" not in out
     ran = len(done) - len(skipped)
-    return (not failed and not crashed and bool(done)), ran, failed + (["instrumentation crashed"] if crashed else []), skipped
+    return (not failed and not crashed and bool(done)), ran, failed + (["instrumentation did not finish"] if crashed else []), skipped
 
 
 def listed_tests(out: str) -> list[str]:
@@ -211,17 +216,40 @@ def load_allow(path: Path = ALLOW_FILE) -> dict:
     return out
 
 
+class _Archive:
+    """An APK (zip) or a Python-shard tarball, read the same way: names and bytes."""
+
+    def __init__(self, path):
+        import tarfile
+        import zipfile
+        self.zip = zipfile.ZipFile(path) if zipfile.is_zipfile(path) else None
+        self.tar = None if self.zip else tarfile.open(path)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        (self.zip or self.tar).close()
+
+    def namelist(self) -> list[str]:
+        if self.zip:
+            return self.zip.namelist()
+        return [m.name for m in self.tar.getmembers() if m.isfile()]
+
+    def read(self, name: str) -> bytes:
+        return self.zip.read(name) if self.zip else self.tar.extractfile(name).read()
+
+
 def scan_apk(path, allowed: list | None = None, allow: dict | None = None) -> list[str]:
     """Problems that stop an install: a seed-like file, or a text asset the privacy gate trips on (or that names
     the owner's handle). Never prints what tripped it, only the file name and the reason. A file listed in
     farm_allow.json passes only when its bytes hash to the listed sha256; `allowed` collects the files that did."""
     import hashlib as _h
-    import zipfile
     sys.path.insert(0, str(HERE))
     import privacy
     allow = load_allow() if allow is None else allow
     bad = []
-    with zipfile.ZipFile(path) as z:
+    with _Archive(path) as z:
         for name in z.namelist():
             if name in allow:
                 ok = allow[name] if isinstance(allow[name], (set, frozenset)) else {allow[name]}
@@ -244,9 +272,10 @@ def scan_apk(path, allowed: list | None = None, allow: dict | None = None) -> li
     return bad
 
 
-def parse_python(lines: str) -> tuple[bool, int, list[str]]:
-    """sandbox.py tests: one JSON line per file {"file","ok","ran","seconds","why"}."""
-    ran, failed, seen = 0, [], 0
+def parse_python(lines: str, expected: list[str] | None = None) -> tuple[bool, int, list[str]]:
+    """sandbox.py tests: one JSON line per file {"file","ok","ran","seconds","why"} ("ran" may be text such as
+    "Ran 3 tests in 0.1s"). Every file sent must come back: a missing one is "not finished", never a pass."""
+    ran, failed, seen = 0, [], set()
     for line in lines.splitlines():
         line = line.strip()
         if not line.startswith("{"):
@@ -255,11 +284,18 @@ def parse_python(lines: str) -> tuple[bool, int, list[str]]:
             r = json.loads(line)
         except ValueError:
             continue
-        seen += 1
-        ran += int(r.get("ran") or 0)
+        seen.add(r.get("file"))
+        m = re.search(r"\d+", str(r.get("ran") or "0"))
+        ran += int(m.group()) if m else 0
         if not r.get("ok"):
             failed.append(f"{r.get('file')}: {str(r.get('why') or '')[:200]}")
-    return seen > 0 and not failed, ran, failed or ([] if seen else ["no result"])
+    if expected is not None:
+        missing = [f for f in expected if f not in seen]
+        if missing:
+            failed.append("not finished: " + ", ".join(missing))
+    elif not seen:
+        failed.append("no result")
+    return bool(seen) and not failed, ran, failed
 
 
 def sha256(path) -> str | None:
@@ -297,7 +333,13 @@ def gate(commit: str, apk: str | None = None, test_apk: str | None = None, farm:
     rep = json.loads(p.read_text(encoding="utf-8"))
     if not rep.get("green"):
         bad = [s for s in rep.get("shards", []) if not s.get("green")]
-        return False, f"red: {len(bad)} shard(s) failed"
+        why = [f"{len(bad)} shard(s) failed"]
+        for k in ("not_run", "unexpected_skips", "privacy_tripped", "refused"):
+            if rep.get(k):
+                why.append(f"{k}: {len(rep[k])}")
+        if rep.get("error"):
+            why.append("runner error")
+        return False, "red: " + ", ".join(why)
     andr = [x for x in rep.get("shards", []) if x.get("kind") == "android"]
     if not andr or sum(int(x.get("tests") or 0) for x in andr) <= 0:
         return False, "no android tests ran"
@@ -485,122 +527,176 @@ def run_python_on_laptop(tree: Path, files: list[str], timeout: float) -> str:
 
 
 # ---------- the run ----------
+class Refused(Exception):
+    pass
+
+
+def finished_names(out: str) -> set[str]:
+    """Tests that reported an end status in `am instrument -r` output."""
+    cur, done = {}, set()
+    for line in out.splitlines():
+        m = re.match(r"INSTRUMENTATION_STATUS: (class|test)=(.*)", line)
+        if m:
+            cur[m.group(1)] = m.group(2).strip()
+            continue
+        m = re.match(r"INSTRUMENTATION_STATUS_CODE: (-?\d+)", line)
+        if m:
+            if int(m.group(1)) != 1 and cur.get("test"):
+                done.add(f"{cur.get('class', '')}#{cur['test']}")
+            cur = {}
+    return done
+
+
+def make_tarball(tree: Path, commit: str, run_id: str) -> Path:
+    tarball = Path(tempfile.gettempdir()) / f"farm-{run_id}.tar"
+    if (tree / ".git").exists():
+        subprocess.run(["git", "-C", str(tree), "archive", "-o", str(tarball), commit, "laptop"], check=False,
+                       creationflags=NO_WINDOW)
+    else:
+        subprocess.run(["tar", "cf", str(tarball), "-C", str(tree), "laptop"], check=False, creationflags=NO_WINDOW)
+    return tarball
+
+
 def run(commit: str, tree: Path, phones_api, apk: str | None = None, test_apk: str | None = None,
         only: list[str] | None = None, shard_timeout: float = 900, laptop_rerun=run_python_on_laptop,
         python_files: list[str] | None = None, token: str = "", laptop_alone: float | None = None,
-        farm: Path = FARM, pause: float = 10.0) -> dict:
+        farm: Path = FARM, pause: float = 10.0, python: bool = False, tar_maker=make_tarball) -> dict:
+    """One farm run. Python shards only with python=True (their tarball goes through the same content scan as
+    the APKs). Whatever happens, the test apps are uninstalled, the phones released and a report written."""
     started = time.time()
-    if apk and test_apk:  # nothing personal may reach a worker phone: refuse the whole run before any install
-        allowed: list = []
-        bad = scan_apk(apk, allowed) + scan_apk(test_apk, allowed)
-        if bad:
-            rep = report(commit, [], started, {"app": sha256(apk), "test": sha256(test_apk)}, laptop_alone)
-            rep.update(green=False, refused=bad)
-            write_report(rep, farm)
-            return rep
-    run_id = f"{commit[:12]}-{int(started)}"
-    phones = [p for p in phones_api.list() if (not only or p["id"] in only)]
-    free = [p for p in phones if eligible(p) is None]
+    apkh = {"app": sha256(apk), "test": sha256(test_apk)}
+    allowed: list = []
     shards: list[Shard] = []
-    # android shards: one per phone that can install the build
-    adev, listed = [], None
-    if apk and test_apk:
-        adev = [p for p in free if phones_api.sdk(p) >= MIN_SDK]
-        installed = []
-        for p in adev:  # one phone at a time, with a pause: no burst of parallel installs on the hub
-            phones_api.install(p, apk, test_apk)
-            installed.append(p)
-            if pause:
-                time.sleep(pause)
-        names = phones_api.list_tests(adev[0]) if adev else []
-        listed = list(names)
-        for i, part in enumerate(split(names, len(adev), load_timings(farm / "timings.json"))):
-            shards.append(Shard(i, "android", files=part, device=adev[i]["id"]))
-    # python shards: split by file over the free phones
-    files = python_files if python_files is not None else []
-    pshards = split(files, len(free) or 1, load_timings(farm / "timings.json"))
-    for j, fs in enumerate(pshards):
-        shards.append(Shard(j, "python", files=fs, device=free[j]["id"] if j < len(free) else None))
-    hold([p["id"] for p in free], farm)
-    tarball = None
-    if pshards and free:
-        tarball = Path(tempfile.gettempdir()) / f"farm-{run_id}.tar"
-        subprocess.run(["git", "-C", str(tree), "archive", "-o", str(tarball), commit, "laptop"], check=False,
-                       creationflags=NO_WINDOW) if (tree / ".git").exists() else \
-            subprocess.run(["tar", "cf", str(tarball), "-C", str(tree), "laptop"], check=False, creationflags=NO_WINDOW)
-    byid = {p["id"]: p for p in phones}
+    adev, listed, tarball = [], None, None
+    rep = None
+    try:
+        if apk and test_apk:  # nothing personal may reach a worker phone: refuse the whole run before any install
+            bad = scan_apk(apk, allowed) + scan_apk(test_apk, allowed)
+            if bad:
+                raise Refused(bad)
+        run_id = f"{commit[:12]}-{int(started)}"
+        phones = [p for p in phones_api.list() if (not only or p["id"] in only)]
+        free = [p for p in phones if eligible(p) is None]
+        hold([p["id"] for p in free], farm)  # before any install: no job lands on a phone mid-install
+        files = list(python_files or []) if python else []
+        if files and free:
+            tarball = tar_maker(tree, commit, run_id)
+            bad = scan_apk(tarball, allowed)
+            if bad:
+                raise Refused(bad)
+        if apk and test_apk:
+            adev = [p for p in free if phones_api.sdk(p) >= MIN_SDK]
+            for p in adev:  # one phone at a time, with a pause: no burst of parallel installs on the hub
+                phones_api.install(p, apk, test_apk)
+                if pause:
+                    time.sleep(pause)
+            listed = list(phones_api.list_tests(adev[0])) if adev else []
+            for i, part in enumerate(split(listed, len(adev), load_timings(farm / "timings.json"))):
+                shards.append(Shard(i, "android", files=part, device=adev[i]["id"]))
+        for j, fs in enumerate(split(files, len(free) or 1, load_timings(farm / "timings.json")) if files else []):
+            shards.append(Shard(j, "python", files=fs, device=free[j]["id"] if j < len(free) else None))
+        byid = {p["id"]: p for p in phones}
 
-    def do(sh: Shard):
-        t0 = time.time()
-        ph = byid.get(sh.device)
-        try:
-            if ph is None:
-                raise RuntimeError("no_device")
-            if sh.kind == "android":
-                out = phones_api.run_android(ph, sh.files, token, shard_timeout)
-                sh.tripped = list(getattr(phones_api, "tripped", []) or [])
-                sh.green, sh.tests, sh.failed, skipped = parse_raw(out)
-                sh.skipped = skipped
-            else:
-                out = phones_api.run_python(ph, tarball, sh.files, run_id, shard_timeout)
-                sh.green, sh.tests, sh.failed = parse_python(out)
-            if time.time() - t0 > shard_timeout:
-                raise RuntimeError("timeout")
-            if not sh.green and sh.failed == ["no result"]:
+        def android(sh: Shard, ph: dict, tests: list[str]) -> None:
+            out = phones_api.run_android(ph, tests, token, shard_timeout)
+            sh.tripped += list(getattr(phones_api, "tripped", []) or [])
+            _, n, failed, skipped = parse_raw(out)
+            fin = finished_names(out)
+            sh.tests += n
+            # a cut-off run (nothing finished, or no closing code) leaves its tests "not finished", not failed
+            sh.failed += [x for x in failed if x not in ("no result", "instrumentation did not finish",
+                                                         "instrumentation crashed")] if fin else []
+            sh.skipped += skipped
+            sh.done = sorted(set(sh.done) | fin)
+            sh.not_finished = sorted(set(sh.files) - set(sh.done))
+            if fin and "INSTRUMENTATION_CODE: -1" not in out and not sh.not_finished:  # all reported, never closed
+                sh.failed.append("instrumentation did not finish")
+
+        def do(sh: Shard):
+            t0 = time.time()
+            ph = byid.get(sh.device)
+            try:
+                if ph is None:
+                    raise RuntimeError("no_device")
+                if sh.kind == "android":
+                    android(sh, ph, sh.files)
+                else:
+                    sh.green, sh.tests, sh.failed = parse_python(
+                        phones_api.run_python(ph, tarball, sh.files, run_id, shard_timeout), sh.files)
+                if time.time() - t0 > shard_timeout:
+                    raise RuntimeError("timeout")
+                if sh.kind == "python" and not sh.green and sh.failed and sh.failed[-1].startswith("not finished"):
+                    why = phones_api.alive(ph)
+                    if why:
+                        raise RuntimeError(why)
+            except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:
+                sh.reason = str(e) if str(e) in ("dropped", "hot", "low_battery", "timeout", "no_device") else \
+                    "timeout" if isinstance(e, subprocess.TimeoutExpired) else "dropped"
+                if sh.kind == "android":
+                    sh.not_finished = sorted(set(sh.files) - set(sh.done))
+            sh.seconds = time.time() - t0
+
+        threads = [threading.Thread(target=do, args=(s,), daemon=True) for s in shards]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(shard_timeout + 120)
+        for sh in shards:
+            t0 = time.time()
+            if sh.kind == "python" and sh.reason is not None:  # dropped/hot/low/timeout: rerun on the laptop
+                sh.rerun_on_laptop = True
+                sh.green, sh.tests, sh.failed = parse_python(laptop_rerun(tree, sh.files, shard_timeout), sh.files)
+            elif sh.kind == "android" and sh.not_finished and byid.get(sh.device):
+                # a cut-off shard: only the tests that never finished, once: on the same phone if it answers,
+                # else on a phone whose own shard finished green (an unplugged phone's tests move)
+                ph = byid[sh.device]
                 why = phones_api.alive(ph)
                 if why:
-                    raise RuntimeError(why)
-        except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:
-            sh.reason = str(e) if str(e) in ("dropped", "hot", "low_battery", "timeout", "no_device") else "timeout" \
-                if isinstance(e, subprocess.TimeoutExpired) else "dropped"
-            sh.green = False
-        sh.seconds = time.time() - t0
-
-    threads = [threading.Thread(target=do, args=(s,), daemon=True) for s in shards]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(shard_timeout + 120)
-    # reruns: python shards on the laptop; android shards on another free phone that passed its own shard
-    for sh in shards:
-        if sh.reason is None:
-            continue
-        t0 = time.time()
-        if sh.kind == "python":
-            sh.rerun_on_laptop = True
-            sh.green, sh.tests, sh.failed = parse_python(laptop_rerun(tree, sh.files, shard_timeout))
-        else:
-            other = next((byid[s.device] for s in shards if s.kind == "android" and s.green and s.device != sh.device),
-                         None)
-            if other:
-                out = phones_api.run_android(other, sh.files, token, shard_timeout)
-                sh.green, sh.tests, sh.failed, sh.skipped = parse_raw(out)
-                sh.device = other["id"]
-        sh.seconds += time.time() - t0
-    for p in adev:  # one at a time again
-        phones_api.uninstall(p)
-    hold([], farm)
-    save_timings({f: s.seconds / max(1, len(s.files)) for s in shards if s.green and s.files
-                  for f in s.files}, farm / "timings.json")
-    if tarball and tarball.exists():
-        tarball.unlink()
-    rep = report(commit, shards, started, {"app": sha256(apk), "test": sha256(test_apk)}, laptop_alone)
-    rep["allowed_files"] = allowed if apk and test_apk else []
-    if listed is not None:  # every listed test accounted for exactly once: run or a known skip
-        andr = [x for x in shards if x.kind == "android"]
-        seen = [t for x in andr for t in x.files]
-        run_n = sum(x.tests for x in andr)
-        skipped = [t for x in andr for t in x.skipped]
-        odd_skips = [t for t in skipped if not KNOWN_SKIP.search(t)]
-        unaccounted = len(listed) - run_n - len(skipped)
-        rep.update(listed=len(listed), run=run_n, skipped=len(skipped),
-                   failed=sum(len(x.failed) for x in andr), unexpected_skips=odd_skips,
-                   not_run=max(0, unaccounted))
-        if (sorted(seen) != sorted(listed) or unaccounted != 0 or run_n <= 0 or odd_skips):
-            rep["green"] = False
-    tripped = [i for s in shards for i in s.tripped]
-    if tripped:  # a pulled result tripped the privacy gate: red, case ids only
-        rep.update(green=False, privacy_tripped=tripped)
+                    sh.reason = sh.reason or why
+                    ph = next((byid[x.device] for x in shards if x.kind == "android" and x is not sh
+                               and x.done and not x.failed and not x.not_finished), None)
+                    if ph is not None:
+                        sh.device = ph["id"]
+                if ph is not None:
+                    sh.rerun = list(sh.not_finished)
+                    android(sh, ph, sh.rerun)
+            sh.seconds += time.time() - t0
+            if sh.kind == "android":
+                sh.green = not sh.failed and not sh.not_finished and not sh.tripped and bool(sh.done)
+        rep = report(commit, shards, started, apkh, laptop_alone)
+        rep["allowed_files"] = allowed
+        if listed is not None:  # every listed test accounted for exactly once: run or a known skip
+            andr = [x for x in shards if x.kind == "android"]
+            seen = [t for x in andr for t in x.files]
+            run_n = sum(x.tests for x in andr)
+            skipped = [t for x in andr for t in x.skipped]
+            odd_skips = [t for t in skipped if not KNOWN_SKIP.search(t)]
+            not_run = sorted(t for x in andr for t in x.not_finished)
+            rep.update(listed=len(listed), run=run_n, skipped=len(skipped),
+                       failed=sum(len(x.failed) for x in andr), unexpected_skips=odd_skips, not_run=not_run)
+            if sorted(seen) != sorted(listed) or len(listed) - run_n - len(skipped) != 0 or run_n <= 0 \
+                    or odd_skips or not_run:
+                rep["green"] = False
+        tripped = [i for s in shards for i in s.tripped]
+        if tripped:  # a pulled result tripped the privacy gate: red, case ids only
+            rep.update(green=False, privacy_tripped=tripped)
+        save_timings({f: s.seconds / max(1, len(s.files)) for s in shards if s.green and s.files
+                      for f in s.files}, farm / "timings.json")
+    except Refused as e:
+        rep = report(commit, [], started, apkh, laptop_alone)
+        rep.update(green=False, refused=e.args[0], allowed_files=allowed)
+    except Exception as e:  # noqa: BLE001  a crash in the runner is a red run, never a silent one
+        rep = report(commit, shards, started, apkh, laptop_alone)
+        rep.update(green=False, error=f"{type(e).__name__}: {str(e)[:200]}", allowed_files=allowed)
+    finally:
+        for p in adev:  # one at a time again; nothing of the farm stays on a phone
+            try:
+                phones_api.uninstall(p)
+            except Exception:  # noqa: BLE001
+                pass
+        hold([], farm)
+        if tarball and Path(tarball).exists():
+            Path(tarball).unlink()
     write_report(rep, farm)
     return rep
 
@@ -715,12 +811,13 @@ def main(argv: list[str]) -> int:
     a.add_argument("--phones")
     a.add_argument("--shard-timeout", type=float, default=900)
     a.add_argument("--laptop-alone", action="store_true")
-    a.add_argument("--no-python", action="store_true", help="android shards only (python shards: not included)")
+    a.add_argument("--python", action="store_true", help="also python shards (off by default; scanned like the APKs)")
+    a.add_argument("--no-python", action="store_true", help="the default now; kept for old scripts")
     a.add_argument("--token-file", help="sandbox.json holding the made-up phone_token (never printed)")
     o = a.parse_args(argv)
     tree = Path(o.tree)
     lst = subprocess.run([sys.executable, "sandbox.py", "list"], cwd=tree / "laptop" / "swarm", capture_output=True,
-                         text=True, creationflags=NO_WINDOW).stdout.split() if not o.no_python else []
+                         text=True, creationflags=NO_WINDOW).stdout.split() if o.python else []
     token, sandbox = "", None
     if o.token_file:
         token = json.loads(Path(o.token_file).read_text())["phone_token"]
@@ -744,7 +841,7 @@ def main(argv: list[str]) -> int:
     lock.__enter__()
     try:
         rep = run(o.commit, tree, Phones(), o.apk, o.test_apk, o.phones.split(",") if o.phones else None,
-                  o.shard_timeout, python_files=lst, token=token, laptop_alone=alone)
+                  o.shard_timeout, python_files=lst, token=token, laptop_alone=alone, python=o.python)
         regression = load_cases(REGRESSION)
         if regression and rep["green"]:  # the laptop thread's regression cases ride along with every farm run
             rs = replay(regression, Phones(), run_id=f"{o.commit[:12]}-regression")
