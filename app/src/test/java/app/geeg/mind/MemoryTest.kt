@@ -68,6 +68,17 @@ class MemoryTest {
     }
 
     @Test
+    fun instructionsAndLongTextsAreNeverAlwaysOn() {
+        val memory = MemoryItems()
+        memory.add(MemoryCategory.FACT, "After Task: Here is a workflow for thinking and memory storage after every task", 1)
+        memory.add(MemoryCategory.PREFERENCE, "x".repeat(300), 2)
+        memory.add(MemoryCategory.FACT, "I work nights", 3)
+        assertEquals(listOf("I work nights"), memory.core().map { it.text })
+        // Still there to be found when cfg asks.
+        assertEquals(1, memory.search("workflow for thinking", 3).size)
+    }
+
+    @Test
     fun theStarterPackParsesAndAnswersWhoGeegIs() {
         val pack = Seed.parse(java.io.File("src/main/assets/mind/seed_v1.tsv").readText())
         assertTrue(pack.size >= 25)
