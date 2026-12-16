@@ -106,4 +106,13 @@ class MemoryTest {
         assertEquals("[Open Garage shelves](geeg://project/1)", mind.linkFor("Back on Garage shelves."))
         assertEquals(null, mind.linkFor("It's sunny."))
     }
+
+    @Test
+    fun aNewerMatchComesBeforeAnOlderMoreUsedOne() {
+        val store = MemoryItems()
+        val old = store.add(MemoryCategory.FACT, "my favourite coffee place is Alpha Roasters", 1_000)
+        store.used(listOf(old)); store.used(listOf(old)); store.used(listOf(old))
+        store.add(MemoryCategory.FACT, "my favourite coffee place is Bravo Beans", 2_000)
+        assertEquals("my favourite coffee place is Bravo Beans", store.search("what is my favourite coffee place", 1).single().text)
+    }
 }

@@ -38,7 +38,7 @@ interface MemoryStore {
     fun list(category: MemoryCategory, limit: Int = 5): List<MemoryItem> =
         all().filter { it.category == category }.sortedByDescending { it.at }.take(limit)
 
-    /** Keyword match ranked by overlap, then category, then how often it was used and how recent it is. */
+    /** Keyword match ranked by overlap, then category, then how recent it is, then how often it was used. */
     fun search(query: String, limit: Int = 3, categories: Set<MemoryCategory>? = null): List<MemoryItem> {
         val words = MemoryText.words(query)
         if (words.isEmpty()) return emptyList()
@@ -49,8 +49,9 @@ interface MemoryStore {
             .sortedWith(
                 compareByDescending<Pair<MemoryItem, Int>> { it.second }
                     .thenByDescending { it.first.importance }
-                    .thenByDescending { it.first.uses }
-                    .thenByDescending { it.first.at },
+                    // Newest first, before use count: "my gym is B" in June beats the older, more used "my gym is A".
+                    .thenByDescending { it.first.at }
+                    .thenByDescending { it.first.uses },
             )
             .take(limit)
             .map { it.first }

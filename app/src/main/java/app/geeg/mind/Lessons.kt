@@ -9,7 +9,9 @@ class Lessons(private val memory: MemoryStore, private val now: () -> Long = Sys
 
     /** cfg's [reply] corrects Geeg's [previous] answer: keep what was wrong and what cfg said. */
     fun fromCorrection(previous: String?, reply: String): Boolean {
-        if (previous.isNullOrBlank() || !CORRECTION.containsMatchIn(reply.trim().lowercase())) return false
+        val said = reply.trim().lowercase()
+        // "No, thanks" and "Actually, what's the weather?" are not corrections.
+        if (previous.isNullOrBlank() || !CORRECTION.containsMatchIn(said) || NOT_A_CORRECTION.containsMatchIn(said)) return false
         memory.add(MemoryCategory.LESSON, "cfg corrected \"${previous.trim().take(80)}\" with \"${reply.trim().take(100)}\".", now())
         return true
     }
@@ -20,6 +22,9 @@ class Lessons(private val memory: MemoryStore, private val now: () -> Long = Sys
     }
 
     private companion object {
+        val NOT_A_CORRECTION = Regex(
+            """^no[,.!]? ?(thanks|thank you|worries|problem|need|rush|that'?s (fine|ok|okay|all|it))\b|^nope[,.!]? ?(thanks|that'?s (fine|all|it))\b|^actually[, ]+(what|when|where|who|how|why|can|could|would|will|is|are|do|does|did|play|open|call|text|set|remind|tell me|show me)\b|^actually\b.*\?$""",
+        )
         val CORRECTION = Regex(
             """^(no[,.!]|nope|wrong|that'?s (wrong|not (right|it|what i))|not what i (said|meant|asked)|i said\b|i meant\b|actually[, ]|you misheard|that'?s incorrect)""",
         )

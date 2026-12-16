@@ -24,6 +24,11 @@ class LessonsTest {
         assertTrue(lessons.fromCorrection("Playing Jelly Fin on Spotify.", "No, I said Jellyfin, the movie app"))
         assertFalse(lessons.fromCorrection("It's sunny.", "great, thanks"))
         assertFalse(lessons.fromCorrection(null, "no, wrong"))
+        // Finish plan 7.8 (H15): polite or new-topic replies that start like a correction save nothing.
+        for (reply in listOf("No, thanks", "no thank you", "Nope, that's all", "No worries", "Actually, what's the weather?", "actually can you set a timer", "Actually, is it going to rain")) {
+            assertFalse(reply, lessons.fromCorrection("It's sunny.", reply))
+        }
+        assertTrue(lessons.fromCorrection("It's sunny.", "Actually, I meant tomorrow"))
         lessons.fromToolFailure("turn on the torch", "device.torch", "That didn't work.")
         val all = memory.list(MemoryCategory.LESSON, 10)
         assertEquals(2, all.size)
