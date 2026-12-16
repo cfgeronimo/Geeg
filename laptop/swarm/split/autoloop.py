@@ -68,7 +68,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import devloop, devtasks, heldout, intake, ladder, models, splitarms, splitlog, splitrun
+from . import devloop, devtasks, heldout, intake, ladder, models, phonereply, splitarms, splitlog, splitrun
 
 TAG = devloop.TAG                       # "split-loop": every Claude call of the loop is metered under it
 PORT = 8775
@@ -1577,7 +1577,10 @@ class AutoLoop:
                 if not c or rid not in rub:
                     r["judged"] = "no rubric"
                     continue
-                data = {"ask": devtasks.case_text(c), "ideal": c.get("ideal", ""), "answer": r.get("answer", "")}
+                # the judge grades what the user gets: the shown text and the calls the phone takes off the reply
+                view, sp = phonereply.for_case(c, r.get("answer", ""))
+                r["tool_calls"] = phonereply.row_calls(sp)
+                data = {"ask": devtasks.case_text(c), "ideal": c.get("ideal", ""), "answer": view}
                 if devtasks.screen(data, names):
                     r["judged"] = "privacy screen"
                     continue
@@ -1586,7 +1589,7 @@ class AutoLoop:
                                        rubric_text=rub[rid].get("text", ""), case=c["id"], area=c.get("area", ""),
                                        level=c.get("level", ""), ask=data["ask"], ideal=data["ideal"],
                                        answer=data["answer"])
-                key = devtasks.verdict_key(c["id"], rid, int(rub[rid].get("v", 1)), r.get("answer", ""))
+                key = devtasks.verdict_key(c["id"], rid, int(rub[rid].get("v", 1)), view)
                 try:
                     v = self.judge_one(meter, prompt, system, c, rid, key, routes)
                 except Exception as e:                  # noqa: BLE001
@@ -1616,7 +1619,8 @@ class AutoLoop:
         self.save(cp)
         return True
 
-    JUDGE_FIELDS = ("pass", "score", "judge", "judge_route", "judge_why", "grade", "judged", "judge_raw")
+    JUDGE_FIELDS = ("pass", "score", "judge", "judge_route", "judge_why", "grade", "judged", "judge_raw",
+                    "tool_calls")
 
     def sync_results(self, cp: dict) -> int:
         """Write the judges' grades back into the batch's rows/*/split_results.jsonl (splitarms wrote them with

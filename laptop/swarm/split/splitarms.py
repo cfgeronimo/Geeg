@@ -35,7 +35,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import adapters as adapters_mod
-from . import casectx, codeops, splitrun
+from . import casectx, codeops, phonereply, splitrun
 
 EVALLOOP = Path(__file__).resolve().parents[3] / "evalloop"
 BANK = EVALLOOP / "bank"
@@ -254,6 +254,8 @@ def run_arms(cases: list[dict], ads: dict, *, run: str, arms=ARMS, runs_dir=RUNS
                    "fallback": bool(rep.get("fallback"))}
             if rep.get("error"):
                 row["error"] = rep["error"]
+            # the calls the phone would take off this answer (phonereply), so rows compare across arms and batches
+            row["tool_calls"] = phonereply.row_calls(phonereply.for_case(case, row["answer"])[1])
             if ctx:
                 row["context"] = {k: cx[k] for k in ("tools", "facts", "dropped")}
             rows.append(row)

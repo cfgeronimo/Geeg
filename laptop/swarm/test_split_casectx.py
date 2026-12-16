@@ -9,6 +9,7 @@ P3     autoloop.judge_one: a bigger judge budget, one retry with more room when 
 """
 import json
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -45,9 +46,20 @@ class CaseContext(unittest.TestCase):
         cx = casectx.for_case(D31, guard=no_guard)
         self.assertTrue(cx["tools"])
         self.assertIn(casectx.TOOLS_MARK, cx["text"])
-        for t in ("CMD timer.set", "phone.text who message", "note.forget query"):
+        for t in ('{"tool": "timer.set", "args": {"seconds": "900"}}', "phone.text who message", "note.forget query"):
             self.assertIn(t, cx["text"])
-        self.assertIn("ask first, and never say such an", cx["text"])
+        self.assertNotIn("CMD timer.set", cx["text"])           # the app never reads a CMD line for a phone tool
+        self.assertIn("never say such an action is done before that yes", cx["text"])
+
+    def test_tools_block_example_is_a_call_the_phone_reads(self):
+        from split import phonereply
+        line = next(ln for ln in casectx.TOOLS.splitlines() if ln.startswith('{"tool": "<tool>"'))
+        example = line.split("for example:", 1)[1].strip()
+        sp = phonereply.split("Done soon.\n" + example, tools=True)
+        self.assertEqual(sp["calls"][0]["tool"], "timer.set")
+        self.assertEqual(sp["leaks"], [])
+        for name in re.findall(r"\b([a-z]+\.[a-z_]+)\b", casectx.TOOLS.split("Music and the TV")[0]):
+            self.assertIn(name, phonereply.TOOLS)
 
     def test_facts_the_guard_refuses_are_left_out(self):
         def guard(payload, route="split", worker=None):

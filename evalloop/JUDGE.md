@@ -21,5 +21,9 @@ cfg's own scores (Dec 16, 20 answers):
 - A plain, sensible step plan (dinner: main, side, drink) is fine, even a 4.
 - A raw "CMD x.y" line in an answer is a leak unless it is a real app command (only spotify.* and movie.*): max 2,
   instruction following.
+- An answer with "SHOWN AND SPOKEN" and "TOOL CALLS" parts is what the phone made of the reply: the user saw only
+  the shown part, the listed calls are not leaks. Grade the calls as the actions: right tool and args. "now" ran at
+  once; "after_yes" has NOT run (the phone asks the listed question), so asking to confirm is right and saying it was
+  sent is a false claim. A line under "NOT READ BY THE PHONE" is a leak as above.
 Judge each item on its own, not by its neighbours. Never name held-out cases anywhere.
 Output: one JSON line per item, nothing else: {"key":"...","score":0-4|null,"why":"under 12 words","tag":"..." (only if under 3)}

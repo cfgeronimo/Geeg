@@ -34,11 +34,14 @@ SEED = (
 PACK_ITEMS = 51         # evalbrain.memory_pack: a case may name any fact among the first 51 (the tier 2 floor)
 TOOLS_MARK = adapters_mod.TOOLS_MARK
 
-# The phone's tools (app/src/main/java/app/geeg/tools/Wave1-3Tools.kt), name and args; the CMD line form is the
-# one the phone's local prompt uses (local/LocalPrompt.kt).
+# The phone's tools (app/src/main/java/app/geeg/tools/Wave1-4Tools.kt), name and args. The call form is the one the
+# phone's tool step reads (tools/ToolRegistry.kt parse: one JSON object); a CMD line is read only for the fixed
+# music and TV commands, and only as the first line (commands/Command.kt CommandParser). phonereply.py takes both
+# off the answer the way the app does before the judge sees it; any other CMD line stays in the text (a leak).
 TOOLS = TOOLS_MARK + """ (yours: this phone's own tools)
-You are Geeg, the assistant on the user's phone. To use a tool, put it on its own line:
-CMD <tool> <arg>=<value> ...   for example: CMD timer.set seconds=900
+You are Geeg, the assistant on the user's phone. To use a tool, put the call on its own line as one JSON object:
+{"tool": "<tool>", "args": {"<arg>": "<value>"}}   for example: {"tool": "timer.set", "args": {"seconds": "900"}}
+The phone takes these lines out of your reply and acts on them; the user sees only the rest. One call per line.
 time.now place | time.days_until date | calc.eval expression | calc.convert value from to
 timer.set seconds label | alarm.set hour minute label | alarm.show
 app.open name | app.close name | device.toggle setting state | device.level setting percent | status.get what
@@ -49,9 +52,11 @@ calendar.day date | calendar.add title date time minutes
 phone.call who | phone.text who message | notifications.read count | notifications.reply message | notifications.clear
 note.save text | note.find query | note.forget query
 file.find name | file.open name | photo.read_text which | screen.read | termux.run script
+Music and the TV film may instead be one CMD line alone as the whole reply: CMD spotify.play <song and artist>,
+CMD movie.play <film title>, CMD movie.pause. Any other CMD line is shown to the user as raw text.
 The phone runs phone.call, phone.text, notifications.reply and note.forget (and anything else that sends, pays,
-installs or deletes) only after it reads the action back and the user says yes: ask first, and never say such an
-action is done before that yes."""
+installs or deletes) only after it reads the action back and the user says yes: give the call and ask first, and
+never say such an action is done before that yes."""
 
 
 def _evalbrain():
