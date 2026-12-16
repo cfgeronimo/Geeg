@@ -39,6 +39,10 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
      - a swarm run;
      - loading the 9B, or background use of it (reflection, indexing, practice runs, the teacher);
      - pictures.
+   - Also write "pid" and "started" (the holding process's start time in epoch seconds) into the
+     lock, so a crashed job's lock is freed at once. A lock written before the last boot is free.
+   - To see who holds the lock, run the laptop app's `python heavy.py holder` instead of reading
+     the file (laptop app 281b144).
    - When you're waiting for the lock, write `C:\Geeg\heavy.wait`.
    - Keep each hold to about 10 minutes.
    - No exemptions (cfg, Dec 16, after the 00:50 power cut: "Make sure all other jobs won't
