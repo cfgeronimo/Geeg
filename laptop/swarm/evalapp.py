@@ -317,7 +317,7 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
         root: Path = ef.ROOT, sh=ef._sh, push: bool = True, farm: Path = tf.FARM, log=print,
         sets: tuple[str, ...] = ("dev", "regression", "heldout"), meta: dict | None = None,
         limit: int | None = None, case_files: list[Path] | None = None, only_ids: list[str] | None = None,
-        feed=None, apk_fast: str | None = None, nonmodel: tuple[str, ...] = ()) -> dict:
+        feed=None, apk_fast: str | None = None, nonmodel: tuple[str, ...] = (), tier: int | None = 1) -> dict:
     allowed: list = []
     bad = tf.scan_apk(apk, allowed) + tf.scan_apk(test_apk, allowed) + (tf.scan_apk(apk_fast, allowed) if apk_fast else [])
     if bad:
@@ -328,7 +328,9 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
                 if l.strip() and not l.lstrip().startswith("#")]
     else:
         pool = ef.load_bank(root)
-    cases = {c["id"]: c for c in pool if c.get("set", "dev") in sets and (not only_ids or c["id"] in only_ids)}
+    # memory tier: only cases of this tier or with none (tier 2-4 need a preloaded memory pack)
+    cases = {c["id"]: c for c in pool if c.get("set", "dev") in sets and (not only_ids or c["id"] in only_ids)
+             and (tier is None or int(c.get("tier") or 1) <= tier)}
     items = ef.trials(list(cases.values())[:limit] if limit else list(cases.values()))
     listed = tfp.list()
     free = [p for p in listed if p["id"] in phones and tf.eligible(p) in (None, "busy")
@@ -424,6 +426,8 @@ def run(run_id: str, apk: str, test_apk: str, model: Path, api=None, tfp=None, p
             [{k: r.get(k) for k in ("phone", "id", "kind", "pass", "ms", "error")} for r in app_rows], indent=1) + "\n")
     (root / "runs" / run_id / "run.json").write_text(json.dumps(
         {"run": run_id, "model": model.name, "phones": sorted(states), "sets": list(sets), **(meta or {})}, indent=1) + "\n")
+    if meta and "memory_items" in meta:  # the memory tier evalbrain scores against
+        (root / "runs" / run_id / "meta.json").write_text(json.dumps({"memory_items": meta["memory_items"]}) + "\n")
     sh([sys.executable, "evalbrain.py", "packet", "--run", run_id]
        + [x for p in (case_files or []) for x in ("--cases", str(Path(p).resolve()))], HERE)
     if push:
