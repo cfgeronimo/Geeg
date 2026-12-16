@@ -34,6 +34,9 @@ TEMPLATES = {
     "reasoning": ["direct", "think"],
     "multistep": ["search-code-cite"],
     "check": ["code-then-judge"],
+    # parts of bigger jobs with context by fingerprint (ctxjobs.py, POST /jobs)
+    "code_part": ["direct"], "research_part": ["direct"], "summary_part": ["direct"], "extract_part": ["direct"],
+    "chat_part": ["direct"],
 }
 EXPLORE = 0.1
 # Never run every phone flat out: at most MAX_BUSY phones work at once (agent jobs and chat jobs together), and
@@ -64,7 +67,7 @@ CREATE INDEX IF NOT EXISTS agent_tasks_state ON agent_tasks(state);
 
 # A job reaches a worker phone as a task-scoped packet: the task, one playbook section and task files. Nothing
 # personal (memory items, contacts, mail, N30 keys) ever goes to a worker; only these fields pass.
-PACKET_EXTRA = ("hidden_tests", "template", "suite", "playbook", "files", "memory", "memory_off", "hint", "check")
+PACKET_EXTRA = ("hidden_tests", "template", "suite", "playbook", "files", "memory", "memory_off", "hint", "check", "context", "max_tokens")
 MEMORY_KINDS = {"coding": ("fix", "pattern", "failed", "lesson", "note"),
                 "research": ("source", "finding", "question", "lesson"),
                 "multistep": ("source", "finding", "fix", "pattern", "lesson"),
@@ -111,6 +114,10 @@ def build_packet(task: dict, extra: dict) -> dict:
         elif k == "check":  # the product to check and its evidence (work only)
             v = {kk: v[kk] for kk in ("answer", "code", "tests", "numbers", "quotes", "source_text", "schema", "json")
                  if isinstance(v, dict) and kk in v}
+        elif k == "context":  # blocks already checked (hash, personal filter) by ctxjobs.ContextStore
+            v = [{kk: b[kk] for kk in ("h", "kind", "text") if kk in b} for b in v if isinstance(b, dict)]
+        elif k == "max_tokens":
+            v = max(16, min(int(v), 4000))
         elif k == "memory_off":
             v = bool(v)
         elif k == "hint":
@@ -143,6 +150,8 @@ class AgentHub:
         self.last_done: dict[str, float] = {}
         # the laptop's combined work memory from all phones (work_memory table in the coordinator's database)
         self.wm = workmem.WorkMemory(workmem_path, deny_names=deny_names()) if workmem_path else None
+        import ctxjobs
+        self.ctx = ctxjobs.ContextStore(db, lock)
         with self.lock:
             self.db.executescript(SCHEMA)
             cols = {r[1] for r in self.db.execute("PRAGMA table_info(agent_tasks)")}
@@ -363,6 +372,11 @@ class AgentHub:
                                 "AND updated < ?", (now - 900,))
                 return {}
             extra = json.loads(r["extra"] or "{}")
+            if self.ctx and extra.get("ctx"):  # context by fingerprint: only what this phone doesn't hold
+                blocks = {b["h"]: b for b in self.ctx.text_of(extra["ctx"])}
+                ordered = [blocks[h] for h in extra.pop("ctx") if h in blocks]
+                extra["context"], sent, ref = self.ctx.for_phone(w["id"], ordered)
+                self.ctx.record(r["id"], w["id"], sent, ref, len(ordered))
             if self.wm and r["type"] in MEMORY_KINDS and not extra.get("memory_off"):  # what any phone learned
                 extra["memory"] = self.wm.search(r["prompt"], MEMORY_KINDS[r["type"]], limit=3, ttype=r["type"])
             tpl = extra.get("template") or self.choose_template(w["id"], r["type"], w.get("model"))
@@ -396,6 +410,16 @@ class AgentHub:
                             ("preempted" if r["state"] == "preempted" or f("preempted") else "done" if f("ok") else "failed", json.dumps({"text": str(f("result", ""))[:50000],
                              "sources": f("sources", []), "files": f("files", [])}),
                              int(bool(f("verified"))), now, tid))
+        if self.ctx and "ctx_held" in body:
+            self.ctx.set_held(w["id"], body.get("ctx_held"))
+        if self.ctx and body.get("ctx_missing"):  # the phone lost a block: send it again in full
+            with self.lock:
+                ex = json.loads(r["extra"] or "{}")
+                self.db.execute("DELETE FROM ctx_held WHERE worker=?", (w["id"],))
+                if ex.get("ctx") is not None and not ex.get("ctx_retry"):
+                    ex["ctx_retry"] = True
+                    self.db.execute("UPDATE agent_tasks SET state='pending', worker=NULL, extra=? WHERE id=?",
+                                    (json.dumps(ex), tid))
         if self.wm:  # into the shared pool (scrubbed again here: the deny list is laptop-only), then credit
             mem = [dict(m, ttype=r["type"]) for m in (body.get("memory") or []) if isinstance(m, dict)]
             with self.lock:
@@ -405,6 +429,40 @@ class AgentHub:
         self._archive({"task": tid, "worker": w["id"], "type": r["type"], "model": r["model"],
                        "template": r["template"], **{k: v for k, v in body.items() if k != "task"}})
         return {"stored": tid}
+
+    def job(self, body: dict, personal=None, wait: bool = True, timeout: float = 600, poll: float = 1.0) -> dict:
+        """POST /jobs: a job part with context by fingerprint (see ctxjobs.py). 409 missing, 422 personal."""
+        import ctxjobs
+        kind = ctxjobs.KINDS.get(str(body.get("kind", "")))
+        if not kind or not isinstance(body.get("text"), str) or not body["text"].strip():
+            raise ctxjobs.Reject(400, {"error": "need kind (" + ",".join(sorted(set(ctxjobs.KINDS))) + ") and text"})
+        personal = personal or looks_personal
+        if personal(body["text"]):
+            raise ctxjobs.Reject(422, {"error": "personal text refused"})
+        blocks = self.ctx.resolve(body.get("context") or [], personal)
+        if self.wm and body.get("add_memory", True):  # the part carries what the swarm learned about it
+            mk = {"code_part": "coding", "research_part": "research"}.get(kind, "coding")
+            with self.lock:
+                items = self.wm.search(body["text"], MEMORY_KINDS.get(mk, ("lesson",)), limit=3)
+            blocks = self.ctx.with_memory(blocks, items)
+        # extra carries hashes in order only; the texts live in ctx_blocks
+        tid = self.submit({"type": kind, "prompt": body["text"], "worker": body.get("worker"),
+                           "lane": body.get("lane") or "real",
+                           "extra": {"ctx": [b["h"] for b in blocks], "max_tokens": int(body.get("max_tokens", 600))}})["id"]
+        if not wait:
+            return {"job": tid, "state": "pending"}
+        end = time.time() + timeout
+        while time.time() < end:
+            t = self.task(tid)
+            if t and t["state"] in ("done", "failed"):
+                with self.lock:
+                    st = self.db.execute("SELECT bytes_sent, bytes_referenced FROM ctx_stats WHERE task=?",
+                                         (tid,)).fetchone()
+                return {"job": tid, "state": t["state"], "answer": (t.get("result") or {}).get("text", ""),
+                        "worker": t["worker"], "model": t["model"],
+                        "bytes_sent": st[0] if st else None, "bytes_referenced": st[1] if st else None}
+            time.sleep(poll)
+        return {"job": tid, "state": "pending"}
 
     def check(self, body: dict, checker: str, timeout: float = 300, poll: float = 1.0) -> dict:
         """Send a check job to `checker` and wait for its verdict: {pass: true|false|null, checks, checker, model}.

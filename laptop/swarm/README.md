@@ -179,3 +179,33 @@ takes `"lane"`:
   `POST /agent/still` before each model call and stops at once when a real job needs its slot.
 
 `GET`/`POST /agent/settings`: `{"practice": "on"|"off", "quiet_hours": "23-7" (no practice), "overnight_hours": "0-7"}`.
+
+## Job parts with context by fingerprint (`POST /jobs`)
+
+For the laptop app's big jobs: one URL instead of each phone's llama-server. Laptop app token.
+
+Block id: `h` = sha256 (full lowercase hex) of the block's UTF-8 text normalised as: `\r\n`/`\r` to `\n`,
+trailing whitespace stripped from every line and from the end.
+
+```json
+{"kind": "code|research|summary|extract|chat", "text": "the part's own instructions",
+ "context": [{"h": "<64 hex>", "kind": "playbook|task|work_item|file", "text": "..."}, {"h": "<64 hex>"}],
+ "worker": "P3", "max_tokens": 600, "lane": "real", "add_memory": true, "wait": true, "timeout": 600}
+```
+
+- Give a block's `text` once; after that `{"h"}` alone. Unknown hash: `409 {"missing": [h, ...]}` (resend those
+  with text; nothing runs until all resolve). Text that doesn't match its hash: 400. Anything personal in a block
+  or the text: `422`.
+- Order is the sender's and is kept: playbook, task, work items sorted by hash, then `text` last. With
+  `add_memory` (default) the coordinator adds up to 3 matching items from the shared lesson pool to the work-item
+  group, which stays sorted by hash.
+- The phone keeps work items in its own cache (`~/geeg/ctx_cache.db` in Termux, 64 MB, least recently used
+  dropped first); a work item it holds is sent as `{"h"}` alone. `GET /workers/<ID>/ctx` lists what it holds. If a
+  phone has lost a block it reports it and the part is resent once in full.
+- Prompt, built the one way on the phone (`ctxjobs.build_prompt`): system = a constant per kind
+  (`ctxjobs.SYSTEM`); user = the block texts in order and then `text`, joined by the separator `"\n\n---\n\n"`.
+  No ids or timestamps. Sent with `cache_prompt: true`, thinking off; the model server keeps the last prompt's
+  cache in its slot, and `--cache-ram` (128 MB on 6–8 GB phones, 0 on 4 GB ones) holds a few more.
+- Reply (`wait: true`): `{"job", "state": "done|failed|pending", "answer", "worker", "model", "bytes_sent",
+  "bytes_referenced"}`; `wait: false` gives `{"job", "state": "pending"}` and the result is at
+  `GET /agent/tasks/<job>`.

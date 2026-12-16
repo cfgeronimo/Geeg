@@ -958,5 +958,109 @@ class LanesTest(unittest.TestCase):
         self.assertEqual((p["task"], p["lane"], p["type"]), (tid, "shadow", "research"))
 
 
+class ContextJobTest(unittest.TestCase):
+    """POST /jobs: context by fingerprint, cached work items, 409 missing, 422 personal."""
+
+    def setUp(self):
+        import sqlite3, sys
+        sys.path.insert(0, str(Path(__file__).parent / "worker-agent"))
+        import agent_hub as ah
+        import ctxjobs
+        import agent
+        self.cj, self.agent = ctxjobs, agent
+        self.tmp = tempfile.TemporaryDirectory()
+        db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        self.ws = [{"id": f"P{i}", "token": "t", "model": "m"} for i in (1, 2)]
+        self.hub = ah.AgentHub(db, threading.RLock(), lambda: self.ws, archive=None, rng=lambda: 0.99,
+                               workmem_path=Path(self.tmp.name) / "pool.db")
+        agent.CONF = {"llm": "x", "token": "t"}
+        self.prompts = []
+
+        def fake(body, timeout=900, wait_s=600):
+            self.prompts.append(body)
+            return {"choices": [{"message": {"content": "done"}}], "timings": {"cache_n": 0}}
+        agent.llm_post = fake
+
+    def tearDown(self):
+        self.hub.wm.close()
+        self.tmp.cleanup()
+
+    def block(self, kind, text):
+        return {"h": self.cj.fingerprint(text), "kind": kind, "text": text}
+
+    def run_on(self, pid, body):
+        self.agent.CTX_CACHE = Path(self.tmp.name) / f"{pid}-ctx.db"
+        tid = self.hub.job(dict(body, worker=pid), wait=False)["job"]
+        w = self.ws[int(pid[1]) - 1]
+        p = self.hub.next_for(w)
+        self.assertEqual(p["task"], tid)
+        out = self.agent.part(self.agent.Run(), p)
+        self.hub.result(w, {"task": tid, **out})
+        with self.hub.lock:
+            st = self.hub.db.execute("SELECT bytes_sent, bytes_referenced FROM ctx_stats WHERE task=?", (tid,)).fetchone()
+        return p, st
+
+    def test_fingerprint_normalises(self):
+        self.assertEqual(self.cj.fingerprint("a  \r\nb\n\n"), self.cj.fingerprint("a\nb"))
+        self.assertRegex(self.cj.fingerprint("x"), r"^[0-9a-f]{64}$")
+
+    def test_repeated_job_resends_under_20_percent(self):
+        items = [self.block("work_item", f"[fix] lesson {i}: " + "use sorted() before merging. " * 40) for i in range(4)]
+        ctx = [self.block("playbook", "Write clean Python."), self.block("task", "Build a CSV merger.")] + \
+            sorted(items, key=lambda b: b["h"])
+        _, first = self.run_on("P1", {"kind": "code", "text": "part 1: read the files", "context": ctx,
+                                       "add_memory": False})
+        self.assertEqual(first[0], first[1])                       # everything sent the first time
+        again = [{"h": b["h"]} for b in ctx]                       # the sender now sends hashes only
+        p, second = self.run_on("P1", {"kind": "code", "text": "part 2: merge rows", "context": again,
+                                        "add_memory": False})
+        self.assertLess(second[0], 0.2 * second[1])
+        self.assertTrue(all(set(b) == {"h"} for b in p["extra"]["context"] if b.get("kind", "work_item") == "work_item"
+                            and "text" not in b))
+        # the prompt is the same prefix both times: blocks in order, the fixed separator, the part text last
+        u1, u2 = self.prompts[0]["messages"][1]["content"], self.prompts[1]["messages"][1]["content"]
+        prefix = self.cj.SEP.join(self.cj.normalise(b["text"]) for b in ctx)
+        self.assertTrue(u1.startswith(prefix) and u2.startswith(prefix))
+        self.assertTrue(u2.endswith(self.cj.SEP + "part 2: merge rows"))
+        self.assertTrue(self.prompts[1]["cache_prompt"])
+        self.assertEqual(self.prompts[0]["messages"][0], self.prompts[1]["messages"][0])
+
+    def test_unknown_hash_is_409_and_personal_is_422(self):
+        with self.assertRaises(self.cj.Reject) as e:
+            self.hub.job({"kind": "code", "text": "x", "context": [{"h": "a" * 64}]}, wait=False)
+        self.assertEqual((e.exception.code, e.exception.body), (409, {"missing": ["a" * 64]}))
+        with self.assertRaises(self.cj.Reject) as e:
+            self.hub.job({"kind": "code", "text": "x", "context": [self.block("file", "mail me: cfg@example.com")]},
+                         wait=False)
+        self.assertEqual(e.exception.code, 422)
+        with self.assertRaises(self.cj.Reject) as e:
+            self.hub.job({"kind": "code", "text": "x", "context": [{"h": "b" * 64, "text": "not matching"}]}, wait=False)
+        self.assertEqual(e.exception.code, 400)
+        with self.assertRaises(self.cj.Reject) as e:
+            self.hub.job({"kind": "code", "text": "x", "context": [self.block("task", "x"), {"h": "c" * 64}]},
+                         wait=False)
+        self.assertEqual(e.exception.body["missing"], ["c" * 64])
+
+    def test_phone_reuses_another_phones_fix(self):
+        self.hub.wm.add([{"kind": "fix", "ttype": "coding", "topic": "csv merge",
+                          "text": "Merging CSV rows: sort by the key column first, then group.", "evidence": "t"}], "P1")
+        self.run_on("P2", {"kind": "code", "text": "merge the CSV rows by key", "context": []})
+        self.assertIn("sort by the key column first", self.prompts[0]["messages"][1]["content"])
+
+    def test_lost_block_is_resent_in_full(self):
+        item = self.block("work_item", "[lesson] keep functions small")
+        self.run_on("P1", {"kind": "chat", "text": "hi", "context": [item], "add_memory": False})
+        (Path(self.tmp.name) / "P1-ctx.db").unlink()             # phone cache wiped
+        tid = self.hub.job({"kind": "chat", "text": "again", "context": [{"h": item["h"]}], "worker": "P1",
+                            "add_memory": False}, wait=False)["job"]
+        p = self.hub.next_for(self.ws[0])
+        out = self.agent.part(self.agent.Run(), p)
+        self.assertEqual(out["ctx_missing"], [item["h"]])
+        self.hub.result(self.ws[0], {"task": tid, **out})
+        p = self.hub.next_for(self.ws[0])
+        self.assertEqual(p["extra"]["context"][0]["text"], item["text"])
+
+
 if __name__ == "__main__":
     unittest.main()

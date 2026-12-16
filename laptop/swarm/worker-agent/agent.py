@@ -552,6 +552,34 @@ def check(run: Run, task: dict, cwd: Path) -> dict:
             "result": json.dumps({"pass": verdict, "checks": checks})}
 
 
+CTX_CACHE = HOME / "geeg" / "ctx_cache.db"  # work-item blocks this phone holds (ctxjobs.BlockCache, 64 MB)
+
+
+def part(run: Run, task: dict) -> dict:
+    """A part of a bigger job: context blocks (full or by hash from this phone's cache) + the part's text, the
+    prompt built the one fixed way (ctxjobs.build_prompt) so the model server's prompt cache reuses the prefix."""
+    import ctxjobs
+    x = task.get("extra") or {}
+    cache = ctxjobs.BlockCache(CTX_CACHE)
+    try:
+        texts, missing = ctxjobs.assemble(x.get("context") or [], cache)
+        held = cache.hashes()
+    finally:
+        cache.close()
+    if missing:
+        return {"ok": False, "verified": False, "result": f"missing {len(missing)} context blocks",
+                "ctx_missing": missing, "ctx_held": held}
+    msgs = ctxjobs.build_prompt(ctxjobs.SYSTEM[task["type"]], texts, task["prompt"])
+    r = llm_post({"messages": msgs, "max_tokens": int(x.get("max_tokens") or 600), "temperature": 0.2,
+                  "cache_prompt": True, "chat_template_kwargs": {"enable_thinking": False}})
+    t = r.get("timings", {})
+    run.prompt_tokens += int(t.get("prompt_n", 0)); run.gen_tokens += int(t.get("predicted_n", 0))
+    run.gen_time += float(t.get("predicted_ms", 0)) / 1000
+    ans = r["choices"][0]["message"]["content"] or ""
+    return {"ok": bool(ans.strip()), "verified": False, "result": ans, "ctx_held": held,
+            "cached_tokens": int(t.get("cache_n", 0))}
+
+
 def reasoning(run: Run, task: dict) -> dict:
     think = task["template"] == "think"
     sys_msg = "Solve the problem. Be careful and check your work. End with one line: 'ANSWER: <answer>'."
@@ -641,6 +669,8 @@ def work(task: dict) -> dict:
             out = multistep(run, task, cwd)
         elif task["type"] == "check":
             out = check(run, task, cwd)
+        elif task["type"].endswith("_part"):
+            out = part(run, task)
         else:
             out = shell_task(run, task, cwd)
     except Preempted as e:

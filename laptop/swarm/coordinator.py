@@ -645,6 +645,8 @@ def make_handler(store: Store, token: str, hub: AgentHub | None = None):
                     return self.send(200, hub.settings())
                 if parts == ["agent", "battery"]:
                     return self.send(200, battery_report(store))
+            if hub and len(parts) == 3 and parts[0] == "workers" and parts[2] == "ctx":  # hashes the phone holds
+                return self.send(200, {"worker": parts[1], "held": hub.ctx.held(parts[1])})
             if parts == ["workers"]:
                 now = time.time()
                 return self.send(200, [dict(w, available=is_available(w, now)) for w in store.workers()])
@@ -682,6 +684,16 @@ def make_handler(store: Store, token: str, hub: AgentHub | None = None):
                     if parts[1] == "memory":  # the shared lesson pool, from the version this phone last saw
                         return self.send(200, hub.memory_since(w, body.get("since", 0)))
                     return self.send(200, hub.next_for(w) if parts[1] == "next" else hub.result(w, body))
+                except ValueError as e:
+                    return self.send(400, {"error": str(e)})
+            if hub and parts == ["jobs"]:  # a job part with context by fingerprint (README "Job parts")
+                import ctxjobs
+                try:
+                    b = body if isinstance(body, dict) else {}
+                    return self.send(200, hub.job(b, wait=bool(b.get("wait", True)),
+                                                  timeout=float(b.get("timeout", 600))))
+                except ctxjobs.Reject as e:
+                    return self.send(e.code, e.body)
                 except ValueError as e:
                     return self.send(400, {"error": str(e)})
             if hub and parts == ["check"]:  # another phone checks an answer (see README "Checking answers")
