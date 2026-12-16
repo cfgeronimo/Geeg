@@ -681,3 +681,15 @@ Streamed calls ask the server for a comment line every second, so a note or Stop
 before the first word. Stop (and a hand-off cancel or a job part's deadline) closes the phone's stream, so the
 phone stops writing and is really free. A worker phone never gets a personal note (403, same screen as tasks).
 Job parts sent by fingerprint run in the phone's own agent and can't take a note yet (409 "agent").
+
+## Token counts (cfg, Dec 16: report token use per batch)
+
+Every model call the app makes writes one line to `C:\Geeg\logs\tokens-YYYY-MM-DD.jsonl` (`tokenlog.py`):
+`{"at", "brain", "model", "prompt", "completion", "cached", "seconds", "source", "kind", "task", "case", "level"}`.
+Counts only, never text. Sources: streamed and plain calls to L1 and the phones (llama-server's own `prompt_n`,
+`predicted_n`, `cache_n`; a stream stopped before its counts is estimated at 4 characters a token and marked
+`"level": "estimate"`), Claude at the helm (the CLI's usage), paid and free hosted models (their usage), and
+embeddings. Calls are tagged with where they came from: `n30`, `v1`, `desktop`, a task's own `source`, `job`.
+`GET /tokens?since=<epoch>&until=<epoch>&by=brain,source` sums them; `python tokenlog.py sum --since
+2026-12-16T11:00 --by brain,source` does the same from the files. The batch script puts it in the report's
+**Tokens** section.

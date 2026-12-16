@@ -34,6 +34,7 @@ import media as media_mod
 import coordinator as c
 import screen
 import threads
+import tokenlog
 from learner import MIN_MODEL_B, model_key
 from mind import CATEGORIES
 
@@ -567,4 +568,5 @@ def stream_turn(h, engine, cid: int, text: str, b: dict):
     opts = {"raw": bool(b.get("raw")), "model": b.get("model") or "auto", "thinking": b.get("thinking", "auto"), "web": bool(b.get("web")),
             "max_tokens": b.get("max_tokens") or (3000 if b.get("thinking") is True else 1200),
             "regenerate": bool(b.get("regenerate")), "edit_of": _int(b.get("edit_of"))}
-    engine.turn(cid, text, opts, emit, stop)
+    with tokenlog.tag(source="desktop"):
+        engine.turn(cid, text, opts, emit, stop)

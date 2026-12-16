@@ -72,6 +72,7 @@ import crashlog
 import precompute
 import ctxsend
 import threads
+import tokenlog
 from imagegen import Images
 from memsync import Sync
 import ladder as ladder_mod
@@ -304,7 +305,12 @@ class LearningDispatcher(c.Dispatcher):
                 n_ctx = getattr(self._tl, "n_ctx", 0)
                 fit = (lambda msgs: chat.fit_request({"messages": msgs, "max_tokens": body.get("max_tokens", 256)}, n_ctx)["messages"]) if n_ctx else None
                 return threads.ask(self.streamer, url.rsplit("/v1/chat/completions", 1)[0], token, body, timeout, entry, fit, self.steer_note)
-            return inner(url, token, body, timeout=timeout)
+            t0 = time.time()
+            res = inner(url, token, body, timeout=timeout)
+            if isinstance(body, dict) and "messages" in body and isinstance(res, dict):      # a plain call: counted here
+                tokenlog.from_timings(chat._brain(url), res.get("timings"), seconds=time.time() - t0) if (res.get("timings") or {}).get("predicted_n") is not None \
+                    else tokenlog.from_usage(chat._brain(url), res.get("usage"), seconds=time.time() - t0)
+            return res
         self.fetch = fetch_with_extras
 
     def tick(self, now: float | None = None) -> list[threading.Thread]:
@@ -462,8 +468,10 @@ class LearningDispatcher(c.Dispatcher):
             gate.acquire(background=background)
         self._tl.n_ctx = n_ctx
         self._tl.entry = self.live.start(t["id"], w["id"]) if self.live is not None and self.streamer else None
+        r0 = t["request"]
         try:
-            super().run(t, w)
+            with tokenlog.tag(source=r0.get("source") or ("job" if r0.get("job") else "task"), kind=r0.get("kind"), task=t["id"]):
+                super().run(t, w)
         finally:
             self._tl.extra = self._tl.entry = None
             if self.live is not None:
@@ -1055,6 +1063,11 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                     return
                 j = jobs.get(int(parts[1]))
                 return self.send(200, j) if j else self.send(404, {"error": "no such job"})
+            if parts == ["tokens"]:      # token counts for a report: ?since=<epoch>&until=<epoch>&by=brain,source
+                if not self.gate(False):
+                    return
+                rs = tokenlog.rows(float(q.get("since") or 0), float(q["until"]) if q.get("until") else None)
+                return self.send(200, {"calls": len(rs), "groups": tokenlog.total(rs, tuple((q.get("by") or "brain").split(",")))})
             if parts == ["learning"]:
                 if not self.gate(False):
                     return
@@ -1182,7 +1195,8 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
                 b = self.body()
                 if b is None:
                     return
-                return self.chat(b)
+                with tokenlog.tag(source="n30" if self.auth_level() == "phone" else "v1"):
+                    return self.chat(b)
             return super().do_POST()
 
         # ----- hand-off -----
@@ -1604,6 +1618,7 @@ def main() -> int:
     store.live, store.feed = threads.Live(), threads.Feed(store.db, store.lock)
     threads.watch_cancels(store, store.live)      # Stop, a hand-off cancel or a deadline also closes the phone's stream
     disp.live, disp.streamer, disp.steer_note = store.live, chat.stream_llama, store.feed.steer_note
+    chat.BRAIN_OF = lambda base: {c.worker_url(w): w["id"] for w in store.workers()}.get(base)      # token log names the worker
     threading.Thread(target=c.loop, args=(lambda: c.heartbeat_once(store), c.HEARTBEAT_S, stop), daemon=True).start()
     threading.Thread(target=c.loop, args=(disp.tick, 1, stop), daemon=True).start()
     threading.Thread(target=c.loop, args=(jobs.tick, 1, stop), daemon=True).start()

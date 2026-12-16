@@ -18,6 +18,7 @@ Architecture (local-first, like MemX arXiv 2603.16171 and the phone's ranking):
 from __future__ import annotations
 
 import json
+import tokenlog
 import math
 import os
 import re
@@ -127,7 +128,10 @@ def http_embed(url: str):
                                          data=json.dumps({"input": texts}).encode(),
                                          headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=10) as r:
-                return [d["embedding"] for d in json.loads(r.read())["data"]]
+                got = json.loads(r.read())
+            u = got.get("usage") or {}
+            tokenlog.record("embed", got.get("model"), u.get("prompt_tokens") if u else sum(len(t) for t in texts) // 4, 0)
+            return [d["embedding"] for d in got["data"]]
         except (OSError, ValueError, KeyError, TypeError):
             return None
     return embed

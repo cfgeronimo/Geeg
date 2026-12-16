@@ -27,6 +27,7 @@ from pathlib import Path
 import cloud
 import crashlog
 import heavy
+import tokenlog
 import lessons
 from hub import HELPERS
 import recall as recall_mod
@@ -103,7 +104,8 @@ def stream_llama(url: str, token: str | None, body: dict, on_reason, on_text, st
                                  method="POST", headers={"Content-Type": "application/json"})
     if token:
         req.add_header("Authorization", f"Bearer {token}")
-    timings, reason = {}, None
+    timings, reason, t0, wrote = {}, None, time.time(), [0]
+    on_text = (lambda f: lambda piece: (wrote.__setitem__(0, wrote[0] + len(piece)), f(piece)))(on_text)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         for raw in r:
             if stop.is_set():
@@ -126,7 +128,22 @@ def stream_llama(url: str, token: str | None, body: dict, on_reason, on_text, st
                     on_reason(d["reasoning_content"])
                 if d.get("content"):
                     on_text(d["content"])
+    if timings.get("predicted_n") is not None:
+        tokenlog.from_timings(_brain(req.full_url), timings, seconds=time.time() - t0)
+    elif wrote[0]:      # stopped before the server's own counts came: an estimate from the text written (about 4 characters a token)
+        tokenlog.record(_brain(req.full_url), None, None, wrote[0] // 4, None, time.time() - t0, level="estimate")
     return dict(timings, finish_reason=reason) if reason else timings
+
+
+BRAIN_OF = None      # url -> worker id, set by the app (laptop_app.main); unknown ones show as host:port
+
+
+def _brain(url: str) -> str:
+    base = url.split("/v1/", 1)[0]
+    try:
+        return (BRAIN_OF(base) if BRAIN_OF else None) or base.rsplit("//", 1)[-1]
+    except Exception:
+        return base.rsplit("//", 1)[-1]
 
 
 def ctx_for(w: dict, fetch, cache: dict) -> int:

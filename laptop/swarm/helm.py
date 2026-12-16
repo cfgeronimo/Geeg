@@ -25,6 +25,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import tokenlog
 
 DEFAULT_MODEL = "claude-opus-5-5"
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -207,6 +208,8 @@ class Helm:
         self.used["input"] += last["input"]
         self.used["output"] += last["output"]
         self.used["last"] = last
+        tokenlog.record("helm", final.get("model") if isinstance(final.get("model"), str) else None, last["input"], last["output"],
+                        int(u.get("cache_read_input_tokens") or 0))
         return last
 
     def stream(self, messages: list[dict], on_text=None, stop: threading.Event | None = None,

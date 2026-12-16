@@ -293,6 +293,12 @@ def report(batch: int, r: dict) -> str:
     lines.append("**Phones:** " + (", ".join(phones) + " ran." if phones else "n/a."))
     probs = [f"route wrong: {w['text'][:40]!r} went {w['got']}, want {w['want']}" for w in (r.get("route") or {}).get("wrong", [])[:4]]
     lines.append("**Problems:** " + ("; ".join(probs) if probs else "none found by the script") + ".")
+    tk = r.get("tokens") or {}
+    if tk.get("groups"):
+        top = ", ".join(f"{g['brain']}/{g.get('source') or '-'} {g['prompt']}+{g['completion']}" for g in tk["groups"][:5])
+        lines.append(f"**Tokens:** {tk['calls']} calls; prompt+completion by brain/source: {top}.")
+    else:
+        lines.append("**Tokens:** not measured, because " + (tk.get("why") or "the app's token log had no rows for the batch") + ".")
     lines.append("**Changes I'd make:** (written by Claude from the numbers)")
     lines.append("**Decisions for next batch:** (written by Claude)")
     return "\n".join(lines)
@@ -327,6 +333,8 @@ def main(argv=None) -> int:
             r[k] = {"ok": False, "error": f"{type(e).__name__}: {e}"[:200]}
             log(f"{k}: {r[k]['error']}")
     r["uptime"] = up.result()
+    code, tk = app.call(f"/tokens?since={up.t0}&by=brain,source")
+    r["tokens"] = tk if code == 200 else {"why": f"GET /tokens answered {code} (older app?)"}
     out = HERE / "results" / f"batch{a.batch}_laptop.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(r, indent=1), encoding="utf-8")

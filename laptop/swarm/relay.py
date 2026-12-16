@@ -18,6 +18,7 @@ import json
 import secrets
 import threading
 import time
+import tokenlog
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -237,6 +238,7 @@ class Relays:
             data = json.loads(r.read())
         secs = max(time.time() - t0, 0.001)
         toks = (data.get("usage") or {}).get("completion_tokens")
+        tokenlog.from_usage(pid, data.get("usage"), data.get("model"), secs)
         data.setdefault("timings", {"predicted_per_second": round(toks / secs, 1) if toks else None, "prompt_per_second": None})
         return 200, {"Content-Type": "application/json"}, json.dumps(data).encode()
 

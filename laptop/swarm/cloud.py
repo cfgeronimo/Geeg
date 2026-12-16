@@ -18,6 +18,7 @@ import json
 import os
 import sys
 import urllib.request
+import tokenlog
 from pathlib import Path
 
 PROVIDERS = {
@@ -119,12 +120,14 @@ def complete(provider: str, messages: list[dict], max_tokens: int = 1024, post=_
             r = post("https://api.anthropic.com/v1/messages",
                      {"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}, body)
             text = "".join(b.get("text", "") for b in r.get("content", []) if b.get("type") == "text")
+            tokenlog.from_usage(n, r.get("usage"), model)
         else:
             body = {"model": model, "messages": messages, "max_tokens": max_tokens}
             if n == "deepseek":      # its API thinks by default (slow, and billed): off unless asked for
                 body["thinking"] = {"type": "enabled" if os.environ.get("GEEG_DEEPSEEK_THINK") == "1" else "disabled"}
             r = post(p["url"], {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, body)
             text = r["choices"][0]["message"]["content"] or ""
+            tokenlog.from_usage(n, r.get("usage"), model)
             if not text.strip():
                 raise ValueError("an empty answer")
     except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
