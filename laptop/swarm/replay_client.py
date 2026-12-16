@@ -103,7 +103,7 @@ def run(cases: list[dict], laptop_url: str, token: str = "", n30_cmd: str | None
             elif row["target"] == "n30":
                 a, route, tool = ask_n30(n30_cmd, case)
             else:
-                a, route, tool = ask_laptop(laptop_url, token, case.get("turns") or [])
+                a, route, tool = ask_laptop(laptop_url, token, case.get("turns") or [case.get("prompt") or ""])
             row.update(answer=a, route=route, tool=tool, seconds=round(time.time() - t0, 2))
             row["pass"], row["failed"], row["needs_judge"] = check(case, a, row["seconds"], tool)
         except (urllib.error.URLError, ConnectionError, OSError, subprocess.TimeoutExpired, RuntimeError) as e:
@@ -113,6 +113,12 @@ def run(cases: list[dict], laptop_url: str, token: str = "", n30_cmd: str | None
             stop = why
         out.append(row)
     return out
+
+
+def eval_rows(rows: list[dict], phone: str, run_id: str) -> list[dict]:
+    """The laptop thread's evalloop results format: {"case","phone","answer","seconds","route","tool","error","run"}."""
+    return [{"case": r["id"], "phone": phone, "answer": r["answer"], "seconds": r["seconds"], "route": r["route"],
+             "tool": r["tool"], **({"error": r["error"]} if r.get("error") else {}), "run": run_id} for r in rows]
 
 
 def main(argv: list[str]) -> int:

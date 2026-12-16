@@ -14,6 +14,17 @@ from pathlib import Path
 
 LOCK = Path(os.environ.get("GEEG_ROOT", r"C:\Geeg")) / "heavy.lock"
 STALE_S = 45 * 60
+WAIT = LOCK.with_name("heavy.wait")
+WAIT_STALE_S = 15 * 60
+
+
+def others_waiting(who: str) -> bool:
+    """Someone else wrote a fresh heavy.wait: a free lock is theirs first."""
+    try:
+        d = json.loads(WAIT.read_text(encoding="utf-8"))
+        return d.get("who") != who and time.time() - float(d.get("at") or 0) < WAIT_STALE_S
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def held() -> bool:
@@ -30,10 +41,26 @@ def held() -> bool:
 
 @contextlib.contextmanager
 def heavy(what: str, who: str = "swarm-thread", wait_s: float = 120, log=print):
-    while held():
-        log(f"heavy.lock is held ({LOCK.read_text(errors='replace')[:200].strip()}); waiting")
-        time.sleep(wait_s)
     LOCK.parent.mkdir(parents=True, exist_ok=True)
+    try:  # already ours (a laptop rerun inside a farm run): no second take, no deadlock
+        if json.loads(LOCK.read_text()).get("pid") == os.getpid():
+            yield
+            return
+    except (OSError, ValueError, AttributeError):
+        pass
+    waited = False
+    while held() or others_waiting(who):
+        if not others_waiting(who):  # say we're next (refreshed each check, ignored by others after 15 min)
+            WAIT.write_text(json.dumps({"who": who, "what": what, "at": int(time.time())}))
+            waited = True
+        log("heavy.lock is held or another job is waiting; waiting")
+        time.sleep(wait_s)
+    if waited:
+        try:
+            if json.loads(WAIT.read_text()).get("who") == who:
+                WAIT.unlink()
+        except (OSError, ValueError):
+            pass
     # the laptop app's format (80d51ba): {"who", "what", "at": unix seconds}
     LOCK.write_text(json.dumps({"who": who, "what": what, "at": int(time.time()), "pid": os.getpid()}))
     try:

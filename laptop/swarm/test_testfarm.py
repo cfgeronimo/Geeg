@@ -35,9 +35,40 @@ class FakePhones:
         self.calls.append(("python", ph["id"], tuple(files)))
         return "" if ph["id"] in self.drop else py_lines(files, self.bad)
 
-    def run_android(self, ph, apk, test_apk, index, n, token, timeout):
-        self.calls.append(("android", ph["id"], index, n))
-        return "" if ph["id"] in self.drop else self.instr
+    TESTS = [f"app.geeg.farm.FarmSmokeTest#t{i}" for i in range(12)] + ["app.geeg.farm.FarmSmokeTest#seededFailure"]
+
+    def install(self, ph, apk, test_apk):
+        self.calls.append(("install", ph["id"], time.time()))
+
+    def uninstall(self, ph):
+        self.calls.append(("uninstall", ph["id"]))
+
+    def list_tests(self, ph):
+        return list(self.TESTS)
+
+    def run_android(self, ph, tests, token, timeout):
+        self.calls.append(("android", ph["id"], tuple(tests)))
+        if ph["id"] in self.drop:
+            return ""
+        return raw(tests, fail={"app.geeg.farm.FarmSmokeTest#seededFailure"} if self.instr == BAD_INSTR else set(),
+                   skip={"app.geeg.farm.FarmSmokeTest#t3"})
+
+
+def raw(tests, fail=(), skip=()):
+    out = []
+    for t in tests:
+        c, m = t.split("#")
+        head = f"INSTRUMENTATION_STATUS: class={c}\nINSTRUMENTATION_STATUS: test={m}\n"
+        code = -2 if t in fail else -4 if t in skip else 0
+        out.append(head + "INSTRUMENTATION_STATUS_CODE: 1\n" + head + f"INSTRUMENTATION_STATUS_CODE: {code}\n")
+    return "".join(out) + "INSTRUMENTATION_RESULT: stream=\nINSTRUMENTATION_CODE: -1\n"
+
+
+def mkapk(path, files):
+    import zipfile
+    with zipfile.ZipFile(path, "w") as z:
+        for k, v in files.items():
+            z.writestr(k, v)
 
 
 def phone(i, **kw):
@@ -55,8 +86,8 @@ class FarmTest(unittest.TestCase):
         (self.tree / "laptop").mkdir(parents=True)
         self.apk = Path(self.tmp.name) / "app.apk"
         self.tapk = Path(self.tmp.name) / "test.apk"
-        self.apk.write_bytes(b"made-up app")
-        self.tapk.write_bytes(b"made-up tests")
+        mkapk(self.apk, {"assets/farm/cases.jsonl": '{"id": "t1", "say": "what is the test garage code?"}\n'})
+        mkapk(self.tapk, {"classes.dex": "made-up tests"})
         self.files = [f"test_{c}.py" for c in "abcdefghij"]
         self.laptop_runs = []
 
@@ -68,7 +99,7 @@ class FarmTest(unittest.TestCase):
         return py_lines(files)
 
     def go(self, fake, **kw):
-        return tf.run("c0ffee" * 6 + "abcd", self.tree, fake, str(self.apk), str(self.tapk), shard_timeout=60,
+        return tf.run("c0ffee" * 6 + "abcd", self.tree, fake, str(self.apk), str(self.tapk), shard_timeout=60, pause=0,
                       laptop_rerun=self.laptop, python_files=self.files, farm=self.farm, **kw)
 
     def test_split_even_and_complete(self):
@@ -94,7 +125,12 @@ class FarmTest(unittest.TestCase):
         self.assertNotIn("P9", [c[1] for c in fake.calls])               # never the N30
         ran = sorted(f for c in fake.calls if c[0] == "python" for f in c[2])
         self.assertEqual(ran, sorted(self.files))                         # every file once
-        self.assertTrue(all(c[3] == 8 for c in fake.calls if c[0] == "android"))
+        ran = [t for c in fake.calls if c[0] == "android" for t in c[2]]
+        self.assertEqual(sorted(ran), sorted(FakePhones.TESTS))           # every test once, split by class list
+        inst = [c for c in fake.calls if c[0] == "install"]
+        self.assertEqual(len(inst), 8)
+        self.assertEqual(len([c for c in fake.calls if c[0] == "uninstall"]), 8)
+        self.assertIn("app.geeg.farm.FarmSmokeTest#t3", sum((s["skipped"] for s in rep["shards"]), []))
         saved = json.loads((self.farm / "latest.json").read_text())
         self.assertEqual(saved["commit"], rep["commit"])
         self.assertEqual(saved["apk_sha256"]["app"], tf.sha256(self.apk))
@@ -131,6 +167,62 @@ class FarmTest(unittest.TestCase):
             tf.gate.__defaults__ = (None, None, old)
         fake = FakePhones([phone(i) for i in range(1, 4)], bad={"test_c.py"})
         self.assertFalse(self.go(fake)["green"])
+
+    def test_apk_with_a_seed_file_or_personal_text_is_never_installed(self):
+        for files in ({"assets/mind-seed.tsv": "fact\tmade-up"},
+                      {"assets/starter.json": '{"note": "cfg likes answers short"}'}):
+            mkapk(self.apk, files)
+            fake = FakePhones([phone(1), phone(2)])
+            rep = self.go(fake)
+            self.assertFalse(rep["green"])
+            self.assertTrue(rep["refused"])
+            self.assertEqual([c for c in fake.calls if c[0] == "install"], [])       # nothing reached a phone
+            self.assertFalse(tf.gate(rep["commit"], farm=self.farm)[0])
+
+    def test_installs_go_one_phone_at_a_time(self):
+        fake = FakePhones([phone(i) for i in range(1, 4)])
+        tf.run("ab" * 20, self.tree, fake, str(self.apk), str(self.tapk), shard_timeout=60, pause=0.2,
+               laptop_rerun=self.laptop, python_files=[], farm=self.farm)
+        ts = [c[2] for c in fake.calls if c[0] == "install"]
+        self.assertTrue(all(b - a >= 0.19 for a, b in zip(ts, ts[1:])))
+
+    def test_gate_needs_android_tests_and_the_app_hash(self):
+        r = tf.report("d" * 40, [tf.Shard(0, "python", green=True, tests=3)], 0, {"app": "x", "test": "y"}, None)
+        tf.write_report(r, self.farm)
+        self.assertEqual(tf.gate("d" * 40, farm=self.farm), (False, "no android tests ran"))
+        r = tf.report("e" * 40, [tf.Shard(0, "android", green=True, tests=3)], 0, {"app": None, "test": "y"}, None)
+        tf.write_report(r, self.farm)
+        self.assertEqual(tf.gate("e" * 40, farm=self.farm), (False, "report has no app APK hash"))
+
+    def test_pulled_case_results_that_name_the_owner_are_dropped(self):
+        out = Path(self.tmp.name) / "res"
+        dropped = tf.keep_results("P1", ['{"id": "r1", "got": "Test shelves are 40 cm deep"}',
+                                         '{"id": "r2", "got": "cfg likes answers short"}'], out)
+        self.assertEqual(dropped, 1)
+        text = next(out.glob("*/P1.jsonl")).read_text()
+        self.assertIn("r1", text)
+        self.assertNotIn("r2", text)
+
+    def test_raw_output_counts_skips_and_failures(self):
+        out = raw(["a.B#x", "a.B#y", "a.B#z"], fail={"a.B#y"}, skip={"a.B#z"})
+        self.assertEqual(tf.parse_raw(out), (False, 2, ["a.B#y"], ["a.B#z"]))
+        listing = raw(["a.B#x", "a.C#y"])
+        self.assertEqual(tf.listed_tests(listing), ["a.B#x", "a.C#y"])
+
+    def test_heavy_lock_is_reentrant_and_respects_a_waiter(self):
+        import heavylock as hl
+        old = hl.LOCK, hl.WAIT
+        hl.LOCK, hl.WAIT = Path(self.tmp.name) / "heavy.lock", Path(self.tmp.name) / "heavy.wait"
+        try:
+            with hl.heavy("outer", log=lambda m: None):
+                with hl.heavy("inner rerun", wait_s=0.01, log=lambda m: None):
+                    self.assertTrue(hl.LOCK.exists())
+            self.assertFalse(hl.LOCK.exists())
+            hl.WAIT.write_text(json.dumps({"who": "laptop-thread", "what": "x", "at": time.time()}))
+            self.assertTrue(hl.others_waiting("swarm-thread"))
+            self.assertFalse(hl.others_waiting("laptop-thread"))
+        finally:
+            hl.LOCK, hl.WAIT = old
 
     def test_gate_refuses_a_different_apk_and_a_missing_report(self):
         rep = self.go(FakePhones([phone(1)]))
