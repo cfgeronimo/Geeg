@@ -72,7 +72,15 @@ class WakeWordService : Service() {
             return
         }
         val debounce = WakeDebounce()
-        WakeWordSpotter(files).use { spotter ->
+        // A spotter that cannot start must not take Geeg down with it (it did, in a loop, on the N30).
+        val made = try {
+            WakeWordSpotter(files)
+        } catch (e: RuntimeException) {
+            CallLog.problem("wake word: the keyword spotter could not start", e)
+            stopSelf()
+            return
+        }
+        made.use { spotter ->
             val mic = PhoneMic()
             try {
                 mic.start()

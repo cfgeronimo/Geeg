@@ -9,6 +9,10 @@ import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 
 /** Listens for [WakeWord.KEYWORDS] in 16 kHz audio with sherpa-onnx's keyword spotter. */
 class WakeWordSpotter(files: WakeWordFiles, keywords: String = WakeWord.KEYWORDS) : AutoCloseable {
+    init {
+        files.writeKeywords(keywords)
+    }
+
     private val spotter = KeywordSpotter(
         config = KeywordSpotterConfig(
             featConfig = FeatureConfig(sampleRate = 16_000, featureDim = 80),
@@ -21,6 +25,7 @@ class WakeWordSpotter(files: WakeWordFiles, keywords: String = WakeWord.KEYWORDS
                 tokens = files.tokens.path,
                 numThreads = 1,
             ),
+            keywordsFile = files.keywords.path,
         ),
     )
     private val stream: OnlineStream = spotter.createStream(keywords)
