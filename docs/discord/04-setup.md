@@ -19,5 +19,5 @@ python  C:\projects\Geeg-laptop\laptop\swarm\discord_bridge.py docs
 ```
 `setup` makes the **🤖 GEEG** category (private to cfg and the bot) and its channels. It only adds; it never changes other channels, so the PogoBox side is untouched.
 
-## 4. GitHub news in #geeg-dev (optional)
-Channel settings → **Integrations → Webhooks → New Webhook** in #geeg-dev, copy its URL, then on GitHub: **[repo settings → Webhooks](https://github.com/cfgeronimo/geeg/settings/hooks)** → Add webhook with the URL **plus `/github`** at the end, content type `application/json`, events: pushes and pull requests.
+## 4. GitHub news in <#geeg-dev> (optional)
+Channel settings → **Integrations → Webhooks → New Webhook** in <#geeg-dev>, copy its URL, then on GitHub: **[repo settings → Webhooks](https://github.com/cfgeronimo/geeg/settings/hooks)** → Add webhook with the URL **plus `/github`** at the end, content type `application/json`, events: pushes and pull requests.

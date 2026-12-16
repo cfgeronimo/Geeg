@@ -118,6 +118,19 @@ class Formatting(unittest.TestCase):
         self.assertTrue(all(len(m) <= 2000 for m in msgs))
         self.assertIn("Source on GitHub", msgs[-1])
 
+    def test_doc_cards_fit_and_keep_fences(self):
+        md = "# T\nintro\n## A\n" + "\n".join("line %d %s" % (i, "w" * 70) for i in range(120)) + "\n## B\n```\n" + \
+             "\n".join("c%d %s" % (i, "z" * 70) for i in range(80)) + "\n```\n| x | y |\n|---|---|\n| 1 | 2 |"
+        msgs = d.doc_cards(md, "https://example.org/src")
+        for m in msgs:
+            self.assertLessEqual(len(m), 10)
+            self.assertLessEqual(sum(len(c.get("title", "")) + len(c.get("description", "")) for c in m), 6000)
+            for c in m:
+                self.assertLessEqual(len(c.get("description", "")), 4096)
+                self.assertEqual(c.get("description", "").count("```") % 2, 0)
+        self.assertEqual(msgs[0][0]["url"], "https://example.org/src")
+        self.assertIn("Source on GitHub", msgs[-1][-1]["description"])
+
     def test_docs_long_code_block_stays_closed(self):
         md = "```\n" + "\n".join("code line %d %s" % (i, "z" * 60) for i in range(80)) + "\n```"
         msgs = d.doc_messages(md)
@@ -160,7 +173,7 @@ class FakeDiscord:
     """Discord's REST API in memory: guild channels, messages, pins, and a 429 once."""
 
     def __init__(self):
-        self.channels, self.messages, self.calls, self.n, self.limited = [], {}, [], 100, False
+        self.channels, self.messages, self.calls, self.n, self.limited, self.threads = [], {}, [], 100, False, []
 
     def nid(self):
         self.n += 1
@@ -184,6 +197,18 @@ class FakeDiscord:
             else:
                 out = dict(body, id=self.nid())
                 self.channels.append(out)
+        elif p[0] == "channels" and len(p) == 2:
+            if method == "DELETE":
+                self.channels = [c for c in self.channels if c["id"] != p[1]]
+                return 200, {}, b"{}"
+            c = next(c for c in self.channels if c["id"] == p[1])
+            c.update(body or {})
+            out = c
+        elif p[0] == "channels" and p[2] == "threads":
+            tid = self.nid()
+            out = {"id": tid, "name": body["name"], "parent_id": p[1], "type": 11}
+            self.threads.append(out)
+            self.messages[tid] = [dict(body["message"], id=tid, author={"id": "999", "bot": True})]
         elif p[0] == "channels" and p[2] == "messages":
             msgs = self.messages.setdefault(p[1], [])
             if method == "POST" and len(p) == 3:
@@ -207,6 +232,9 @@ class FakeDiscord:
 
     def say(self, chan, text, author="42"):
         self.messages.setdefault(chan, []).append({"id": self.nid(), "content": text, "author": {"id": author}})
+
+    def thread(self, name_part):
+        return next(t["id"] for t in self.threads if name_part in t["name"])
 
     def posted(self, chan):
         return [m for m in self.messages.get(chan, []) if (m.get("author") or {}).get("bot")]
@@ -244,14 +272,40 @@ class BridgeTest(unittest.TestCase):
         cat = next(c for c in self.dc.channels if c["type"] == 4)
         self.assertEqual(cat["permission_overwrites"][0], {"id": "1", "type": 0, "deny": "1024", "allow": "0"})
         self.assertIn("42", [o["id"] for o in cat["permission_overwrites"]])
-        names = {c["name"] for c in self.dc.channels}
-        for n in ("geeg-status", "laptop-console", "steer", "device-n30", "batch-reports", "geeg-docs", "geeg-dev"):
-            self.assertIn(n, names)
+        names = {c["name"]: c["type"] for c in self.dc.channels}
+        for key, (n, typ, _) in d.LAYOUT.items():
+            self.assertEqual(names.get(n), typ, n)
+        threads_ = [t["name"] for t in self.dc.threads]
+        self.assertIn("📱 N30 · Geeg's phone", threads_)
         for w in self.ids:
-            self.assertIn(f"device-{w.lower()}", names)
+            self.assertTrue(any(w in t for t in threads_), w)
+        before_threads = len(self.dc.threads)
         before = len(self.dc.channels)
         self.assertEqual(self.b.setup(self.ids)["made"], [])
         self.assertEqual(len(self.dc.channels), before)
+        self.assertEqual(len(self.dc.threads), before_threads)
+
+    def test_first_layout_moves_over_without_losing_cfgs_channels(self):
+        cat = self.b.state["category"]
+        old = {}
+        for n in ("geeg-status", "device-p1", "geeg-docs"):
+            c = {"id": self.dc.nid(), "name": n, "type": 0, "parent_id": cat}
+            self.dc.channels.append(c)
+            old[n] = c["id"]
+        keep = {"id": self.dc.nid(), "name": "device-p5", "type": 0, "parent_id": cat}      # not the bridge's: kept
+        self.dc.channels.append(keep)
+        other = {"id": self.dc.nid(), "name": "general", "type": 0, "parent_id": None}
+        self.dc.channels.append(other)
+        self.b.state = {"channels": {"geeg-status": old["geeg-status"], "device-p1": old["device-p1"], "geeg-docs": old["geeg-docs"]},
+                        "category": cat}
+        self.dc.channels = [c for c in self.dc.channels if c["name"] != "📊・status"]
+        r = self.b.setup(self.ids)
+        self.assertIn("📊・status", r["renamed"])      # the old status channel is renamed, keeping its id
+        self.assertEqual(self.b.ch("geeg-status"), old["geeg-status"])
+        self.assertEqual(sorted(r["removed"]), ["device-p1", "geeg-docs"])
+        ids = [c["id"] for c in self.dc.channels]
+        self.assertIn(keep["id"], ids)
+        self.assertIn(other["id"], ids)
 
     def test_panel_posts_then_edits(self):
         (self.root / "crash_trace.csv").write_text("time,gpu_c\n" + "x\n" * 0 + ",".join(ROW.get(k, "") for k in
@@ -271,18 +325,19 @@ class BridgeTest(unittest.TestCase):
         feed.add("P1", {"source": "farm", "kind": "start", "run": "r1", "of": 2})
         (self.root / "crash_events.log").write_text("2026-12-16 04:00:00 service start\n", encoding="utf-8")
         self.b.logs()      # first run: cursors set, the past not posted
-        self.assertEqual(self.dc.posted(self.b.ch("device-p1")), [])
+        p1t = self.dc.thread("P1")
+        self.assertEqual(len(self.dc.posted(p1t)), 1)      # only the thread's first card
         self.assertEqual(self.dc.posted(self.b.ch("laptop-console")), [])
         feed.add("P1", {"source": "eval", "kind": "answer", "case": "chat-1", "ok": True, "text": "ok answer"})
         with open(self.root / "crash_events.log", "a", encoding="utf-8") as f:
             f.write("2026-12-16 04:00:05 request n30 CHAT: hi\n")
         self.b.logs()
-        p1 = self.dc.posted(self.b.ch("device-p1"))
-        self.assertEqual(len(p1), 1)
-        self.assertIn("chat-1", p1[0]["content"])
+        p1 = self.dc.posted(p1t)
+        self.assertEqual(len(p1), 2)
+        self.assertIn("chat-1", p1[1]["content"])
         self.assertIn("request n30", self.dc.posted(self.b.ch("laptop-console"))[0]["content"])
         self.b.logs()
-        self.assertEqual(len(self.dc.posted(self.b.ch("device-p1"))), 1)      # nothing twice
+        self.assertEqual(len(self.dc.posted(p1t)), 2)      # nothing twice
 
     def test_steer_only_cfg_and_confirm(self):
         chan = self.b.ch("steer")
@@ -334,6 +389,16 @@ class BridgeTest(unittest.TestCase):
         self.assertIn("Geeg is on it", self.dc.posted(chan)[0]["content"])
         self.assertIn("discord", a.LIVE_SOURCES)      # cfg's own words: live, not background work
 
+    def test_organize_moves_and_never_deletes(self):
+        old = {"id": self.dc.nid(), "name": "pogo-chat", "type": 0, "parent_id": None}
+        self.dc.channels.append(old)
+        n = len(self.dc.channels)
+        r = self.b.organize({"📦 POGOBOX": ["pogo-chat", "nope"]})
+        self.assertEqual((r["made"], r["moved"], r["missing"]), (["📦 POGOBOX"], ["pogo-chat → 📦 POGOBOX"], ["nope"]))
+        self.assertEqual(len(self.dc.channels), n + 1)
+        self.assertIsNotNone(old["parent_id"])
+        self.assertTrue(any(c["name"] == "pogo-chat" for c in self.b.server_map()))
+
     def test_rate_limit_is_waited_out(self):
         self.dc.limited = True
         self.b.dc.post(self.b.ch("geeg-dev"), "hello")
@@ -345,21 +410,23 @@ class BridgeTest(unittest.TestCase):
         (out / "report-batch2.md").write_text("# Batch 2\n**Ran** 8 phones\n**Problems** none", encoding="utf-8")
         (out / "dev-pr7.md").write_text("PR 7 opened: Discord hub", encoding="utf-8")
         self.assertEqual(self.b.drain_outbox(), 2)
-        self.assertEqual(self.dc.posted(self.b.ch("batch-reports"))[0]["embeds"][0]["title"], "🧪 Batch 2")
-        self.assertIn("PR 7", self.dc.posted(self.b.ch("geeg-dev"))[0]["content"])
+        rep = self.dc.posted(self.dc.thread("Batch 2"))[0]
+        self.assertEqual(rep["embeds"][0]["title"], "🧪 Batch 2")
+        self.assertIn("PR 7", self.dc.posted(self.b.ch("geeg-dev"))[0]["embeds"][0]["description"])
         self.assertTrue((out / "sent").is_dir())
         docs = self.root / "docs"
         docs.mkdir()
-        (docs / "01-a.md").write_text("# A\nhello <#steer>\n```\ncode\n```", encoding="utf-8")
-        self.assertEqual(self.b.docs(docs), {"01-a.md": "posted 1"})
-        (docs / "01-a.md").write_text("# A\nhello again", encoding="utf-8")
-        self.assertEqual(self.b.docs(docs), {"01-a.md": "edited"})
-        self.assertIn("hello again", self.dc.posted(self.b.ch("geeg-docs"))[0]["content"])
-        (docs / "01-a.md").write_text("# A\nhello <#steer>\n```\ncode\n```", encoding="utf-8")
-        self.b.docs(docs)
-        body = self.dc.posted(self.b.ch("geeg-docs"))[0]["content"]
-        self.assertIn(f"<#{self.b.ch('steer')}>", body)
-        self.assertIn("```\ncode\n```", body)
+        (docs / "01-welcome.md").write_text("# Start\nsee <#steer>", encoding="utf-8")
+        (docs / "02-a.md").write_text("# A\nhello <#steer>\n## One\n```\ncode\n```\n## Two\ntext", encoding="utf-8")
+        self.assertEqual(self.b.docs(docs), {"01-welcome.md": "posted 1", "02-a.md": "posted 1"})
+        start = self.dc.posted(self.b.ch("start-here"))[0]["embeds"][0]
+        self.assertIn(f"<#{self.b.ch('steer')}>", start["description"])
+        cards = self.dc.posted(self.dc.thread("A"))[0]["embeds"]
+        self.assertEqual([c.get("title") for c in cards], ["A", "▸ One", "▸ Two"])
+        self.assertIn("```\ncode\n```", cards[1]["description"])
+        (docs / "02-a.md").write_text("# A\nhello again\n## One\nx\n## Two\ny", encoding="utf-8")
+        self.assertEqual(self.b.docs(docs)["02-a.md"], "edited")
+        self.assertIn("hello again", self.dc.posted(self.dc.thread("A"))[0]["embeds"][0]["description"])
 
 
 class StartsWithTheService(unittest.TestCase):

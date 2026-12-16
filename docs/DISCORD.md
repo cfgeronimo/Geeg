@@ -9,10 +9,13 @@ a small standard-library process on the laptop next to the laptop app. Tests: `l
 - The PogoBox bot needs no change. Nothing in Geeg calls it, and Geeg does not use its token.
 - The bridge only talks **out** (to discord.com and to the laptop app on 127.0.0.1:8770). No port is opened at home.
 
-## Channels
+## Channels (layout 2, cfg 12:32Z: the category is Geeg's own "server"; forums with one thread per device, doc and report; docs as cards)
+Names in Discord: 👋・start-here, 📊・status, 🖥️・laptop-console, 🧭・steer, 📱・devices (forum), 📚・docs (forum), 🧪・batch-reports (forum), 🛠️・dev-log.
+`map` prints the whole server read-only; `organize [layout.json]` makes categories and moves channels into them, never deleting (C:\Geeg\discord_layout.json: {"category": ["channel", ...]}).
+
 | Channel | What it gets | How often |
 |---|---|---|
-| #geeg-status | 2 pinned cards edited in place: laptop health (from `C:\Geeg\crash_trace.csv`) and the device board (`GET /devices`) | 15 s |
+| 📊・status | 2 pinned cards edited in place: laptop health (from `C:\Geeg\crash_trace.csv`) and the device board (`GET /devices`) | 15 s |
 | #laptop-console | new lines of `C:\Geeg\crash_events.log`, coloured (```ansi) | 10 s |
 | #device-n30 | `GET /hub/log?source=n30` once each request has ended: route, kind, worker, seconds, ok. Text hidden unless `show_n30_text` | 10 s |
 | #device-l1, #device-p1..p8 | `GET /devices/<id>/log` (task state changes) and `GET /devices/<id>/feed` (test farm, eval, bake lines) | 10 s |

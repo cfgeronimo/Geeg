@@ -4,13 +4,14 @@
 > 📦 Code: **[cfgeronimo/geeg](https://github.com/cfgeronimo/geeg)** (private)
 > 🧭 Laptop app and swarm code: **[laptop/swarm](https://github.com/cfgeronimo/geeg/tree/claude/project-thread-5m2v38/laptop/swarm)**
 
-## 🗺️ The channels
+## 🗺️ Where everything lives
 - <#geeg-status> · a live card of the laptop's health and a board of every device, edited in place every 15 s
 - <#laptop-console> · the laptop's event log as it happens
-- <#steer> · talk to Geeg or steer a device from here (type `help`)
-- <#batch-reports> · each test batch's report
+- <#steer> · talk to Geeg or steer a device (type `help`)
+- <#devices> · one thread per device: N30, L1 and P1 to P8
+- <#docs> · one thread per doc, as cards
+- <#reports> · one thread per test batch report
 - <#geeg-dev> · pull requests, commits and build news
-- **device-…** · one log per device: `device-n30`, `device-l1`, `device-p1` … `device-p8`
 
 ## 🎨 How to read the logs
 ```ansi

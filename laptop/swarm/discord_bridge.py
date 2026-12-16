@@ -59,14 +59,22 @@ HOT_GPU_C, WARM_GPU_C = 85, 75
 GREEN, YELLOW, RED, BLUE, GREY = 0x3BA55C, 0xFAA61A, 0xED4245, 0x5865F2, 0x747F8D
 
 CATEGORY = "🤖 GEEG"
-FIXED = [("geeg-status", "Live: the laptop's health and every device, edited in place every 15 s."),
-         ("laptop-console", "The laptop's event log as it happens."),
-         ("steer", "Steer Geeg and the devices. Type `help`. Only cfg's account is obeyed."),
-         ("batch-reports", "Test batch reports."),
-         ("geeg-dev", "Pull requests, commits and build news for cfgeronimo/geeg."),
-         ("geeg-docs", "Geeg's docs, formatted for Discord, with links to GitHub."),
-         ("device-n30", "The N30 (Geeg's main phone): what it handed the laptop and how it went.")]
-DEVICE_TOPIC = "{id}: its tasks and test lines as they happen."
+TEXT, FORUM = 0, 15
+# key -> (name shown in Discord, type, topic). The category is Geeg's own "server": start here, live status, console,
+# steering, and three forums whose posts are threads: one per device, one per doc, one per batch report.
+LAYOUT = {
+    "start-here": ("👋・start-here", TEXT, "What Geeg is, where everything lives, and how to read it."),
+    "geeg-status": ("📊・status", TEXT, "Live: the laptop's health and every device, edited in place every 15 s."),
+    "laptop-console": ("🖥️・laptop-console", TEXT, "The laptop's event log as it happens."),
+    "steer": ("🧭・steer", TEXT, "Steer Geeg and the devices. Type `help`. Only cfg's account is obeyed."),
+    "devices": ("📱・devices", FORUM, "One thread per device: its tasks, test-farm and eval lines as they happen."),
+    "docs": ("📚・docs", FORUM, "Geeg's docs as cards, one thread per doc, with links to GitHub."),
+    "reports": ("🧪・batch-reports", FORUM, "One thread per test batch report."),
+    "geeg-dev": ("🛠️・dev-log", TEXT, "Pull requests, commits and build news for cfgeronimo/geeg."),
+}
+OLD_NAMES = {"geeg-status": "geeg-status", "laptop-console": "laptop-console", "steer": "steer", "geeg-dev": "geeg-dev"}
+OBSOLETE = re.compile(r"^(device-[a-z0-9]+|geeg-docs|batch-reports)$")      # text channels of the first layout (Dec 16)
+DEVICE_TITLE = {"N30": "📱 N30 · Geeg's phone", "L1": "💻 L1 · the laptop model"}
 
 # the N30's tier C rule (triage.CONFIRM): a command that does one of these asks first
 RISKY = re.compile(r"(^|[.;!?]\s*|\b(and|then|please|can you|could you|go ahead and)\s+)"
@@ -336,6 +344,97 @@ def report_embeds(md: str, title: str | None = None, link: str | None = None) ->
     return embeds
 
 
+PALETTE = [0x5865F2, 0x57F287, 0xFEE75C, 0xEB459E, 0x5DF2D6, 0xC06CFF, 0xFAA61A]
+SECTION_ICON = re.compile(r"^\W")
+
+
+def _prep(md: str, branch: str) -> str:
+    """Repo links to GitHub links; pipe tables to aligned code blocks (Discord draws no tables)."""
+    md = re.sub(r"\]\((?!https?://|#|<)([^)]+)\)", lambda m: f"]({REPO}/blob/{branch}/{m.group(1).lstrip('./')})", md)
+    out, table = [], []
+    for ln in md.splitlines() + [""]:
+        if re.match(r"^\s*\|.*\|\s*$", ln):
+            if not re.match(r"^\s*\|[\s:|-]+\|\s*$", ln):
+                table.append([c.strip() for c in ln.strip().strip("|").split("|")])
+            continue
+        if table:
+            widths = [max(len(r[i]) if i < len(r) else 0 for r in table) for i in range(max(len(r) for r in table))]
+            out.append("```")
+            for j, r in enumerate(table):
+                out.append("  ".join((r[i] if i < len(r) else "").ljust(widths[i]) for i in range(len(widths))).rstrip())
+                if j == 0:
+                    out.append("  ".join("─" * w for w in widths))
+            out.append("```")
+            table = []
+        out.append(ln)
+    return "\n".join(out).strip()
+
+
+def _pieces(text: str, size: int) -> list[str]:
+    """Text cut on line breaks into pieces of at most `size`, with ``` fences closed and reopened across cuts."""
+    out, cur, fence = [], "", False
+    for ln in text.splitlines():
+        while len(ln) > size - 8:
+            ln, rest = ln[: size - 8], ln[size - 8:]
+            text_rest = rest
+            out.append((cur + "\n" + ln).strip("\n") + ("\n```" if fence else ""))
+            cur, ln = ("```" if fence else ""), text_rest
+        if len(cur) + len(ln) + 5 > size:
+            out.append(cur + ("\n```" if fence else ""))
+            cur = "```" if fence else ""
+        cur = f"{cur}\n{ln}" if cur else ln
+        if ln.strip().startswith("```"):
+            fence = not fence
+    if cur.strip() and cur.strip() != "```":
+        out.append(cur + ("\n```" if fence else ""))
+    return [p.strip("\n") for p in out if p.strip()]
+
+
+def doc_cards(md: str, source: str | None = None, branch: str = "main") -> list[list[dict]]:
+    """A doc as cards: the H1 and its intro lead, each ## section is its own coloured card, a GitHub link closes it.
+    Returns messages, each a list of embeds that fits Discord's limits (10 embeds, 6,000 characters)."""
+    md = _prep(md, branch)
+    title, intro, sections = "", [], []
+    for ln in md.splitlines():
+        if not title and ln.startswith("# "):
+            title = ln[2:].strip()
+        elif ln.startswith("## "):
+            sections.append([ln[3:].strip(), []])
+        elif sections:
+            sections[-1][1].append(ln)
+        else:
+            intro.append(ln)
+    cards = []
+    lead = "\n".join(intro).strip()
+    for i, piece in enumerate(_pieces(lead, 4000) or [""]):
+        c = {"color": PALETTE[0], "description": piece} if piece else {"color": PALETTE[0]}
+        if i == 0:
+            c["title"] = (title or "Geeg")[:256]
+            if source:
+                c["url"] = source
+        cards.append(c)
+    for n, (head, body) in enumerate(sections, 1):
+        for i, piece in enumerate(_pieces("\n".join(body).strip(), 4000) or ["—"]):
+            c = {"color": PALETTE[n % len(PALETTE)], "description": piece}
+            if i == 0:
+                c["title"] = (head if SECTION_ICON.match(head) else f"▸ {head}")[:256]
+            cards.append(c)
+    if source:
+        cards[-1] = dict(cards[-1], footer={"text": "📎 Source on GitHub · open the title link"})
+        cards[-1]["description"] = (cards[-1].get("description", "") + f"\n\n[📎 Source on GitHub]({source})")[:4096]
+    msgs, cur, size = [], [], 0
+    for c in cards:
+        n = len(c.get("title", "")) + len(c.get("description", "")) + 40
+        if cur and (len(cur) >= 10 or size + n > 5800):
+            msgs.append(cur)
+            cur, size = [], 0
+        cur.append(c)
+        size += n
+    if cur:
+        msgs.append(cur)
+    return msgs
+
+
 def doc_messages(md: str, source: str | None = None, branch: str = "main") -> list[str]:
     """Markdown cut into Discord messages: tables become code blocks, repo links become GitHub links, a source line ends it."""
     md = re.sub(r"\]\((?!https?://|#)([^)]+)\)", lambda m: f"]({REPO}/blob/{branch}/{m.group(1).lstrip('./')})", md)
@@ -603,7 +702,7 @@ class Bridge:
     # ---------- setup: one category and its channels, only added, never edits others
     def setup(self, device_ids: list[str]) -> dict:
         guild = str(self.cfg["guild_id"])
-        have = {c["name"]: c for c in self.dc.call("GET", f"/guilds/{guild}/channels") or []}
+        have = {c["id"]: c for c in self.dc.call("GET", f"/guilds/{guild}/channels") or []}
         meu = self.dc.call("GET", "/users/@me") or {}
         me = meu.get("id")
         icon = HERE / "geeg-bot.png"
@@ -621,19 +720,88 @@ class Bridge:
         cat = next((c for c in have.values() if c.get("type") == 4 and c["name"].lower() == CATEGORY.lower()), None) or \
             self.dc.call("POST", f"/guilds/{guild}/channels", {"name": CATEGORY, "type": 4, "permission_overwrites": over})
         chans = dict(self.state.get("channels") or {})
-        made = []
-        wanted = FIXED + [(f"device-{d.lower()}", DEVICE_TOPIC.format(id=d)) for d in device_ids if d.upper() != "N30"]
-        for name, topic in wanted:
-            c = have.get(name) if (have.get(name) or {}).get("parent_id") == cat["id"] else None
-            if c is None and chans.get(name):
-                c = next((x for x in have.values() if x["id"] == chans[name]), None)
+        self.state.setdefault("made", [])
+        if not self.state.get("layout"):      # the first layout kept no list of what it made: its channels were all the bridge's
+            self.state["made"] += [v for k, v in chans.items() if OBSOLETE.match(k)]
+        self.state["layout"] = 2
+        byid = {c["id"]: c for c in have.values()}
+        made, renamed, removed = [], [], []
+        for key, (name, typ, topic) in LAYOUT.items():
+            c = byid.get(chans.get(key) or "")
+            if c is None:      # already there by its name in this category (or the first layout's name), else made
+                c = next((x for x in have.values() if x.get("parent_id") == cat["id"] and x["name"] in (name, OLD_NAMES.get(key))
+                          and x.get("type") == typ), None)
+            if c is not None and c.get("type") != typ:
+                c = None
             if c is None:
-                c = self.dc.call("POST", f"/guilds/{guild}/channels", {"name": name, "type": 0, "topic": topic, "parent_id": cat["id"]})
+                body = {"name": name, "type": typ, "topic": topic, "parent_id": cat["id"]}
+                if typ == FORUM:
+                    body["default_auto_archive_duration"] = 10080
+                c = self.dc.call("POST", f"/guilds/{guild}/channels", body)
                 made.append(name)
-            chans[name] = c["id"]
+                self.state.setdefault("made", []).append(c["id"])
+            elif c["name"] != name:
+                self.dc.call("PATCH", f"/channels/{c['id']}", {"name": name, "topic": topic})
+                renamed.append(name)
+            chans[key] = c["id"]
+        # the first layout's per-device text channels: removed only when the bridge made them and they are still empty
+        for x in list(have.values()):
+            if x.get("parent_id") == cat["id"] and x.get("type") == TEXT and OBSOLETE.match(x["name"]):
+                mine = x["id"] in (self.state.get("made") or [])
+                if mine and not (self.dc.call("GET", f"/channels/{x['id']}/messages?limit=1") or []):
+                    self.dc.call("DELETE", f"/channels/{x['id']}")
+                    removed.append(x["name"])
+        chans = {k: v for k, v in chans.items() if k in LAYOUT}
         self.state.update(channels=chans, category=cat["id"])
         self.save()
-        return {"category": cat["id"], "made": made, "channels": len(chans)}
+        for wid in ["N30"] + [w for w in device_ids if w.upper() != "N30"]:
+            self.thread_for(f"dev:{wid}", "devices", DEVICE_TITLE.get(wid.upper(), f"🐝 {wid} · worker phone"),
+                            [{"title": DEVICE_TITLE.get(wid.upper(), f"🐝 {wid} · worker phone"), "color": BLUE,
+                              "description": f"Everything **{wid}** does lands in this thread: task changes, test-farm and eval lines."
+                              + ("\nThe N30 shows where each request went, never what was asked." if wid.upper() == "N30" else "")}])
+        return {"category": cat["id"], "made": made, "renamed": renamed, "removed": removed, "channels": len(chans)}
+
+    def server_map(self) -> list[dict]:
+        """Every channel of the server: name, type, category. Read only."""
+        chans = self.dc.call("GET", f"/guilds/{self.cfg['guild_id']}/channels") or []
+        cats = {c["id"]: c["name"] for c in chans if c.get("type") == 4}
+        return [{"name": c["name"], "type": c.get("type"), "category": cats.get(c.get("parent_id") or ""), "id": c["id"]}
+                for c in sorted(chans, key=lambda c: (cats.get(c.get("parent_id") or "", ""), c.get("position", 0)))]
+
+    def organize(self, plan: dict) -> dict:
+        """cfg's server as one category per development: plan = {"📦 POGOBOX": ["channel", ...], ...}. Makes a missing
+        category and moves the named channels into it. Never deletes, renames or changes anything else."""
+        guild = str(self.cfg["guild_id"])
+        chans = self.dc.call("GET", f"/guilds/{guild}/channels") or []
+        cats = {c["name"]: c for c in chans if c.get("type") == 4}
+        moved, made, missing = [], [], []
+        for cat_name, names in plan.items():
+            cat = cats.get(cat_name)
+            if cat is None:
+                cat = cats[cat_name] = self.dc.call("POST", f"/guilds/{guild}/channels", {"name": cat_name, "type": 4})
+                made.append(cat_name)
+            for n in names:
+                c = next((x for x in chans if x["name"] == n and x.get("type") != 4), None)
+                if c is None:
+                    missing.append(n)
+                elif c.get("parent_id") != cat["id"]:
+                    self.dc.call("PATCH", f"/channels/{c['id']}", {"parent_id": cat["id"], "lock_permissions": False})
+                    moved.append(f"{n} → {cat_name}")
+        return {"made": made, "moved": moved, "missing": missing}
+
+    def thread_for(self, key: str, forum: str, title: str, first: list[dict] | None = None) -> str | None:
+        """A forum post (a thread) kept by key: made once with a first card, found again by its id after that."""
+        threads_ = self.state.setdefault("threads", {})
+        if threads_.get(key):
+            return threads_[key]
+        chan = self.ch(forum)
+        if not chan:
+            return None
+        msg = {"embeds": first or [{"title": title, "color": BLUE}], "allowed_mentions": {"parse": []}}
+        t = self.dc.call("POST", f"/channels/{chan}/threads", {"name": title[:100], "auto_archive_duration": 10080, "message": msg})
+        threads_[key] = t["id"]
+        self.save()
+        return t["id"]
 
     # ---------- the live panel: two messages edited in place
     def panel(self) -> None:
@@ -695,7 +863,7 @@ class Bridge:
             return sent
         for d in devices:
             wid = str(d.get("id"))
-            chan = self.ch(f"device-{wid.lower()}")
+            chan = self.thread_for(f"dev:{wid}", "devices", DEVICE_TITLE.get(wid.upper(), f"🐝 {wid} · worker phone"))
             if not chan:
                 continue
             fk, lk = f"feed:{wid}", f"log:{wid}"
@@ -712,7 +880,7 @@ class Bridge:
                 cur[fk] = max(r["id"] for r in feed)
             if log:
                 cur[lk] = max(r["at"] for r in log)
-        chan = self.ch("device-n30")
+        chan = self.thread_for("dev:N30", "devices", DEVICE_TITLE["N30"])
         if chan:
             try:
                 rows = (self.app.call("GET", "/hub/log?limit=50&source=n30") or {}).get("rows") or []
@@ -740,21 +908,24 @@ class Bridge:
         return re.sub(r"<#([a-z0-9-]+)>", lambda m: f"<#{chans[m.group(1)]}>" if m.group(1) in chans else f"#{m.group(1)}", md)
 
     def post_file(self, path: Path, channel: str | None = None) -> int:
-        md = path.read_text(encoding="utf-8")
+        md = clean(path.read_text(encoding="utf-8"), 200000, personal_ok=True, fences_ok=True)
         name = path.name.lower()
-        target = channel or ("batch-reports" if name.startswith("report") else "geeg-dev" if name.startswith("dev") else "geeg-docs")
-        chan = self.ch(target)
-        if not chan:
-            raise RuntimeError(f"no #{target} yet: run setup")
-        if target == "batch-reports":
-            embeds = report_embeds(md, None, None)
-            for i in range(0, len(embeds), 10):
-                self.dc.post(chan, None, embeds[i:i + 10])
-            return len(embeds)
-        msgs = doc_messages(self.links(clean(md, 200000, personal_ok=True, fences_ok=True)))
-        for m in msgs:
-            self.dc.post(chan, m)
-        return len(msgs)
+        target = channel or ("reports" if name.startswith("report") else "geeg-dev" if name.startswith("dev") else "docs")
+        if not self.ch(target):
+            raise RuntimeError(f"no {target} channel yet: run setup")
+        title = next((ln.lstrip("#").strip() for ln in md.splitlines() if ln.startswith("# ")), path.stem)
+        packs = [report_embeds(md)[i:i + 10] for i in range(0, len(report_embeds(md)), 10)] if target == "reports" \
+            else doc_cards(self.links(md))
+        if LAYOUT[target][1] == FORUM:      # a new thread in the forum
+            t = self.dc.call("POST", f"/channels/{self.ch(target)}/threads",
+                             {"name": title[:100], "auto_archive_duration": 10080,
+                              "message": {"embeds": packs[0], "allowed_mentions": {"parse": []}}})
+            for p in packs[1:]:
+                self.dc.post(t["id"], None, p)
+        else:
+            for p in packs:
+                self.dc.post(self.ch(target), None, p)
+        return sum(len(p) for p in packs)
 
     def drain_outbox(self) -> int:
         n = 0
@@ -772,29 +943,55 @@ class Bridge:
         return n
 
     def docs(self, folder: Path, branch: str = "main") -> dict:
-        """docs/discord/*.md in #geeg-docs. Edits the posts in place when a doc keeps its number of messages."""
-        chan = self.ch("geeg-docs")
-        if not chan:
-            raise RuntimeError("no #geeg-docs yet: run setup")
-        posted = self.state.setdefault("docs", {})
+        """docs/discord/*.md as cards: 01-welcome* in #start-here (pinned), every other doc its own thread in the docs
+        forum. A doc that keeps its number of messages is edited in place; else its messages are posted again."""
+        if not self.ch("docs") or not self.ch("start-here"):
+            raise RuntimeError("no docs channels yet: run setup")
+        posted = self.state.setdefault("docs2", {})
         out = {}
         for p in sorted(folder.glob("*.md")):
             rel = p.relative_to(HERE.parent.parent).as_posix() if HERE.parent.parent in p.parents else p.name
-            msgs = doc_messages(self.links(clean(p.read_text(encoding="utf-8"), 200000, personal_ok=True, fences_ok=True)),
-                                f"{REPO}/blob/{branch}/{rel}", branch)
-            old = posted.get(p.name) or []
-            if len(old) == len(msgs):
-                for mid, m in zip(old, msgs):
-                    self.dc.edit(chan, mid, m)
+            md = self.links(clean(p.read_text(encoding="utf-8"), 200000, personal_ok=True, fences_ok=True))
+            packs = doc_cards(md, f"{REPO}/blob/{branch}/{rel}", branch)
+            title = packs[0][0].get("title", p.stem)
+            old = posted.get(p.name) or {}
+            welcome = p.name.startswith("01-welcome")
+            if old.get("msgs") and len(old["msgs"]) == len(packs):
+                for mid, pk in zip(old["msgs"], packs):
+                    self.dc.edit(old["chan"], mid, None, pk)
                 out[p.name] = "edited"
                 continue
-            for mid in old:
+            if welcome or not old.get("chan"):
+                for mid in old.get("msgs") or []:
+                    if mid != old.get("chan"):
+                        try:
+                            self.dc.call("DELETE", f"/channels/{old['chan']}/messages/{mid}")
+                        except HttpError:
+                            pass
+            if welcome:
+                chan = self.ch("start-here")
+                ids = [self.dc.post(chan, None, pk)["id"] for pk in packs]
                 try:
-                    self.dc.call("DELETE", f"/channels/{chan}/messages/{mid}")
+                    self.dc.call("PUT", f"/channels/{chan}/pins/{ids[0]}")
                 except HttpError:
                     pass
-            posted[p.name] = [self.dc.post(chan, m)["id"] for m in msgs]
-            out[p.name] = f"posted {len(msgs)}"
+            elif old.get("chan"):      # the doc's thread stays; its first card is edited, the rest posted again
+                chan = old["chan"]
+                self.dc.edit(chan, chan, None, packs[0])
+                for mid in old["msgs"][1:]:
+                    try:
+                        self.dc.call("DELETE", f"/channels/{chan}/messages/{mid}")
+                    except HttpError:
+                        pass
+                ids = [chan] + [self.dc.post(chan, None, pk)["id"] for pk in packs[1:]]
+            else:
+                t = self.dc.call("POST", f"/channels/{self.ch('docs')}/threads",
+                                 {"name": re.sub(r"^\W+", "", title)[:100] or p.stem, "auto_archive_duration": 10080,
+                                  "message": {"embeds": packs[0], "allowed_mentions": {"parse": []}}})
+                chan = t["id"]
+                ids = [chan] + [self.dc.post(chan, None, pk)["id"] for pk in packs[1:]]
+            posted[p.name] = {"chan": chan, "msgs": ids}
+            out[p.name] = f"posted {len(packs)}"
             self.save()
         self.save()
         return out
@@ -874,7 +1071,7 @@ class Bridge:
                 self.app.call("POST", f"/devices/{dev}/steer", {"text": text, "task": doing["task"]})
             except HttpError as e:
                 return self.reply(chan, m, "↩️ " + clean((e.body or {}).get("error") if isinstance(e.body, dict) else str(e), 400, personal_ok=True))
-            return self.reply(chan, m, f"🧭 Note sent to **{dev}**, task #{doing['task']}. It rewrites its answer with it; watch <#{self.ch('device-' + dev.lower()) or chan}>.")
+            return self.reply(chan, m, f"🧭 Note sent to **{dev}**, task #{doing['task']}. It rewrites its answer with it; watch <#{(self.state.get('threads') or {}).get('dev:' + dev) or chan}>.")
         if c == "approve":      # a hand-off Geeg itself held for a yes, and cfg confirmed it
             hid = cmd["hid"]
             self.app.call("POST", f"/tasks/{hid[1:]}/approve", {})
@@ -1029,7 +1226,7 @@ def make(root: Path | None = None) -> Bridge:
 def main(argv=None) -> int:
     import argparse
     ap = argparse.ArgumentParser(description="Geeg on Discord: live panel, device logs, docs, reports, steering.")
-    ap.add_argument("what", choices=["run", "setup", "docs", "post"])
+    ap.add_argument("what", choices=["run", "setup", "docs", "post", "map", "organize"])
     ap.add_argument("file", nargs="?")
     ap.add_argument("channel", nargs="?")
     ap.add_argument("--branch", default=os.environ.get("GEEG_DOCS_BRANCH") or "claude/project-thread-5m2v38",
@@ -1039,6 +1236,11 @@ def main(argv=None) -> int:
     if a.what == "setup":
         ids = [d["id"] for d in b.app.call("GET", "/devices") or []]
         print(b.setup(ids))
+    elif a.what == "map":
+        for c in b.server_map():
+            print(c["type"], repr(c["category"]), repr(c["name"]))
+    elif a.what == "organize":      # C:\\Geeg\\discord_layout.json: {"category": ["channel", ...]}
+        print(b.organize(load_json(Path(a.file) if a.file else ROOT / "discord_layout.json", {})))
     elif a.what == "docs":
         print(b.docs(HERE.parent.parent / "docs" / "discord", a.branch))
     elif a.what == "post":

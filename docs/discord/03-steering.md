@@ -1,5 +1,5 @@
 # 🧭 Steering from Discord
-Everything happens in **#steer**. Only cfg's own Discord account is obeyed; everyone else is ignored.
+Everything happens in <#steer>. Only cfg's own Discord account is obeyed; everyone else is ignored.
 
 ## 💬 Commands
 - **Just type** · a question for Geeg itself. It routes it like a hand-off from the N30 (laptop model, the swarm, or a tool) and the answer comes back as a card.
