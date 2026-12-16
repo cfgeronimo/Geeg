@@ -6,7 +6,8 @@ cloud._from_keydat. It is never written, logged, put in the environment or sent 
 Every call is charged to a shared spend ledger, C:\\Geeg\\claude-api\\spend.json (GEEG_CLAUDE_SPEND overrides the folder;
 tests use a temp folder). The ledger holds the caps too, so cfg can change them in one place:
 
-    "caps": {"total_usd": 25, "day_usd": 5, "tags": {"split-loop": {"day_usd": 3}}}
+    "caps": {"total_usd": null, "day_usd": null, "tags": {}}      (null = no cap; cfg wants none, 2026-12-16)
+    e.g. {"total_usd": 25, "day_usd": 5, "tags": {"split-loop": {"day_usd": 3}}} would put them back
 
 Before a request its worst case (input estimate + max_tokens of output) is reserved; afterwards the real cost replaces
 the reservation. A request whose worst case would pass any cap (total, today, the tag's total or today) is not sent:
@@ -41,7 +42,7 @@ PRICES = {
 }
 UNKNOWN_PRICE = (10.00, 50.00, 1.00)      # a model not listed is charged as the dearest one, so caps still hold
 FALLBACK_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5")     # server-side refusal fallback, "default" routing
-DEFAULT_CAPS = {"total_usd": 25.0, "day_usd": 5.0, "tags": {"split-loop": {"day_usd": 3.0}}}
+DEFAULT_CAPS = {"total_usd": None, "day_usd": None, "tags": {}}      # no caps (cfg, 2026-12-16 17:40Z); spend is still logged
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 PENDING_TTL_S = 3600
 RETRIES = 4
