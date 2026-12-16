@@ -194,7 +194,7 @@ object Seed {
         }
         .toList()
 
-    /** Pack [version] (1, 2, …) from `assets/mind/seed_v<version>.tsv`. */
+    /** Pack [version] (1, 2, …) from `assets/mind/seed_v<version>.tsv` (kept in app/src/live/assets: live builds only, never the farm build). */
     fun load(context: Context, version: Int): List<Pair<MemoryCategory, String>> =
         runCatching { context.assets.open("mind/seed_v$version.tsv").bufferedReader().use { parse(it.readText()) } }.getOrDefault(emptyList())
 }

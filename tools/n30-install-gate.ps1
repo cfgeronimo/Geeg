@@ -15,12 +15,19 @@ if ($report.green -ne $true) {
     $red = @($report.shards | Where-Object { -not $_.green } | ForEach-Object { "shard $($_.index) on $($_.device): $($_.failed -join ', ') $($_.reason)" })
     Write-Output "GATE CLOSED: the farm run was not all green"; $red | ForEach-Object { Write-Output "  $_" }; exit 1
 }
-# The farm tests the farm APK (app.geeg.test) built from this commit, not the live APK.
-if (Test-Path $FarmApk) {
-    $hash = (Get-FileHash $FarmApk -Algorithm SHA256).Hash.ToLower()
-    if ($report.apk_sha256.app -and $report.apk_sha256.app.ToLower() -ne $hash) {
-        Write-Output "GATE CLOSED: the farm tested a different farm APK than the one built here"; exit 1
-    }
+# A run with no Android tests proves nothing about the app: at least one green android shard that
+# ran tests, and every android shard must have run at least one.
+$android = @($report.shards | Where-Object { $_.kind -eq "android" })
+if ($android.Count -eq 0) { Write-Output "GATE CLOSED: the report has no android shard"; exit 1 }
+$ran = ($android | Measure-Object -Property tests -Sum).Sum
+if (-not $ran -or $ran -le 0) { Write-Output "GATE CLOSED: the android shards ran 0 tests"; exit 1 }
+# The farm tests the farm APK (app.geeg.test) built from this commit, not the live APK. Its hash
+# must be in the report and equal to the farm APK built here.
+if (-not $report.apk_sha256.app) { Write-Output "GATE CLOSED: the report names no app APK hash"; exit 1 }
+if (-not (Test-Path $FarmApk)) { Write-Output "GATE CLOSED: no farm APK at $FarmApk to compare with the report"; exit 1 }
+$hash = (Get-FileHash $FarmApk -Algorithm SHA256).Hash.ToLower()
+if ($report.apk_sha256.app.ToLower() -ne $hash) {
+    Write-Output "GATE CLOSED: the farm tested a different farm APK than the one built here"; exit 1
 }
-Write-Output "GATE OPEN: farm green for $Commit ($(@($report.shards).Count) shards)"
+Write-Output "GATE OPEN: farm green for $Commit ($(@($report.shards).Count) shards, $ran android tests)"
 exit 0

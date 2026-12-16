@@ -81,7 +81,7 @@ class MemoryTest {
 
     @Test
     fun theStarterPackParsesAndAnswersWhoGeegIs() {
-        val pack = Seed.parse(java.io.File("src/main/assets/mind/seed_v1.tsv").readText())
+        val pack = Seed.parse(java.io.File("src/live/assets/mind/seed_v1.tsv").readText())
         assertTrue(pack.size >= 25)
         assertTrue(pack.any { it.first == MemoryCategory.SELF } && pack.any { it.first == MemoryCategory.DOC })
         assertEquals(emptyList<Pair<MemoryCategory, String>>(), Seed.parse("# comment\nNOPE\tx\nFACT\t\n"))
@@ -97,7 +97,7 @@ class MemoryTest {
 
     @Test
     fun packTwoAndThePlaybookCoverThinking() {
-        val pack = Seed.parse(java.io.File("src/main/assets/mind/seed_v2.tsv").readText())
+        val pack = Seed.parse(java.io.File("src/live/assets/mind/seed_v2.tsv").readText())
         assertEquals(7, pack.size)
         assertTrue(pack.all { it.first == MemoryCategory.DOC })
         assertTrue(Playbook.sectionFor("what's 15 percent of 80")!!.startsWith("Numbers"))

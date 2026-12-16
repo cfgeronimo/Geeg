@@ -1,6 +1,6 @@
 # Geeg's base memory (starter pack v1, 2026-12-15)
 
-cfg asked on 2026-12-15 at 20:44Z for "base memory … for growth and learning new things", organised into its memory and drawn from open sources. The pack is in `app/src/main/assets/mind/seed_v1.tsv`. It is loaded once into `geeg_memory.db` and marked `seed`. Seed items rank like everything else, and cfg can forget any of them by voice.
+cfg asked on 2026-12-15 at 20:44Z for "base memory … for growth and learning new things", organised into its memory and drawn from open sources. The pack is in `app/src/live/assets/mind/seed_v1.tsv` (packed into the live builds only, never the farm build). It is loaded once into `geeg_memory.db` and marked `seed`. Seed items rank like everything else, and cfg can forget any of them by voice.
 
 | Group | Category | What it gives Geeg |
 |---|---|---|

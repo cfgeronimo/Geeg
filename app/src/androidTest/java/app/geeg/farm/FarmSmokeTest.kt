@@ -48,6 +48,16 @@ class FarmSmokeTest {
         assertTrue(hits.toString(), hits.any { it.text.contains("4421") })
     }
 
+    @Test fun memoryHoldsOnlyTheMadeUpSeedAndNoStarterPackIsPacked() {
+        // Nothing about a real person: only Farm.SEED (plus whatever a replay case saved itself).
+        val seed = Farm.SEED.map { it.second }.toSet()
+        val texts = app.container.memory.all().map { it.text }
+        assertTrue(texts.toString(), texts.containsAll(seed))
+        assertTrue("items from the starter pack: " + texts.filter { it !in seed }, app.container.memory.all().none { it.source == "seed" })
+        val packed = app.assets.list("mind").orEmpty().filter { it.startsWith("seed") }
+        assertTrue("seed files in the farm APK: $packed", packed.isEmpty())
+    }
+
     @Test fun commandsReachTheirToolsThroughTheRuleTable() {
         val rules = ToolRules()
         assertEquals("calc.eval", rules.matches("what's 12 times 7").firstOrNull()?.tool)

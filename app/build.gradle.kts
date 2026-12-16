@@ -120,6 +120,12 @@ android {
             buildConfigField("String", "LAPTOP_PORT", "\"${(project.findProperty("farmPort") ?: "8779")}\"")
         }
     }
+    // Geeg's starter memory (seed_v*.tsv) has lines about cfg, so it is packed into the live builds
+    // only. The farm build gets no seed file at all; its memory is Farm.SEED, made up.
+    sourceSets {
+        getByName("debug").assets.srcDir("src/live/assets")
+        getByName("release").assets.srcDir("src/live/assets")
+    }
     // Instrumented tests (app/src/androidTest) run against the farm build only, never the live package.
     testBuildType = "farm"
     compileOptions {

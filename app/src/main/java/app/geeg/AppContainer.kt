@@ -275,7 +275,11 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     private val plainNotes by lazy { app.geeg.tools.SqliteNotes(appContext) }
 
     /** Sorted memory on the phone (MIND_SPEC M3): facts, preferences, people, scripts, docs, events. */
-    val memory by lazy { app.geeg.mind.SqliteMemory(appContext, plainNotes) }
+    val memory by lazy {
+        // The farm build never loads the starter pack (it has lines about cfg): made-up memory only.
+        if (Farm.ON) app.geeg.mind.SqliteMemory(appContext, plainNotes, seed = { emptyList() })
+        else app.geeg.mind.SqliteMemory(appContext, plainNotes)
+    }
 
     /** What cfg had Geeg forget, as key-word hashes (H12). */
     val forgotten by lazy { app.geeg.mind.Forgotten(File(appContext.filesDir, "forgotten.txt")) }
