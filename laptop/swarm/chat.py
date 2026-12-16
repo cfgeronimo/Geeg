@@ -123,7 +123,7 @@ def fit_request(req: dict, n_ctx: int) -> dict:
     msgs = req.get("messages") or [{"role": "user", "content": req.get("prompt", "")}]
     out = min(int(req.get("max_tokens", 256)), max(96, n_ctx // 3))
     fitted, cut = fit_messages(msgs, n_ctx - out - 96)
-    if not cut and out == int(req.get("max_tokens", 256)):
+    if not cut and out == int(req.get("max_tokens", 256)) and sum(m.get("role") == "system" for m in msgs) < 2:
         return req
     r = {k: v for k, v in req.items() if k != "prompt"}
     r.update(messages=one_system(fitted), max_tokens=out)

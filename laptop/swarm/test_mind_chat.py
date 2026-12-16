@@ -283,6 +283,9 @@ class FitTest(unittest.TestCase):
         self.assertEqual(r["kind"], "chat")
         small = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 64}
         self.assertIs(chat.fit_request(small, 2048), small)
+        two = {"messages": [{"role": "system", "content": "a"}, {"role": "system", "content": "b"},
+                            {"role": "user", "content": "hi"}], "max_tokens": 64}
+        self.assertEqual([m["role"] for m in chat.fit_request(two, 2048)["messages"]], ["system", "user"])
 
 
 if __name__ == "__main__":
