@@ -75,7 +75,7 @@ PHONE_KINDS = ("fix", "pattern", "failed", "source", "finding", "question", "not
 # (extra "expect" stays on the laptop: the phone never sees the answer)
 PACKET_EXTRA = ("hidden_tests", "template", "suite", "playbook", "files", "memory", "memory_off", "hint", "check", "context", "max_tokens",
                 "notes", "want_model")
-# Model per task kind for phones in router mode (swap.py). Off unless this file says {"on": true, "kinds": {"coding":
+# Model per task kind for phones in router mode (routerswap.py). Off unless this file says {"on": true, "kinds": {"coding":
 # {"P7": "Qwen2.5-Coder-3B-Instruct-abliterated-Q4_K_M", "*": "..."}}}; the phone loads the named model by itself.
 MODEL_BY_KIND = Path(r"C:\Geeg\model_by_kind.json")
 

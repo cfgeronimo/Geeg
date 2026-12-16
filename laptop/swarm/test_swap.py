@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 import agent_hub as ah
-import swap
+import routerswap as swap
 
 
 class FakeWk:

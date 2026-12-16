@@ -1,0 +1,264 @@
+
+<!-- The built-in testing agent (testagent.py, web_testagent.py). Added to the Desktop page by laptop_app.with_test_agent. -->
+<style>
+  #tagent { display:flex; height:100%; }
+  #tagent .thread { height:auto; min-height:0; border:0; border-radius:0; padding:0; background:none; overflow:hidden; }
+  #tagent .tmsg .tools { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:6px; color:var(--mute); font-size:12px; }
+  #tagent .tmsg { margin:0 0 22px; }
+  #tagent .tmsg.user { display:flex; flex-direction:column; align-items:flex-end; margin-bottom:8px; }
+  #tagent .tmsg.user .bubble { background:var(--raised); border-radius:14px; padding:10px 14px; max-width:85%; width:fit-content; white-space:pre-wrap; }
+  #tagent .tmsg.user .tools { opacity:0; } #tagent .tmsg.user:hover .tools, #tagent .tmsg.user:focus-within .tools { opacity:1; }
+  #tagent .bubble h3, #tagent .bubble h4 { font-size:15px; margin:14px 0 6px; } #tagent .bubble h2 { font-size:16px; margin:16px 0 8px; }
+  #tagent .bubble ul, #tagent .bubble ol { margin:0 0 10px; padding-left:22px; } #tagent .bubble li { margin:2px 0; }
+  #tagent .bubble table { margin:4px 0 12px; font-size:14px; width:auto; min-width:50%; }
+  #tagent .bubble blockquote { margin:0 0 10px; padding-left:10px; border-left:2px solid var(--line); color:var(--mute); }
+  #tagent .steps { margin:0 0 10px; }
+  #tagent .steps summary { cursor:pointer; list-style:none; display:inline-flex; align-items:center; gap:8px; background:var(--raised); border-radius:999px; padding:3px 12px; color:var(--mute); font-size:13px; }
+  #tagent .steps summary::-webkit-details-marker { display:none; }
+  #tagent .steps ol { margin:6px 0 0; padding-left:24px; color:var(--mute); font-size:13px; }
+  #tagent .steps li .ok { color:var(--ok); } #tagent .steps li .bad { color:var(--bad); } #tagent .steps li small { opacity:.75; margin-left:6px; }
+  #tagent .appr { border:1px solid var(--clay); border-radius:12px; padding:12px 14px; margin:4px 0 12px; background:var(--surface); }
+  #tagent .appr .ah { font-weight:600; margin-bottom:4px; } #tagent .appr .aw { color:var(--mute); font-size:14px; margin-bottom:8px; }
+  #tagent .appr.done { border-color:var(--line); } #tagent .appr .ar { font-size:14px; }
+  #tagent .tnote { color:var(--warn); font-size:14px; margin:0 0 8px; }
+  #tagent .starters { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px,1fr)); gap:10px; max-width:720px; margin:22px auto 0; text-align:left; }
+  #tagent .starters button { background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:12px 14px; color:var(--fg); text-align:left; }
+  #tagent .starters button:hover { border-color:var(--clay); } #tagent .starters small { display:block; color:var(--mute); margin-top:3px; }
+  #tagent .headpill { font-size:12px; }
+</style>
+<section id="tagent" hidden>
+  <div class="convs">
+    <button class="btn primary" id="tanew" style="width:100%;margin-bottom:10px">New test chat</button>
+    <input id="tafind" type="search" placeholder="Search test chats" aria-label="Search test chats" style="margin-bottom:10px">
+    <div id="talist"></div>
+  </div>
+  <div class="thread">
+    <div class="thread-head">
+      <strong id="tatitle" title="Double-click to rename" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Test agent</strong>
+      <span class="pill headpill" id="taloop" title="The always-on test loop">Loop ?</span>
+      <span class="pill headpill" id="taspent" title="Spent by the test agent on the API credit"></span>
+      <button class="btn small ghost" id="tadel" title="Delete this chat">Delete</button>
+    </div>
+    <div class="msgs" id="tamsgs"><div class="inner" id="tainner"></div></div>
+    <div class="composer"><div class="inner">
+      <div class="editnote" id="taeditnote" hidden>Editing an earlier message. Sending replaces it and everything after it. Esc cancels.</div>
+      <textarea id="tainput" aria-label="Message the test agent" placeholder="Ask about testing, write cases, steer the loop…  (Enter to send, Shift+Enter for a new line)"></textarea>
+      <div class="bar">
+        <select id="tamodel" aria-label="Model"><option value="auto">Auto</option></select>
+        <select id="taeffort" aria-label="Effort"><option value="">Effort: auto</option><option value="low">Effort: low</option><option value="medium">Effort: medium</option><option value="high">Effort: high</option><option value="xhigh">Effort: extra high</option></select>
+        <span style="flex:1"></span>
+        <button class="btn small" id="tastop" hidden>Stop</button>
+        <button class="btn primary" id="tasend">Send</button>
+      </div>
+    </div></div>
+  </div>
+</section>
+<script>
+(() => {
+  const TA = { conv: null, items: [], busy: null, editOf: null, models: [] };
+  const side = document.querySelector(".side");
+  const testingBtn = side.querySelector('[data-p="testing"]');
+  const nav = document.createElement("button");
+  nav.className = "nav"; nav.dataset.p = "tagent"; nav.textContent = "Test agent";
+  testingBtn.after(nav);
+  document.querySelector("main").appendChild($("tagent"));
+  const baseShow = show;
+  show = p => {
+    if (p !== "tagent") { $("tagent").hidden = true; return baseShow(p); }
+    page = "tagent";
+    for (const b of side.querySelectorAll(".nav")) b.setAttribute("aria-current", b.dataset.p === "tagent");
+    for (const s of document.querySelectorAll("main > section")) s.hidden = s.id !== "tagent";
+    loadSide(); $("tainput").focus();
+  };
+  nav.onclick = () => show("tagent");
+
+  /* markdown: headings, lists, tables, quotes, code, bold, italics, links */
+  const inline = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, "$1<em>$2</em>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  function tmd(src) {
+    const parts = String(src ?? "").split(/```/);
+    return parts.map((b, i) => {
+      if (i % 2) return `<pre><button class="btn small cpy" data-code>Copy</button><code>${esc(b.replace(/^[\w-]*\n/, ""))}</code></pre>`;
+      const lines = b.split("\n"), out = []; let k = 0;
+      while (k < lines.length) {
+        const ln = lines[k];
+        if (!ln.trim()) { k++; continue; }
+        let m;
+        if ((m = ln.match(/^(#{1,4})\s+(.*)$/))) { const n = Math.min(4, m[1].length + 1); out.push(`<h${n}>${inline(m[2])}</h${n}>`); k++; continue; }
+        if (/^\s*\|.*\|\s*$/.test(ln) && k + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[k + 1])) {
+          const row = r => r.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+          const head = row(ln); k += 2; const body = [];
+          while (k < lines.length && /^\s*\|.*\|\s*$/.test(lines[k])) body.push(row(lines[k++]));
+          out.push(`<div class="scroll"><table><thead><tr>${head.map(c => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>` +
+            body.map(r => `<tr>${r.map(c => `<td>${inline(c)}</td>`).join("")}</tr>`).join("") + "</tbody></table></div>");
+          continue;
+        }
+        if (/^\s*([-*•]|\d+[.)])\s+/.test(ln)) {
+          const ordered = /^\s*\d+[.)]\s+/.test(ln), items = [];
+          while (k < lines.length && /^\s*([-*•]|\d+[.)])\s+/.test(lines[k])) {
+            let it = lines[k++].replace(/^\s*([-*•]|\d+[.)])\s+/, "");
+            while (k < lines.length && /^\s{2,}\S/.test(lines[k]) && !/^\s*([-*•]|\d+[.)])\s+/.test(lines[k])) it += " " + lines[k++].trim();
+            items.push(`<li>${inline(it)}</li>`);
+          }
+          out.push(ordered ? `<ol>${items.join("")}</ol>` : `<ul>${items.join("")}</ul>`); continue;
+        }
+        if (/^>\s?/.test(ln)) { const q = []; while (k < lines.length && /^>\s?/.test(lines[k])) q.push(lines[k++].replace(/^>\s?/, "")); out.push(`<blockquote>${inline(q.join(" "))}</blockquote>`); continue; }
+        const para = [];
+        while (k < lines.length && lines[k].trim() && !/^(#{1,4}\s|>\s?|\s*([-*•]|\d+[.)])\s+)/.test(lines[k]) && !/^\s*\|.*\|\s*$/.test(lines[k])) para.push(lines[k++]);
+        if (!para.length) { para.push(lines[k++]); }
+        out.push(`<p>${para.map(inline).join("<br>")}</p>`);
+      }
+      return out.join("");
+    }).join("");
+  }
+
+  const money = v => v == null ? "" : "$" + (v < 0.01 && v > 0 ? v.toFixed(4) : v.toFixed(2));
+  const stepsHtml = (tools, live) => {
+    if (!tools.length) return "";
+    const run = tools.filter(t => t.ok === null).length;
+    const title = live && run ? `${esc(tools[tools.length - 1].label)}…` : `Used ${tools.length} tool${tools.length === 1 ? "" : "s"}`;
+    return `<details class="steps"${live && run ? " open" : ""}><summary>${live && run ? '<span class="dot"></span>' : ""}${title}</summary><ol>` +
+      tools.map(t => `<li>${esc(t.label)} ${t.ok === true ? '<span class="ok">✓</span>' : t.ok === false ? '<span class="bad">✗</span>' : ""}${t.summary ? `<small>${esc(t.summary)}</small>` : ""}</li>`).join("") + "</ol></details>";
+  };
+  const apprHtml = a => {
+    const open = a.status === "open";
+    return `<div class="appr${open ? "" : " done"}" data-appr="${esc(a.id)}"><div class="ah">${esc(a.label)}?</div><div>${esc(a.what)}</div>` +
+      (a.why ? `<div class="aw">Why: ${esc(a.why)}</div>` : "") +
+      (open ? `<div class="row" style="flex-wrap:nowrap;gap:8px"><button class="btn primary small" data-ans="yes" style="flex:0 0 auto">Yes</button><button class="btn small" data-ans="no" style="flex:0 0 auto">No</button></div>`
+            : `<div class="ar ${a.status === "yes" ? "ok" : "mute"}">${a.status === "yes" ? "You said yes." : "You said no."} ${esc(a.result || "")}</div>`) + "</div>";
+  };
+  /* one answer = its parts in order: thinking, tool steps (grouped), text, cards, notes */
+  function answerHtml(parts, live) {
+    let h = "", tools = [];
+    const flush = () => { if (tools.length) { h += stepsHtml(tools, live); tools = []; } };
+    for (const p of parts) {
+      if (p.t === "tool") { tools.push(p); continue; }
+      if (p.t === "thinking") { flush(); h += `<details class="think"><summary>Thought process</summary><div>${esc(p.text)}</div></details>`; }
+      else if (p.t === "text") { flush(); h += `<div class="bubble">${tmd(p.text)}</div>`; }
+      else if (p.t === "approval") { flush(); h += apprHtml(p); }
+      else if (p.t === "note") { flush(); h += `<p class="tnote">${esc(p.text)}</p>`; }
+      else if (p.t === "error") { flush(); h += `<p class="bad">${esc(p.text)}</p>`; }
+    }
+    flush();
+    return h;
+  }
+  const textOf = it => (it.parts || []).filter(p => p.t === "text").map(p => p.text).join("\n\n");
+  function itemHtml(it, i) {
+    if (it.kind === "user") return `<div class="tmsg user"><div class="bubble">${esc(it.text)}</div><div class="tools"><button class="btn small ghost" data-taedit="${it.id}" title="Edit and send again">Edit</button></div></div>`;
+    const last = i === TA.items.length - 1;
+    const who = [it.model ? (TA.models.find(m => m.id === it.model)?.label || it.model) : "", it.cost_usd ? money(it.cost_usd) : ""].filter(Boolean).join(" · ");
+    return `<div class="tmsg assistant">${answerHtml(it.parts || [], false)}<div class="tools"><button class="btn small ghost" data-tacopy="${i}">Copy</button>` +
+      (last ? `<button class="btn small ghost" data-taretry="1" title="Answer the last message again">Retry</button>` : "") + `<span>${esc(who)}</span></div></div>`;
+  }
+  const STARTERS = [
+    ["Where does testing stand?", "Loop state, last batch, scores against the targets"],
+    ["Read the last report and tell me the three biggest problems.", "With what each points at"],
+    ["Write 5 new level 4 memory cases with traps, as a draft.", "Checked against the bank"],
+    ["Plan the next three batches around our weakest areas.", "Uses Fable 5.2 for planning"],
+  ];
+  function render() {
+    const el = $("tainner");
+    el.innerHTML = TA.items.length ? TA.items.map(itemHtml).join("") :
+      `<div class="empty"><h2>What should we test, los?</h2><p>I only do testing: the test loop, reports, cases, rubrics and prompts. Drafts stay drafts until you say yes.</p>` +
+      `<div class="starters">${STARTERS.map(([t, s]) => `<button data-tastart="${esc(t)}">${esc(t)}<small>${esc(s)}</small></button>`).join("")}</div></div>`;
+    $("tamsgs").scrollTop = $("tamsgs").scrollHeight;
+  }
+  async function loadSide() {
+    try {
+      const find = $("tafind").value.trim();
+      const [info, cs, loop] = await Promise.all([api("/testagent"), api("/testagent/conversations" + (find ? "?q=" + encodeURIComponent(find) : "")), api("/loop").catch(() => null)]);
+      TA.models = info.models;
+      const keep = $("tamodel").value;
+      $("tamodel").innerHTML = `<option value="auto">Auto · ${esc(info.models.find(m => m.id === info.default)?.label || "Opus")}, ${esc(info.models.find(m => m.id === info.planner)?.label || "Fable")} for plans</option>` +
+        info.models.map(m => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join("");
+      $("tamodel").value = [...$("tamodel").options].some(o => o.value === keep) ? keep : "auto";
+      $("taspent").textContent = info.spent_usd == null ? "Spend not measured" : "Spent " + money(info.spent_usd);
+      $("taloop").textContent = loop ? "Loop " + loop.state : "Loop unavailable";
+      $("taloop").className = "pill headpill " + (loop?.state === "playing" ? "ok" : loop?.state === "paused" ? "warn" : "");
+      $("talist").innerHTML = cs.map(c => `<button class="item" data-tac="${c.id}" aria-current="${TA.conv === c.id}">${esc(c.title)}</button>`).join("") ||
+        `<p class="mute" style="padding:8px">${find ? "No chat matches." : "No test chats yet."}</p>`;
+      if (TA.conv === null) { $("tatitle").textContent = "Test agent"; TA.items = []; render(); }
+    } catch (e) { toast(e.message); }
+  }
+  async function open(id) {
+    const v = await api(`/testagent/conversations/${id}`);
+    TA.conv = id; TA.items = v.items; $("tatitle").textContent = v.title; render();
+    for (const b of $("talist").querySelectorAll("[data-tac]")) b.setAttribute("aria-current", +b.dataset.tac === id);
+  }
+  const cancelEdit = () => { TA.editOf = null; $("taeditnote").hidden = true; };
+
+  async function send(o = {}) {
+    if (TA.busy) return;
+    const retry = !!o.retry, text = retry ? "" : (o.text ?? $("tainput").value).trim();
+    if (!text && !retry) return;
+    if (!TA.conv) { const c = await api("/testagent/conversations", {}); TA.conv = c.id; }
+    const editOf = retry ? null : TA.editOf;
+    if (!retry) { $("tainput").value = ""; $("tainput").style.height = "auto"; cancelEdit(); }
+    if (retry) { const k = TA.items.map(x => x.kind).lastIndexOf("user"); TA.items = TA.items.slice(0, k + 1); }
+    else { if (editOf !== null) TA.items = TA.items.slice(0, TA.items.findIndex(x => x.id === editOf)); TA.items.push({ kind: "user", id: -1, text }); }
+    render();
+    $("tainner").insertAdjacentHTML("beforeend", `<div class="tmsg assistant" id="talive"><div class="steps"><span class="pill"><span class="dot"></span>Thinking…</span></div></div>`);
+    const live = $("talive"), parts = [];
+    let thinkAt = null;
+    const draw = () => { live.innerHTML = answerHtml(parts, true) || `<div class="steps"><span class="pill"><span class="dot"></span>${thinkAt ? "Thinking…" : "Working…"}</span></div>`;
+      const last = parts[parts.length - 1]; if (last && last.t === "text") live.lastElementChild?.classList.add("caret");
+      const box = $("tamsgs"); if (box.scrollHeight - box.scrollTop - box.clientHeight < 160) box.scrollTop = box.scrollHeight; };
+    const add = (t, s) => { const last = parts[parts.length - 1]; if (last && last.t === t) last.text += s; else parts.push({ t, text: s }); };
+    TA.busy = new AbortController();
+    $("tastop").hidden = false; $("tasend").disabled = true;
+    try {
+      const r = await fetch(`/testagent/conversations/${TA.conv}/send`, { method: "POST", headers: H(), signal: TA.busy.signal,
+        body: JSON.stringify({ text, model: $("tamodel").value, effort: $("taeffort").value || undefined, edit_of: editOf ?? undefined, retry: retry || undefined }) });
+      if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || ("Error " + r.status)); }
+      const reader = r.body.getReader(), dec = new TextDecoder(); let buf = "";
+      while (true) {
+        const { value, done } = await reader.read(); if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i; while ((i = buf.indexOf("\n\n")) >= 0) {
+          const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+          const ev = (chunk.match(/^event: (.*)$/m) || [])[1], d = JSON.parse((chunk.match(/^data: (.*)$/m) || [, "{}"])[1]);
+          if (ev === "text") add("text", d.text);
+          else if (ev === "thinking") { thinkAt ??= Date.now(); add("thinking", d.text); }
+          else if (ev === "tool") parts.push({ t: "tool", id: d.id, name: d.name, label: d.label, ok: null, summary: "" });
+          else if (ev === "tool_done") { const p = parts.find(x => x.t === "tool" && x.id === d.id); if (p) Object.assign(p, { ok: d.ok, summary: d.summary }); }
+          else if (ev === "approval") parts.push({ t: "approval", ...d });
+          else if (ev === "note") parts.push({ t: "note", text: d.text });
+          else if (ev === "error") parts.push({ t: "error", text: d.message });
+          draw();
+        }
+      }
+    } catch (e) {
+      if (e.name === "AbortError") { try { await api(`/testagent/conversations/${TA.conv}/stop`, {}); } catch (_) {} }
+      else { parts.push({ t: "error", text: "Couldn't reach the laptop service: " + e.message }); draw(); }
+    }
+    TA.busy = null; $("tastop").hidden = true; $("tasend").disabled = false;
+    await open(TA.conv); loadSide();
+  }
+
+  /* wiring */
+  $("tanew").onclick = () => { cancelEdit(); TA.conv = null; TA.items = []; $("tatitle").textContent = "Test agent"; render(); loadSide(); $("tainput").focus(); };
+  $("talist").onclick = e => { const b = e.target.closest("[data-tac]"); if (b) { cancelEdit(); open(+b.dataset.tac); } };
+  $("tafind").oninput = () => { clearTimeout($("tafind")._t); $("tafind")._t = setTimeout(loadSide, 200); };
+  $("tatitle").ondblclick = async () => { if (!TA.conv) return; const t = prompt("Name this chat:", $("tatitle").textContent); if (!t || !t.trim()) return;
+    await api(`/testagent/conversations/${TA.conv}`, { title: t.trim() }); $("tatitle").textContent = t.trim(); loadSide(); };
+  $("tadel").onclick = async () => { if (!TA.conv || !confirm("Delete this test chat?")) return; await api(`/testagent/conversations/${TA.conv}/delete`, {}); TA.conv = null; TA.items = []; render(); loadSide(); };
+  $("tasend").onclick = () => send();
+  $("tastop").onclick = () => TA.busy?.abort();
+  $("tainput").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+  $("tainput").addEventListener("input", () => { $("tainput").style.height = "auto"; $("tainput").style.height = Math.min(220, $("tainput").scrollHeight) + "px"; });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && page === "tagent") { if (TA.busy) TA.busy.abort(); else if (TA.editOf !== null) { cancelEdit(); $("tainput").value = ""; } } });
+  $("tainner").addEventListener("click", async e => {
+    const st = e.target.closest("[data-tastart]"); if (st) return send({ text: st.dataset.tastart });
+    const ed = e.target.closest("[data-taedit]");
+    if (ed) { const it = TA.items.find(x => x.id === +ed.dataset.taedit); TA.editOf = it.id; $("tainput").value = it.text; $("taeditnote").hidden = false; $("tainput").focus(); $("tainput").dispatchEvent(new Event("input")); return; }
+    if (e.target.closest("[data-taretry]")) return send({ retry: true });
+    const cp = e.target.closest("[data-tacopy]"); if (cp) { navigator.clipboard.writeText(textOf(TA.items[+cp.dataset.tacopy])); toast("Copied."); return; }
+    const ans = e.target.closest("[data-ans]");
+    if (ans) { const card = ans.closest("[data-appr]"); for (const b of card.querySelectorAll("button")) b.disabled = true;
+      try { const a = await api(`/testagent/approvals/${card.dataset.appr}`, { answer: ans.dataset.ans }); card.outerHTML = apprHtml(a);
+        toast(a.status === "yes" ? "Done. The agent hears about it on your next message." : "Noted."); }
+      catch (err) { toast(err.message); for (const b of card.querySelectorAll("button")) b.disabled = false; } }
+  });
+})();
+</script>

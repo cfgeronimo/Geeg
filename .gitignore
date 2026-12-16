@@ -46,3 +46,4 @@ third_party/*.aar
 
 # Local diagnostics (phone logs, dumps); never committed
 diag/
+C:*
