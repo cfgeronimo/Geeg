@@ -9,6 +9,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import coordinator as c
+import agent_hub
+
+# a real farm run holds the real phones in C:\Geeg\farm\hold.json; these tests must never read it
+agent_hub.FARM_HOLD = Path(tempfile.gettempdir()) / "geeg-test-no-hold.json"
 
 TOKEN = "s" * 32
 WTOKEN = "w" * 32
