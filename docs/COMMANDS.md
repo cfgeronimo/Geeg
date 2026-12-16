@@ -1,5 +1,7 @@
 # Geeg commands: the logic behind each one
 
+> The short list of what to say, grouped by what you want to do: [VOICE_COMMANDS.md](VOICE_COMMANDS.md). Update it whenever a command lands.
+
 The rule (SPEC.md, "Command depth rule"): every command has these seven parts. Status says what is
 built. Helpers named here live in `app.geeg.assist` and `app.geeg.playlist` (PR 2), off by default.
 
@@ -14,6 +16,26 @@ Shared by all commands:
 - **Spoken result:** one short sentence (`SpokenReply`); details stay on screen.
 
 ---
+
+## How it works today (2026-12-16, checked against the code)
+
+The sections below were written as the plan. Where they differ, this is what the app does now:
+
+- **Order of checks** (`ToolRunner.handle`): an open yes/no question → the rule table (`ToolRules`) →
+  films and the media server to the laptop app → a model-picked tool → the chat model.
+- **Calls, texts, replies and forgetting a note** look up the person, message or note *first*. The
+  read-back names the real match ("Reply to Alex Kim on Messages: …"), and the yes acts on exactly
+  that one, even if a newer message arrives meanwhile. No match, or two matches, is said straight
+  away with no yes/no question.
+- **"Reply to Alex saying …"** goes to Alex's message. "Reply saying …" goes to the newest one.
+- **A routine** that reaches a step needing a yes waits there, then carries on with its remaining
+  steps after the yes. A "no" skips only that step. After 60 s with no answer nothing more runs.
+- **"Go back"** presses the screen's Back key. "Previous" or "go back a song" is the music.
+- **"When I'm home"** means the Wi-Fi network the laptop app was first reached on (`HomePlace`).
+- **`LearningLog` is built but not called anywhere.** Runs are logged in the tool log (Memory →
+  Tool log) and lessons come from the daily reflection instead. Learned shortcuts are not live.
+- **No "I'm home" or "I'm leaving" routine is built in.** cfg makes them: do the steps, then say
+  "save that as a routine called I'm home".
 
 ## 1. Ask a question (chat answer)
 
@@ -160,6 +182,41 @@ Shared by all commands:
 - **Learns:** what cfg asks to remember; "what I learned" view lists it.
 - **Tests:** retrieval ranking with fixtures.
 - **Status:** planned; `LearningLog` built (off).
+
+### 11c. Forget also hides old chat lines (Dec 16, cfg chose "Hide them")
+
+- **Reads:** "forget about the garage code" (tier C: read back, then yes).
+- **Decides:** the note is deleted as before. A fingerprint of its key words (hashes only, `mind/Forgotten.kt`, `files/forgotten.txt`) is kept; chat lines holding all those words are hidden: named in "hide" on POST /mind/chats, sent as "[forgotten]" from then on, and dropped from search matches on the phone.
+- **Source:** the phone's notes and chat history.
+- **Fallbacks:** laptop away → hidden on the phone at once, the laptop is told on the next sync.
+- **Needs yes:** the forget itself (unchanged). Hiding erases nothing; deleting `files/forgotten.txt` undoes it.
+- **Learns:** nothing.
+- **Tests:** `LaptopRecallTest.whatCfgHadGeegForgetIsHiddenFromTheLaptopsCopyButNotErased`.
+- **Status:** coded, not built or installed. Geeg says: "I won't bring it up from our old chats either; the chat history itself isn't erased."
+
+### 11b. Code tools and the self-check (Dec 16)
+
+- **Reads:** "what day is 45 days from now", "what's the date 2 weeks before Christmas", "what day of the week is March 3", "how many r's are in strawberry", "how many words in …".
+- **Decides:** rule table → `time.date_math` or `text.count` (`tools/CodeTools.kt`); the model is never asked. Tool calls the model does pick are now held to the group's GBNF grammar (`LocalEngine.chatGrammar`), so the reply is always a valid call or "none".
+- **Source:** the phone's clock; the text itself.
+- **Fallbacks:** a date that can't be read → the other rules or the model.
+- **Needs yes:** nothing.
+- **Learns:** nothing.
+- **Self-check:** before cfg reads a phone-model chat answer, every sum in it ("12 x 7 = 74", "15% of 80 is 14") is worked out again by `Calculator` and a wrong result is replaced (`SelfCheck.fix`). Not in calls, where the answer is spoken as it is written.
+- **Harder questions:** `ThinkingPolicy` marks them; only then is the model told to work in two or three short steps. Never in a call.
+- **Tests:** `CodeToolsTest`.
+- **Status:** coded, not built or installed.
+
+### 11a. Question sorter and the deeper look — "look further" (Dec 16)
+
+- **Reads:** every chat or call turn that reaches the phone model, with "Projects and memory" and "Smart conversation" on.
+- **Decides:** rules only (`LaptopRecall.sort`): no look-up for commands, sums and small talk; a quick look (best 2 matches, 200 characters) for questions about cfg's own things; a deep look (best 3, two at 450 characters) for decisions, dates and history. After the search a quick look still turns deep when the best match only just counts, three matches are within 0.05, or the best note would be cut off (`depthFor`). "Look further", "dig deeper", "are you sure?" look again, deeply, into the last memory question. In chat, an answer that says Geeg doesn't know after a quick look gets one deeper look before cfg sees it. Never more than one deeper look.
+- **Source:** the laptop's `/mind/search` (2 s limit); the phone's own keyword matches always stay.
+- **Fallbacks:** laptop away or slow → the phone's keyword matches only; no matches → says so.
+- **Needs yes:** nothing (reads only).
+- **Learns:** nothing.
+- **Tests:** `LaptopRecallTest` (sorter, depth, sizes, phrases), `MindTest.geegLooksDeeperByItselfAndWhenAsked`.
+- **Status:** coded, not built or installed. In a call Geeg says "Let me look further." first.
 
 ## 12. Live voice call (phase 12, other thread)
 

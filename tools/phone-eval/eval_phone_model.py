@@ -238,7 +238,11 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default="http://127.0.0.1:8092")
     ap.add_argument("--out", default="results.json")
+    ap.add_argument("--persona", help="system prompt file used for every question, as Geeg does with "
+                    "Smart conversation on (app/build/persona_prompt.txt, written by PersonaExportTest)")
     args = ap.parse_args()
+    if args.persona:
+        SYSTEM = CHAT = open(args.persona, encoding="utf-8").read()
     result = run(args.url)
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(result, f, indent=1, ensure_ascii=False)

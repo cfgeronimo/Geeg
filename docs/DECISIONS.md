@@ -143,3 +143,38 @@
 - llama.cpp RPC split was measured and rejected for daily use: splitting by layers is never faster
   than the slowest phone, and Wi-Fi halves it. One task per phone; 9B/27B run on the laptop.
   distributed-llama (tensor parallel) is the only candidate worth a later look.
+## 2026-12-15 — Conversation and project memory (cfg's 13:32 spec, `app.geeg.mind`)
+
+- Two new Settings switches, both off by default: "Smart conversation" (one shared persona plus a short
+  "keep in mind" context) and "Projects and memory" (projects, tasks, decisions, "where were we").
+- Project requests are answered by code from SQLite on the phone (`geeg_projects.db`), not by the
+  model: exact, instant, and nothing invented. Labelled "Geeg memory (on phone)". Anything code does not
+  recognise goes on to the phone tools and the model as before.
+- The persona prompt keeps the command list first and unchanged; the context (matching notes, current
+  project and open tasks, older requests) goes in a second system message, so the phone's cached prompt
+  start stays valid. Same rules for chat and the voice call.
+- Still phone-only, no cloud escalation; permissions stay in code (tier C confirms unchanged).
+
+## 2026-12-15 — Conversational voice call (cfg: "still feels like chat")
+
+- Geeg greets when the call opens; if no words are ready after 1.3 s it says a short filler
+  ("Mm, one sec.") that is not saved as part of the answer; the first spoken piece may be cut at a comma
+  after 4 words. "Bye" / "hang up" / "talk later" ends the call with "Okay, talk soon."
+- Call prompt rewritten as phone talk: react first, chat back, sometimes one follow-up question, never
+  "How can I help".
+- Calls use project memory and the phone tools, rule table only (instant); model-picked tools stay in
+  the chat because they take ~30 s on the N30. Tier C still asks first.
+- A microphone foreground service plus a partial wake lock keeps the call going with the screen off.
+
+## 2026-12-15 — Step 2 of NEXT_STEPS: memory database, tool log, time limits
+
+- `geeg_memory.db` (app.geeg.mind.SqliteMemory): sorted archive (fact, preference, person, script,
+  doc, event, note), rule-sorted, importance by category, use counts; ranked keyword search
+  (overlap → importance → uses → recency, after Generative Agents); "core memory" (top facts, people,
+  preferences about cfg) always in the context line when Smart conversation is on (after Letta).
+  Existing notes are copied in on first open and stay where they were; new notes are filed in both.
+- Every tool run is logged to files/tool_log.tsv (time, tool, ok/failed, ms; no arguments, newest
+  500) and stopped after 20 s.
+- Also in this build (switch "Smart conversation"): step 3's playbook base line and one keyword-picked
+  workflow section, and conversation cues (time of day, call/chat, brief, open question, today's small
+  talk), all in the second system message.

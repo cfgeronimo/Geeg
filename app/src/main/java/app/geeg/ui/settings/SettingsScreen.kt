@@ -1,9 +1,14 @@
 package app.geeg.ui.settings
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.view.WindowManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -52,6 +57,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.geeg.R
+import app.geeg.wakeword.WakeWord
 import app.geeg.local.PhoneModel
 import app.geeg.providers.Provider
 import app.geeg.spend.Usd
@@ -71,7 +77,44 @@ fun SettingsRoute(viewModel: SettingsViewModel, onBack: () -> Unit) {
         onResetToday = viewModel::resetToday,
         onPickPhoneModel = viewModel::pickPhoneModel,
         onPhoneTools = viewModel::setPhoneTools,
+        onSmartConversation = viewModel::setSmartConversation,
+        onProjectsMemory = viewModel::setProjectsMemory,
+        wakeWord = wakeWordSwitch(),
+        onLaptopHandoff = viewModel::setLaptopHandoff,
+        onMemorySync = viewModel::setMemorySync,
+        onSaveLaptopLink = viewModel::saveLaptopLink,
+        onUnlinkLaptop = viewModel::unlinkLaptop,
     )
+}
+
+/** The "Hey Geeg" switch: asks for the microphone (and notifications) first, then starts or stops listening. */
+@Composable
+private fun wakeWordSwitch(): Pair<Boolean, (Boolean) -> Unit> {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(WakeWord.isOn(context)) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (granted[Manifest.permission.RECORD_AUDIO] == true) {
+            WakeWord.set(context, true)
+            on = true
+        }
+    }
+    return on to { want: Boolean ->
+        if (!want) {
+            WakeWord.set(context, false)
+            on = false
+        } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+            (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+        ) {
+            WakeWord.set(context, true)
+            on = true
+        } else {
+            val wanted = buildList {
+                add(Manifest.permission.RECORD_AUDIO)
+                if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            ask.launch(wanted.toTypedArray())
+        }
+    }
 }
 
 @Composable
@@ -101,6 +144,14 @@ fun SettingsScreen(
     onResetToday: (Provider) -> Unit = {},
     onPickPhoneModel: (PhoneModel) -> Unit = {},
     onPhoneTools: (Boolean) -> Unit = {},
+    onSmartConversation: (Boolean) -> Unit = {},
+    onProjectsMemory: (Boolean) -> Unit = {},
+    /** The wake word's state and switch; no card when null (tests, previews). */
+    wakeWord: Pair<Boolean, (Boolean) -> Unit>? = null,
+    onLaptopHandoff: (Boolean) -> Unit = {},
+    onMemorySync: (Boolean) -> Unit = {},
+    onSaveLaptopLink: (String, String) -> Unit = { _, _ -> },
+    onUnlinkLaptop: () -> Unit = {},
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -132,6 +183,14 @@ fun SettingsScreen(
         ) {
             PhoneModelCard(state.phone, onPickPhoneModel)
             PhoneToolsCard(state.phoneTools, onPhoneTools)
+            SwitchCard(R.string.smart_conversation_title, R.string.smart_conversation_detail, state.smartConversation, onSmartConversation)
+            SwitchCard(R.string.projects_memory_title, R.string.projects_memory_detail, state.projectsMemory, onProjectsMemory)
+            wakeWord?.let { (on, onChange) ->
+                SwitchCard(R.string.wake_title, R.string.wake_detail, on, onChange)
+            }
+            SwitchCard(R.string.laptop_handoff_title, R.string.laptop_handoff_detail, state.laptopHandoff, onLaptopHandoff)
+            SwitchCard(R.string.memory_sync_title, R.string.memory_sync_detail, state.memorySync, onMemorySync)
+            LaptopLinkCard(state.laptopUrl, state.laptopState, onSaveLaptopLink, onUnlinkLaptop)
             state.cards.forEach { card ->
                 ProviderCardView(
                     card = card,
@@ -247,7 +306,11 @@ private fun ProviderCardView(
 }
 
 @Composable
-private fun PhoneToolsCard(on: Boolean, onChange: (Boolean) -> Unit) {
+private fun PhoneToolsCard(on: Boolean, onChange: (Boolean) -> Unit) =
+    SwitchCard(R.string.phone_tools_title, R.string.phone_tools_detail, on, onChange)
+
+@Composable
+private fun SwitchCard(@androidx.annotation.StringRes title: Int, @androidx.annotation.StringRes detail: Int, on: Boolean, onChange: (Boolean) -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -261,14 +324,70 @@ private fun PhoneToolsCard(on: Boolean, onChange: (Boolean) -> Unit) {
                 .padding(16.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.phone_tools_title), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    stringResource(R.string.phone_tools_detail),
+                    stringResource(detail),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
             Switch(checked = on, onCheckedChange = null, modifier = Modifier.padding(start = 12.dp))
+        }
+    }
+}
+
+@Composable
+private fun LaptopLinkCard(linkedUrl: String?, link: app.geeg.laptop.LinkState, onSave: (String, String) -> Unit, onUnlink: () -> Unit) {
+    var url by remember { mutableStateOf(linkedUrl ?: app.geeg.laptop.LaptopLink.DEFAULT_URL) }
+    var token by remember { mutableStateOf("") }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.laptop_link_title), style = MaterialTheme.typography.titleMedium)
+            Text(
+                if (linkedUrl != null) stringResource(R.string.laptop_link_linked, linkedUrl) else stringResource(R.string.laptop_link_none),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (linkedUrl != null) {
+                Text(
+                    stringResource(
+                        when (link) {
+                            app.geeg.laptop.LinkState.OFF -> R.string.laptop_state_off
+                            app.geeg.laptop.LinkState.WIFI -> R.string.laptop_state_wifi
+                            app.geeg.laptop.LinkState.USB -> R.string.laptop_state_usb
+                            app.geeg.laptop.LinkState.RECONNECTING -> R.string.laptop_state_reconnecting
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            OutlinedTextField(
+                value = url,
+                onValueChange = { url = it },
+                label = { Text(stringResource(R.string.laptop_link_url)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = token,
+                onValueChange = { token = it },
+                label = { Text(stringResource(R.string.laptop_link_token)) },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { onSave(url, token); token = "" }, enabled = token.isNotBlank()) {
+                    Text(stringResource(R.string.laptop_link_save))
+                }
+                if (linkedUrl != null) {
+                    OutlinedButton(onClick = onUnlink) { Text(stringResource(R.string.laptop_link_unlink)) }
+                }
+            }
         }
     }
 }

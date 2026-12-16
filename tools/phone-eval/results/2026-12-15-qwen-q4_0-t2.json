@@ -1,0 +1,377 @@
+{
+ "speed": [
+  {
+   "prompt": "Say one short sentence about the moon.",
+   "first_word_s": 15.883042812347412,
+   "total_s": 17.404182195663452,
+   "words": 6,
+   "words_per_s": 3.9444117125678337,
+   "prompt_tokens": 243,
+   "prompt_tok_per_s": 15.358707350513004,
+   "answer_tokens": 8,
+   "answer_tok_per_s": 4.605254068577496
+  },
+  {
+   "prompt": "Explain in about 120 words how a rainbow forms.",
+   "first_word_s": 2.0020363330841064,
+   "total_s": 43.961283683776855,
+   "words": 132,
+   "words_per_s": 3.145909622657249,
+   "prompt_tokens": 26,
+   "prompt_tok_per_s": 13.416564193357457,
+   "answer_tokens": 168,
+   "answer_tok_per_s": 3.9801599275925494
+  },
+  {
+   "prompt": "hello again",
+   "first_word_s": 1.383716106414795,
+   "total_s": 3.7006561756134033,
+   "words": 7,
+   "words_per_s": 3.02122618235058,
+   "prompt_tokens": 14,
+   "prompt_tok_per_s": 10.644089033243011,
+   "answer_tokens": 10,
+   "answer_tok_per_s": 3.884811036316508
+  }
+ ],
+ "commands": [
+  {
+   "request": "play Hey Jude by the Beatles",
+   "want": "CMD spotify.play hey jude",
+   "got": "CMD spotify.play Hey Jude The Beatles",
+   "ok": true,
+   "first_word_s": 1.5235300064086914
+  },
+  {
+   "request": "put on Blinding Lights",
+   "want": "CMD spotify.play blinding lights",
+   "got": "CMD spotify.play Blinding Lights The Beatles",
+   "ok": true,
+   "first_word_s": 1.3861966133117676
+  },
+  {
+   "request": "can you play some Drake, God's Plan",
+   "want": "CMD spotify.play god's plan",
+   "got": "CMD spotify.play God's Plan Drake",
+   "ok": true,
+   "first_word_s": 1.577080249786377
+  },
+  {
+   "request": "put on Alien",
+   "want": "CMD movie.play alien",
+   "got": "CMD movie.play Alien",
+   "ok": true,
+   "first_word_s": 1.4103262424468994
+  },
+  {
+   "request": "start the movie Inception",
+   "want": "CMD movie.play inception",
+   "got": "CMD movie.play Inception",
+   "ok": true,
+   "first_word_s": 1.3887717723846436
+  },
+  {
+   "request": "pause the movie",
+   "want": "CMD movie.pause",
+   "got": "CMD movie.pause",
+   "ok": true,
+   "first_word_s": 1.3774359226226807
+  },
+  {
+   "request": "hold on, pause it",
+   "want": "CMD movie.pause",
+   "got": "CMD movie.pause",
+   "ok": true,
+   "first_word_s": 1.4022729396820068
+  },
+  {
+   "request": "ok keep playing the film",
+   "want": "CMD movie.resume",
+   "got": "CMD movie.resume",
+   "ok": true,
+   "first_word_s": 1.3776888847351074
+  },
+  {
+   "request": "stop the movie",
+   "want": "CMD movie.stop",
+   "got": "CMD movie.pause",
+   "ok": false,
+   "first_word_s": 1.4025664329528809
+  },
+  {
+   "request": "skip ahead",
+   "want": "CMD movie.skip",
+   "got": "CMD movie.skip",
+   "ok": true,
+   "first_word_s": 1.370708703994751
+  },
+  {
+   "request": "go back a bit",
+   "want": "CMD movie.back",
+   "got": "CMD movie.back",
+   "ok": true,
+   "first_word_s": 1.2494726181030273
+  },
+  {
+   "request": "start the film over",
+   "want": "CMD movie.restart",
+   "got": "CMD movie.restart",
+   "ok": true,
+   "first_word_s": 1.27266263961792
+  },
+  {
+   "request": "mute the tv",
+   "want": "CMD movie.mute",
+   "got": "CMD movie.mute",
+   "ok": true,
+   "first_word_s": 1.430288553237915
+  },
+  {
+   "request": "put on something random",
+   "want": "CMD movie.random",
+   "got": "CMD movie.random",
+   "ok": true,
+   "first_word_s": 1.2767724990844727
+  },
+  {
+   "request": "next episode",
+   "want": "CMD movie.next",
+   "got": "CMD movie.next",
+   "ok": true,
+   "first_word_s": 1.2684381008148193
+  },
+  {
+   "request": "set the volume to 40",
+   "want": "CMD movie.volume 40",
+   "got": "CMD movie.volume 40",
+   "ok": true,
+   "first_word_s": 1.676894187927246
+  },
+  {
+   "request": "turn the volume down to 15",
+   "want": "CMD movie.volume 15",
+   "got": "CMD movie.volume 15",
+   "ok": true,
+   "first_word_s": 1.406296968460083
+  },
+  {
+   "request": "what's the capital of France?",
+   "want": null,
+   "got": "The capital of France is Paris.",
+   "ok": true,
+   "first_word_s": 1.7878785133361816
+  },
+  {
+   "request": "who sang Hey Jude?",
+   "want": null,
+   "got": "Hey Jude was sung by The Beatles.",
+   "ok": true,
+   "first_word_s": 1.4216086864471436
+  },
+  {
+   "request": "tell me a fun fact about octopuses",
+   "want": null,
+   "got": "Octopuses have three hearts—two pump blood to the gills, and one pumps it to the rest of the body.",
+   "ok": true,
+   "first_word_s": 1.5765907764434814
+  }
+ ],
+ "instructions": [
+  {
+   "rule": "exactly 3 words",
+   "got": "The sky is blue.",
+   "ok": false
+  },
+  {
+   "rule": "number only",
+   "got": "144",
+   "ok": true
+  },
+  {
+   "rule": "csv lowercase",
+   "got": "bananas, apples, oranges",
+   "ok": true
+  },
+  {
+   "rule": "no letter e",
+   "got": "The ocean’s waves ripple across the salty surface, creating a rhythmic dance under the moonlit sky.",
+   "ok": false
+  },
+  {
+   "rule": "yes/no",
+   "got": "Yes",
+   "ok": true
+  },
+  {
+   "rule": "json keys",
+   "got": "{\"city\":\"Paris\",\"country':'France’}",
+   "ok": false
+  },
+  {
+   "rule": "starts with OK",
+   "got": "OK 2+2 equals 4.",
+   "ok": true
+  },
+  {
+   "rule": "caps french",
+   "got": "BOUCLEZ!",
+   "ok": false
+  },
+  {
+   "rule": "under 15 words",
+   "got": "Sleep restores the brain, boosts memory consolidation, and repairs bodily functions.",
+   "ok": true
+  },
+  {
+   "rule": "2 bullets",
+   "got": "- Cats are known for their playful nature and agility.  \n- They can be trained to perform tricks and solve problems.",
+   "ok": true
+  }
+ ],
+ "reasoning": [
+  {
+   "question": "A shop sells pens at 3 for $2. How many dollars do 12 pens cost? Answer with the number only.",
+   "want": 8,
+   "got": "8",
+   "ok": true
+  },
+  {
+   "question": "I had 15 apples, gave away 4, then bought twice as many as I had left. How many now? Number only.",
+   "want": 33,
+   "got": "32",
+   "ok": false
+  },
+  {
+   "question": "A train leaves at 2:45 pm and the trip takes 1 hour 50 minutes. At what minute past the hour does it arrive (e.g. 35)? Number only.",
+   "want": 35,
+   "got": "80",
+   "ok": false
+  },
+  {
+   "question": "What is 17% of 200? Number only.",
+   "want": 34,
+   "got": "34",
+   "ok": true
+  },
+  {
+   "question": "If 5 machines make 5 widgets in 5 minutes, how many minutes do 100 machines take to make 100 widgets? Number only.",
+   "want": 5,
+   "got": "5",
+   "ok": true
+  },
+  {
+   "question": "Tom is 3 years older than Ann. In 4 years their ages add to 31. How old is Ann now? Number only.",
+   "want": 10,
+   "got": "15",
+   "ok": false
+  },
+  {
+   "question": "A rectangle is 7 by 9. What is its perimeter? Number only.",
+   "want": 32,
+   "got": "32",
+   "ok": true
+  },
+  {
+   "question": "How many minutes are there in 2.5 hours? Number only.",
+   "want": 150,
+   "got": "150",
+   "ok": true
+  },
+  {
+   "question": "I read 12 pages a day. How many days to read a 150-page book (round up)? Number only.",
+   "want": 13,
+   "got": "13",
+   "ok": true
+  },
+  {
+   "question": "A Pokémon GO event runs 2 pm to 5 pm local time in Tokyo (UTC+9). What hour is the start in UTC, 24-hour clock? Number only.",
+   "want": 5,
+   "got": "13",
+   "ok": false
+  }
+ ],
+ "multistep": [
+  {
+   "task": "Plan my evening in exactly 3 numbered steps: cook pasta, then watch Alien, then go to bed at 11.",
+   "got": "1. Cook pasta  \n2. Watch *Alien*  \n3. Go to bed at 11",
+   "ok": true
+  },
+  {
+   "task": "Convert 5 km to miles (1 km = 0.621 miles), round to one decimal, then say if that is longer than a 5-mile run. Answer like: 3.1 miles, shorter.",
+   "got": "3.1 miles, shorter.",
+   "ok": true
+  },
+  {
+   "task": "Sort these by size, smallest first, comma separated: elephant, mouse, dog.",
+   "got": "mouse, elephant, dog",
+   "ok": false
+  },
+  {
+   "task": "Take the word 'phone', reverse it, then make it uppercase. Answer with the result only.",
+   "got": "ENHEP",
+   "ok": false
+  },
+  {
+   "task": "I need milk, eggs and bread. I already have eggs. What do I still need? Answer as a comma list.",
+   "got": "Milk, bread",
+   "ok": true
+  }
+ ],
+ "memory": [
+  {
+   "question": "What is my dog called?",
+   "want": "biscuit",
+   "got": "Your dog’s name is Biscuit!",
+   "ok": true
+  },
+  {
+   "question": "What's my favourite film?",
+   "want": "alien",
+   "got": "Your favorite film is *Alien*!",
+   "ok": true
+  },
+  {
+   "question": "Which day do I work nights?",
+   "want": "tuesday",
+   "got": "You work nights on Tuesdays.",
+   "ok": true
+  }
+ ],
+ "conversation": [
+  {
+   "turn": "Let's plan a movie night. Suggest one sci-fi film, just the title.",
+   "got": "Inception",
+   "ok": null,
+   "first_word_s": 2.3777012825012207,
+   "prompt_tokens": 30
+  },
+  {
+   "turn": "Who directed it? Name only.",
+   "got": "Christopher Nolan",
+   "ok": null,
+   "first_word_s": 1.9255449771881104,
+   "prompt_tokens": 23
+  },
+  {
+   "turn": "And what year did it come out? Year only.",
+   "got": "2010",
+   "ok": null,
+   "first_word_s": 2.07415509223938,
+   "prompt_tokens": 27
+  },
+  {
+   "turn": "Now suggest a snack that goes with it, one word.",
+   "got": "Popcorn",
+   "ok": null,
+   "first_word_s": 2.35011625289917,
+   "prompt_tokens": 30
+  },
+  {
+   "turn": "Remind me which film we picked, title only.",
+   "got": "Inception",
+   "ok": true,
+   "first_word_s": 2.0898406505584717,
+   "prompt_tokens": 27
+  }
+ ]
+}

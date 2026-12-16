@@ -42,4 +42,13 @@ class RootGrantsTest {
             assertFalse(command, command.startsWith("pm grant") && ";" in command)
         }
     }
+
+    @Test
+    fun with_the_switch_off_reading_whats_playing_cannot_turn_access_back_on() {
+        // On the N30 the listener stayed in the system list with Phone tools off: "what's playing"
+        // and the notification tools called allowListener() whatever the switch said.
+        app.geeg.tools.RootShell.toolsOn = false
+        assertFalse(app.geeg.tools.RootShell.allowListener())
+        assertFalse(app.geeg.tools.RootShell.allowAccessibility())
+    }
 }

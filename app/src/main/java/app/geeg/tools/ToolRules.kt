@@ -16,6 +16,26 @@ class ToolRules {
         rule("""^what time is it in (.+?)\??$""") { ToolCall("time.now", mapOf("place" to it.groupValues[1])) },
         rule("""^(what('?s| is) (the |today'?s )?date|what day is it)( today)?\??$""") { ToolCall("time.now") },
         rule("""^how many days (until|till|to) (.+?)\??$""") { ToolCall("time.days_until", mapOf("date" to it.groupValues[2])) },
+        // Date arithmetic and counting: code, never the model
+        rule("""^what(?:'s| is| was| will be)? ?(?:the )?(?:day|date)?(?: is| was| will it be)? (\d+) (days?|weeks?|months?|years?) (from|after|before|ago)\b ?(.*?)\??$""") {
+            val sign = if (it.groupValues[3].lowercase() in setOf("before", "ago")) "-" else ""
+            val date = it.groupValues[4].trim().ifEmpty { "today" }
+            if (date in DateMath.NOW || Dates.parse(date, java.time.LocalDate.now()) != null) {
+                ToolCall("time.date_math", mapOf("date" to date, "amount" to sign + it.groupValues[1], "unit" to it.groupValues[2]))
+            } else {
+                null
+            }
+        },
+        rule("""^what day(?: of the week)? (?:is|was|will) (.+?)(?: be| fall on| on)?\??$""") {
+            val date = it.groupValues[1].trim()
+            if (Dates.parse(date, java.time.LocalDate.now()) != null) ToolCall("time.date_math", mapOf("date" to date)) else null
+        },
+        rule("""^how many (letters|characters|words) (?:are |are there )?in (?:the (?:word|phrase|sentence) )?(.+?)\??$""") {
+            ToolCall("text.count", mapOf("text" to it.groupValues[2], "what" to it.groupValues[1]))
+        },
+        rule("""^how many (?:times does )?(?:(?:the )?letters? )?["']?([a-z])["']?(?:'?s)?(?: letters?)? (?:are |are there |is |is there |appears? |show up |shows up )?in (?:the word )?(.+?)\??$""") {
+            ToolCall("text.count", mapOf("text" to it.groupValues[2], "what" to it.groupValues[1]))
+        },
         // Timers and alarms
         rule("""^(set (a |an )?)?timer (for )?(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)( called (.+))?$""") {
             ToolCall("timer.set", mapOf("seconds" to toSeconds(it.groupValues[4], it.groupValues[5]).toString()) +
@@ -48,11 +68,21 @@ class ToolRules {
         rule("""^(turn |switch )(on|off) (the )?(wi-?fi|bluetooth|flashlight|torch|do not disturb|dnd|airplane mode)$""") {
             ToolCall("device.toggle", mapOf("setting" to setting(it.groupValues[4]), "state" to it.groupValues[2].lowercase()))
         },
-        rule("""^(set )?(the )?(brightness|volume) (to )?(\d{1,3})\s*%?$""") {
+        rule("""^(set )?(the )?(brightness|volume) (to )?(\d{1,3})\s*(%|percent)?$""") {
             ToolCall("device.level", mapOf("setting" to it.groupValues[3].lowercase(), "percent" to it.groupValues[5]))
         },
         rule("""^(turn (the )?)?(brightness|volume) (up|down)$""") {
             ToolCall("device.level", mapOf("setting" to it.groupValues[3].lowercase(), "percent" to it.groupValues[4].lowercase()))
+        },
+        // "make the screen a bit dimmer", "dim the screen": the model once took these for screen reading.
+        rule("""^(make|turn) (the |my )?(screen|display|phone) (a (little )?(bit )?|slightly )?(dimmer|darker|brighter|lighter)$""") {
+            ToolCall("device.level", mapOf("setting" to "brightness", "percent" to if (it.groupValues[7].lowercase() in setOf("dimmer", "darker")) "down" else "up"))
+        },
+        rule("""^(dim|brighten)( up)? (the |my )?(screen|display)( a little bit| a little| a bit| slightly)?$""") {
+            ToolCall("device.level", mapOf("setting" to "brightness", "percent" to if (it.groupValues[1].lowercase() == "dim") "down" else "up"))
+        },
+        rule("""^(lower|raise) (the )?(brightness|volume)( a little bit| a little| a bit| slightly)?$""") {
+            ToolCall("device.level", mapOf("setting" to it.groupValues[3].lowercase(), "percent" to if (it.groupValues[1].lowercase() == "lower") "down" else "up"))
         },
         rule("""^(mute|unmute)( (the )?(phone|volume))?$""") {
             ToolCall("device.level", mapOf("setting" to "volume", "percent" to if (it.groupValues[1].lowercase() == "mute") "0" else "up"))
@@ -61,17 +91,25 @@ class ToolRules {
         rule("""^(pause|stop)( (the )?(music|song|audio|playback))?$""") { ToolCall("media.key", mapOf("key" to "pause")) },
         rule("""^(resume|continue|unpause)( (the )?(music|song|audio|playback))?$""") { ToolCall("media.key", mapOf("key" to "play")) },
         rule("""^(skip|next)( (the )?(song|track))?$|^next (song|track)$""") { ToolCall("media.key", mapOf("key" to "next")) },
-        rule("""^(previous|go back|last)( (song|track))?$""") { ToolCall("media.key", mapOf("key" to "previous")) },
+        // A bare "go back" is the screen's Back key (further down), not the previous song.
+        rule("""^(previous|last)( (song|track))?$|^go back (a |one )?(song|track)$""") { ToolCall("media.key", mapOf("key" to "previous")) },
         rule("""^what('?s| is) (this song|playing)\??$""") { ToolCall("media.now_playing") },
         // Clipboard
         rule("""^(read|what('?s| is) (on|in)) (my |the )?clipboard\??$""") { ToolCall("clipboard.read") },
         rule("""^copy (.+)$""") { ToolCall("clipboard.write", mapOf("text" to it.groupValues[1])) },
         // Phone status
         rule("""^(how much |what('?s| is) (my |the )?)?battery( left| level)?\??$""") { ToolCall("status.get", mapOf("what" to "battery")) },
+        // Live on the N30 (Dec 16): "is my phone charging right now" got "I don't have access to your phone's charging status."
+        rule("""^(?:can you |could you )?(?:check |tell me )?how much battery (?:do )?i (?:have|got)(?: left)?\??$""") { ToolCall("status.get", mapOf("what" to "battery")) },
+        rule("""^(?:is|are) (?:my |the )?(?:phone|battery|it) (?:charging|plugged in)(?: right now| now)?\??$""") { ToolCall("status.get", mapOf("what" to "battery")) },
         rule("""^(how much |what('?s| is) (my |the )?)?(storage|space)( left| free)?\??$""") { ToolCall("status.get", mapOf("what" to "storage")) },
         rule("""^(am i |is the phone )?(online|connected)\??$""") { ToolCall("status.get", mapOf("what" to "network")) },
         // Wave 2: music, info, people, memory
-        rule("""^play (.+?)( on spotify)?$""") { ToolCall("spotify.play", mapOf("query" to it.groupValues[1])) },
+        // "play a movie" / "play the show X" is the media server's job, not Spotify's (unless cfg says "on spotify").
+        rule("""^play (.+?)( on spotify)?$""") {
+            if (it.groupValues[2].isBlank() && VIDEO.containsMatchIn(it.groupValues[1])) null
+            else ToolCall("spotify.play", mapOf("query" to it.groupValues[1]))
+        },
         rule("""^(search( the web)?( for)?|look up|google) (.+)$""") { ToolCall("web.search", mapOf("query" to it.groupValues[4])) },
         rule("""^(what('?s| is) the )?weather( like)?( today| now)?( in (.+?))?\??$""") {
             ToolCall("weather.get", listOfNotNull(it.groupValues[6].takeIf(String::isNotBlank)?.let { p -> "place" to p }).toMap())
@@ -88,8 +126,16 @@ class ToolRules {
         rule("""^(text|message|sms) (.+?) (saying|that|to say) (.+)$""") { ToolCall("phone.text", mapOf("who" to it.groupValues[2], "message" to it.groupValues[4])) },
         rule("""^(read( me)?|what are) (my )?notifications\??$""") { ToolCall("notifications.read") },
         rule("""^(clear|dismiss) (all )?(my )?notifications$""") { ToolCall("notifications.clear") },
+        // "reply to Alex saying sounds good": the name picks the message, it is never part of the words sent.
+        rule("""^reply to (.+?),? (?:saying|with|that) (.+)$""") {
+            ToolCall("notifications.reply", mapOf("who" to it.groupValues[1].trim(), "message" to it.groupValues[2]))
+        },
         rule("""^reply (saying |with )?(.+)$""") { ToolCall("notifications.reply", mapOf("message" to it.groupValues[2])) },
         rule("""^(remember|note) (that )?(.+)$""") { ToolCall("note.save", mapOf("text" to it.groupValues[3])) },
+        // "write a note that X": without this, a word like "day" in X can send it to a date tool.
+        rule("""^(?:(?:write|take|make|add|jot)(?: down)?(?: me)? a (?:quick |short )?note(?::\s*| that | saying | )|write down (?:that )?)(.+)$""") {
+            ToolCall("note.save", mapOf("text" to it.groupValues[1]))
+        },
         rule("""^what did i (tell you|say) about (.+?)\??$|^(find|show) (my )?notes?( about (.+))?$""") {
             val q = it.groupValues[2].ifBlank { it.groupValues[6] }
             ToolCall("note.find", listOfNotNull(q.takeIf(String::isNotBlank)?.let { x -> "query" to x }).toMap())
@@ -104,6 +150,18 @@ class ToolRules {
             ToolCall("photo.read_text", mapOf("which" to if (it.groupValues[6].lowercase() == "screenshot") "screenshot" else "photo"))
         },
         rule("""^(read|what('?s| is) on) (my |the )?screen\??$""") { ToolCall("screen.read") },
+        // Wave 4: screen control (one step at a time)
+        rule("""^(what can i (tap|press|click)|what buttons are there|(read|list) the buttons)( on (the |my )?screen)?\??$""") { ToolCall("screen.buttons") },
+        rule("""^(tap|press|click)( on)? (the )?(.+?)( button)?$""") {
+            val label = it.groupValues[4].trim()
+            if (label.equals("back", true)) ToolCall("screen.back") else ToolCall("screen.tap", mapOf("label" to label))
+        },
+        rule("""^type (.+?)( in(to)? (the )?(.+?)( box| field)?)?$""") {
+            ToolCall("screen.type", listOfNotNull("text" to it.groupValues[1].trim('"', '\''), it.groupValues[5].takeIf(String::isNotBlank)?.let { f -> "field" to f }).toMap())
+        },
+        rule("""^(scroll|swipe) (down|up)$""") { ToolCall("screen.scroll", mapOf("direction" to it.groupValues[2].lowercase())) },
+        rule("""^(go back|back)$""") { ToolCall("screen.back") },
+        rule("""^(go (to (the )?)?home( screen)?|home screen)$""") { ToolCall("screen.home") },
         rule("""^(directions|navigate|take me|get me) (to )?(.+?)( by (car|foot|bike|transit|bus|train)| walking| on foot)?$""") {
             val m = when (it.groupValues[5].ifBlank { it.groupValues[4].trim() }.lowercase()) {
                 "foot", "walking", "on foot" -> "walk"; "bike" -> "bike"; "transit", "bus", "train" -> "transit"; else -> "drive"
@@ -134,6 +192,7 @@ class ToolRules {
     }
 
     companion object {
+        private val VIDEO = Regex("""^(?:a |an |the |some |my )?(?:random |next )?(?:movie|film|show|episode|tv show|series|video)\b|\bon (?:the )?(?:tv|apple tv|jellyfin)$""", RegexOption.IGNORE_CASE)
         private val lead = Regex("""^(hey |ok |okay )?(geeg[,.!]?\s*)?(please |can you |could you |would you )*""", RegexOption.IGNORE_CASE)
         private val tail = Regex("""[\s,]*(please|for me|thanks|thank you)?[\s.!]*$""", RegexOption.IGNORE_CASE)
 

@@ -42,8 +42,9 @@ class SpotifyPlay(private val music: MusicApp) : Tool {
     override suspend fun run(args: Map<String, String>): ToolResult {
         val q = args.getValue("query")
         if (MusicRequest.parse(q) != null) return ToolResult.failed("Queues and playlists need Spotify linked first.")
-        return if (music.playFromSearch(q)) ToolResult.done("Playing $q on Spotify.")
-        else ToolResult.failed("Spotify isn't installed on this phone.")
+        if (!music.playFromSearch(q)) return ToolResult.failed("Spotify isn't installed on this phone.")
+        return if (music.playFirstSong(q)) ToolResult.done("Playing $q on Spotify.")
+        else ToolResult.failed("I opened Spotify's search for $q, but couldn't start a song. Tap one to play it.")
     }
 }
 
@@ -158,9 +159,15 @@ class CallTool(private val phone: Phone) : Tool {
     override val params = listOf(Param("who", Param.Type.TEXT, "the contact's name"))
     override fun tier(args: Map<String, String>) = Tier.C
 
+    override suspend fun prepare(args: Map<String, String>): Prepared {
+        val who = args.getValue("who")
+        val c = pick(who, phone.contacts()) ?: return Prepared.Stop(which(who, phone.contacts()))
+        return Prepared.Ready(args + held(c), "Call ${c.name}? Yes or no?")
+    }
+
     override suspend fun run(args: Map<String, String>): ToolResult {
         val who = args.getValue("who")
-        val c = pick(who, phone.contacts()) ?: return ToolResult.failed(which(who, phone.contacts()))
+        val c = heldContact(args) ?: pick(who, phone.contacts()) ?: return ToolResult.failed(which(who, phone.contacts()))
         return if (phone.call(c.number)) ToolResult.done("Calling ${c.name}.") else ToolResult.failed("Geeg needs phone permission to call.")
     }
 }
@@ -172,12 +179,22 @@ class TextTool(private val phone: Phone) : Tool {
     override val params = listOf(Param("who", Param.Type.TEXT, "the contact's name"), Param("message", Param.Type.TEXT, "what to say"))
     override fun tier(args: Map<String, String>) = Tier.C
 
+    override suspend fun prepare(args: Map<String, String>): Prepared {
+        val who = args.getValue("who")
+        val c = pick(who, phone.contacts()) ?: return Prepared.Stop(which(who, phone.contacts()))
+        return Prepared.Ready(args + held(c), "Text ${c.name}: \"${args.getValue("message")}\". Yes or no?")
+    }
+
     override suspend fun run(args: Map<String, String>): ToolResult {
         val who = args.getValue("who")
-        val c = pick(who, phone.contacts()) ?: return ToolResult.failed(which(who, phone.contacts()))
+        val c = heldContact(args) ?: pick(who, phone.contacts()) ?: return ToolResult.failed(which(who, phone.contacts()))
         return if (phone.text(c.number, args.getValue("message"))) ToolResult.done("Sent to ${c.name}.") else ToolResult.failed("Geeg needs SMS permission to text.")
     }
 }
+
+/** The contact chosen at the read-back, carried to the yes so the target can't change in between. */
+private fun held(c: Contact) = mapOf("_name" to c.name, "_number" to c.number)
+private fun heldContact(args: Map<String, String>): Contact? = args["_number"]?.let { Contact(args["_name"] ?: it, it) }
 
 private fun pick(who: String, contacts: List<Contact>): Contact? = ContactMatcher.find(who, contacts).distinctBy { it.number }.singleOrNull()
 
@@ -209,11 +226,43 @@ class NotificationsRead(private val n: Notifications) : Tool {
 class NotificationReply(private val n: Notifications) : Tool {
     override val name = "notifications.reply"
     override val group = ToolGroup.PEOPLE
-    override val description = "Replies to the newest message notification that can be answered."
-    override val params = listOf(Param("message", Param.Type.TEXT, "the reply"))
+    override val description = "Replies to a message notification: the newest one, or the one from the person named."
+    override val params = listOf(
+        Param("message", Param.Type.TEXT, "the reply"),
+        Param("who", Param.Type.TEXT, "who to reply to, when a name was said", required = false),
+    )
     override fun tier(args: Map<String, String>) = Tier.C
 
+    /** Picks the message now, so the read-back names it and a newer message can't take its place before the yes. */
+    override suspend fun prepare(args: Map<String, String>): Prepared {
+        val open = n.current().filter { it.canReply }
+        val who = args["who"]
+        val target = if (who == null) {
+            open.firstOrNull() ?: return Prepared.Stop("There's nothing I can reply to.")
+        } else {
+            val want = AppMatcher.norm(who)
+            val from = open.filter { m -> AppMatcher.norm(m.title).let { t -> t == want || t.split(' ').contains(want) || t.startsWith("$want ") } }
+            val senders = from.distinctBy { it.app to it.title }
+            when {
+                senders.isEmpty() -> return Prepared.Stop("I don't see a message from $who that I can reply to.")
+                senders.size > 1 -> return Prepared.Stop("Which $who: ${senders.take(3).joinToString(" or ") { "${it.title} on ${it.app}" }}?")
+                else -> from.first()
+            }
+        }
+        return Prepared.Ready(
+            args + mapOf("_key" to target.key, "_title" to target.title),
+            "Reply to ${target.title} on ${target.app}: \"${args.getValue("message")}\". Yes or no?",
+        )
+    }
+
     override suspend fun run(args: Map<String, String>): ToolResult {
+        val key = args["_key"]
+        val title = args["_title"]
+        if (key != null && title != null) {
+            return if (n.reply(key, args.getValue("message"))) ToolResult.done("Replied to $title.") else ToolResult.failed("That reply didn't go through.")
+        }
+        // Never reached through the gate (it always prepares first); a named reply is not guessed here.
+        if (args["who"] != null) return ToolResult.failed("I couldn't check who that reply was for, so I didn't send it.")
         val target = n.current().firstOrNull { it.canReply } ?: return ToolResult.failed("There's nothing I can reply to.")
         return if (n.reply(target.key, args.getValue("message"))) ToolResult.done("Replied to ${target.title}.") else ToolResult.failed("That reply didn't go through.")
     }
@@ -235,6 +284,8 @@ class NoteSave(private val notes: NotesStore, private val clock: Clock) : Tool {
     override val description = "Remembers a note or fact for later. Kept on the phone only."
     override val params = listOf(Param("text", Param.Type.TEXT, "what to remember"))
     override suspend fun run(args: Map<String, String>): ToolResult {
+        // cfg, Dec 16: secrets such as PINs and passwords are never stored.
+        if (app.geeg.mind.Secrets.looksSecret(args.getValue("text"))) return ToolResult.done(app.geeg.mind.Secrets.REFUSAL)
         notes.add(args.getValue("text"), clock.millis())
         return ToolResult.done("Got it, I'll remember that.")
     }
@@ -246,7 +297,7 @@ class NoteFind(private val notes: NotesStore) : Tool {
     override val description = "Finds saved notes about something."
     override val params = listOf(Param("query", Param.Type.TEXT, "what to look for", required = false))
     override suspend fun run(args: Map<String, String>): ToolResult {
-        val found = args["query"]?.let { notes.search(it) } ?: notes.recent()
+        val found = (args["query"]?.let { notes.search(it) } ?: notes.recent()).filterNot { app.geeg.mind.Secrets.looksSecret(it.text) }
         if (found.isEmpty()) return ToolResult.done("I don't have anything saved about that.")
         return ToolResult.done(found.first().text, found.joinToString("\n") { "• ${it.text}" })
     }
@@ -258,10 +309,19 @@ class NoteForget(private val notes: NotesStore) : Tool {
     override val description = "Deletes a saved note."
     override val params = listOf(Param("query", Param.Type.TEXT, "which note"))
     override fun tier(args: Map<String, String>) = Tier.C
+    override suspend fun prepare(args: Map<String, String>): Prepared {
+        val n = notes.search(args.getValue("query"), 1).firstOrNull() ?: return Prepared.Stop("I couldn't find a note about ${args.getValue("query")}.")
+        return Prepared.Ready(args + mapOf("_id" to n.id.toString(), "_text" to n.text), "Forget this note: \"${n.text}\"? Yes or no?")
+    }
+
     override suspend fun run(args: Map<String, String>): ToolResult {
+        val id = args["_id"]?.toLongOrNull()
+        if (id != null) {
+            return if (notes.delete(id)) ToolResult.done("Forgot: ${args["_text"].orEmpty()}. $FORGOT_NOTE") else ToolResult.failed("That note was already gone.")
+        }
         val n = notes.search(args.getValue("query"), 1).firstOrNull() ?: return ToolResult.failed("I couldn't find that note.")
         notes.delete(n.id)
-        return ToolResult.done("Forgot: ${n.text}")
+        return ToolResult.done("Forgot: ${n.text}. $FORGOT_NOTE")
     }
 }
 
@@ -287,3 +347,6 @@ class MemoryNotes : NotesStore {
         val STOP = setOf("the", "and", "what", "about", "did", "say", "where", "when", "who", "how", "for", "you", "that", "this", "with", "was", "are", "remember", "note", "notes")
     }
 }
+
+/** Said after a forget, so cfg knows what it covers (cfg chose "Hide them", Dec 16): the note is deleted, chat lines are hidden, not erased. */
+const val FORGOT_NOTE = "I won't bring it up from our old chats either; the chat history itself isn't erased."

@@ -936,7 +936,7 @@ def with_cue(msgs: list[dict], g) -> list[dict]:
     return out
 
 
-LIVE_SOURCES = ("n30", "phone", "desktop", "v1", "call")
+LIVE_SOURCES = ("n30", "phone", "desktop", "v1", "call", "discord")      # discord: cfg's own words from #steer
 
 
 PROCESS_NOTE = re.compile(r"^\W*(after|before|during|upon)\b[^.:\n]{0,30}\b(task|answer|reply|response|conversation|session)s?\b"

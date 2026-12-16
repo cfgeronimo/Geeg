@@ -67,6 +67,23 @@ class Wave2Test {
         assertEquals(listOf("hey jude by the beatles"), played)
     }
 
+    @Test fun whenNoSongCanBeTappedGeegSaysSoInsteadOfClaimingItPlays() = runBlocking {
+        // On the N30 Spotify showed its search page and played nothing while Geeg said "Playing Hey Jude".
+        val stuck = object : MusicApp {
+            override fun playFromSearch(query: String) = true
+            override suspend fun playFirstSong(query: String) = false
+        }
+        val r = SpotifyPlay(stuck).run(mapOf("query" to "Hey Jude"))
+        assertFalse(r.ok)
+        assertEquals("I opened Spotify's search for Hey Jude, but couldn't start a song. Tap one to play it.", r.spoken)
+    }
+
+    @Test fun theFirstSongIsPickedFromSpotifyResultsNotAnArtistOrPlaylist() {
+        assertEquals(1, SpotifyResults.firstSong(listOf("Artist", "Song • The Beatles", "Song • Wilson Pickett")))
+        assertEquals(0, SpotifyResults.firstSong(listOf("Song • The Beatles", "Playlist • Spotify")))
+        assertEquals(null, SpotifyResults.firstSong(listOf("Playlist • Spotify • Made for you", "Artist")))
+    }
+
     @Test fun webSearchSpeaksTheTopSnippetAndKeepsLinks() {
         val r = (say("search for tallest building in the world") as ToolRunner.Outcome.Ran).result
         assertEquals("The Burj Khalifa in Dubai is the tallest building at 828 m.", r.spoken)
@@ -99,8 +116,9 @@ class Wave2Test {
         assertEquals("Calling Mom.", spoken("yes"))
         assertEquals(listOf("+15550001"), calls)
 
-        say("call sam")
-        assertEquals("Which sam: Sam Lee or Sam Ortiz?", spoken("yeah"))
+        // Two Sams: Geeg asks which one straight away, before any "yes or no" question.
+        assertEquals("Which sam: Sam Lee or Sam Ortiz?", (say("call sam") as ToolRunner.Outcome.Cancelled).spoken)
+        assertFalse(runner.waitingForYes)
         assertEquals(1, calls.size)
 
         say("text Jordan saying on my way")
@@ -121,9 +139,11 @@ class Wave2Test {
     @Test fun notesRememberFindAndForgetWithAYes() {
         assertEquals("Got it, I'll remember that.", spoken("remember the garage code is 4421"))
         assertEquals("Got it, I'll remember that.", spoken("remember that sam likes oat milk"))
+        // cfg, Dec 16: secrets are never stored, and say so.
+        assertEquals(app.geeg.mind.Secrets.REFUSAL, spoken("remember my bank PIN is 4417"))
         assertEquals("the garage code is 4421", spoken("what did i tell you about the garage"))
         assertTrue(say("forget the garage code") is ToolRunner.Outcome.NeedsYes)
-        assertEquals("Forgot: the garage code is 4421", spoken("yes"))
+        assertEquals("Forgot: the garage code is 4421. $FORGOT_NOTE", spoken("yes"))
         assertEquals("I don't have anything saved about that.", spoken("what did i tell you about the garage"))
     }
 

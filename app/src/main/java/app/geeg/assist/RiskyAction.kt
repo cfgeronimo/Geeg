@@ -23,6 +23,10 @@ object RiskyAction {
 
     fun isNo(reply: String): Boolean = !isYes(reply)
 
+    /** "no", "yes, no wait", "cancel that", "hold on, don't"...: an answer to the question, not a new request. */
+    fun soundsLikeAnAnswer(reply: String): Boolean = yes.containsMatchIn(reply) || no.containsMatchIn(reply) ||
+        Regex("""\b(no|don'?t|cancel|wait)\b""", RegexOption.IGNORE_CASE).containsMatchIn(reply)
+
     /** A short spoken check that repeats what Geeg heard, so a mishearing is caught. */
     fun confirmPrompt(request: String): String = "Just to check: ${QueryRewriter.clean(request)}. Yes or no?"
 }

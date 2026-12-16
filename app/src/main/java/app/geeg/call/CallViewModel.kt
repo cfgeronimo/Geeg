@@ -26,6 +26,8 @@ data class CallUiState(
     val kokoroAvailable: Boolean = false,
     /** cfg picked Kokoro; Piper otherwise. Applies from the next call. */
     val kokoro: Boolean = false,
+    /** cfg picked speech-android's hearing (Parakeet-EOU + Smart Turn); Geeg's own otherwise. */
+    val soniqo: Boolean = false,
 )
 
 /** Starts and ends a live voice call. The call ends when the screen is left. */
@@ -38,6 +40,16 @@ class CallViewModel(
 
     private var job: Job? = null
     private var mouth: SherpaMouth? = null
+    private var session: CallSession? = null
+    private var testRecorder: CallTestRecorder? = null
+
+    /** Pause: Geeg stops talking and stops listening until [resume]. */
+    fun pause() { session?.pause() }
+
+    fun resume() { session?.resume() }
+
+    /** Try again: asks the last thing cfg said once more, after a turn failed. */
+    fun retry() { session?.retry() }
     private val audio = context.getSystemService(AudioManager::class.java)
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -48,6 +60,7 @@ class CallViewModel(
     private fun idle() = CallUiState(
         kokoroAvailable = container.callModels.hasKokoro,
         kokoro = prefs.getBoolean(KEY_KOKORO, false),
+        soniqo = prefs.getBoolean(KEY_SONIQO, false),
     )
 
     private fun update(change: CallUiState.() -> CallUiState) {
@@ -58,6 +71,12 @@ class CallViewModel(
     fun useKokoro(on: Boolean) {
         prefs.edit().putBoolean(KEY_KOKORO, on).apply()
         update { copy(kokoro = on) }
+    }
+
+    /** Geeg's own hearing or speech-android's; used from the next call. */
+    fun useSoniqo(on: Boolean) {
+        prefs.edit().putBoolean(KEY_SONIQO, on).apply()
+        update { copy(soniqo = on) }
     }
 
     /** Call only after RECORD_AUDIO is granted. */
@@ -74,10 +93,30 @@ class CallViewModel(
                 launch(Dispatchers.Default) { container.callBrain.warmUp() }
                 val voice = withContext(Dispatchers.Default) { SherpaMouth(models, _state.value.kokoro) }
                 mouth = voice
+                app.geeg.wakeword.WakeWord.callActive.value = true
                 audio?.mode = AudioManager.MODE_IN_COMMUNICATION
                 audio?.isSpeakerphoneOn = true
                 CallLog.info("call started: hearing ${models.hearing}")
-                val ears = if (models.hearing == CallModels.Hearing.STREAMING_ZIPFORMER) {
+                // Test-only: recorded questions instead of the microphone, when the laptop left a run
+                // for this call (see CallTest). Null in normal use.
+                val test = CallTest.take(context.filesDir)
+                var sessionRef: CallSession? = null
+                val recorder = test?.let { CallTestRecorder(it) }
+                testRecorder = recorder
+                val testMic = test?.let { run ->
+                    CallLog.info("call test: batch ${run.batch}, ${run.cases.size} recorded questions instead of the microphone")
+                    QueueMic(
+                        cases = run.cases,
+                        idle = { sessionRef?.state?.value?.let { it.phase == CallPhase.LISTENING && !it.paused } ?: false },
+                        onClipEnd = { case -> recorder?.clipEnded(case, sessionRef?.state?.value?.lines?.size ?: 0) },
+                        onDone = { recorder?.close(); viewModelScope.launch { end() } },
+                    )
+                }
+                val ears = if (testMic != null) {
+                    if (_state.value.soniqo) SoniqoEars(context) { testMic } else SegmentEars(models) { testMic }
+                } else if (_state.value.soniqo) {
+                    SoniqoEars(context)
+                } else if (models.hearing == CallModels.Hearing.STREAMING_ZIPFORMER) {
                     SherpaEars(models)
                 } else {
                     SegmentEars(models)
@@ -90,7 +129,14 @@ class CallViewModel(
                     scope = this,
                     seed = container.conversation.current.value.map { it.message },
                     onRemember = { container.conversation.add(it, app.geeg.conversation.Channel.CALL) },
+                    greeting = GREETINGS.random(),
+                    fillerAfterMillis = FILLER_AFTER_MILLIS,
+                    onHangUp = { end() },
                 )
+                this@CallViewModel.session = session
+                sessionRef = session
+                if (recorder != null) launch { session.state.collect { recorder.onState(it) } }
+                CallService.start(context)
                 update { copy(active = true, problem = null) }
                 launch { session.state.collectLatest { call -> update { copy(active = true, call = call) } } }
                 session.start().join()
@@ -99,6 +145,9 @@ class CallViewModel(
                 CallLog.problem("call failed", e)
                 update { copy(active = false, problem = "The call could not start: ${e.message}") }
             } finally {
+                session = null
+                testRecorder?.close()
+                testRecorder = null
                 endAudio()
             }
         }
@@ -111,6 +160,8 @@ class CallViewModel(
     }
 
     private fun endAudio() {
+        app.geeg.wakeword.WakeWord.callActive.value = false
+        CallService.stop(context)
         mouth?.release()
         mouth = null
         audio?.isSpeakerphoneOn = false
@@ -124,6 +175,9 @@ class CallViewModel(
     companion object {
         private const val PREFS = "geeg_call"
         private const val KEY_KOKORO = "kokoro_voice"
+        private const val KEY_SONIQO = "soniqo_hearing"
+        private const val FILLER_AFTER_MILLIS = 1_300L
+        private val GREETINGS = listOf("Hey los.", "Hey, what's up?", "Hey boss, I'm here.", "Yo, what's going on?")
 
         fun factory(context: Context, container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer { CallViewModel(context.applicationContext, container) }

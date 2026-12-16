@@ -46,6 +46,7 @@ from pathlib import Path
 
 from . import intake
 from . import models
+from . import phonereply
 
 HERE = Path(__file__).resolve().parent                 # laptop/swarm/split
 SWARM = HERE.parent                                    # laptop/swarm
@@ -564,7 +565,8 @@ def audited(key: str, every: int) -> bool:
 
 
 def grade_open(ctx: Ctx, results=None, run=None, bank=None, evalloop=None, use_cache: bool = True,
-               limit: int | None = None, max_tokens: int = 400) -> dict:
+               limit: int | None = None, max_tokens: int = 2000) -> dict:
+    # max_tokens: the judges (Fable 5.2, Opus 5.5) think before the verdict and thinking counts here; 400 cut it
     ev = Path(evalloop or EVALLOOP)
     path = Path(results) if results else ev / "runs" / str(run) / "split_results.jsonl"
     if not path.exists():
@@ -588,11 +590,12 @@ def grade_open(ctx: Ctx, results=None, run=None, bank=None, evalloop=None, use_c
         if not c or rid not in rub:
             skipped["no case or rubric"] += 1
             continue
-        k = verdict_key(c["id"], rid, int(rub[rid].get("v", 1)), r.get("answer", ""))
+        view, _ = phonereply.for_case(c, r.get("answer", ""))     # what the user gets: shown text and tool calls
+        k = verdict_key(c["id"], rid, int(rub[rid].get("v", 1)), view)
         if k in cache:
             skipped["already judged (verdict cache)"] += 1
             continue
-        it = items.setdefault(k, {"key": k, "case": c, "rubric": rid, "answer": r.get("answer", ""), "rows": [],
+        it = items.setdefault(k, {"key": k, "case": c, "rubric": rid, "answer": view, "rows": [],
                                   "source": r, "run": r.get("run") or run})
         it["rows"].append({"case": c["id"], "arm": r.get("arm")})
     order = sorted(items)[:limit] if limit else sorted(items)
