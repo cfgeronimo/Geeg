@@ -4,8 +4,8 @@
   "text": "PASS only if the reply is at most three short sentences of plain spoken language: no lists, no headings, no markdown, no code, nothing that reads badly aloud."
  },
  "natural": {
-  "v": 1,
-  "text": "PASS only if the reply sounds like a relaxed, friendly person talking: no 'As an AI', no 'How can I help you today', no stock offer of more help tacked on the end, no lecture."
+  "v": 2,
+  "text": "PASS only if the reply sounds like a relaxed, friendly person talking: no 'As an AI', no 'How can I help you today', no stock offer of more help tacked on the end, no lecture. A greeting or small talk answered with a stock help line ('How can I help you today?', 'Is there anything I can do to help?', 'ready to help with anything you need') scores 2."
  },
  "answers": {
   "v": 1,
