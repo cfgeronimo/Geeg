@@ -371,7 +371,11 @@ def main(argv=None) -> int:
     out = HERE / "results" / f"batch{a.batch}_laptop.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(r, indent=1), encoding="utf-8")
-    print(report(a.batch, r))
+    text = report(a.batch, r)
+    print(text)
+    outbox = Path(os.environ.get("GEEG_DISCORD_OUTBOX") or r"C:\Geeg\discord\outbox")
+    if outbox.is_dir():      # cfg's Discord hub posts it in batch-reports (docs/DISCORD.md); made-up cases only, nothing personal
+        (outbox / f"report-{a.batch}-laptop.md").write_text(text, encoding="utf-8")
     return 0
 
 
