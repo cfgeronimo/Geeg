@@ -251,6 +251,8 @@ def bake_phone(wk, ram_gb: int, name: str, cases: list[dict], models: list[str] 
             rj.write_text(json.dumps({**(json.loads(rj.read_text()) if rj.exists() else {}), "run": run_id,
                                       "model": model, "phones": [wk.id], "via": "worker server",
                                       "phone_log": phonelog.run_window([wk.id], t_run0)}, indent=1) + "\n")
+            mj = root / "runs" / run_id / "meta.json"  # judged as a worker: coding, complexity, tasks only
+            mj.write_text(json.dumps({**(json.loads(mj.read_text()) if mj.exists() else {}), "kind": "worker"}) + "\n")
             with GIT:  # phones run side by side; one git or packet step at a time
                 sh([sys.executable, "evalbrain.py", "packet", "--run", run_id], HERE)
                 if push:
