@@ -209,3 +209,13 @@ trailing whitespace stripped from every line and from the end.
 - Reply (`wait: true`): `{"job", "state": "done|failed|pending", "answer", "worker", "model", "bytes_sent",
   "bytes_referenced"}`; `wait: false` gives `{"job", "state": "pending"}` and the result is at
   `GET /agent/tasks/<job>`.
+
+## Always-on coordinator (this laptop)
+
+`run_coordinator.pyw` keeps `coordinator.py` running hidden on `127.0.0.1:8771` (below-normal priority, restarted
+with backoff, log `C:\Geeg\coordinator-8771.log`). The scheduled task "Geeg Swarm Coordinator" (cfg's OK,
+2026-12-16) starts it hidden at logon with normal user rights. Remove it with:
+
+    schtasks /Delete /TN "Geeg Swarm Coordinator" /F
+
+then stop the pythonw processes running `run_coordinator.pyw` and `coordinator.py`.

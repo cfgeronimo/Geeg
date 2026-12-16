@@ -1,7 +1,7 @@
 """Always-on swarm coordinator for this laptop: 127.0.0.1:8771, hidden (pythonw), restarted if it stops.
 
-Started at logon by the scheduled task "GeegSwarmCoordinator" (hidden). Undo:
-    Unregister-ScheduledTask -TaskName GeegSwarmCoordinator -Confirm:$false
+Started at logon by the scheduled task "Geeg Swarm Coordinator" (hidden). Undo:
+    schtasks /Delete /TN "Geeg Swarm Coordinator" /F
 then stop this pythonw process. Settings: database C:\\Geeg\\agent-test.db, token C:\\Geeg\\agent-test.token;
 the laptop app's token ("token" in C:\\Geeg\\laptop.json) is accepted too. Log: C:\\Geeg\\coordinator-8771.log.
 """
