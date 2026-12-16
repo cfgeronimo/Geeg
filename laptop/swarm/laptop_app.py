@@ -381,7 +381,7 @@ class LearningDispatcher(c.Dispatcher):
             text.append(f"At most {spec['output']['words']} words.")
         try:
             r = self.ctx_jobs.send(self.CTX_KIND.get(str(spec.get("kind")), "chat"), "\n\n".join(x for x in text if x), blocks, worker=w["id"],
-                                   max_tokens=int(req.get("max_tokens", 256)), timeout=PART_DEADLINE_S)
+                                   max_tokens=min(int(req.get("max_tokens", 256)), 300), timeout=max(PART_DEADLINE_S, 180))      # slow phones write 5 tok/s
         except (OSError, ValueError) as e:
             r = {"status": 0, "error": str(e)}
         if r.get("status") != 200 or r.get("state") != "done" or not r.get("answer"):
