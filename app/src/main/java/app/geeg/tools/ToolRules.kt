@@ -48,13 +48,13 @@ class ToolRules {
             val h = to24(it.groupValues[5].toInt(), it.groupValues[8]) ?: return@rule null
             ToolCall("alarm.set", mapOf("hour" to h.toString(), "minute" to (it.groupValues[7].ifBlank { "0" })))
         },
-        rule("""^(show|list) (my )?alarms$""") { ToolCall("alarm.show") },
+        rule("""^(show|list|lemme see|let me see) (my )?alarms$""") { ToolCall("alarm.show") },
         // Calculator
         rule("""^(what('?s| is) |calculate |compute )?([-+*/x×÷^().%\d\s]+|.*\b(plus|minus|times|divided by|percent of|squared|cubed|square root of)\b.*)\??$""") {
             val e = it.groupValues[3].trim()
             if (e.any(Char::isDigit) && e.any { c -> c in "+-*/x×÷^%" || c.isLetter() }) ToolCall("calc.eval", mapOf("expression" to e)) else null
         },
-        rule("""^(convert )?(-?[\d.]+)\s*([a-z°]+)\s+(to|in|into)\s+([a-z°]+)\??$""") {
+        rule("""^(convert |what'?s |what is )?(-?[\d.]+)\s*([a-z°]+)\s+(to|in|into)\s+([a-z°]+)\??$""") {
             ToolCall("calc.convert", mapOf("value" to it.groupValues[2], "from" to it.groupValues[3], "to" to it.groupValues[5]))
         },
         // Apps (a file named in the request is opened as a file, not an app)
@@ -114,17 +114,17 @@ class ToolRules {
         rule("""^(what('?s| is) the )?weather( like)?( today| now)?( in (.+?))?\??$""") {
             ToolCall("weather.get", listOfNotNull(it.groupValues[6].takeIf(String::isNotBlank)?.let { p -> "place" to p }).toMap())
         },
-        rule("""^(what('?s| is) the )?weather( like)? tomorrow( in (.+?))?\??$|^(will it rain|is it going to rain) tomorrow( in (.+?))?\??$""") {
+        rule("""^(what('?s| is) the )?weather( like)? tomorrow( in (.+?))?\??$|^(will it rain|is it (?:going to|gonna) rain) (?:tomorrow|tmrw)( in (.+?))?\??$""") {
             val place = it.groupValues[5].ifBlank { it.groupValues[8] }
             ToolCall("weather.get", mapOf("when" to "tomorrow") + listOfNotNull(place.takeIf(String::isNotBlank)?.let { p -> "place" to p }))
         },
-        rule("""^(what('?s| is) (on )?my (calendar|schedule)|what do i have)( (today|tomorrow|on .+))?\??$""") {
+        rule("""^(what('?s| is) (on )?my (calendar|schedule)|what do i (?:have|got))( (today|tomorrow|on .+))?\??$""") {
             val d = it.groupValues[6].removePrefix("on ").trim()
             ToolCall("calendar.day", listOfNotNull(d.takeIf(String::isNotBlank)?.let { x -> "date" to x }).toMap())
         },
         rule("""^(call|ring|phone) (.+)$""") { ToolCall("phone.call", mapOf("who" to it.groupValues[2])) },
-        rule("""^(text|message|sms) (.+?) (saying|that|to say) (.+)$""") { ToolCall("phone.text", mapOf("who" to it.groupValues[2], "message" to it.groupValues[4])) },
-        rule("""^(read( me)?|what are) (my )?notifications\??$""") { ToolCall("notifications.read") },
+        rule("""^(text|message|msg|sms) (.+?) (saying|that|to say) (.+)$""") { ToolCall("phone.text", mapOf("who" to it.groupValues[2], "message" to it.groupValues[4])) },
+        rule("""^(read( me)?|what are) (my )?(?:notifications|notifs)\??$""") { ToolCall("notifications.read") },
         rule("""^(clear|dismiss) (all )?(my )?notifications$""") { ToolCall("notifications.clear") },
         // "reply to Alex saying sounds good": the name picks the message, it is never part of the words sent.
         rule("""^reply to (.+?),? (?:saying|with|that) (.+)$""") {
@@ -136,8 +136,8 @@ class ToolRules {
         rule("""^(?:(?:write|take|make|add|jot)(?: down)?(?: me)? a (?:quick |short )?note(?::\s*| that | saying | )|write down (?:that )?)(.+)$""") {
             ToolCall("note.save", mapOf("text" to it.groupValues[1]))
         },
-        rule("""^what did i (tell you|say) about (.+?)\??$|^(find|show) (my )?notes?( about (.+))?$""") {
-            val q = it.groupValues[2].ifBlank { it.groupValues[6] }
+        rule("""^what(?: did|'d) i (?:tell you|say|said) (?:about|bout) (.+?)\??$|^(find|show) (my )?notes?( about (.+))?$""") {
+            val q = it.groupValues[1].ifBlank { it.groupValues[5] }
             ToolCall("note.find", listOfNotNull(q.takeIf(String::isNotBlank)?.let { x -> "query" to x }).toMap())
         },
         rule("""^forget (the note about |about )?(.+)$""") { ToolCall("note.forget", mapOf("query" to it.groupValues[2])) },
@@ -146,7 +146,7 @@ class ToolRules {
             if (it.groupValues[4].isBlank() && it.groupValues[5].isBlank() && it.groupValues[7].isBlank()) null
             else ToolCall("file.find", mapOf("name" to it.groupValues[6]))
         },
-        rule("""^(read|what does) (the text (in|on) )?(my |the )?(last |latest |newest )?(photo|picture|screenshot)( say)?\??$""") {
+        rule("""^(read|what does) (the text (in|on) )?(my |the )?(last |latest |newest )?(photo|picture|pic|screenshot)( say)?\??$""") {
             ToolCall("photo.read_text", mapOf("which" to if (it.groupValues[6].lowercase() == "screenshot") "screenshot" else "photo"))
         },
         rule("""^(read|what('?s| is) on) (my |the )?screen\??$""") { ToolCall("screen.read") },
@@ -175,7 +175,7 @@ class ToolRules {
         },
         // Pokémon GO events (phase 13)
         rule("""^(what('?s| is| are) (on |happening )?(in )?|any )?(pok[eé]mon go|pogo)( events?)?( (today|this week|on))?\??$""") { ToolCall("pogo.events") },
-        rule("""^(morning briefing|brief me|my briefing|daily briefing)$""") { ToolCall("routine.run", mapOf("name" to "good morning")) },
+        rule("""^(?:(?:give|get) me |gimme |what'?s )?(?:my |the )?(?:morning |daily )?briefing$|^brief me$""") { ToolCall("routine.run", mapOf("name" to "good morning")) },
         // Routines
         rule("""^(good ?night|good ?morning|i'?m (leaving|home)|run (my )?(.+) routine)$""") {
             val name = it.groupValues[4].ifBlank { it.groupValues[1] }
@@ -193,10 +193,22 @@ class ToolRules {
 
     companion object {
         private val VIDEO = Regex("""^(?:a |an |the |some |my )?(?:random |next )?(?:movie|film|show|episode|tv show|series|video)\b|\bon (?:the )?(?:tv|apple tv|jellyfin)$""", RegexOption.IGNORE_CASE)
-        private val lead = Regex("""^(hey |ok |okay )?(geeg[,.!]?\s*)?(please |can you |could you |would you )*""", RegexOption.IGNORE_CASE)
-        private val tail = Regex("""[\s,]*(please|for me|thanks|thank you)?[\s.!]*$""", RegexOption.IGNORE_CASE)
+        private val lead = Regex("""^(hey |ok |okay |yo )?(geeg[,.!]?\s*)?(please |can you |could you |would you )*""", RegexOption.IGNORE_CASE)
+        private val tail = Regex("""[\s,]*(geeg)?[\s,]*(please|pls|plz|for me|thanks|thank you|real quick|lol)?[\s,]*(geeg)?[\s.!]*$""", RegexOption.IGNORE_CASE)
 
-        fun clean(s: String) = s.trim().replace(lead, "").replace(tail, "").replace(Regex("""\s+"""), " ").trim()
+        private val politeTail = Regex("""[\s,]*(please|pls|plz|for me|thanks|thank you|real quick|lol)?[\s.!]*$""", RegexOption.IGNORE_CASE)
+        private val spaces = Regex("""\s+""")
+
+        /**
+         * Drops "hey geeg", "please" and the like at either end. A trailing "geeg" goes only when
+         * words are left besides the verb: "close geeg" and "open geeg" keep Geeg as the object.
+         */
+        fun clean(s: String): String {
+            val led = s.trim().replace(lead, "")
+            val full = led.replace(tail, "").replace(spaces, " ").trim()
+            if (full.split(' ').size >= 2) return full
+            return led.replace(politeTail, "").replace(spaces, " ").trim()
+        }
 
         fun toSeconds(n: String, unit: String): Long {
             val v = n.toLong()
