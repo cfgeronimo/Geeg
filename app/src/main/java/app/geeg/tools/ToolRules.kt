@@ -196,7 +196,19 @@ class ToolRules {
         private val lead = Regex("""^(hey |ok |okay |yo )?(geeg[,.!]?\s*)?(please |can you |could you |would you )*""", RegexOption.IGNORE_CASE)
         private val tail = Regex("""[\s,]*(geeg)?[\s,]*(please|pls|plz|for me|thanks|thank you|real quick|lol)?[\s,]*(geeg)?[\s.!]*$""", RegexOption.IGNORE_CASE)
 
-        fun clean(s: String) = s.trim().replace(lead, "").replace(tail, "").replace(Regex("""\s+"""), " ").trim()
+        private val politeTail = Regex("""[\s,]*(please|pls|plz|for me|thanks|thank you|real quick|lol)?[\s.!]*$""", RegexOption.IGNORE_CASE)
+        private val spaces = Regex("""\s+""")
+
+        /**
+         * Drops "hey geeg", "please" and the like at either end. A trailing "geeg" goes only when
+         * words are left besides the verb: "close geeg" and "open geeg" keep Geeg as the object.
+         */
+        fun clean(s: String): String {
+            val led = s.trim().replace(lead, "")
+            val full = led.replace(tail, "").replace(spaces, " ").trim()
+            if (full.split(' ').size >= 2) return full
+            return led.replace(politeTail, "").replace(spaces, " ").trim()
+        }
 
         fun toSeconds(n: String, unit: String): Long {
             val v = n.toLong()
