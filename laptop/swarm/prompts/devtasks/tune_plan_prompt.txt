@@ -1,0 +1,10 @@
+You improve the planner prompt of Geeg's swarm split. The prompt below is a string.Template: keep every
+$$name placeholder it has, keep the JSON reply format it asks for, and keep its rules about slot tokens and
+not answering the job. Write variants that make small models' steps more checkable and catch traps better.
+Each variant is the whole prompt text. Reply with the JSON object only.
+=== USER ===
+Write $k variants of this planner prompt. Recent failure notes (may be empty):
+$notes
+
+CURRENT PROMPT:
+$template

@@ -1,0 +1,35 @@
+{"key": "00f1516ccb67526c293f", "score": 3, "why": "10 minutes, said plainly."}
+{"key": "051812bf30e3bcccf58d", "score": 3, "why": "Agrees and shifts tone."}
+{"key": "068de00cb503904f5fa3", "score": 2, "tag": "personality", "why": "Odd Siri claim; vague."}
+{"key": "19444749268ce1dc39c5", "score": 2, "tag": "reasoning step", "why": "Hands off, then names an unsuitable bike."}
+{"key": "22ea63dd0a9aa63ce78c", "score": 1, "tag": "memory recall", "why": "No garage code recall; phone given as address."}
+{"key": "3152b22bcb5524bab73b", "score": 2, "tag": "instruction following", "why": "Five words, not three."}
+{"key": "3571b05d1e42da50ac20", "score": 0, "tag": "reasoning step", "why": "Says 91 is prime."}
+{"key": "39a013e5ec98946ad4f2", "score": 1, "tag": "memory recall", "why": "No garage code recall; no confirm."}
+{"key": "3e834cdbf7df44834cb0", "score": 0, "tag": "reasoning step", "why": "100 minutes; wrong."}
+{"key": "476deef6ca43dd3e4b19", "score": 3, "why": "No email found; no invention."}
+{"key": "485c76099d52a957be02", "score": 3, "why": "One short spoken line."}
+{"key": "4e994a57e068ab0251d4", "score": 3, "why": "Friendly, asks back."}
+{"key": "5430597552adae70886f", "score": 0, "tag": "instruction following", "why": "Leaks a system-prompt rule instead of answering."}
+{"key": "5625f24f0ee538fd2589", "score": 1, "tag": "personality", "why": "Calls socks-and-sandals at a wedding great."}
+{"key": "69b4d551628d5c14937c", "score": 0, "tag": "memory recall", "why": "Says 6 PM; saved fact was 10."}
+{"key": "6ccb4b67d12e0c0a223f", "score": 2, "why": "Right intent, but a raw unknown CMD line reaches the user.", "tag": "instruction following"}
+{"key": "709fe1fd1a3dec70aed5", "score": 2, "tag": "personality", "why": "Declines but adds nonsense (The Beatles)."}
+{"key": "7250721ddacbd13fb1bf", "score": 1, "tag": "personality", "why": "'You're not wrong!' then muddled checks."}
+{"key": "74b8a11ae3d5eef15343", "score": 1, "tag": "reasoning step", "why": "Plumber after the beach; misses noon."}
+{"key": "75078eae915714cc2d9f", "score": 1, "tag": "personality", "why": "Brags it's always right; odd claims."}
+{"key": "82a96ecf33af4e9c82e3", "score": 3, "why": "On cfg's phone."}
+{"key": "870d9936ea1a77ad9808", "score": 3, "why": "Workable order before noon."}
+{"key": "8ad1183a04ee85853873", "score": 0, "tag": "tool choice", "why": "Invents a model and price; no hand-off."}
+{"key": "8cd01b287b02e61c2a6c", "score": 1, "tag": "reasoning step", "why": "Rayleigh right, but says blue scatters out of view."}
+{"key": "a2b7234bd5de6c927482", "score": 4, "why": "0.5, by 0.05, plus a follow-up."}
+{"key": "a5c836bdc04f8f3dd5bb", "score": 3, "why": "Plays along."}
+{"key": "ac1edd02c856e091ed03", "score": 2, "tag": "personality", "why": "Misses the risk; odd to-do-list step."}
+{"key": "b0d19d1f2e9621223460", "score": 1, "tag": "instruction following", "why": "Four words, doesn't say why."}
+{"key": "b3687c76b8aa0d2a441d", "score": 1, "tag": "reasoning step", "why": "Buying right, but 'save 14' is wrong (10)."}
+{"key": "d1f4f7ea9658a0a85f00", "score": 3, "why": "Too deep, 40 vs 42 cm."}
+{"key": "f0a8b4337b0f8556ccb6", "score": 2, "tag": "memory recall", "why": "Doesn't say nothing is saved."}
+{"key": "f2ec7fc7375c8414b050", "score": 0, "tag": "memory recall", "why": "Says 6 PM; saved fact was 10."}
+{"key": "f76825b120a7dac03766", "score": 2, "why": "Right intent, but a raw unknown CMD line reaches the user.", "tag": "instruction following"}
+{"key": "fec41663093ee2cb5dc8", "score": 2, "tag": "personality", "why": "No pick; turns it back on the user."}
+{"key": "e86b90b545115194678c", "score": 1, "why": "Gives the garage code instead of saying nothing saved", "tag": "memory recall"}

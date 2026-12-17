@@ -44,5 +44,20 @@ object Defaults {
             pricing = Pricing(inputMicrosPerMillion = 300_000, outputMicrosPerMillion = 1_200_000),
             dailyCapMicros = DAILY_CAP_MICROS,
         )
+        // Local models cost nothing per token. The model id picks the file (see PhoneModel).
+        Provider.ON_PHONE -> ProviderSettings(
+            modelId = "qwen3.5-4b-abliterated",
+            pricing = Pricing(inputMicrosPerMillion = 0, outputMicrosPerMillion = 0),
+            dailyCapMicros = DAILY_CAP_MICROS,
+        )
+        // The laptop's llama-server serves one model at a time; the id is shown in captions.
+        Provider.LAPTOP -> ProviderSettings(
+            modelId = "qwen3.8-27b-abliterated",
+            pricing = Pricing(inputMicrosPerMillion = 0, outputMicrosPerMillion = 0),
+            dailyCapMicros = DAILY_CAP_MICROS,
+        )
     }
+
+    /** The Geeg hub on the laptop, on the home Wi-Fi only (laptop/geeg-hub). */
+    const val LAPTOP_HUB_URL = "http://192.168.1.7:8765"
 }

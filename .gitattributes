@@ -1,3 +1,12 @@
 gradlew text eol=lf
 *.bat text eol=crlf
 *.jar binary
+# never in an archive that goes to a worker phone (test farm shards use `git archive`): cfg's starter memory,
+# benchmark results and the worker list
+laptop/swarm/mind-seed/** export-ignore
+laptop/swarm/results/** export-ignore
+laptop/swarm/workers.json export-ignore
+# the 30 made-up benchmark tasks are test data and do go along
+laptop/swarm/results/benchmark30.json -export-ignore
+laptop/swarm/mind-seed/playbook.md text eol=lf
+app/src/main/assets/mind/playbook.md text eol=lf

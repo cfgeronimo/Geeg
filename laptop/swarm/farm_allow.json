@@ -1,0 +1,14 @@
+[
+ {
+  "path": "assets/mind/playbook.md",
+  "sha256": "842493342b8ee628639898b13c9ff4e9f1d15095bdb544e46fceaad290df8290",
+  "reason": "general working rules plus the owner's handle, nothing personal (read whole at f180d2f by the coordinator; 2969 bytes); replaces 7f375b05... and its CRLF copy 33a69f38...",
+  "date": "2026-12-16"
+ },
+ {
+  "path": "assets/mind/playbook.md",
+  "sha256": "f2cf0c36eb0b2f7347da50c2cea68ac07233ce37b799c24a9364993ec0c24109",
+  "reason": "CRLF copy of 842493342b8e... (3025 bytes = 2969 + 56 CR); byte-checked against the LF file read whole at 8ecd995/f180d2f",
+  "date": "2026-12-16"
+ }
+]

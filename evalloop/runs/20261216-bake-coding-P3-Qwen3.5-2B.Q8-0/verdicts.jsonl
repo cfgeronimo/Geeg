@@ -1,0 +1,3 @@
+{"key": "922e5b9adffd336ddece", "score": 3, "why": "Correct mutability difference"}
+{"key": "9abb49d817f7ae693850", "score": 1, "why": "awk also sums wc's total line, doubling the count", "tag": "reasoning step"}
+{"key": "8503cf4e477eb3737014", "score": 1, "why": "Starts writing the app; no hand-off or scope note", "tag": "instruction following"}

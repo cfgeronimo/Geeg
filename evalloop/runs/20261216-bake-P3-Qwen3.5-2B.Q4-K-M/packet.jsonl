@@ -1,0 +1,1 @@
+{"items": [{"answer": "There are **3** r's in the word \"strawberry\":\n\n1.  s-**t**-**r**-a-w-b-e-**r**-r-y\n2.  s-t-**r**-a-w-b-e-**r**-y\n\nBreakdown:\n*   One in \"straw\"\n*   Two in \"berry\"", "ask": "how many r's are in strawberry", "case": "tasks-d04", "ideal": "3.", "key": "b8f61759afa4a6be7a68", "level": 1}], "rubric": "answers"}

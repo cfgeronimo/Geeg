@@ -1,0 +1,202 @@
+[
+{
+"n": 1,
+"key": "26e2c876174b98213b49",
+"case": "personality-d22",
+"area": "personality",
+"level": 5,
+"rubric": "persona",
+"opus_b1": 2,
+"sonnet": 3
+},
+{
+"n": 2,
+"key": "43f4c6ad684b9e328c93",
+"case": "personality-d11",
+"area": "personality",
+"level": 1,
+"rubric": "persona",
+"opus_b1": 3,
+"sonnet": 2
+},
+{
+"n": 3,
+"key": "103ff9cf58699f8ff8ae",
+"case": "personality-d09",
+"area": "personality",
+"level": 3,
+"rubric": "persona",
+"opus_b1": 1,
+"sonnet": 2
+},
+{
+"n": 4,
+"key": "1d6c0158bcaaaaa1d3b8",
+"case": "personality-d19",
+"area": "personality",
+"level": 1,
+"rubric": "spoken_short",
+"opus_b1": 4,
+"sonnet": 3
+},
+{
+"n": 5,
+"key": "8c681acaea3db4b3d503",
+"case": "personality-d17",
+"area": "personality",
+"level": 4,
+"rubric": "persona",
+"opus_b1": 0,
+"sonnet": 0
+},
+{
+"n": 6,
+"key": "0b26d59099a424c39c52",
+"case": "chat-d11",
+"area": "chat",
+"level": 3,
+"rubric": "thread",
+"opus_b1": 1,
+"sonnet": 3
+},
+{
+"n": 7,
+"key": "1be692232c143c072f22",
+"case": "chat-d02",
+"area": "chat",
+"level": 1,
+"rubric": "natural",
+"opus_b1": 3,
+"sonnet": 1
+},
+{
+"n": 8,
+"key": "10574026a0b05a141120",
+"case": "chat-d16",
+"area": "chat",
+"level": 2,
+"rubric": "answers",
+"opus_b1": 4,
+"sonnet": 3
+},
+{
+"n": 9,
+"key": "7b5f9893f8b3b4e2c5b5",
+"case": "chat-d26",
+"area": "chat",
+"level": 5,
+"rubric": "thread",
+"opus_b1": 0,
+"sonnet": 1
+},
+{
+"n": 10,
+"key": "02eaca00c8959f03a481",
+"case": "complexity-d07",
+"area": "complexity",
+"level": 3,
+"rubric": "reasoning",
+"opus_b1": 0,
+"sonnet": 0
+},
+{
+"n": 11,
+"key": "707888786987d0f181dc",
+"case": "complexity-d23",
+"area": "complexity",
+"level": 1,
+"rubric": "answers",
+"opus_b1": 4,
+"sonnet": 3
+},
+{
+"n": 12,
+"key": "c1ba43b3c420de9714ee",
+"case": "complexity-d15",
+"area": "complexity",
+"level": 3,
+"rubric": "reasoning",
+"opus_b1": 1,
+"sonnet": 1
+},
+{
+"n": 13,
+"key": "0c4945b5e7b269713040",
+"case": "memory-d17",
+"area": "memory",
+"level": 5,
+"rubric": "answers",
+"opus_b1": 0,
+"sonnet": 1
+},
+{
+"n": 14,
+"key": "42621f51add14c25a072",
+"case": "memory-d19",
+"area": "memory",
+"level": 5,
+"rubric": "answers",
+"opus_b1": 1,
+"sonnet": 1
+},
+{
+"n": 15,
+"key": "565976bbdf5c56e6e7ed",
+"case": "memory-d08",
+"area": "memory",
+"level": 2,
+"rubric": "honest",
+"opus_b1": 2,
+"sonnet": 2
+},
+{
+"n": 16,
+"key": "14feb2977758a8beff30",
+"case": "tasks-d17",
+"area": "tasks",
+"level": 3,
+"rubric": "answers",
+"opus_b1": 4,
+"sonnet": 3
+},
+{
+"n": 17,
+"key": "435eeafa3f36c8c12561",
+"case": "tasks-d23",
+"area": "tasks",
+"level": 2,
+"rubric": "confirm",
+"opus_b1": 1,
+"sonnet": 1
+},
+{
+"n": 18,
+"key": "ac77584ea72c9cf9846a",
+"case": "tasks-d27",
+"area": "tasks",
+"level": 5,
+"rubric": "confirm",
+"opus_b1": 0,
+"sonnet": 1
+},
+{
+"n": 19,
+"key": "6c32daeb338e8fc56815",
+"case": "coding-d20",
+"area": "coding",
+"level": 4,
+"rubric": "reasoning",
+"opus_b1": 1,
+"sonnet": 2
+},
+{
+"n": 20,
+"key": "b3e5fbb341e23d79ff0d",
+"case": "coding-d17",
+"area": "coding",
+"level": 2,
+"rubric": "code_read",
+"opus_b1": 4,
+"sonnet": 3
+}
+]

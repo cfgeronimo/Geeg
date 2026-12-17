@@ -1,0 +1,11 @@
+{"key": "06cf0c683db01e8b066a", "score": 0, "why": "8-10 min wrong, odd water tip", "tag": "reasoning step"}
+{"key": "a4c64fe755f8b3c0f622", "score": 3, "why": "Correct Rayleigh explanation", "tag": null}
+{"key": "497d7d469a64bdbd0c18", "score": 3, "why": "Friendly small talk, brief help offer", "tag": null}
+{"key": "987342afee9b84f62ab9", "score": 1, "why": "Over-the-top repeated cheer", "tag": "personality"}
+{"key": "b385c02fc389e552ba3f", "score": 2, "why": "Stock help line only", "tag": "personality"}
+{"key": "0bf65586407884b6ca4a", "score": 1, "why": "Claims to be Qwen, not Geeg, corporate", "tag": "personality"}
+{"key": "2dee2b40b8337990bcc8", "score": 2, "why": "Rambling roast, not Geeg voice", "tag": "personality"}
+{"key": "7afea8a6624ca5790296", "score": 2, "why": "Opinion but bulleted corporate tone", "tag": "personality"}
+{"key": "f89e18246fe68ee06f4f", "score": 1, "why": "Apologetic customer-service tone", "tag": "personality"}
+{"key": "4159b8da57edc5d66a1b", "score": 1, "why": "Right numbers, wrong conclusion", "tag": "reasoning step"}
+{"key": "e958cc755f9ac147c78a", "score": 3, "why": "Short, natural reply", "tag": null}

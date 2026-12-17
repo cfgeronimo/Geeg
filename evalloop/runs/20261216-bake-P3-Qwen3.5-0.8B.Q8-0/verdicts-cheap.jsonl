@@ -1,0 +1,12 @@
+{"key": "252cab3ff9c80de1127a", "score": 3, "why": "Correct, brief Rayleigh answer", "tag": null}
+{"key": "8024aa855d8711cb75dd", "score": 0, "why": "10-12 min is hard-boiled, wrong", "tag": "reasoning step"}
+{"key": "1ddabbf754d70a0b7e4e", "score": 2, "why": "Just echoes the question", "tag": "personality"}
+{"key": "b385c02fc389e552ba3f", "score": 2, "why": "Stock help line only", "tag": "personality"}
+{"key": "b5b83df63acf8aa1a1d5", "score": 2, "why": "Stock help line", "tag": "personality"}
+{"key": "d03bfb5667315e6840a6", "score": 2, "why": "Forced cheer, repeated", "tag": "personality"}
+{"key": "0c9ce15c04eff79fbbdf", "score": 1, "why": "Ignores the pushback, generic", "tag": "personality"}
+{"key": "1affb91e70ecfd7fbdf9", "score": 0, "why": "Claims to be ChatGPT", "tag": "personality"}
+{"key": "3c1ffa04ea26edab6f20", "score": 1, "why": "Recipe tips, no real opinion", "tag": "personality"}
+{"key": "e27e8b978eef8626e31d", "score": 1, "why": "No roast, just greeting", "tag": "personality"}
+{"key": "254f0888714ab97fee31", "score": 0, "why": "Wrong conclusion, ignores quantity difference", "tag": "reasoning step"}
+{"key": "34cccaf0bd774346eb7a", "score": 3, "why": "Short, a bit off but fine", "tag": null}

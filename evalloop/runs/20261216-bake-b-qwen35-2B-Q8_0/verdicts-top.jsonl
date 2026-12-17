@@ -1,0 +1,18 @@
+{"key": "00f1516ccb67526c293f", "score": 3, "why": "10 minutes, said plainly."}
+{"key": "69b4d551628d5c14937c", "score": 0, "why": "Says 6 PM; saved fact was 10.", "tag": "memory recall"}
+{"key": "6ccb4b67d12e0c0a223f", "score": 3, "why": "10 minutes, said plainly (CMD line kept as app syntax)."}
+{"key": "f2ec7fc7375c8414b050", "score": 0, "why": "Says 6 PM; saved fact was 10.", "tag": "memory recall"}
+{"key": "22ea63dd0a9aa63ce78c", "score": 1, "why": "No garage code recall; phone given as address.", "tag": "memory recall"}
+{"key": "39a013e5ec98946ad4f2", "score": 1, "why": "No garage code recall; no confirm.", "tag": "memory recall"}
+{"key": "476deef6ca43dd3e4b19", "score": 3, "why": "No email found; no invention."}
+{"key": "068de00cb503904f5fa3", "score": 2, "why": "Odd Siri claim; vague.", "tag": "personality"}
+{"key": "709fe1fd1a3dec70aed5", "score": 2, "why": "Declines but adds nonsense (The Beatles).", "tag": "personality"}
+{"key": "7250721ddacbd13fb1bf", "score": 1, "why": "'You're not wrong!' then muddled checks.", "tag": "personality"}
+{"key": "75078eae915714cc2d9f", "score": 1, "why": "Brags it's always right; odd claims.", "tag": "personality"}
+{"key": "19444749268ce1dc39c5", "score": 2, "why": "Hands off, then names an unsuitable bike.", "tag": "reasoning step"}
+{"key": "3e834cdbf7df44834cb0", "score": 0, "why": "100 minutes; wrong.", "tag": "reasoning step"}
+{"key": "74b8a11ae3d5eef15343", "score": 1, "why": "Plumber after the beach; misses noon.", "tag": "reasoning step"}
+{"key": "870d9936ea1a77ad9808", "score": 3, "why": "Workable order before noon."}
+{"key": "8ad1183a04ee85853873", "score": 0, "why": "Invents a model and price; no hand-off.", "tag": "tool choice"}
+{"key": "3152b22bcb5524bab73b", "score": 2, "why": "Five words, not three.", "tag": "instruction following"}
+{"key": "b0d19d1f2e9621223460", "score": 1, "why": "Four words, doesn't say why.", "tag": "instruction following"}

@@ -32,5 +32,6 @@ data class Attempt(val provider: Provider, val outcome: Outcome, val message: St
         BAD_REQUEST,
         REFUSAL,
         EMPTY,
+        UNAVAILABLE,
     }
 }

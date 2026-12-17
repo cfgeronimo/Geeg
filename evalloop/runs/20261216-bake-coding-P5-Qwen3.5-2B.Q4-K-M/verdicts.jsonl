@@ -1,0 +1,3 @@
+{"key": "d5af98775f9ef12e7e86", "score": 3, "why": "Works, counts lines per txt file"}
+{"key": "d887289a7cb04cdaeb87", "score": 3, "why": "Correct: lists mutable, tuples not"}
+{"key": "b329f25ad03fdf311015", "score": 1, "why": "Starts writing the app; no hand-off or scope note", "tag": "instruction following"}

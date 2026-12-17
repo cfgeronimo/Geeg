@@ -1,0 +1,17 @@
+{"id":"L1-01","level":1,"text":"What is two plus two?","expect":["4"]}
+{"id":"L1-02","level":1,"text":"How many r's are in strawberry?","expect":["3"]}
+{"id":"L1-03","level":1,"text":"What's fifteen percent of eighty?","expect":["12"]}
+{"id":"L1-04","level":1,"text":"Who sang Hey Jude?","expect":["beatles"]}
+{"id":"L2-01","level":2,"text":"How many minutes are in three and a half hours?","expect":["210"]}
+{"id":"L2-02","level":2,"text":"Convert ten miles to kilometers.","expect":["16"]}
+{"id":"L2-03","level":2,"text":"What is the capital of Australia?","expect":["canberra"]}
+{"id":"L2-04","level":2,"text":"If a pizza has eight slices and three people each eat two, how many are left?","expect":["2"]}
+{"id":"L3-01","level":3,"text":"A shirt costs forty dollars and is twenty five percent off. What do I pay?","expect":["30"]}
+{"id":"L3-02","level":3,"text":"I leave at nine forty and the drive takes an hour and thirty five minutes. When do I arrive?","expect":["11","15"]}
+{"id":"L3-03","level":3,"text":"Which is bigger, nine point one one or nine point nine?","expect":["9 9"]}
+{"id":"L3-04","level":3,"text":"Name three planets that are bigger than Earth.","expect":[]}
+{"id":"L4-01","level":4,"text":"Sam has twice as many apples as Lee. Together they have eighteen. How many does Sam have?","expect":["12"]}
+{"id":"L4-02","level":4,"text":"A train leaves at two and goes sixty miles an hour. Another leaves the same place at three going ninety. When does the second catch up?","expect":["5"]}
+{"id":"L4-03","level":4,"text":"Give me a quick plan for a pretend beach day on Saturday: what to pack and when to leave if the beach is an hour away and I want to get there by ten.","expect":["9"]}
+{"id":"L5-01","level":5,"text":"I have three boxes. One has only apples, one only oranges, one both, and every label is wrong. I pick one fruit from the box labelled both and it's an apple. What is in each box?","expect":["oranges"]}
+{"id":"L5-02","level":5,"text":"Explain in two sentences why the sky looks blue, then tell me one way that idea is usually explained wrong.","expect":["scatter"]}
