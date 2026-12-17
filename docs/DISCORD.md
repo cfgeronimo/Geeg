@@ -10,7 +10,7 @@ a small standard-library process on the laptop next to the laptop app. Tests: `l
 - The bridge only talks **out** (to discord.com and to the laptop app on 127.0.0.1:8770). No port is opened at home.
 
 ## Channels (layout 2, cfg 12:32Z: the category is Geeg's own "server"; forums with one thread per device, doc and report; docs as cards)
-Names in Discord: 👋・start-here, 📊・status, 🖥️・laptop-console, 🧭・steer, 📱・devices (forum), 📚・docs (forum), 🧪・batch-reports (forum), 🛠️・dev-log.
+Names in Discord: 👋・start-here, 📣・updates, 📊・status, 🖥️・laptop-console, 🧭・steer, 📱・devices (forum), 📚・docs (forum), 🧪・batch-reports (forum), 🛠️・dev-log.
 `map` prints the whole server read-only; `organize [layout.json]` makes categories and moves channels into them, never deleting (C:\Geeg\discord_layout.json: {"category": ["channel", ...]}).
 
 | Channel | What it gets | How often |
@@ -20,6 +20,7 @@ Names in Discord: 👋・start-here, 📊・status, 🖥️・laptop-console, �
 | #device-n30 | `GET /hub/log?source=n30` once each request has ended: route, kind, worker, seconds, ok. Text hidden unless `show_n30_text` | 10 s |
 | #device-l1, #device-p1..p8 | `GET /devices/<id>/log` (task state changes) and `GET /devices/<id>/feed` (test farm, eval, bake lines) | 10 s |
 | #batch-reports | `report-*.md` dropped in the outbox, as cards (one field per bold section) | 10 s |
+| #updates | `update-*.md` from the outbox: the full release notes of a Geeg update, posted once it is complete and pushed (cfg 21:47Z) | 10 s |
 | #geeg-dev | `dev-*.md` from the outbox; GitHub's own webhook can also post here | 10 s |
 | #geeg-docs | `docs/discord/*.md`, edited in place on `discord_bridge.py docs` | on demand |
 | #steer | cfg's commands, read with `GET /channels/<id>/messages?after=` | 3 s |
@@ -28,6 +29,7 @@ Names in Discord: 👋・start-here, 📊・status, 🖥️・laptop-console, �
 Write a Markdown file into `C:\Geeg\discord\outbox\` on the laptop:
 - `report-<anything>.md` → #batch-reports as a card. Use cfg's bold sections: `**Ran**`, `**Results**`, `**Phones**`,
   `**Problems**`, `**Changes I'd make**`, `**Decisions for next batch**`, `**Tokens**`. A first line `# Batch 3` becomes the title.
+- `update-<version>.md` → #updates (full release notes, after the rollout is complete and pushed).
 - `dev-<anything>.md` → #geeg-dev.  Anything else → #geeg-docs.
 Only full batch reports go to Discord (cfg, Dec 16 19:46Z): a `report-*.md` needs a **Verdict** line, with any requests
 listed inside it. A lone request, yes/no item or question (named `request-`, `ask-`, `question-`, `decision-`, `approve-`,
