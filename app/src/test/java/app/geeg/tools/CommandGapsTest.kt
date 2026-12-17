@@ -44,3 +44,14 @@ class CommandGapsTest {
         assertTrue(ToolGroup.TIME_MATH.keywords.containsMatchIn("wake me up at six thirty"))
     }
 }
+
+class WhenFactTest {
+    @Test
+    fun whenQuestionsAboutSavedFactsSkipTheToolPick() {
+        assertTrue(ToolRunner.notATool("when is the test bin day?"))
+        assertTrue(ToolRunner.notATool("when's my sister's birthday"))
+        assertEquals(false, ToolRunner.notATool("when is my next meeting"))
+        assertEquals(false, ToolRunner.notATool("when does my alarm go off"))
+        assertEquals(false, ToolRunner.notATool("when is sunset"))
+    }
+}

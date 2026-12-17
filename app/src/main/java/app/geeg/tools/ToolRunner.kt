@@ -229,7 +229,17 @@ class ToolRunner(
         fun asksForVideo(request: String): Boolean = VIDEO.containsMatchIn(request.trim())
 
         /** True when the request should never reach a model-picked tool. */
-        fun notATool(request: String): Boolean = request.trim().let { SMALL_TALK.containsMatchIn(it) || COMPOSE.containsMatchIn(it) }
+        fun notATool(request: String): Boolean =
+            request.trim().let { SMALL_TALK.containsMatchIn(it) || COMPOSE.containsMatchIn(it) || WHEN_FACT.containsMatchIn(it) }
+
+        /**
+         * "when is the test bin day?": a question about a saved fact, not a date sum. The model sent it
+         * to the date tool (about 15 s lost, 0.5 live check). Alarms, timers, calendar and weather still go to tools.
+         */
+        private val WHEN_FACT = Regex(
+            """^(?:hey |ok |okay )?(?:geeg,? )?when(?:'s| is| was| are| were| do| does| did) (?!.*\b(?:alarms?|timers?|meetings?|calendar|events?|appointments?|sunrise|sunset|weather|rain|forecast)\b)""",
+            RegexOption.IGNORE_CASE,
+        )
 
         /** How long a read-back question stays open (2026-12-15 audit, critical fix C1). */
         const val CONFIRM_WINDOW_MILLIS = 60_000L
