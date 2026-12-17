@@ -61,7 +61,7 @@
 - The laptop's home static IP needs restoring when cfg is home.
 
 ## Still finishing for 0.5
-- The v0.5-beta tag is being made from the laptop.
+- Done: the v0.5-beta tag is pushed.
 - The split test loop's copy of the N30 command rules is a step behind, and 2 drift tests flag it (1,569 of 1,571 Python tests pass). The architect is syncing it. The devices aren't affected.
 
 ## Next
