@@ -98,6 +98,8 @@ class ToolRunner(
         // The model picked a look-up tool that couldn't use what it was given ("when is the bin day?"
         // sent to the date tool): that was a question, not a tool request, so the chat answers it.
         if (outcome is Outcome.Ran && !outcome.result.ok && registry[picked.tool]?.tier(picked.args) == Tier.A) {
+            // Still a miss on the first try: the chat answers, but the answer path counts the failed tool.
+            app.geeg.router.AnswerPath.toolFailed()
             return Outcome.NotATool
         }
         return outcome
