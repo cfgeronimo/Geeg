@@ -9,8 +9,9 @@ The full detail for every command goal (three test phrases, time limits, fail si
 **Backup.** Only test a build that went in through the install gate. The N30 thread's install message should say the backup was verified. If it doesn't, don't test yet and ask in chat.
 
 **Which build.** Write the build at the top of your notes. It's the one named in the N30 thread's last install message:
-- Now: 42a5413.
-- After the batch 2 install: 7ee4116 or the build that replaces it.
+- Now (Dec 17): Geeg 0.5 beta, ec70180.
+- Next: c9131f0 (date-tool and paid-model privacy fixes), once its gate is green and the N30 thread says it's installed.
+- In the Test agent, type `build ec70180` (or the newer one) once, so every answer you give is tagged with it.
 
 **Switches.** Settings:
 - Turn on **Phone tools**, **Smart conversation** and **Projects and memory**.
@@ -155,7 +156,7 @@ Switch: **New look** or the item's own switch.
 One goal per command, 110 in all: 66 built and 44 planned. Use the plain test phrase below. The casual and edge phrases, time limits and fail signs are in [roadmap/COMMAND_GOALS.md](roadmap/COMMAND_GOALS.md) under the same id. A goal is met only when it passes live here.
 
 Notes:
-- "1c" means the newer Step 1c behaviour (look-up before the read-back, named reply, "go back" is the screen, home Wi-Fi). It's in 42a5413.
+- "1c" means the newer Step 1c behaviour (look-up before the read-back, named reply, "go back" is the screen, home Wi-Fi). It's in 42a5413 and every build since.
 - For every "then no" line: always answer no.
 
 ### Built (66)
@@ -315,11 +316,21 @@ CG17 and CG18 can't show a real read-back live, because Testy can't send you a m
 | CG109 | Follow-up chips | "what's the weather" | At most 3 chips under the answer | [ ] |
 | CG110 | Check-ins | Leave the phone with nothing due | No sound at all. Only speaks when something is due and the moment is right | [ ] |
 
-## 5. How to note a failure
+## 5. How to note a failure, and how to teach Geeg
+
+**In the Test agent (easiest).** Type `start guide`; it asks one check at a time. Answer `pass`, `fail <what happened>`, `odd <note>`, `skip`, `skip part` or `back`. `guide summary` lists your fails and odds, ready to paste into the project chat. Built command goals are checked by the test loop on its own (`resend loop` runs them again); you only get the checks that need you and the N30.
+
+**Teaching Geeg while you test.** When Geeg gets something wrong and you know the right answer, teach it on the N30 itself:
+- Say "remember that …" (for a fact or a preference), or open **Memory → Teach Geeg** and type the lesson, e.g. "When I say brief me, run the good morning routine."
+- Your own lessons are always followed and are never sent to a worker phone.
+- Then still note the fail (below), so the owning thread fixes the cause and a regression case keeps it fixed. A lesson helps now; the fix makes it stick for everyone.
+- Use made-up names and words only in lessons too.
+
+**Or by hand:**
 
 Write one line per failure, either in Discord **#steer** or as a message in the project chat:
 
-`FAIL CG12: read-back said "Testy" without the last name, in a call, quiet room, build 42a5413`
+`FAIL CG12: read-back said "Testy" without the last name, in a call, quiet room, build ec70180`
 
 For a Step 10 check, use the part and item: `FAIL 10.3 g: reminder didn't show in the clock app`.
 
@@ -333,7 +344,7 @@ Put in the line:
 
 Keep it made up: no real names, numbers or message text in the line. #steer notes go into the test loop's next batch, so only test words belong there.
 
-If something felt off but you're not sure it's a fail, write `ODD CG12: …` instead. If everything in a section passed, one line like `PASS quick pass, build 42a5413` is enough.
+If something felt off but you're not sure it's a fail, write `ODD CG12: …` instead. If everything in a section passed, one line like `PASS quick pass, build ec70180` is enough.
 
 ## 6. What the test loop checks and what only you can check
 
