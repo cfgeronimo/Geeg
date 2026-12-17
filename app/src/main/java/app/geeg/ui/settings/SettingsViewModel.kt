@@ -68,7 +68,7 @@ class SettingsViewModel(
         }
         assist?.let { store ->
             viewModelScope.launch {
-                store.settings.collect { a -> _state.update { it.copy(phoneTools = a.phoneTools, smartConversation = a.smartConversation, projectsMemory = a.projectsMemory, laptopHandoff = a.laptopHandoff, memorySync = a.memorySync) } }
+                store.settings.collect { a -> _state.update { it.copy(phoneTools = a.phoneTools, smartConversation = a.smartConversation, projectsMemory = a.projectsMemory, laptopHandoff = a.laptopHandoff, memorySync = a.memorySync, testAgent = a.testAgent) } }
             }
         }
         laptopState?.let { flow ->
@@ -161,6 +161,12 @@ class SettingsViewModel(
     fun setLaptopHandoff(on: Boolean) {
         val store = assist ?: return
         viewModelScope.launch { store.set(store.get().copy(laptopHandoff = on)) }
+    }
+
+    /** Turns the phone's view of the laptop's testing agent on or off. */
+    fun setTestAgent(on: Boolean) {
+        val store = assist ?: return
+        viewModelScope.launch { store.set(store.get().copy(testAgent = on)) }
     }
 
     /** Turns the memory copy on the laptop on or off. */

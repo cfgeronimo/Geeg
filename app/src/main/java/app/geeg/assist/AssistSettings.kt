@@ -37,6 +37,8 @@ data class AssistSettings(
     val laptopHandoff: Boolean = false,
     /** Keeps a read copy of Geeg's memory on the Geeg Laptop app (needs Laptop hand-off). */
     val memorySync: Boolean = false,
+    /** The laptop's testing agent on its own screen, reached over the hand-off link (app.geeg.testagent). */
+    val testAgent: Boolean = false,
 )
 
 class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
@@ -55,6 +57,7 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
             projectsMemory = prefs[PROJECTS] ?: false,
             laptopHandoff = prefs[HANDOFF] ?: false,
             memorySync = prefs[MEMORY_SYNC] ?: false,
+            testAgent = prefs[TEST_AGENT] ?: false,
         )
     }
 
@@ -74,6 +77,7 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
             it[PROJECTS] = value.projectsMemory
             it[HANDOFF] = value.laptopHandoff
             it[MEMORY_SYNC] = value.memorySync
+            it[TEST_AGENT] = value.testAgent
         }
     }
 
@@ -90,5 +94,6 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
         val PROJECTS = booleanPreferencesKey("assist_projects_memory")
         val HANDOFF = booleanPreferencesKey("assist_laptop_handoff")
         val MEMORY_SYNC = booleanPreferencesKey("assist_memory_sync")
+        val TEST_AGENT = booleanPreferencesKey("assist_test_agent")
     }
 }

@@ -22,6 +22,7 @@ data class SettingsUiState(
     /** The Geeg Laptop app this phone is linked to; null when not linked. The token is never in the state. */
     /** "Share memory with the laptop" (`app.geeg.mind.MemorySync`). Off by default. */
     val memorySync: Boolean = false,
+    val testAgent: Boolean = false,
     val laptopUrl: String? = null,
     /** How the phone reaches the laptop app now. */
     val laptopState: app.geeg.laptop.LinkState = app.geeg.laptop.LinkState.OFF,

@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
                 memoryViewModelFactory = app.geeg.ui.mind.MemoryViewModel.factory(container),
                 projectsViewModelFactory = app.geeg.ui.mind.ProjectsViewModel.factory(container),
                 projectFile = { id, name -> java.io.File(container.projectFolder(id), name) },
+                testAgentViewModelFactory = app.geeg.ui.testagent.TestAgentViewModel.factory(container),
             )
         }
     }

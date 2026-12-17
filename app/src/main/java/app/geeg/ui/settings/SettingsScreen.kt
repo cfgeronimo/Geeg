@@ -64,7 +64,7 @@ import app.geeg.spend.Usd
 
 /** Settings with its view model. The window is marked secure while it is shown (no screenshots). */
 @Composable
-fun SettingsRoute(viewModel: SettingsViewModel, onBack: () -> Unit) {
+fun SettingsRoute(viewModel: SettingsViewModel, onBack: () -> Unit, onOpenTestAgent: () -> Unit = {}) {
     SecureWindow()
     val state by viewModel.state.collectAsStateWithLifecycle()
     SettingsScreen(
@@ -82,6 +82,8 @@ fun SettingsRoute(viewModel: SettingsViewModel, onBack: () -> Unit) {
         wakeWord = wakeWordSwitch(),
         onLaptopHandoff = viewModel::setLaptopHandoff,
         onMemorySync = viewModel::setMemorySync,
+        onTestAgent = viewModel::setTestAgent,
+        onOpenTestAgent = onOpenTestAgent,
         onSaveLaptopLink = viewModel::saveLaptopLink,
         onUnlinkLaptop = viewModel::unlinkLaptop,
     )
@@ -150,6 +152,8 @@ fun SettingsScreen(
     wakeWord: Pair<Boolean, (Boolean) -> Unit>? = null,
     onLaptopHandoff: (Boolean) -> Unit = {},
     onMemorySync: (Boolean) -> Unit = {},
+    onTestAgent: (Boolean) -> Unit = {},
+    onOpenTestAgent: () -> Unit = {},
     onSaveLaptopLink: (String, String) -> Unit = { _, _ -> },
     onUnlinkLaptop: () -> Unit = {},
 ) {
@@ -190,6 +194,12 @@ fun SettingsScreen(
             }
             SwitchCard(R.string.laptop_handoff_title, R.string.laptop_handoff_detail, state.laptopHandoff, onLaptopHandoff)
             SwitchCard(R.string.memory_sync_title, R.string.memory_sync_detail, state.memorySync, onMemorySync)
+            SwitchCard(R.string.test_agent_title, R.string.test_agent_detail, state.testAgent, onTestAgent)
+            if (state.testAgent) {
+                androidx.compose.material3.OutlinedButton(onClick = onOpenTestAgent, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.test_agent_open))
+                }
+            }
             LaptopLinkCard(state.laptopUrl, state.laptopState, onSaveLaptopLink, onUnlinkLaptop)
             state.cards.forEach { card ->
                 ProviderCardView(

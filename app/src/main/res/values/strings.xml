@@ -71,6 +71,9 @@
     <string name="laptop_handoff_detail">Quick things stay on the phone. Planning, writing, code and long reading go to the Geeg Laptop app at home, which can split work across the worker phones. Falls back to the phone when the laptop can\'t be reached. The laptop app picks the model, and every answer names the one that gave it.</string>
     <string name="memory_sync_title">Share memory with the laptop</string>
     <string name="memory_sync_detail">Keeps a read-only copy of Geeg\'s memory on the Geeg Laptop app, so laptop answers know what the phone knows. The phone stays the master: forgetting something here removes it there too. Needs Laptop hand-off. Worker phones never get it.</string>
+    <string name="test_agent_title">Test agent</string>
+    <string name="test_agent_detail">The laptop\'s testing agent on the phone: the same agent, key and guide, which all stay on the laptop. Needs Laptop hand-off. It asks before anything that needs your yes.</string>
+    <string name="test_agent_open">Open the test agent</string>
     <string name="laptop_link_title">Geeg Laptop link</string>
     <string name="laptop_link_linked">Linked to %1$s</string>
     <string name="laptop_link_none">Not linked. Paste the phone token from the laptop\'s C:\\Geeg\\laptop.json.</string>

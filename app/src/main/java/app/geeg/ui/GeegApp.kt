@@ -14,7 +14,7 @@ import app.geeg.ui.chat.ChatRoute
 import app.geeg.ui.settings.SettingsRoute
 import app.geeg.ui.theme.GeegTheme
 
-private enum class Screen { CHAT, SETTINGS, CALL, MEMORY, PROJECTS }
+private enum class Screen { CHAT, SETTINGS, CALL, MEMORY, PROJECTS, TEST_AGENT }
 
 /** The whole app: the chat, and Settings on top of it. The chat keeps its conversation meanwhile. */
 @Composable
@@ -27,6 +27,7 @@ fun GeegApp(
     memoryViewModelFactory: ViewModelProvider.Factory? = null,
     projectsViewModelFactory: ViewModelProvider.Factory? = null,
     projectFile: (Long, String) -> java.io.File = { _, n -> java.io.File(n) },
+    testAgentViewModelFactory: ViewModelProvider.Factory? = null,
 ) {
     var screen by rememberSaveable { mutableStateOf(Screen.CHAT) }
     LaunchedEffect(assistPresses) {
@@ -39,6 +40,7 @@ fun GeegApp(
         val parts = link.removePrefix("geeg://").split('/')
         when (parts.firstOrNull()) {
             "memory" -> if (memoryViewModelFactory != null) screen = Screen.MEMORY
+            "testagent" -> if (testAgentViewModelFactory != null) screen = Screen.TEST_AGENT
             "projects" -> if (projectsViewModelFactory != null) { projectId = null; screen = Screen.PROJECTS }
             "project" -> if (projectsViewModelFactory != null) { projectId = parts.getOrNull(1)?.toLongOrNull(); screen = Screen.PROJECTS }
             "file" -> {
@@ -61,7 +63,14 @@ fun GeegApp(
                 SettingsRoute(
                     viewModel = viewModel(factory = settingsViewModelFactory),
                     onBack = { screen = Screen.CHAT },
+                    onOpenTestAgent = { if (testAgentViewModelFactory != null) screen = Screen.TEST_AGENT },
                 )
+            }
+            Screen.TEST_AGENT -> {
+                BackHandler { screen = Screen.SETTINGS }
+                if (testAgentViewModelFactory != null) {
+                    app.geeg.ui.testagent.TestAgentRoute(viewModel(factory = testAgentViewModelFactory), onBack = { screen = Screen.SETTINGS })
+                }
             }
             Screen.MEMORY -> {
                 BackHandler { screen = Screen.CHAT }

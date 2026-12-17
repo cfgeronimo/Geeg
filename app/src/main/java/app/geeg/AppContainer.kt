@@ -156,6 +156,69 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         return kotlinx.coroutines.withTimeoutOrNull(app.geeg.mind.LaptopRecall.TIMEOUT_MS) { asked.await() }.orEmpty().filterNot { forgotten.covers(it.text) || app.geeg.mind.Secrets.looksSecret(it.text) }
     }
 
+    /** The laptop's testing agent, used from the phone (Settings switch "Test agent"; the key stays on the laptop). */
+    val testAgent: app.geeg.testagent.TestAgentClient by lazy {
+        app.geeg.testagent.TestAgentClient(
+            post = { path, body ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { postToLaptop(path, body)?.let { it.code to it.body } }
+            },
+            stream = { path, body, onLine ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { streamFromLaptop(path, body, onLine) }
+            },
+        )
+    }
+
+    /**
+     * POSTs JSON to the linked laptop app and hands each line of the reply to [onLine] as it arrives
+     * (the test agent's event stream). The HTTP status, or null when no route answered.
+     */
+    private fun streamFromLaptop(path: String, body: String, onLine: (String) -> Unit): Int? {
+        val link = handoff.active() ?: return null
+        for (url in handoff.routes(link)) {
+            if (url != app.geeg.laptop.Handoff.USB_URL && !homeNetwork.onWifi()) continue
+            val c = try {
+                java.net.URL(url + path).openConnection() as java.net.HttpURLConnection
+            } catch (e: java.io.IOException) {
+                continue
+            }
+            try {
+                c.requestMethod = "POST"
+                c.connectTimeout = 3_000
+                // An agent turn can think or run a tool for minutes between events.
+                c.readTimeout = 300_000
+                c.doOutput = true
+                c.setRequestProperty("Authorization", "Bearer ${link.token.value}")
+                c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                c.setRequestProperty("Accept", "text/event-stream")
+                try {
+                    c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                } catch (e: java.io.IOException) {
+                    continue // this route didn't connect: try the next one
+                }
+                val code = try { c.responseCode } catch (e: java.io.IOException) { continue }
+                if (code !in 200..299) {
+                    runCatching { c.errorStream?.use { it.readBytes() } }
+                    return code
+                }
+                // From here the laptop has the message: never send it again on another route.
+                try {
+                    c.inputStream.bufferedReader(Charsets.UTF_8).use { r ->
+                        while (true) onLine(r.readLine() ?: break)
+                    }
+                } catch (e: java.io.IOException) {
+                    onLine("")
+                    onLine("event: error")
+                    onLine("data: {\"message\": \"The link to the laptop dropped during the answer.\"}")
+                    onLine("")
+                }
+                return code
+            } finally {
+                c.disconnect()
+            }
+        }
+        return null
+    }
+
     /** POSTs JSON to the linked laptop app over the route that works (Wi-Fi address, then USB). Null when none answers. */
     private fun postToLaptop(path: String, body: String, readTimeoutMs: Int = 20_000): app.geeg.mind.MemorySync.Reply? {
         val link = handoff.active() ?: return null
