@@ -33,7 +33,7 @@
 ### Testing and grading
 - Worker case bank v2, and command goals in the split test loop.
 - Grading: Opus judges the hard cases, Sonnet the rest, and Opus spot-checks 1 in 10. Every grade records who judged it and the tokens used.
-- 1,571 Python tests and 542 Android unit tests pass.
+- 1,464 Python tests and 542 Android unit tests pass.
 
 ### Discord
 - The bridge is always on, survives power cuts and restarts itself.
@@ -60,8 +60,9 @@
 - P2's USB port is weak and P8 runs warm. Both are worked around.
 - The laptop's home static IP needs restoring when cfg is home.
 
-## Still finishing for 0.5
+## Finished for 0.5
 - Done: the v0.5-beta tag is pushed.
+- Done: the split test loop's copy of the N30 command rules is synced. All 1,571 Python tests pass.
 
 ## Next
 - Batch 2 on 0.5, when cfg gives the go after usage resets.
