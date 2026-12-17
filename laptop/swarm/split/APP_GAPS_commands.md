@@ -1,5 +1,10 @@
 # App gaps found by the commands batch (app 0.5), for the phone thread
 
+**Status Dec 17 01:3xZ:** the gaps in the first table are fixed in the 0.5 release (krol6x 522328a: 3jzinm c4c8896
+ToolRules, keywords, pickGroup ties, LaptopCommands; laptop media.py 0e94a47), except the playlist wiring and
+number words in the alarm rule. `split/phonepath.py` follows that release, and the five `app_gap` tags are gone
+from the bank. The tables below are kept as the record.
+
 From the 2026-12-17 code trace of the failed commands batch (86 of 266 rows; 31 of 43 failing goals were test
 faults). Each line is a test phrase from `evalloop/bank/commands.jsonl` that the 0.5 app cannot handle, or handles
 only by luck, on its real path (`split/phonepath.py`: Phone tools, Projects and memory and Smart conversation on,

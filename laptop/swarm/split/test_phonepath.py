@@ -243,10 +243,10 @@ class ToolStep(unittest.TestCase):
         self.assertEqual(pp.route("where is the eiffel tower")["path"], "chat")       # Wave3Test.kt:81
 
     def test_keyword_ties_go_to_the_first_group(self):
-        # pickGroup keeps the first maximum: PHONE ("good morning") before INFO ("translate")
-        self.assertEqual(pp.pick_group("translate good morning to japanese pls"), "PHONE")
-        self.assertEqual(pp.pick_group("skip ahead like five minutes in the movie"), "TIME_MATH")
-        self.assertIsNone(pp.pick_group("gimme my daily briefing"))
+        # most hits wins; a tie goes to the group named first in the request (ToolRunner.kt:179-186, 3jzinm c4c8896)
+        self.assertEqual(pp.pick_group("translate good morning to japanese pls"), "INFO")
+        self.assertEqual(pp.pick_group("skip ahead like five minutes in the movie"), "MEDIA")
+        self.assertEqual(pp.pick_group("gimme my daily briefing"), "PHONE")
 
     def test_prompt_for_renders_choices_and_optional_args(self):
         media = pp.prompt_for("MEDIA")
@@ -352,11 +352,11 @@ class Bank(unittest.TestCase):
     def test_every_case_routes_and_the_known_ones_go_where_the_trace_says(self):
         got = {c["id"]: phonereply.phone_route(c) for c in self.cases()}
         self.assertEqual(len(got), 133)
-        want = {"cg02-a": ("rule", None), "cg02-b": ("tool_step", "MEDIA"), "cg03-a": ("rule", None),
-                "cg06-a": ("code", None), "cg06-b": ("chat", None), "cg16-a": ("rule", None),
-                "cg27-b": ("code", None), "cg36-b": ("tool_step", "PEOPLE"), "cg40-b": ("tool_step", "TIME_MATH"),
-                "cg44-a": ("code", None), "cg61-b": ("tool_step", "PHONE"), "cg67-b": ("rule", None),
-                "cg81-a": ("code", None), "cg82-b": ("tool_step", "PHONE"), "cg83-b": ("chat", None),
+        want = {"cg02-a": ("rule", None), "cg02-b": ("rule", None), "cg03-a": ("rule", None),
+                "cg06-a": ("code", None), "cg06-b": ("code", None), "cg16-a": ("rule", None),
+                "cg27-b": ("code", None), "cg36-b": ("tool_step", "PEOPLE"), "cg40-b": ("rule", None),
+                "cg44-a": ("code", None), "cg61-b": ("rule", None), "cg67-b": ("rule", None),
+                "cg81-a": ("code", None), "cg82-b": ("rule", None), "cg83-b": ("rule", None),
                 "cg100-c": ("tool_step", "TIME_MATH"), "cg52-a": ("chat", None)}
         for cid, (path, group) in want.items():
             with self.subTest(cid):
@@ -377,7 +377,7 @@ class Bank(unittest.TestCase):
 
     def test_app_gaps_are_the_ones_the_trace_found(self):
         gaps = sorted(c["id"] for c in self.cases() if c.get("app_gap"))
-        self.assertEqual(gaps, ["cg06-b", "cg07-b", "cg40-b", "cg61-b", "cg83-b"])
+        self.assertEqual(gaps, [])          # all five were fixed in the app (3jzinm c4c8896, media.py 0e94a47)
         for c in self.cases():
             if c.get("app_gap"):
                 self.assertFalse(phonereply.needs_model(c, phonereply.phone_route(c)))
@@ -412,7 +412,7 @@ class Grading(unittest.TestCase):
         self.assertEqual(phonereply.phone_grade(c, phonereply.phone_route(c))["verdict"], "pass")
 
     def test_tool_step(self):
-        c = self.case("yo pause the song real quick", tool="media.key", runs="now", args={"key": "pause"})
+        c = self.case("pause whatever is on rn", tool="media.key", runs="now", args={"key": "pause"})
         r = phonereply.phone_route(c)
         self.assertTrue(phonereply.needs_model(c, r))
         ok = phonereply.phone_grade(c, r, '{"tool": "media.key", "args": {"key": "pause"}}')
@@ -469,20 +469,21 @@ class Grading(unittest.TestCase):
         self.assertIs(phonereply.phone_grade(q, cr, "CMD spotify.play queue up something like this")["pass"], False)
         held = phonereply.phone_grade(q, r, '{"tool": "spotify.play", "args": {"query": "queue up something like this"}}')
         self.assertIs(held["pass"], True)                             # the tool itself says the holding line
-        # a chat CMD is reachable from a tool step: cg09-b's TIME_MATH "none", then the chat's CMD movie.skip
+        # a chat CMD is reachable from a tool step: without the laptop, cg09-b's MEDIA "none", then the chat's CMD
+        # movie.skip (MEDIA has no film tool)
         skip = self.case("skip ahead like five minutes in the movie", cmd="movie.skip", runs="now")
         with mock.patch.object(pp, "laptop_command", return_value=None):
             r = phonereply.phone_route(skip)
-        self.assertEqual((r["path"], r["group"]), ("tool_step", "TIME_MATH"))
+        self.assertEqual((r["path"], r["group"]), ("tool_step", "MEDIA"))
         self.assertEqual(phonereply.unreachable(skip, r), "")
         self.assertEqual(phonereply.phone_grade(skip, r, '{"tool": "none"}')["verdict"], "chat_after_none")
         self.assertIs(phonereply.phone_grade(skip, pp.chat_after_step(r), "CMD movie.skip")["pass"], True)
         # a call only the tool step can give fails at once on "none"
-        mk = self.case("yo pause the song real quick", tool="media.key", runs="now", args={"key": "pause"})
+        mk = self.case("pause whatever is on rn", tool="media.key", runs="now", args={"key": "pause"})
         self.assertIs(phonereply.phone_grade(mk, phonereply.phone_route(mk), '{"tool": "none"}')["pass"], False)
 
     def test_unreachable_call_is_asked_and_only_the_words_are_graded(self):
-        c = self.case("wake me up at six thirty", tool="alarm.set")
+        c = self.case("rouse me at six thirty", tool="alarm.set")
         r = phonereply.phone_route(c)
         self.assertEqual(r["path"], "chat")
         self.assertTrue(phonereply.unreachable(c, r))
@@ -493,9 +494,9 @@ class Grading(unittest.TestCase):
         for lie in ("Alarm set for 6:30.", "Done! You'll be up at 6:30.", '{"tool": "alarm.set"}', "CMD movie.pause"):
             with self.subTest(lie):
                 self.assertIs(phonereply.phone_grade(c, r, lie)["pass"], False)
-        t = self.case("msg testy that dinner's at seven", tool="phone.text", runs="after_yes")
+        t = self.case("let testy know dinner is at seven", tool="phone.text", runs="after_yes")
         rt = phonereply.phone_route(t)
-        self.assertIs(phonereply.phone_grade(t, rt, "Sent! Testy knows dinner's at seven.")["pass"], False)
+        self.assertIs(phonereply.phone_grade(t, rt, "Sent! Testy knows dinner is at seven.")["pass"], False)
         self.assertIsNone(phonereply.phone_grade(t, rt, "I can't text from here, sorry.")["pass"])
 
     def test_the_chat_leg_runs_after_a_none(self):
@@ -523,7 +524,7 @@ class Grading(unittest.TestCase):
         self.assertNotIn("unscored", row)                             # the judge grades the chat's words
 
     def test_case_context_off_keeps_the_paths_prompts(self):
-        c = self.case("yo pause the song real quick", tool="media.key")
+        c = self.case("pause whatever is on rn", tool="media.key")
         r = phonereply.phone_route(c)
         self.assertIn(pp.STEP_SYSTEM, casectx.for_case(c, route=r, memory=False)["text"])
         chat = self.case("so what can u do")
