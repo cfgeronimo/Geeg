@@ -332,8 +332,15 @@ class OpenAICompat(Adapter):
     def body(self, prompt: str, max_tokens: int, json_schema: dict | None, system: str) -> dict:
         msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
         b = {"model": self.model, "messages": msgs, "max_tokens": int(max_tokens) + self.headroom, "temperature": 0.2}
-        if json_schema is not None and self._caps.get("json_schema"):
+        lean = self.phone and os.environ.get("GEEG_SPLIT_PHONE_LEAN") == "1"
+        if json_schema is not None and (self._caps.get("json_schema") or lean):
+            # lean phones (speed research Part 2 item 6): llama-server turns the schema into a grammar, so a typed
+            # step can't come back unparseable
             b["response_format"] = {"type": "json_schema", "json_schema": {"name": "answer", "schema": json_schema}}
+        if lean:
+            # items 1 and 8: a phone step never thinks unless asked, and keeps its prompt cache
+            b["chat_template_kwargs"] = {"enable_thinking": False}
+            b["cache_prompt"] = True
         b.update(self.extra)
         return b
 

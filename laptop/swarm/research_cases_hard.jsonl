@@ -1,0 +1,12 @@
+{"q": "Which HTTP status code does RFC 9110 name Misdirected Request?", "any": ["421"]}
+{"q": "What is the default page size in bytes of a new SQLite database?", "any": ["4096"]}
+{"q": "What value does Python's sys.getrecursionlimit() return by default?", "any": ["1000"]}
+{"q": "What is the default HTTP port of a Jellyfin server?", "any": ["8096"]}
+{"q": "What is the default port for MQTT over TLS?", "any": ["8883"]}
+{"q": "What is the Unicode code point of the euro sign?", "any": ["20ac"]}
+{"q": "In what year was PEP 572 (assignment expressions) accepted?", "any": ["2018"]}
+{"q": "What is the maximum length of one DNS label, in octets?", "any": ["63"]}
+{"q": "What is the default HTTP port of Elasticsearch?", "any": ["9200"]}
+{"q": "In Python 3.8 and later, what is the upper cap on ThreadPoolExecutor's default max_workers?", "any": ["32"]}
+{"q": "What is the default port of the Prometheus server web UI?", "any": ["9090"]}
+{"q": "Which RFC defines the WebSocket protocol?", "any": ["6455"]}

@@ -3,6 +3,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -481,6 +482,19 @@ class BatteryTest(Base):
         self.assertEqual(stopped, ["P8"])
         self.assertIn("warming while idle", self.store.workers()[0]["battery_flag"])
 
+    def test_light_duty_ignores_warmth_left_over_from_work(self):
+        self.store.upsert_worker({"id": "P8", "serial": "P8", "ip": "127.0.0.1", "token": "t", "ram_gb": 6,
+                                  "duty": "light"})
+        stopped = []
+        t0 = time.time()
+        with mock.patch.object(c, "farm_held", return_value={"P8"}):   # an in-app run holds the phone
+            c.vitals_once(self.store, read=lambda s: {"cpu_c": 60, "batt_c": 30.0}, stop=stopped.append, now=t0)
+        for i, temp in enumerate((30.5, 31.5, 33.2), 1):               # it cools down and the battery warms
+            c.vitals_once(self.store, read=lambda s, t=temp: {"cpu_c": 40, "batt_c": t}, stop=stopped.append,
+                          now=t0 + 300 * i)
+        self.assertEqual(stopped, [])
+        self.assertIsNone(self.store.workers()[0]["battery_flag"])
+
     def test_failing_battery_stops_and_flags_worker(self):
         now = time.time()
         for wid in ("P1", "P2"):
@@ -601,6 +615,66 @@ class WorkMemoryTest(unittest.TestCase):
         out = agent.research(agent.Run(), p)
         self.assertEqual(out["status"], "refused")
         self.assertFalse(out["ok"] or out["verified"] or out["memory"] or out["sources"])
+
+
+    def test_research_goes_through_a_webgate_lease(self):
+        """Design step 14: worker_web on and the webgate up -> the packet carries a lease (job id, nonce only), the
+        phone asks /evidence with it and answers citing [n]. web_real off keeps real jobs off the web."""
+        import agent
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        leases, asked = [], []
+
+        class Gate(BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                leases.append((self.headers.get("Authorization"), json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                self._send({"ok": True})
+
+            def do_GET(self):  # noqa: N802
+                asked.append((self.path, self.headers.get("Authorization")))
+                self._send({"text": "<<m>>[1] The Cortex-A73 was announced in May 2016.<</m>>", "sources":
+                            [{"n": 1, "host": "en.wikipedia.org", "final_url": "https://en.wikipedia.org/wiki/A73"}],
+                            "shape": "Answer, then [n]."})
+
+            def _send(self, d):
+                b = json.dumps(d).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def log_message(self, *a):
+                pass
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Gate)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        url = f"http://127.0.0.1:{srv.server_address[1]}"
+        tokf = Path(self.tmp.name) / "admin.token"
+        tokf.write_text("A" * 32, encoding="utf-8")
+        with mock.patch.object(self.ah, "WEBGATE", url), mock.patch.object(self.ah, "WEB_ADMIN_TOKEN", tokf), \
+                mock.patch.object(agent, "WEBGATE", url), \
+                mock.patch.object(agent.Run, "llm", return_value="May 2016 [1]"):
+            agent.CONF = {"llm": "x", "token": "phone-token"}
+            self.hub.settings({"worker_web": "on", "web_real": "on"})
+            self.hub.submit({"type": "research", "prompt": "When was the Cortex-A73 announced?", "worker": "P1",
+                             "extra": {"template": "search-read-cite"}})
+            p = self.hub.next_for(self.ws[0])
+            self.assertEqual(set(p["extra"]["web"]), {"job", "nonce"})
+            self.assertGreaterEqual(len(p["extra"]["web"]["nonce"]), 22)
+            self.assertEqual(leases[0][0], "Bearer " + "A" * 32)          # the admin token stays on the laptop
+            self.assertNotIn("A" * 32, json.dumps(p))
+            out = agent.research(agent.Run(), p)
+            self.assertEqual((out["status"], out["check"], out["cited"]), ("done", "cited", [1]))
+            self.assertEqual(asked[0][1], "Bearer phone-token")
+            self.assertIn("nonce=" + p["extra"]["web"]["nonce"], asked[0][0])
+            # a real job once web_real is off: no lease, refused on the phone
+            self.hub.settings({"web_real": "off"})
+            self.hub.submit({"type": "research", "prompt": "Who designed it?", "worker": "P1",
+                             "extra": {"template": "search-read-cite"}})
+            p2 = self.hub.next_for(self.ws[0])
+            self.assertNotIn("web", p2["extra"])
+            self.assertEqual(agent.research(agent.Run(), p2)["status"], "refused")
+            self.assertEqual(len(leases), 1)
 
 
 class LightDutyTest(unittest.TestCase):

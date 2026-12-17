@@ -352,6 +352,10 @@ The worker phones' switches (docs/SWARM_WORKER_DESIGN.md section 7). Every switc
 | `skill_lib` | off | `skills.on, skills.off` | verified helper library |
 | `gepa_tune` | off | `tune.gepa on, off` | prompt_tuner candidates |
 | `worker_spec_ngram` | off | `worker.spec on, off` | llama-server n-gram speculation |
+| `worker_stable_prefix` | off | `worker.prefix on, off` | notes and tips in the user turn, so the system prefix stays cached |
+| `worker_code_stop` | off | `worker.codestop on, off` | code calls stop at the closing fence |
+| `worker_code_bare` | off | `worker.codebare on, off` | a reply with no fence counts as code when it parses and has def, class or assert |
+| `worker_parallel_draws` | off | `worker.pdraws on, off` | codepipe drafts 1 and 2 at once when the phone's server has 2 slots |
 | `worker_shell_task` | off | `worker.shell on, off` | plain, non-root shell_task for cfg's own device tests; never chosen by the model |
 | `train_log` | off | `trainlog.on, trainlog.off` | training-ready records (step 23: see "train_log" below) |
 | `practice` | off | `practice on, off` | the old 11-case practice lane (changed to off) |

@@ -208,10 +208,33 @@ def messages(task: dict, lessons: list[dict]) -> list[dict]:
 CODE_RE = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.S)
 
 
-def code_of(reply: str) -> str | None:
-    """The fenced python block, or None (a format_fail: no block)."""
-    m = CODE_RE.search(reply or "")
-    return m.group(1).strip() if m else None
+OPEN_RE = re.compile(r"```(?:python|py)?[ \t]*\n(.*)\Z", re.S)
+# Code calls stop at the closing fence (speed plan Part 2, item 3): the server drops the stop text, so the reply ends
+# inside an open block. Only a fence on its own line followed by a newline stops; "```python" never matches.
+CODE_STOP = ["\n```\n"]
+
+
+def code_of(reply: str, bare: bool = False) -> str | None:
+    """The fenced python block; else a block left open (the stop at its closing fence); else, with `bare` (switch
+    worker_code_bare, Part 2 item 4), the whole reply when it parses as Python and defines or asserts something, so a
+    draft is not thrown away for a missing fence; else None (a format_fail)."""
+    reply = reply or ""
+    m = CODE_RE.search(reply)
+    if m:
+        return m.group(1).strip()
+    m = OPEN_RE.search(reply)
+    if m and m.group(1).strip():
+        return m.group(1).strip()
+    text = reply.strip()
+    if bare and text and "```" not in text:
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError):
+            return None
+        if any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Assert)) for n in tree.body):
+            return text
+    return None
+
 
 
 def counted(code: str) -> str:
