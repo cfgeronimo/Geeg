@@ -60,9 +60,9 @@
 - P2's USB port is weak and P8 runs warm. Both are worked around.
 - The laptop's home static IP needs restoring when cfg is home.
 
-## Still finishing for 0.5
+## Finished for 0.5
 - Done: the v0.5-beta tag is pushed.
-- The split test loop's copy of the N30 command rules is a step behind, and 2 drift tests flag it (1,569 of 1,571 Python tests pass). The architect is syncing it. The devices aren't affected.
+- Done: the split test loop's copy of the N30 command rules is synced. All 1,571 Python tests pass.
 
 ## Next
 - Batch 2 on 0.5, when cfg gives the go after usage resets.
