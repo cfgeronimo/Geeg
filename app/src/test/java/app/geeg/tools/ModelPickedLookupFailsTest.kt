@@ -17,9 +17,18 @@ class ModelPickedLookupFailsTest {
         val runner = ToolRunner(ToolRegistry(listOf(DateMath(clock))), ToolRules()) { _, _ ->
             """{"tool":"time.date_math","args":{"date":"test bin day"}}"""
         }
-        AnswerPath.take()
         assertEquals(ToolRunner.Outcome.NotATool, runner.handle("when is the test bin day?"))
-        // The chat answers it, but the turn is not first try: the failed tool still counts.
+    }
+
+    @Test
+    fun aLookUpHandedBackToTheChatIsNotFirstTry() = runTest {
+        // "when is ..." now skips the model's pick (WHEN_FACT), so this asks it another way.
+        val runner = ToolRunner(ToolRegistry(listOf(DateMath(clock))), ToolRules()) { _, _ ->
+            """{"tool":"time.date_math","args":{"date":"test bin day"}}"""
+        }
+        AnswerPath.take()
+        assertEquals(ToolRunner.Outcome.NotATool, runner.handle("which day is the test bin day"))
+        // The chat answers it, but the failed tool still counts against first try.
         AnswerPath.record(retried = false, handedOff = false, selfFixed = false)
         assertFalse(AnswerPath.take().single().firstTry)
     }
