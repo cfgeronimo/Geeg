@@ -40,9 +40,15 @@ class ModelRouter(
                 )
                 continue
             }
+            // Paid cloud models get only the newest message, never the earlier chat, and never a secret.
+            val sent = if (provider in Provider.cloud) cloudSafe(conversation) else conversation
+            if (sent == null) {
+                attempts += Attempt(provider, Outcome.REFUSAL, "Not sent to ${provider.displayName}: it looks like a secret")
+                continue
+            }
             val model = models.modelFor(provider)
             app.geeg.providers.step(app.geeg.providers.Steps.asking(provider))
-            when (val result = clients.getValue(provider).complete(model, conversation, key)) {
+            when (val result = clients.getValue(provider).complete(model, sent, key)) {
                 is ProviderResult.Success -> {
                     spend.record(provider, result.inputTokens, result.outputTokens)
                     return RouteResult.Answered(result.text, provider, result.model, attempts.toList())
@@ -62,6 +68,13 @@ class ModelRouter(
         } else {
             RouteResult.AllFailed(attempts.toList())
         }
+    }
+
+    /** The newest user message alone, or null when it looks like a secret (cfg: nothing personal to paid models). */
+    private fun cloudSafe(conversation: List<ChatMessage>): List<ChatMessage>? {
+        val latest = conversation.lastOrNull { it.role == ChatMessage.Role.USER } ?: return conversation
+        if (app.geeg.mind.Secrets.looksSecret(latest.text)) return null
+        return listOf(latest)
     }
 
     private fun outcomeOf(kind: ProviderResult.Failure.Kind): Outcome = when (kind) {
