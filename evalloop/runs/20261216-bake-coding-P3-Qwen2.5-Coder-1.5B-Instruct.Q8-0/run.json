@@ -1,0 +1,17 @@
+{
+ "run": "20261216-bake-coding-P3-Qwen2.5-Coder-1.5B-Instruct.Q8-0",
+ "model": "Qwen2.5-Coder-1.5B-Instruct-abliterated.Q8_0.gguf",
+ "phones": [
+  "P3"
+ ],
+ "via": "worker server",
+ "phone_log": {
+  "P3": {
+   "crashes": 0,
+   "adb_drops": 0,
+   "guard_pauses": 0,
+   "memory_stops": 0,
+   "sigill": 0
+  }
+ }
+}

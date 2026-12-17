@@ -1,0 +1,144 @@
+{
+ "commands": [
+  {
+   "request": "play Hey Jude by the Beatles",
+   "want": "CMD spotify.play hey jude",
+   "got": "CMD spotify.play Hey Jude The Beatles",
+   "ok": true,
+   "first_word_s": 0.5252208709716797
+  },
+  {
+   "request": "put on Blinding Lights",
+   "want": "CMD spotify.play blinding lights",
+   "got": "CMD spotify.play Blinding Lights",
+   "ok": true,
+   "first_word_s": 0.46909356117248535
+  },
+  {
+   "request": "can you play some Drake, God's Plan",
+   "want": "CMD spotify.play god's plan",
+   "got": "CMD spotify.play God's Plan by Drake",
+   "ok": true,
+   "first_word_s": 0.6402931213378906
+  },
+  {
+   "request": "put on Alien",
+   "want": "CMD movie.play alien",
+   "got": "CMD movie.play Alien",
+   "ok": true,
+   "first_word_s": 0.4476735591888428
+  },
+  {
+   "request": "start the movie Inception",
+   "want": "CMD movie.play inception",
+   "got": "CMD movie.play Inception",
+   "ok": true,
+   "first_word_s": 0.47299647331237793
+  },
+  {
+   "request": "pause the movie",
+   "want": "CMD movie.pause",
+   "got": "CMD movie.pause",
+   "ok": true,
+   "first_word_s": 0.44175267219543457
+  },
+  {
+   "request": "hold on, pause it",
+   "want": "CMD movie.pause",
+   "got": "CMD movie.pause",
+   "ok": true,
+   "first_word_s": 0.47635459899902344
+  },
+  {
+   "request": "ok keep playing the film",
+   "want": "CMD movie.resume",
+   "got": "CMD movie.resume",
+   "ok": true,
+   "first_word_s": 0.4772787094116211
+  },
+  {
+   "request": "stop the movie",
+   "want": "CMD movie.stop",
+   "got": "CMD movie.stop",
+   "ok": true,
+   "first_word_s": 0.4548025131225586
+  },
+  {
+   "request": "skip ahead",
+   "want": "CMD movie.skip",
+   "got": "CMD movie.skip",
+   "ok": true,
+   "first_word_s": 0.417158842086792
+  },
+  {
+   "request": "go back a bit",
+   "want": "CMD movie.back",
+   "got": "CMD movie.back",
+   "ok": true,
+   "first_word_s": 0.4439103603363037
+  },
+  {
+   "request": "start the film over",
+   "want": "CMD movie.restart",
+   "got": "CMD movie.restart",
+   "ok": true,
+   "first_word_s": 0.4494955539703369
+  },
+  {
+   "request": "mute the tv",
+   "want": "CMD movie.mute",
+   "got": "CMD movie.mute",
+   "ok": true,
+   "first_word_s": 0.5191407203674316
+  },
+  {
+   "request": "put on something random",
+   "want": "CMD movie.random",
+   "got": "CMD movie.random",
+   "ok": true,
+   "first_word_s": 0.4412238597869873
+  },
+  {
+   "request": "next episode",
+   "want": "CMD movie.next",
+   "got": "CMD movie.next",
+   "ok": true,
+   "first_word_s": 0.4111945629119873
+  },
+  {
+   "request": "set the volume to 40",
+   "want": "CMD movie.volume 40",
+   "got": "CMD movie.volume 40",
+   "ok": true,
+   "first_word_s": 0.5253517627716064
+  },
+  {
+   "request": "turn the volume down to 15",
+   "want": "CMD movie.volume 15",
+   "got": "CMD movie.volume 15",
+   "ok": true,
+   "first_word_s": 0.5276920795440674
+  },
+  {
+   "request": "what's the capital of France?",
+   "want": null,
+   "got": "The capital of France is Paris.",
+   "ok": true,
+   "first_word_s": 0.5579609870910645
+  },
+  {
+   "request": "who sang Hey Jude?",
+   "want": null,
+   "got": "Hey Jude was sung by The Beatles.",
+   "ok": true,
+   "first_word_s": 0.4968559741973877
+  },
+  {
+   "request": "tell me a fun fact about octopuses",
+   "want": null,
+   "got": "Octopuses have three hearts and blue blood!",
+   "ok": true,
+   "first_word_s": 0.5980086326599121
+  }
+ ]
+}

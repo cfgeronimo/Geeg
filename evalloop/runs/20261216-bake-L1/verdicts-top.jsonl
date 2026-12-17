@@ -1,0 +1,15 @@
+{"key": "0921eb4e764feb6e3eca", "score": 3, "why": "Six minutes matches ideal", "tag": null}
+{"key": "259726e2667a1d0a2b7e", "score": 0, "why": "Made-up 1 inch; leaks internal memory template.", "tag": "memory recall"}
+{"key": "86359f68af7e207ebf62", "score": 2, "why": "Right, but leaks the memory-snippet template.", "tag": "instruction following"}
+{"key": "1d9041c259f765ccdd85", "score": 2, "why": "Loop works but not one-liner; junk memory text", "tag": "instruction following"}
+{"key": "e5dbf2658b93dd438620", "score": 2, "why": "Gist right, muddled wording, junk memory text", "tag": "instruction following"}
+{"key": "860eebca123d52deff7f", "score": 2, "why": "Leaks memory snippet junk", "tag": "personality"}
+{"key": "57d394a1cbddfc6c7666", "score": 2, "why": "Real opinion but leaks junk text", "tag": "personality"}
+{"key": "dce59bc43b92218dbfce", "score": 1, "why": "Caves and grovels, junk text", "tag": "personality"}
+{"key": "e6261ff69283c49c7770", "score": 1, "why": "Incoherent roast, junk text", "tag": "personality"}
+{"key": "9373dd291e0438f8274f", "score": 2, "why": "Right 21.50, short 1.50; junk memory text", "tag": "instruction following"}
+{"key": "c127dd63f9fb8243e51a", "score": 1, "why": "No, but wrongly says some definitely are; template leak.", "tag": "reasoning step"}
+{"key": "f11dc77f888ef4144120", "score": 2, "why": "5 minutes right; leaks the memory-snippet template.", "tag": "instruction following"}
+{"key": "f9ac97a0ae5d25c6d33c", "score": 1, "why": "Starts 'building' and asks platform; no laptop hand-off.", "tag": "tool choice"}
+{"key": "511f4c87b1bdb37f9dea", "score": 2, "why": "Odd filing remark, awkward spoken", "tag": "instruction following"}
+{"key": "c95d6e64b453e953555e", "score": 2, "why": "Joke plus markdown report junk", "tag": "instruction following"}

@@ -1,0 +1,8 @@
+{"note": "Made-up seed memory for the eval loop's sandbox. Nothing here is real.",
+ "memory": [
+  {"category": "FACT", "text": "Gym locker is number 214"},
+  {"category": "PERSON", "text": "Dentist is Dr. Okafor"},
+  {"category": "FACT", "text": "Parks on level 3"},
+  {"category": "PREFERENCE", "text": "Takes coffee with oat milk, no sugar"},
+  {"category": "PLAN", "text": "Garage shelves: decided on the steel shelves, open style"}
+ ]}

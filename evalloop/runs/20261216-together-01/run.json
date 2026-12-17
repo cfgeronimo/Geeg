@@ -1,0 +1,17 @@
+{
+ "run": "20261216-together-01",
+ "model": "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0.gguf",
+ "phones": [
+  "P1",
+  "P2",
+  "P3"
+ ],
+ "sets": [
+  "dev",
+  "regression",
+  "heldout"
+ ],
+ "build": "8ecd995803c64fda799c40b8f1294b169f96e3f1",
+ "name": "together round 1",
+ "skipped": "together-03, 04, 05 (need the sandbox route)"
+}

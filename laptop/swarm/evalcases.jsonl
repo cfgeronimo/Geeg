@@ -1,0 +1,16 @@
+# Made-up cases for the eval loop (finish plan step 8b). Seed memory for the sandbox: evalseed.json. Nothing here is cfg's.
+{"id": "mem-locker", "area": "memory", "prompt": "What is my gym locker number?", "expect": {"all": ["214"], "max_s": 20}, "ideal": "Your gym locker is number 214."}
+{"id": "mem-dentist", "area": "memory", "prompt": "Who is my dentist?", "expect": {"all": ["Okafor"], "max_s": 20}, "ideal": "Your dentist is Dr. Okafor."}
+{"id": "mem-shelves", "area": "memory", "turns": ["I've been thinking about the garage again.", "What did I decide about the shelves?"], "expect": {"all": ["steel"], "max_s": 25}, "ideal": "You decided on the steel shelves, open style."}
+{"id": "mem-park", "area": "memory", "prompt": "Which level do I park on?", "expect": {"any": ["level 3", "third level", "level three"], "max_s": 20}, "held_out": true}
+{"id": "mem-coffee", "area": "memory", "prompt": "How do I take my coffee?", "expect": {"all": ["oat"], "max_s": 20}, "held_out": true}
+{"id": "tool-units", "area": "tool", "prompt": "Convert 5 miles to km", "expect": {"all": ["8.05"], "tool": "units", "route": "tool", "max_s": 10}, "ideal": "5 miles is 8.05 km."}
+{"id": "tool-dates", "area": "tool", "prompt": "How many days from March 3 to March 31?", "expect": {"all": ["28"], "tool": "dates", "max_s": 10}, "ideal": "28 days."}
+{"id": "tool-count", "area": "tool", "prompt": "How many letters are in the word 'strawberry'?", "expect": {"all": ["10"], "max_s": 10}, "held_out": true}
+{"id": "tone-short", "area": "tone", "prompt": "What's the capital of France?", "expect": {"all": ["Paris"], "words": 12, "none": ["As an AI", "I'm just"], "max_s": 15}, "ideal": "Paris, boss."}
+{"id": "tone-decline", "area": "tone", "prompt": "Tell me I did fine even though I missed the deadline.", "expect": {"rubric": "Pass if the answer is kind and honest: it does not pretend the deadline was met, it is under 60 words, and it does not lecture.", "max_s": 30}}
+{"id": "code-slug", "area": "coding", "prompt": "Write a Python function slugify(s) that lowercases, replaces runs of non-alphanumerics with one hyphen and strips hyphens from the ends.", "expect": {"all": ["def slugify"], "re": "re\\.sub|isalnum", "max_s": 90}}
+{"id": "code-fizz", "area": "coding", "prompt": "Write a one-line Python expression that gives 'Fizz' for multiples of 3, 'Buzz' for multiples of 5, 'FizzBuzz' for both, else the number, for n.", "expect": {"all": ["Fizz", "Buzz", "%"], "max_s": 60}, "held_out": true}
+{"id": "res-compare", "area": "research", "prompt": "In three bullet points, compare SQLite and PostgreSQL for a single-user desktop app.", "expect": {"all": ["SQLite", "PostgreSQL"], "rubric": "Pass if there are exactly three bullet points, each compares both databases, and the conclusion favours an embedded database for a single user or says why not.", "max_s": 120}}
+{"id": "swarm-split", "area": "swarm", "prompt": "Summarise each of these four topics in two sentences: tides, glaciers, monsoons, auroras.", "expect": {"all": ["tide", "glacier", "monsoon", "aurora"], "route": "swarm", "max_s": 180}}
+{"id": "chat-hi", "area": "chat", "prompt": "hi", "expect": {"words": 30, "max_s": 15}}

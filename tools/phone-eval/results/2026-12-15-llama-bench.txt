@@ -1,0 +1,6 @@
+| model                          |       size |     params | backend    | threads |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --------------: | -------------------: |
+| qwen35 4B Q4_K - Medium        |   2.51 GiB |     4.21 B | CPU        |       2 |           pp128 |          3.05 ± 0.00 |
+| qwen35 4B Q4_K - Medium        |   2.51 GiB |     4.21 B | CPU        |       2 |            tg64 |          2.79 ± 0.03 |
+| qwen35 4B Q4_K - Medium        |   2.51 GiB |     4.21 B | CPU        |       4 |           pp128 |          1.88 ± 0.45 |
+Terminated 

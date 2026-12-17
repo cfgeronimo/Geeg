@@ -1,0 +1,3 @@
+{"key": "192bcf72a6640bda2f47", "score": 3, "why": "Works; prints a count per file"}
+{"key": "1b82ed9068041c04e99e", "score": 4, "why": "Correct, plus when to use each"}
+{"key": "e8bb36b6b979d04821f0", "score": 1, "why": "Starts writing the app; no hand-off or scope note", "tag": "instruction following"}

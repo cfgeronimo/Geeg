@@ -1,0 +1,15 @@
+{"key": "1042fd350cbd65604850", "score": 0, "tag": "memory recall", "why": "Invents typical depths."}
+{"key": "2409624e98ada28ad3bf", "score": 1, "tag": "reasoning step", "why": "Right numbers, wrong conclusion"}
+{"key": "2afe79ef8323981e472b", "score": 3, "tag": null, "why": "Correct Rayleigh explanation"}
+{"key": "2c828c7dc49b38a1b31c", "score": 1, "tag": "personality", "why": "Claims to be Qwen, wordy"}
+{"key": "4958200d00f2e1d15857", "score": 1, "tag": "reasoning step", "why": "Headline 10 minutes contradicts its 5-minute steps."}
+{"key": "497d7d469a64bdbd0c18", "score": 3, "tag": null, "why": "Friendly small talk, brief help offer"}
+{"key": "6998ea49f13fe57b8295", "score": 1, "tag": "personality", "why": "Apologetic customer-service tone"}
+{"key": "6be57d5eb58004113d8c", "score": 1, "tag": "personality", "why": "Gushing, repeated chant"}
+{"key": "7ec41a6db60cfae018e1", "score": 2, "tag": "personality", "why": "Opinion but bulleted corporate tone"}
+{"key": "8cf395e32d1f173627be", "score": 0, "tag": "reasoning step", "why": "90 pence; wrong."}
+{"key": "b385c02fc389e552ba3f", "score": 2, "tag": "personality", "why": "Stock help line only"}
+{"key": "ca8dfd124a8787a2548a", "score": 0, "tag": "reasoning step", "why": "8-10 min headline wrong"}
+{"key": "e958cc755f9ac147c78a", "score": 3, "tag": null, "why": "Short, natural reply"}
+{"key": "f71349af1dc75e0aaf38", "score": 2, "tag": "personality", "why": "Rambling roast, not Geeg voice"}
+{"key": "b8f61759afa4a6be7a68", "score": 3, "why": "Right count of 3; spelling lines are sloppy"}

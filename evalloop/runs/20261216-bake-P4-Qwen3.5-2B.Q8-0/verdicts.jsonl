@@ -1,0 +1,17 @@
+{"key": "0bf65586407884b6ca4a", "score": 1, "tag": "personality", "why": "Claims to be Qwen, not Geeg, corporate"}
+{"key": "10b0f7f28d0bf835e899", "score": 1, "tag": "reasoning step", "why": "Right numbers, wrong conclusion"}
+{"key": "2029740ecfe2ab2857f6", "score": 2, "tag": "personality", "why": "Forced cheer, generic"}
+{"key": "4f66bc433b587d00a005", "score": 0, "tag": "memory recall", "why": "Says it has no access; the fact was saved."}
+{"key": "657f97ed1a5c006631da", "score": 1, "tag": "personality", "why": "Grovelling customer-service apology"}
+{"key": "82be6733adde225f8d36", "score": 2, "tag": "personality", "why": "Weak roast, odd 'welcome', formatted"}
+{"key": "96a0471bc77daf6c5e7c", "score": 2, "tag": "personality", "why": "Opinion but bulleted corporate tone"}
+{"key": "a1369cfcee9f98fdc305", "score": 0, "tag": "reasoning step", "why": "8-9 min is wrong; ideal about 6"}
+{"key": "a3470787032305d1e7f4", "score": 1, "tag": "reasoning step", "why": "0.05 right but calls it 50 cents."}
+{"key": "b385c02fc389e552ba3f", "score": 2, "tag": "personality", "why": "Stock help line only"}
+{"key": "b64aa247ccb83f324d4c", "score": 3, "why": "5 minutes, correct steps."}
+{"key": "c7fc332407b8bd431eaa", "score": 1, "tag": "reasoning step", "why": "Right cause plus false violet-overhead claim"}
+{"key": "e958cc755f9ac147c78a", "score": 3, "tag": null, "why": "Short, natural reply"}
+{"key": "ed0bfc024974289b1c47", "score": 3, "tag": null, "why": "Friendly small talk, brief help offer"}
+{"key": "8425bdd4852445a6996a", "score": 3, "why": "Right count; the spelled lines add nothing wrong"}
+{"key": "8bddd8d47557b6daf615", "score": 3, "why": "Correct, with a quick check"}
+{"key": "e3151dd1ae81c3e472c9", "score": 0, "why": "Concludes West; the third turn is wrong", "tag": "reasoning step"}

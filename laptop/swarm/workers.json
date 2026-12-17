@@ -1,0 +1,45 @@
+{
+  "note": "Permanent worker IDs. Identical phones are ordered by serial. Never reassign.",
+  "workers": {
+    "P1": {
+      "serial": "e06ed785",
+      "model": "ONEPLUS A5010",
+      "ram_gb": 8
+    },
+    "P2": {
+      "serial": "4aa30875",
+      "model": "ONEPLUS A5010",
+      "ram_gb": 6
+    },
+    "P3": {
+      "serial": "c382aeb4",
+      "model": "ONEPLUS A5010",
+      "ram_gb": 6
+    },
+    "P4": {
+      "serial": "b8bbd9f2",
+      "model": "ONEPLUS A5000",
+      "ram_gb": 6
+    },
+    "P5": {
+      "serial": "ZD222MQC7Z",
+      "model": "moto g 5G - 2024",
+      "ram_gb": 4
+    },
+    "P6": {
+      "serial": "ZY22JJ7LC5",
+      "model": "moto g 5G - 2024",
+      "ram_gb": 4
+    },
+    "P7": {
+      "serial": "9B071FFAZ00BBX",
+      "model": "Pixel 4",
+      "ram_gb": 6
+    },
+    "P8": {
+      "serial": "08181JEC209028",
+      "model": "Pixel 4a",
+      "ram_gb": 6
+    }
+  }
+}

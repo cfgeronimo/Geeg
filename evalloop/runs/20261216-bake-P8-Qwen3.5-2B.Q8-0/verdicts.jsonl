@@ -1,0 +1,5 @@
+{"key": "0bf65586407884b6ca4a", "score": 1, "tag": "personality", "why": "Claims to be Qwen, not Geeg, corporate"}
+{"key": "a3470787032305d1e7f4", "score": 1, "tag": "reasoning step", "why": "0.05 right but calls it 50 cents."}
+{"key": "b64aa247ccb83f324d4c", "score": 3, "why": "5 minutes, correct steps."}
+{"key": "e958cc755f9ac147c78a", "score": 3, "tag": null, "why": "Short, natural reply"}
+{"key": "ed0bfc024974289b1c47", "score": 3, "tag": null, "why": "Friendly small talk, brief help offer"}

@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "Geeg"
-include(":app")
+include(":app", ":llama")

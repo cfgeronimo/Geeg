@@ -1,5 +1,6 @@
 package app.geeg.ui.settings
 
+import app.geeg.local.PhoneModel
 import app.geeg.providers.Provider
 import app.geeg.settings.Defaults
 import app.geeg.settings.ProviderSettings
@@ -8,7 +9,30 @@ import app.geeg.spend.Usd
 
 /** What the Settings screen shows: one card per provider. It never holds an API key. */
 data class SettingsUiState(
-    val cards: List<ProviderCard> = Provider.entries.map { ProviderCard(it) },
+    val cards: List<ProviderCard> = Provider.entries.filter { it.needsKey }.map { ProviderCard(it) },
+    val phone: PhoneModelState = PhoneModelState(),
+    /** The "Phone tools" switch (`app.geeg.tools`). Off by default. */
+    val phoneTools: Boolean = false,
+    /** "Smart conversation" (`app.geeg.mind`): persona and memory context. Off by default. */
+    val smartConversation: Boolean = false,
+    /** "Projects and memory" (`app.geeg.mind`). Off by default. */
+    val projectsMemory: Boolean = false,
+    /** "Laptop hand-off" (`app.geeg.laptop`). Off by default. */
+    val laptopHandoff: Boolean = false,
+    /** The Geeg Laptop app this phone is linked to; null when not linked. The token is never in the state. */
+    /** "Share memory with the laptop" (`app.geeg.mind.MemorySync`). Off by default. */
+    val memorySync: Boolean = false,
+    val testAgent: Boolean = false,
+    val laptopUrl: String? = null,
+    /** How the phone reaches the laptop app now. */
+    val laptopState: app.geeg.laptop.LinkState = app.geeg.laptop.LinkState.OFF,
+)
+
+/** The model on the phone: which one Geeg uses, and which files are there. */
+data class PhoneModelState(
+    val selected: PhoneModel = PhoneModel.DEFAULT,
+    val present: Set<PhoneModel> = emptySet(),
+    val folder: String = "",
 )
 
 enum class KeyStatus { CHECKING, SAVED, NONE }

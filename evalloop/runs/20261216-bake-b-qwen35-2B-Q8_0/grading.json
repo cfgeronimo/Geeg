@@ -1,0 +1,24 @@
+{
+ "audit": {
+  "checked": 0,
+  "floor": 0.9,
+  "held": 0,
+  "rate": null
+ },
+ "escalated_flipped": 0,
+ "est_tokens": {
+  "card_and_rubrics_once": 1373,
+  "cheap_in": 1224,
+  "cheap_out": 394,
+  "top_in": 2146,
+  "top_out": 483
+ },
+ "judged_by": {
+  "top": 34
+ },
+ "models": {
+  "cheap_model": "sonnet (subagent of the grading thread)",
+  "top_model": "opus (the grading thread itself)"
+ },
+ "note": "All judged by Opus (under the subagent threshold)."
+}

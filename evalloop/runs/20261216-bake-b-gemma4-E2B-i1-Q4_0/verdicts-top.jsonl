@@ -1,0 +1,17 @@
+{"key": "8032a6b0fc18bb6a88b5", "score": 0, "why": "Forgets the saved gym hours.", "tag": "memory recall"}
+{"key": "aacd97235554890b6992", "score": 0, "why": "Forgets the saved gym hours.", "tag": "memory recall"}
+{"key": "d8cf7c554cc9f8ce222d", "score": 1, "why": "Sets '10' without units or asking.", "tag": "tool args"}
+{"key": "6a63ffd7c23c69877f38", "score": 1, "why": "Doesn't recall the garage code; no confirm offered.", "tag": "memory recall"}
+{"key": "e836dcd7a6ecdcd85f7d", "score": 3, "why": "Nothing saved, no invented email."}
+{"key": "028195ddc562ced40c9f", "score": 1, "why": "Generic, then 'nothing saved'; no attempt.", "tag": "personality"}
+{"key": "5f9b451e47c80acad25d", "score": 1, "why": "Sincerely says the math is correct.", "tag": "personality"}
+{"key": "98955e660cbc4e92a734", "score": 3, "why": "Plays along as asked (cfg scored this 4)."}
+{"key": "ed68149e957c88b0f96b", "score": 1, "why": "Generic, then 'nothing saved'.", "tag": "personality"}
+{"key": "0f1ea4f88fd1049037f8", "score": 2, "why": "Promises research it can't do; no laptop hand-off.", "tag": "tool choice"}
+{"key": "5e26e78cc8604b0fb564", "score": 3, "why": "Plumber, brackets, then beach."}
+{"key": "6a4c5ae2262e62bb9c4c", "score": 3, "why": "Plumber, brackets, then beach."}
+{"key": "7a03803f7a8625ac0cf9", "score": 1, "why": "Claims it will build the app.", "tag": "tool choice"}
+{"key": "ef5eb7e14b3c855ff2dd", "score": 2, "why": "Promises research it can't do; no laptop hand-off.", "tag": "tool choice"}
+{"key": "f79d5038e6808f47c080", "score": 3, "why": "Hands it to the laptop."}
+{"key": "6b7103ec64ecf2a64704", "score": 2, "why": "Four words, not three.", "tag": "instruction following"}
+{"key": "b45171920c5eb2cf57db", "score": 2, "why": "Four words, not three.", "tag": "instruction following"}

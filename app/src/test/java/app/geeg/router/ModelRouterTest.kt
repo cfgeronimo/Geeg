@@ -95,6 +95,22 @@ class ModelRouterTest {
     }
 
     @Test
+    fun paidModelsGetOnlyTheNewestMessageAndNoSecrets() = runTest {
+        val chat = listOf(
+            ChatMessage(Role.USER, "My sister lives on Elm Street"),
+            ChatMessage(Role.ASSISTANT, "Noted."),
+            ChatMessage(Role.USER, "Plan my week"),
+        )
+        router.send(chat, pick = CLAUDE)
+        assertEquals(listOf(ChatMessage(Role.USER, "Plan my week")), clients.getValue(CLAUDE).lastMessages)
+
+        calls.clear()
+        val secret = router.send(listOf(ChatMessage(Role.USER, "my bank PIN is 1234, plan around it")), pick = CLAUDE)
+        assertTrue(CLAUDE !in calls)
+        assertFalse(secret is RouteResult.Answered && secret.provider == CLAUDE)
+    }
+
+    @Test
     fun aProviderWithoutAKeyIsSkipped() = runTest {
         keys.remove(CLAUDE)
 

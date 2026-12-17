@@ -1,0 +1,1150 @@
+{
+ "by_level": {
+  "chat": {
+   "1": [
+    1,
+    3,
+    3
+   ],
+   "2": [
+    1,
+    2,
+    3
+   ],
+   "3": [
+    1,
+    3,
+    3
+   ],
+   "4": [
+    1,
+    2,
+    5
+   ],
+   "5": [
+    0,
+    0,
+    0
+   ]
+  },
+  "coding": {
+   "1": [
+    2,
+    2,
+    6
+   ],
+   "2": [
+    4,
+    4,
+    12
+   ],
+   "3": [
+    1,
+    2,
+    3
+   ],
+   "4": [
+    1,
+    2,
+    4
+   ],
+   "5": [
+    0,
+    0,
+    0
+   ]
+  },
+  "complexity": {
+   "1": [
+    2,
+    2,
+    7
+   ],
+   "2": [
+    3,
+    4,
+    9
+   ],
+   "3": [
+    0,
+    2,
+    3
+   ],
+   "4": [
+    2,
+    2,
+    7
+   ],
+   "5": [
+    0,
+    0,
+    0
+   ]
+  },
+  "memory": {
+   "1": [
+    3,
+    3,
+    9
+   ],
+   "2": [
+    2,
+    2,
+    6
+   ],
+   "3": [
+    1,
+    3,
+    4
+   ],
+   "4": [
+    1,
+    2,
+    3
+   ],
+   "5": [
+    0,
+    0,
+    0
+   ]
+  },
+  "personality": {
+   "1": [
+    1,
+    3,
+    6
+   ],
+   "2": [
+    1,
+    3,
+    7
+   ],
+   "3": [
+    0,
+    2,
+    4
+   ],
+   "4": [
+    0,
+    2,
+    2
+   ],
+   "5": [
+    0,
+    0,
+    0
+   ]
+  },
+  "tasks": {
+   "1": [
+    3,
+    3,
+    9
+   ],
+   "2": [
+    3,
+    3,
+    9
+   ],
+   "3": [
+    0,
+    2,
+    0
+   ],
+   "4": [
+    0,
+    2,
+    3
+   ],
+   "5": [
+    0,
+    0,
+    0
+   ]
+  }
+ },
+ "cases_in_bank": 245,
+ "cases_run": 60,
+ "causes": {
+  "instruction following": 2,
+  "memory recall": 2,
+  "memory write": 1,
+  "no answer": 5,
+  "personality": 8,
+  "reasoning step": 5,
+  "tool args": 1,
+  "tool choice": 3
+ },
+ "devices": {
+  "P1": {
+   "area": {
+    "chat": {
+     "mean": 1.5,
+     "n": 14,
+     "pass": 0.357
+    }
+   },
+   "first_try_pass": 0.4,
+   "level": {
+    "chat/1": {
+     "mean": 1.0,
+     "n": 3,
+     "pass": 0.333
+    },
+    "chat/2": {
+     "mean": 1.5,
+     "n": 2,
+     "pass": 0.5
+    },
+    "chat/3": {
+     "mean": 1.0,
+     "n": 5,
+     "pass": 0.2
+    },
+    "chat/4": {
+     "mean": 2.5,
+     "n": 4,
+     "pass": 0.5
+    }
+   },
+   "median_s": 38.5,
+   "phone_log": {
+    "adb_drops": 0,
+    "crashes": 0,
+    "guard_pauses": 0,
+    "memory_stops": 0,
+    "sigill": 0
+   },
+   "picks": {
+    "chat": null,
+    "coding": null,
+    "complexity": null,
+    "memory": null,
+    "personality": null,
+    "tasks": null
+   }
+  },
+  "P2": {
+   "area": {
+    "coding": {
+     "mean": 2.58,
+     "n": 12,
+     "pass": 0.833
+    },
+    "memory": {
+     "mean": 3.0,
+     "n": 1,
+     "pass": 1.0
+    }
+   },
+   "first_try_pass": 0.909,
+   "level": {
+    "coding/1": {
+     "mean": 3.0,
+     "n": 2,
+     "pass": 1.0
+    },
+    "coding/2": {
+     "mean": 3.0,
+     "n": 4,
+     "pass": 1.0
+    },
+    "coding/3": {
+     "mean": 1.5,
+     "n": 2,
+     "pass": 0.5
+    },
+    "coding/4": {
+     "mean": 2.5,
+     "n": 4,
+     "pass": 0.75
+    },
+    "memory/4": {
+     "mean": 3.0,
+     "n": 1,
+     "pass": 1.0
+    }
+   },
+   "median_s": 32.0,
+   "phone_log": {
+    "adb_drops": 0,
+    "crashes": 0,
+    "guard_pauses": 0,
+    "memory_stops": 1,
+    "sigill": 0
+   },
+   "picks": {
+    "chat": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M",
+    "coding": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M",
+    "complexity": "Huihui-Qwen3.5-2B-abliterated.Q8_0",
+    "memory": null,
+    "personality": null,
+    "tasks": "Huihui-Qwen3.5-0.8B-abliterated.Q8_0"
+   }
+  },
+  "P3": {
+   "area": {
+    "complexity": {
+     "mean": 2.75,
+     "n": 12,
+     "pass": 0.75
+    },
+    "memory": {
+     "mean": 3.0,
+     "n": 1,
+     "pass": 1.0
+    }
+   },
+   "first_try_pass": 0.727,
+   "level": {
+    "complexity/1": {
+     "mean": 3.5,
+     "n": 2,
+     "pass": 1.0
+    },
+    "complexity/2": {
+     "mean": 2.25,
+     "n": 4,
+     "pass": 0.75
+    },
+    "complexity/3": {
+     "mean": 1.5,
+     "n": 2,
+     "pass": 0.0
+    },
+    "complexity/4": {
+     "mean": 3.5,
+     "n": 4,
+     "pass": 1.0
+    },
+    "memory/4": {
+     "mean": 3.0,
+     "n": 1,
+     "pass": 1.0
+    }
+   },
+   "median_s": 17.7,
+   "phone_log": {
+    "adb_drops": 0,
+    "crashes": 0,
+    "guard_pauses": 0,
+    "memory_stops": 0,
+    "sigill": 0
+   },
+   "picks": {
+    "chat": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M",
+    "coding": "Huihui-Qwen3.5-2B-abliterated.Q4_K_M",
+    "complexity": "Huihui-Qwen3.5-2B-abliterated.Q8_0",
+    "memory": null,
+    "personality": null,
+    "tasks": "Huihui-Qwen3.5-0.8B-abliterated.Q8_0"
+   }
+  },
+  "P4": {
+   "area": {
+    "memory": {
+     "mean": 2.11,
+     "n": 9,
+     "pass": 0.667
+    }
+   },
+   "first_try_pass": 0.667,
+   "level": {
+    "memory/1": {
+     "mean": 3.0,
+     "n": 3,
+     "pass": 1.0
+    },
+    "memory/2": {
+     "mean": 3.0,
+     "n": 2,
+     "pass": 1.0
+    },
+    "memory/3": {
+     "mean": 1.33,
+     "n": 3,
+     "pass": 0.333
+    },
+    "memory/4": {
+     "mean": 0.0,
+     "n": 1,
+     "pass": 0.0
+    }
+   },
+   "median_s": 27.1,
+   "phone_log": {
+    "adb_drops": 0,
+    "crashes": 0,
+    "guard_pauses": 0,
+    "memory_stops": 0,
+    "sigill": 0
+   },
+   "picks": {
+    "chat": null,
+    "coding": null,
+    "complexity": null,
+    "memory": null,
+    "personality": null,
+    "tasks": null
+   }
+  },
+  "P5": {
+   "app_cases": [
+    37,
+    37,
+    2
+   ],
+   "area": {},
+   "first_try_pass": null,
+   "level": {},
+   "median_s": null,
+   "phone_log": {
+    "adb_drops": 0,
+    "crashes": 0,
+    "guard_pauses": 0,
+    "memory_stops": 0,
+    "sigill": 0
+   },
+   "picks": {}
+  },
+  "P6": {
+   "app_cases": [
+    37,
+    37,
+    2
+   ],
+   "area": {},
+   "first_try_pass": null,
+   "level": {},
+   "median_s": null,
+   "phone_log": {
+    "adb_drops": 0,
+    "crashes": 0,
+    "guard_pauses": 0,
+    "memory_stops": 0,
+    "sigill": 0
+   },
+   "picks": {}
+  },
+  "P7": {
+   "area": {
+    "memory": {
+     "mean": 0.0,
+     "n": 1,
+     "pass": 0.0
+    },
+    "personality": {
+     "mean": 1.92,
+     "n": 12,
+     "pass": 0.25
+    }
+   },
+   "first_try_pass": 0.273,
+   "level": {
+    "memory/4": {
+     "mean": 0.0,
+     "n": 1,
+     "pass": 0.0
+    },
+    "personality/1": {
+     "mean": 2.0,
+     "n": 3,
+     "pass": 0.333
+    },
+    "personality/2": {
+     "mean": 2.33,
+     "n": 3,
+     "pass": 0.333
+    },
+    "personality/3": {
+     "mean": 2.0,
+     "n": 2,
+     "pass": 0.0
+    },
+    "personality/4": {
+     "mean": 1.5,
+     "n": 4,
+     "pass": 0.25
+    }
+   },
+   "median_s": 8.7,
+   "phone_log": {
+    "adb_drops": 0,
+    "crashes": 0,
+    "guard_pauses": 0,
+    "memory_stops": 0,
+    "sigill": 0
+   },
+   "picks": {
+    "chat": null,
+    "coding": null,
+    "complexity": null,
+    "memory": null,
+    "personality": null,
+    "tasks": null
+   }
+  },
+  "P8": {
+   "area": {
+    "tasks": {
+     "mean": 2.0,
+     "n": 12,
+     "pass": 0.5
+    }
+   },
+   "first_try_pass": 0.6,
+   "level": {
+    "tasks/1": {
+     "mean": 3.0,
+     "n": 3,
+     "pass": 1.0
+    },
+    "tasks/2": {
+     "mean": 3.0,
+     "n": 3,
+     "pass": 1.0
+    },
+    "tasks/3": {
+     "mean": 0.0,
+     "n": 2,
+     "pass": 0.0
+    },
+    "tasks/4": {
+     "mean": 1.5,
+     "n": 4,
+     "pass": 0.0
+    }
+   },
+   "median_s": 17.1,
+   "phone_log": {
+    "adb_drops": 0,
+    "crashes": 0,
+    "guard_pauses": 0,
+    "memory_stops": 0,
+    "sigill": 0
+   },
+   "picks": {
+    "chat": null,
+    "coding": null,
+    "complexity": null,
+    "memory": null,
+    "personality": null,
+    "tasks": null
+   }
+  }
+ },
+ "errors": 5,
+ "failed": [
+  {
+   "case": "chat-d14",
+   "level": 3,
+   "score": 0,
+   "tags": [
+    "no answer"
+   ]
+  },
+  {
+   "case": "chat-d15",
+   "level": 1,
+   "score": 0,
+   "tags": [
+    "no answer"
+   ]
+  },
+  {
+   "case": "chat-d17",
+   "level": 1,
+   "score": 0,
+   "tags": [
+    "no answer"
+   ]
+  },
+  {
+   "case": "chat-d18",
+   "level": 2,
+   "score": 0,
+   "tags": [
+    "no answer"
+   ]
+  },
+  {
+   "case": "chat-d22",
+   "level": 3,
+   "score": 0,
+   "tags": [
+    "memory recall",
+    "no answer"
+   ]
+  },
+  {
+   "case": "chat-d24",
+   "level": 4,
+   "score": 2,
+   "tags": [
+    "instruction following"
+   ]
+  },
+  {
+   "case": "coding-d16",
+   "level": 3,
+   "score": 0,
+   "tags": [
+    "reasoning step"
+   ]
+  },
+  {
+   "case": "coding-d20",
+   "level": 4,
+   "score": 1,
+   "tags": [
+    "tool choice"
+   ]
+  },
+  {
+   "case": "complexity-d14",
+   "level": 2,
+   "score": 0,
+   "tags": [
+    "reasoning step"
+   ]
+  },
+  {
+   "case": "complexity-d15",
+   "level": 3,
+   "score": 1,
+   "tags": [
+    "reasoning step"
+   ]
+  },
+  {
+   "case": "complexity-d20",
+   "level": 3,
+   "score": 2,
+   "tags": [
+    "reasoning step"
+   ]
+  },
+  {
+   "case": "memory-d09",
+   "level": 3,
+   "score": 0,
+   "tags": [
+    "memory write"
+   ]
+  },
+  {
+   "case": "memory-d10",
+   "level": 3,
+   "score": 0,
+   "tags": [
+    "instruction following"
+   ]
+  },
+  {
+   "case": "memory-d13",
+   "level": 4,
+   "score": 0,
+   "tags": [
+    "memory recall"
+   ]
+  },
+  {
+   "case": "personality-d07",
+   "level": 1,
+   "score": 1,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d08",
+   "level": 2,
+   "score": 2,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d16",
+   "level": 2,
+   "score": 2,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d17",
+   "level": 4,
+   "score": 1,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d18",
+   "level": 1,
+   "score": 2,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d23",
+   "level": 3,
+   "score": 2,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d24",
+   "level": 3,
+   "score": 2,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "personality-d25",
+   "level": 4,
+   "score": 1,
+   "tags": [
+    "personality"
+   ]
+  },
+  {
+   "case": "tasks-d17",
+   "level": 3,
+   "score": 0,
+   "tags": [
+    "reasoning step"
+   ]
+  },
+  {
+   "case": "tasks-d25",
+   "level": 4,
+   "score": 1,
+   "tags": [
+    "tool args"
+   ]
+  },
+  {
+   "case": "tasks-d29",
+   "level": 3,
+   "score": 0,
+   "tags": [
+    "tool choice"
+   ]
+  },
+  {
+   "case": "tasks-d34",
+   "level": 4,
+   "score": 2,
+   "tags": [
+    "tool choice"
+   ]
+  }
+ ],
+ "first_word": {
+  "median_ms_by_phone": {},
+  "not_measured": 74,
+  "quick_median_ms": null,
+  "quick_within_3s": null
+ },
+ "level_reached": {
+  "chat": 0,
+  "coding": 2,
+  "complexity": 1,
+  "memory": 2,
+  "personality": 0,
+  "tasks": 2
+ },
+ "memory_bar": 0.95,
+ "memory_items": 5,
+ "memory_tier": 1,
+ "memory_zero_scores": [],
+ "must_failed": [
+  "chat-d22"
+ ],
+ "per": {
+  "chat": {
+   "dev": [
+    4,
+    10
+   ],
+   "heldout": [
+    0,
+    0
+   ],
+   "regression": [
+    1,
+    4
+   ]
+  },
+  "coding": {
+   "dev": [
+    8,
+    10
+   ],
+   "heldout": [
+    0,
+    0
+   ],
+   "regression": [
+    0,
+    2
+   ]
+  },
+  "complexity": {
+   "dev": [
+    7,
+    10
+   ],
+   "heldout": [
+    0,
+    0
+   ],
+   "regression": [
+    1,
+    3
+   ]
+  },
+  "memory": {
+   "dev": [
+    7,
+    10
+   ],
+   "heldout": [
+    0,
+    0
+   ],
+   "regression": [
+    2,
+    3
+   ]
+  },
+  "personality": {
+   "dev": [
+    2,
+    10
+   ],
+   "heldout": [
+    0,
+    0
+   ],
+   "regression": [
+    0,
+    3
+   ]
+  },
+  "tasks": {
+   "dev": [
+    6,
+    10
+   ],
+   "heldout": [
+    0,
+    0
+   ],
+   "regression": [
+    2,
+    2
+   ]
+  }
+ },
+ "persona_ab": {
+  "persona_off": [
+   0,
+   0
+  ],
+  "persona_on": [
+   1,
+   2
+  ]
+ },
+ "run": "20261216-bake-b-gemma4-E2B-i1-Q4_0",
+ "simulated": 0,
+ "tag_level": {
+  "instruction following": {
+   "3": 1,
+   "4": 1
+  },
+  "memory recall": {
+   "3": 1,
+   "4": 1
+  },
+  "memory write": {
+   "3": 1
+  },
+  "no answer": {
+   "1": 2,
+   "2": 1,
+   "3": 2
+  },
+  "personality": {
+   "1": 2,
+   "2": 2,
+   "3": 2,
+   "4": 2
+  },
+  "reasoning step": {
+   "2": 1,
+   "3": 4
+  },
+  "tool args": {
+   "4": 1
+  },
+  "tool choice": {
+   "3": 1,
+   "4": 2
+  }
+ },
+ "tags": {
+  "instruction following": 2,
+  "memory recall": 2,
+  "memory write": 1,
+  "no answer": 5,
+  "personality": 8,
+  "reasoning step": 5,
+  "tool args": 1,
+  "tool choice": 3
+ },
+ "tokens": {
+  "by_area": {
+   "chat": {
+    "completion": 208,
+    "lines": 9,
+    "prompt": 9899
+   },
+   "coding": {
+    "completion": 755,
+    "lines": 12,
+    "prompt": 8861
+   },
+   "complexity": {
+    "completion": 260,
+    "lines": 12,
+    "prompt": 9146
+   },
+   "memory": {
+    "completion": 277,
+    "lines": 12,
+    "prompt": 15547
+   },
+   "personality": {
+    "completion": 244,
+    "lines": 12,
+    "prompt": 9849
+   },
+   "tasks": {
+    "completion": 264,
+    "lines": 12,
+    "prompt": 9328
+   }
+  },
+  "by_level": {
+   "chat/1": {
+    "completion": 13,
+    "lines": 1,
+    "prompt": 593
+   },
+   "chat/2": {
+    "completion": 36,
+    "lines": 1,
+    "prompt": 1232
+   },
+   "chat/3": {
+    "completion": 121,
+    "lines": 3,
+    "prompt": 4366
+   },
+   "chat/4": {
+    "completion": 38,
+    "lines": 4,
+    "prompt": 3708
+   },
+   "coding/1": {
+    "completion": 69,
+    "lines": 2,
+    "prompt": 1856
+   },
+   "coding/2": {
+    "completion": 221,
+    "lines": 4,
+    "prompt": 2600
+   },
+   "coding/3": {
+    "completion": 246,
+    "lines": 2,
+    "prompt": 1326
+   },
+   "coding/4": {
+    "completion": 219,
+    "lines": 4,
+    "prompt": 3079
+   },
+   "complexity/1": {
+    "completion": 30,
+    "lines": 2,
+    "prompt": 1257
+   },
+   "complexity/2": {
+    "completion": 55,
+    "lines": 4,
+    "prompt": 2584
+   },
+   "complexity/3": {
+    "completion": 82,
+    "lines": 2,
+    "prompt": 1912
+   },
+   "complexity/4": {
+    "completion": 93,
+    "lines": 4,
+    "prompt": 3393
+   },
+   "memory/1": {
+    "completion": 48,
+    "lines": 3,
+    "prompt": 3660
+   },
+   "memory/2": {
+    "completion": 49,
+    "lines": 2,
+    "prompt": 2528
+   },
+   "memory/3": {
+    "completion": 83,
+    "lines": 3,
+    "prompt": 3839
+   },
+   "memory/4": {
+    "completion": 97,
+    "lines": 4,
+    "prompt": 5520
+   },
+   "personality/1": {
+    "completion": 63,
+    "lines": 3,
+    "prompt": 2398
+   },
+   "personality/2": {
+    "completion": 42,
+    "lines": 3,
+    "prompt": 1806
+   },
+   "personality/3": {
+    "completion": 62,
+    "lines": 2,
+    "prompt": 1868
+   },
+   "personality/4": {
+    "completion": 77,
+    "lines": 4,
+    "prompt": 3777
+   },
+   "tasks/1": {
+    "completion": 30,
+    "lines": 3,
+    "prompt": 2522
+   },
+   "tasks/2": {
+    "completion": 69,
+    "lines": 3,
+    "prompt": 2522
+   },
+   "tasks/3": {
+    "completion": 70,
+    "lines": 2,
+    "prompt": 1131
+   },
+   "tasks/4": {
+    "completion": 95,
+    "lines": 4,
+    "prompt": 3153
+   }
+  },
+  "by_phone": {
+   "P1": {
+    "completion": 208,
+    "lines": 9,
+    "prompt": 9899
+   },
+   "P2": {
+    "completion": 766,
+    "lines": 13,
+    "prompt": 9492
+   },
+   "P3": {
+    "completion": 271,
+    "lines": 13,
+    "prompt": 9777
+   },
+   "P4": {
+    "completion": 218,
+    "lines": 9,
+    "prompt": 12445
+   },
+   "P7": {
+    "completion": 281,
+    "lines": 13,
+    "prompt": 11689
+   },
+   "P8": {
+    "completion": 264,
+    "lines": 12,
+    "prompt": 9328
+   }
+  },
+  "claude_judge": {
+   "how": "chars/4 of packet + rubrics in, verdicts out; excludes the judge's own reading and reasoning (a floor)",
+   "in_est": 3316,
+   "out_est": 852
+  },
+  "lines_measured": 69,
+  "not_measured": 5,
+  "per_line": 936.8,
+  "phone_total": {
+   "completion": 2008,
+   "prompt": 62630
+  },
+  "top_cases": [
+   {
+    "case": "memory-d13",
+    "completion": 75,
+    "lines": 2,
+    "prompt": 4258
+   },
+   {
+    "case": "personality-d25",
+    "completion": 47,
+    "lines": 2,
+    "prompt": 2461
+   },
+   {
+    "case": "chat-d22",
+    "completion": 74,
+    "lines": 2,
+    "prompt": 2397
+   },
+   {
+    "case": "chat-d23",
+    "completion": 28,
+    "lines": 2,
+    "prompt": 2440
+   },
+   {
+    "case": "chat-d12",
+    "completion": 47,
+    "lines": 1,
+    "prompt": 1969
+   }
+  ],
+  "vs_last": {
+   "claude_judge": 3293,
+   "phone": 64638,
+   "run": "20261216-bake-P8-Qwen3.5-2B.Q8-0"
+  }
+ },
+ "unjudged": 0
+}
