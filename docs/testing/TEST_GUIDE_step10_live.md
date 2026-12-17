@@ -320,7 +320,7 @@ CG17 and CG18 can't show a real read-back live, because Testy can't send you a m
 
 **In the Test agent (easiest).** Type `start guide`; it asks one check at a time. Answer `pass`, `fail <what happened>`, `odd <note>`, `skip`, `skip part` or `back`. `guide summary` lists your fails and odds, ready to paste into the project chat. Built command goals are checked by the test loop on its own (`resend loop` runs them again); you only get the checks that need you and the N30.
 
-**Teaching Geeg while you test.** When Geeg gets something wrong and you know the right answer, teach it on the N30 itself:
+**Teaching Geeg while you test.** The short how-to is [HOW_TO_TEACH_GEEG.md](HOW_TO_TEACH_GEEG.md): how Geeg learns, good and bad lessons, teach or fail, and how to check that a lesson took. When Geeg gets something wrong and you know the right answer, teach it on the N30 itself:
 - Say "remember that …" (for a fact or a preference), or open **Memory → Teach Geeg** and type the lesson, e.g. "When I say brief me, run the good morning routine."
 - Your own lessons are always followed and are never sent to a worker phone.
 - Then still note the fail (below), so the owning thread fixes the cause and a regression case keeps it fixed. A lesson helps now; the fix makes it stick for everyone.

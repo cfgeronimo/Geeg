@@ -37,6 +37,14 @@ class SwitchTest(unittest.TestCase):
         cmd, _ = c.switch_cmds("moto", False, 30)
         self.assertIn("echo 40 >", cmd)          # never holds a phone below 40 %
 
+    def test_resume_with_no_phone_or_all_resumes_every_phone(self):
+        from unittest import mock
+        for argv in (["resume"], ["resume", "all"]):
+            with mock.patch.object(c, "Phones", return_value=mock.Mock(ws={})), \
+                    mock.patch.object(c, "resume_all") as ra:
+                self.assertEqual(c.main(argv), 0)
+                ra.assert_called_once()
+
     def test_n30_never_listed(self):
         self.assertNotIn("N30", c.KIND)
 

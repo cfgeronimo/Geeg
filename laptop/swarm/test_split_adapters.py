@@ -96,6 +96,23 @@ class OpenAICompatTest(Base):
         self.assertEqual(p.complete("x")["text"], "7")
         self.assertIsNone(op.calls[0].get_header("Authorization"))
 
+    def test_phone_lean_switch(self):
+        """Speed research Part 2 items 1 and 8: GEEG_SPLIT_PHONE_LEAN=1 sends thinking off and cache_prompt."""
+        op = Opener(*[FakeResp(reply("7")) for _ in range(5)])
+        p = ad.OpenAICompat("P1", "http://127.0.0.1:18091/v1", "local", family="qwen", opener=op, phone=True, guard=no_guard)
+        with mock.patch.dict(os.environ, {"GEEG_SPLIT_PHONE_LEAN": ""}):
+            p.complete("x")
+        self.assertNotIn("chat_template_kwargs", json.loads(op.calls[0].data))
+        with mock.patch.dict(os.environ, {"GEEG_SPLIT_PHONE_LEAN": "1"}):
+            p.complete("x")
+        b = json.loads(op.calls[1].data)
+        self.assertEqual(b["chat_template_kwargs"], {"enable_thinking": False})
+        self.assertTrue(b["cache_prompt"])
+        schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}}
+        with mock.patch.dict(os.environ, {"GEEG_SPLIT_PHONE_LEAN": "1"}):
+            p.complete("x", json_schema=schema)
+        self.assertEqual(json.loads(op.calls[2].data)["response_format"]["json_schema"]["schema"], schema)
+
     def test_daily_cap(self):
         op = Opener((reply(),))
         g = self.groq(op, daily_cap=2)

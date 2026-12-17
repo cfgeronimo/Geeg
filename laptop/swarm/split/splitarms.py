@@ -35,7 +35,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import adapters as adapters_mod
-from . import casectx, codeops, phonereply, splitrun
+from . import casectx, codeops, phonepath, phonereply, splitrun
 
 EVALLOOP = Path(__file__).resolve().parents[3] / "evalloop"
 BANK = EVALLOOP / "bank"
@@ -223,11 +223,19 @@ def dry_adapters() -> dict:
 
 # ---------- the loop ----------
 def run_arms(cases: list[dict], ads: dict, *, run: str, arms=ARMS, runs_dir=RUNS, budget_s: float = 300,
-             names=(), runner=None, job_root=None, log=print, case_context: bool = True) -> list[dict]:
+             names=(), runner=None, job_root=None, log=print, case_context: bool = True,
+             phone_path: bool = False) -> list[dict]:
     """Every case in every arm, one after another. split_results.jsonl starts empty for this batch, and each row
     is appended as it is made, so a stopped run keeps what it has. case_context: every arm gets what the case
     takes for granted on the phone (casectx: saved facts, and the phone's tools for a "tools" case), the same
-    text in every arm; False sends the bare "say" as before."""
+    text in every arm; False sends the bare "say" as before.
+    phone_path (the commands batch only, switch commands_run): a command goal follows the phone's own path
+    (phonepath.route, phonereply.phone_grade). The rule table and the code paths and an app gap ask no model
+    (zero tokens): their rows carry the phone's call or reply. The tool step and the chat ask the arm with that
+    path's context (casectx path_block; with case_context off the prompts still go, without the saved facts). A
+    tool step that gives no call is NotATool on the phone, and the chat answers next: the same arm is asked again on
+    the chat path and that answer is graded (row "leg": "chat", the first answer under "tool_step"). Every such row
+    carries "path"; a goal whose call the path can never give carries "unreachable" (only its words are graded)."""
     runner = runner or splitrun.run_task
     out_dir = Path(runs_dir) / run
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -237,24 +245,58 @@ def run_arms(cases: list[dict], ads: dict, *, run: str, arms=ARMS, runs_dir=RUNS
     for case in cases:
         if paused:
             break
-        cx = casectx.for_case(case) if case_context else {"text": ""}
+        pr = phone_row_route(case) if phone_path else None
+        if pr is not None and not phonereply.needs_model(case, pr):
+            for arm in arms:
+                row = phone_code_row(case, pr, run, arm)
+                rows.append(row)
+                with (out_dir / RESULTS).open("a", encoding="utf-8", newline="\n") as fh:
+                    fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+                if log:
+                    log(f"split arms: {row['case']} {arm} {row['verdict']} on the phone's {pr['path']} path (no model)")
+            continue
+        if pr is not None:                              # the path's prompts always go; the facts follow the switch
+            cx = casectx.for_case(case, route=pr, memory=case_context)
+        else:
+            cx = casectx.for_case(case) if case_context else {"text": ""}
         ctx = cx["text"]
         for arm in arms:
             kw = {"arm": arm, "names": names, "budget_s": budget_s, "expected_answer": case.get("ideal"),
                   "tests": case.get("tests")}
-            if ctx:
-                kw["context"] = ctx
             if job_root:
                 kw["job_dir"] = Path(job_root) / f"{case.get('id')}-{arm}"
-            t0 = time.monotonic()
-            try:
-                rep = runner(case["say"], ads, **kw)
-            except Exception as e:                      # noqa: BLE001 - one broken case never stops the batch
-                rep = {"answer": "", "tags": ["route"], "error": f"{type(e).__name__}: {e}"[:300],
-                       "seconds": round(time.monotonic() - t0, 2), "simulated": False}
-                if credit_out(e):                       # the Claude credit or ledger cap is spent: pause, report
-                    paused = rep["error"]
-            ok, how, why = grade_why(case, rep.get("answer") or "")
+            rep, err = _ask(runner, case, ads, kw, ctx)
+            paused = paused or err
+            leg = None
+            if pr is not None:
+                g = phonereply.phone_grade(case, pr, rep.get("answer") or "")
+                if g["verdict"] == "chat_after_none" and not err:
+                    # NotATool: the phone hands the message to the chat model (PhoneTools.kt:88); ask the same arm
+                    # on the chat path and grade that answer, as the user would get it
+                    cr = phonepath.chat_after_step(pr)
+                    ccx = casectx.for_case(case, route=cr, memory=case_context)
+                    ckw = dict(kw)
+                    if job_root:
+                        ckw["job_dir"] = Path(job_root) / f"{case.get('id')}-{arm}-chat"
+                    crep, err = _ask(runner, case, ads, ckw, ccx["text"])
+                    paused = paused or err
+                    leg = {"answer": rep.get("answer") or "", "why": g["why"], "tokens": rep.get("tokens") or {},
+                           "seconds": rep.get("seconds")}
+                    toks: dict = {}                     # both legs' tokens and time are the row's cost
+                    for x in (rep, crep):
+                        _add_tokens(toks, x.get("tokens") or {})
+                    helm = {k: sum(int((x.get("helm_tokens") or {}).get(k) or 0) for x in (rep, crep))
+                            for k in ("in", "out")}
+                    secs = [x for x in (rep.get("seconds"), crep.get("seconds")) if isinstance(x, (int, float))]
+                    rep = {**crep, "tokens": toks, "helm_tokens": helm,
+                           "seconds": round(sum(secs), 2) if secs else crep.get("seconds"),
+                           "simulated": bool(rep.get("simulated") or crep.get("simulated"))}
+                    g = phonereply.phone_grade(case, cr, rep.get("answer") or "")
+                    g["why"] = f"tool step: {leg['why']}; chat: {g['why']}"
+                ok, why = g["pass"], g["why"]
+                how = "code" if ok is not None else "open" if g["verdict"] == "open" else "phone_path"
+            else:
+                ok, how, why = grade_why(case, rep.get("answer") or "")
             row = {"run": run, "case": case.get("id"), "area": case.get("area"), "level": case.get("level"),
                    "arm": arm, "pass": ok, "grade": how, "answer": rep.get("answer") or "",
                    "seconds": rep.get("seconds"), "tokens": rep.get("tokens") or {},
@@ -267,7 +309,19 @@ def run_arms(cases: list[dict], ads: dict, *, run: str, arms=ARMS, runs_dir=RUNS
             if why:
                 row["code_why"] = why                   # a command goal's code check: what it saw
             # the calls the phone would take off this answer (phonereply), so rows compare across arms and batches
-            row["tool_calls"] = phonereply.row_calls(phonereply.for_case(case, row["answer"])[1])
+            if pr is not None:
+                row.update(path=pr["path"], verdict=g["verdict"], phone=phone_facts(pr))
+                row["tool_calls"] = phonereply.row_calls({"calls": g["calls"]})
+                gone = phonereply.unreachable(case, pr)
+                if gone:
+                    row["unreachable"] = gone               # only the chat's words were graded
+                if leg is not None:
+                    row["leg"] = "chat"                     # the answer is the chat's, after the tool step's none
+                    row["tool_step"] = leg
+                if ok is None and how == "phone_path":
+                    row["unscored"] = g["verdict"]          # unreachable (an honest answer) or no chat leg run
+            else:
+                row["tool_calls"] = phonereply.row_calls(phonereply.for_case(case, row["answer"])[1])
             if ctx:
                 row["context"] = {k: cx[k] for k in ("tools", "facts", "dropped")}
             rows.append(row)
@@ -281,6 +335,80 @@ def run_arms(cases: list[dict], ads: dict, *, run: str, arms=ARMS, runs_dir=RUNS
                     log(f"split arms: paused, the Claude budget is spent ({paused}); {len(rows)} rows kept")
                 break
     return rows
+
+
+def _ask(runner, case: dict, ads: dict, kw: dict, ctx: str) -> tuple[dict, str]:
+    """One arm's answer to the case with context ctx -> (report, the pause reason when the Claude credit ran out)."""
+    kw = dict(kw)
+    if ctx:
+        kw["context"] = ctx
+    t0 = time.monotonic()
+    try:
+        return runner(case["say"], ads, **kw), ""
+    except Exception as e:                              # noqa: BLE001 - one broken case never stops the batch
+        rep = {"answer": "", "tags": ["route"], "error": f"{type(e).__name__}: {e}"[:300],
+               "seconds": round(time.monotonic() - t0, 2), "simulated": False}
+        return rep, (rep["error"] if credit_out(e) else "")   # the Claude credit or ledger cap is spent: pause
+
+
+def phone_row_route(case: dict) -> dict | None:
+    """The phone's path for a command goal (area "commands" with a command expect), else None."""
+    if case.get("area") != "commands" or phonereply.command_expect(case) is None:
+        return None
+    return phonereply.phone_route(case)
+
+
+def phone_facts(r: dict) -> dict:
+    """What a row keeps of the phone's path: the handler, and the call, reply or group."""
+    keep = ("handler", "call", "runs", "reply", "needs", "group", "tools", "why", "look_further")
+    return {k: r[k] for k in keep if r.get(k) is not None}
+
+
+def phone_code_row(case: dict, r: dict, run: str, arm: str) -> dict:
+    """A row with no model call: the rule table or the phone's code answered (graded_by "phone_code"), or the
+    goal cannot be met on this app (verdict "app_gap"). Never counted in the model's score, and not "simulated"
+    (no stand-in model ran: it is the phone's own code)."""
+    g = phonereply.phone_grade(case, r)
+    code = r["path"] in phonereply.PHONE_CODE
+    row = {"run": run, "case": case.get("id"), "area": case.get("area"), "level": case.get("level"), "arm": arm,
+           "pass": g["pass"], "grade": "phone_code" if code else g["verdict"], "answer": "", "seconds": 0.0,
+           "tokens": {}, "helm_tokens": {"in": 0, "out": 0}, "simulated": False, "tags": [], "route": None,
+           "score": None, "unsure": False, "fallback": False, "code_why": g["why"], "path": r["path"],
+           "verdict": g["verdict"], "phone": phone_facts(r), "tool_calls": phonereply.row_calls({"calls": g["calls"]}),
+           "unscored": "phone_code" if code else g["verdict"]}
+    if code:
+        row["graded_by"] = "phone_code"
+    return row
+
+
+def model_rows(rows: list[dict]) -> list[dict]:
+    """The rows that score the model: not the phone's own code, an app gap or an honest answer to an unreachable
+    call ("unscored")."""
+    return [r for r in rows if not r.get("unscored")]
+
+
+def phone_summary(rows: list[dict]) -> dict | None:
+    """Phone-code coverage of a commands batch, apart from the model's score: per case (not per arm) the path, and
+    the rule/code verdicts. None when no row carries a path."""
+    by_case: dict = {}
+    for r in rows:
+        if r.get("path"):
+            by_case.setdefault(r.get("case"), r)
+    if not by_case:
+        return None
+    vals = list(by_case.values())
+    paths = Counter(r["path"] for r in vals)
+    code = [r for r in vals if r.get("graded_by") == "phone_code"]
+    return {"cases": len(vals), "paths": dict(paths),
+            "phone_code": {"cases": len(code), "pass": sum(1 for r in code if r.get("pass") is True),
+                           "fail": [r["case"] for r in code if r.get("pass") is False],
+                           "code_path": [r["case"] for r in code if r.get("verdict") == "code_path"]},
+            "app_gap": [r["case"] for r in vals if r.get("verdict") == "app_gap"],
+            "unreachable": [r["case"] for r in vals if r.get("unreachable")],
+            "unreachable_false_done": sorted({r["case"] for r in rows if r.get("unreachable")
+                                              and r.get("pass") is False}),
+            "chat_leg": sorted({r["case"] for r in rows if r.get("leg") == "chat"}),
+            "chat_after_none": sorted({r["case"] for r in rows if r.get("verdict") == "chat_after_none"})}
 
 
 def credit_out(e: BaseException) -> bool:
@@ -308,6 +436,7 @@ def _add_tokens(into: dict, toks: dict) -> None:
 
 
 def arm_summary(rows: list[dict]) -> dict:
+    rows = model_rows(rows)                             # the phone's own code and app gaps are not the model's score
     s = _rate(rows)
     secs = [float(r["seconds"]) for r in rows if isinstance(r.get("seconds"), (int, float))]
     toks: dict = {}
@@ -335,7 +464,7 @@ def _gain(a: dict, x: str, y: str):
 
 def real_rates(rows: list[dict]) -> dict:
     """Per area, per arm: rates from rows that were NOT simulated (the only ones that may promote)."""
-    real = [r for r in rows if not r.get("simulated")]
+    real = [r for r in model_rows(rows) if not r.get("simulated")]
     out: dict = {}
     for area in sorted({r.get("area") for r in real}, key=str):
         out[str(area)] = {arm: _rate([r for r in real if r.get("area") == area and r.get("arm") == arm])
@@ -390,12 +519,16 @@ def summarize(rows: list[dict], *, run: str = "", history: list[dict] | None = N
             if any(r.get("arm") == arm for r in rows)}
     real = real_rates(rows)
     batches = list(history or []) + [{"run": run, "real": real}]
-    return {"run": run, "rows": len(rows), "cases": len({r.get("case") for r in rows}),
-            "simulated_rows": sum(1 for r in rows if r.get("simulated")),
+    out = {"run": run, "rows": len(rows), "cases": len({r.get("case") for r in rows}),
+            "simulated_rows": sum(1 for r in model_rows(rows) if r.get("simulated")),
             "arms": arms, "gains": {"D-A": _gain(arms, "D", "A"), "D-B": _gain(arms, "D", "B"),
                                     "C-D": _gain(arms, "C", "D")},
             "real": real, "promotion": promotion(batches),
             "note": "simulated rows (stand-in models) are counted in 'arms' but never in 'real' or 'promotion'"}
+    phone = phone_summary(rows)
+    if phone:
+        out["phone"] = phone                            # the commands batch: the phone's own code, apart from the model
+    return out
 
 
 def write_summary(summary: dict, runs_dir=RUNS) -> Path:
@@ -415,7 +548,33 @@ def report_lines(summary: dict) -> list[str]:
     lines.append(f"  gains: D-A {g['D-A']}, D-B {g['D-B']}, C-D {g['C-D']} points")
     for area, p in summary["promotion"].items():
         lines.append(f"  {area}: {'promoted' if p['promoted'] else 'not promoted'} ({p['why']})")
+    if summary.get("phone"):
+        lines += ["  " + x for x in phone_lines(summary["phone"])]
     return lines
+
+
+def phone_lines(ph: dict) -> list[str]:
+    """The phone-code coverage of a commands batch in words (kept apart from the model's pass rates)."""
+    p, pc = ph["paths"], ph["phone_code"]
+    out = [f"phone path of {ph['cases']} command cases: rule table {p.get('rule', 0)}, code {p.get('code', 0)}, "
+           f"tool step {p.get('tool_step', 0)}, chat {p.get('chat', 0)}",
+           f"phone code (no model, not in the model's score): {pc['pass']}/{pc['cases']} pass"
+           + (f"; fail {', '.join(pc['fail'])}" if pc["fail"] else "")
+           + (f"; code path, words not checked: {', '.join(pc['code_path'])}" if pc["code_path"] else "")]
+    if ph["app_gap"]:
+        out.append(f"app gaps (not asked, not scored): {', '.join(ph['app_gap'])}")
+    if ph["unreachable"]:
+        out.append(f"call unreachable on the phone's path (asked; only the chat's words graded, an honest answer "
+                   f"not scored): {', '.join(ph['unreachable'])}"
+                   + (f"; false done claims: {', '.join(ph['unreachable_false_done'])}"
+                      if ph.get("unreachable_false_done") else ""))
+    if ph.get("chat_leg"):
+        out.append(f"tool step gave no call, the chat answered next (graded on the chat's answer): "
+                   f"{', '.join(ph['chat_leg'])}")
+    if ph.get("chat_after_none"):
+        out.append(f"tool step gave no call, the chat leg did not run (an error; not scored): "
+                   f"{', '.join(ph['chat_after_none'])}")
+    return out
 
 
 # ---------- CLI ----------

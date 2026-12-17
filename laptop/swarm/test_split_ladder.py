@@ -290,6 +290,18 @@ class AutoloopLadderTests(unittest.TestCase):
         report = (self.root / "reports" / f"report-{h['batch']}.md").read_text()
         return h, done, report
 
+    def test_ladder_and_pool_take_turns(self):
+        lp = self.loop(Responder(edge=3), {"ladder": {"on": True, "models": [SUBJ]}, "rotating_pool": True})
+        picked = []
+        with mock.patch.object(lp, "new_ladder_batch", lambda: picked.append("ladder") or "L"), \
+                mock.patch.object(lp, "new_pool_batch", lambda: picked.append("pool") or "P"):
+            hist = []
+            with mock.patch.object(lp, "history", lambda: hist):
+                for _ in range(4):
+                    lp.new_batch()
+                    hist.append({"planned_by": "ladder" if picked[-1] == "ladder" else "rotating pool (day 1)"})
+        self.assertEqual(picked, ["ladder", "pool", "ladder", "pool"])
+
     def test_ladder_batch_end_to_end(self):
         r = Responder(edge=3)
         lp = self.loop(r, {"cases_per_batch": 6, "ladder": {"on": True, "models": [SUBJ]},
