@@ -352,6 +352,10 @@ The worker phones' switches (docs/SWARM_WORKER_DESIGN.md section 7). Every switc
 | `skill_lib` | off | `skills.on, skills.off` | verified helper library |
 | `gepa_tune` | off | `tune.gepa on, off` | prompt_tuner candidates |
 | `worker_spec_ngram` | off | `worker.spec on, off` | llama-server n-gram speculation |
+| `worker_stable_prefix` | off | `worker.prefix on, off` | notes and tips in the user turn, so the system prefix stays cached |
+| `worker_code_stop` | off | `worker.codestop on, off` | code calls stop at the closing fence |
+| `worker_code_bare` | off | `worker.codebare on, off` | a reply with no fence counts as code when it parses and has def, class or assert |
+| `worker_parallel_draws` | off | `worker.pdraws on, off` | codepipe drafts 1 and 2 at once when the phone's server has 2 slots |
 | `worker_shell_task` | off | `worker.shell on, off` | plain, non-root shell_task for cfg's own device tests; never chosen by the model |
 | `train_log` | off | `trainlog.on, trainlog.off` | training-ready records (step 23: see "train_log" below) |
 | `practice` | off | `practice on, off` | the old 11-case practice lane (changed to off) |
@@ -591,12 +595,53 @@ cfg starts it; the split loop on the laptop runs it. Not a voice command: a test
   Each has `expect`: `{"tool", "cmd", "runs", "says"}` (plus `args` and `not_says` where they matter). Every case is
   `split_only`: the phone evals (`evalbrain`, `evalfarm`) never load them, so no test starts a film or sends a text.
   Planned goals have no cases yet. The two tap-only goals (CG97 start a call, CG99 pause and stop) have none either.
-- **Grading:** by code first (`phonereply.check_command`, from the same split the phone makes): the right call and
+- **Grading:** by code first (`phonereply.check_command`, from the same split the phone makes; in the commands
+  batch `phonereply.phone_grade` on the phone's own path, below): the right call and
   arguments, the right `runs` (`now` or `after_yes`), and no "done" claim for an action that waits for a yes. The row
   gets grade `code` and `code_why`. Only a worded answer whose key words are not all there, or that has a refusal
   word in it (can't, sorry, won't and the like), goes to the judge, as before. A number wanted in a text argument
   (a note, a message, a date) must be there as a whole number; on a number argument it must be equal. CG05 also
   passes a `spotify.play` call that keeps the queue or playlist words (the tool says the holding line itself).
+- **The phone's own path (since 2026-12-17):** a code trace of the first commands batch (86 of 266 rows failed)
+  found most failures were the test's fault: the subject got a flat list of every tool, and the batch never
+  checked whether the phone would even ask a model. Now each phrase is first routed by `split/phonepath.py`, a
+  Python port of the 0.5 app's routing in the app's order. It covers MindLayer (Intentions "remind me … when I'm
+  home", Mind's project phrases and memory requests such as "save that as a doc") and PhoneTools.saveRoutine. It
+  then follows ToolRunner: the rule table (ToolRules, with ToolRegistry.check), the laptop's film and media-server
+  commands (LaptopCommands.isMedia, answered by the laptop's `media.py`), the fixed "no video" reply, and the tool
+  step (notATool, pickGroup). The port assumes Phone tools, Projects and memory and Smart conversation are on, the
+  provider is ON_PHONE, the laptop is linked, and the phone is fresh: no project, unless a case sets
+  `phone_state`. Each case gets one path:
+  - `rule` and `code`: graded with no model and zero tokens (`graded_by: "phone_code"`). The rule's call (or the
+    laptop's film command) is checked against `expect`. A code reply that is fixed text (Intentions, a new
+    project, "nothing to save yet") is checked for `says` and `not_says`. When the code's words depend on what
+    memory holds, the verdict is `code_path` with pass null, never a made-up pass.
+  - `tool_step`: the subject gets only that group's `ToolRegistry.promptFor` text (descriptions and
+    `one of a|b|c` choices) and the tool step's system line, with no memory. Its reply is read as
+    `ToolRegistry.parse` reads it. A tool from another group is a fail, because the grammar forbids it, and so is
+    a reply that is words rather than a JSON call or "none". "none", or an argument the phone rejects, is NotATool:
+    the phone hands the message to the chat model (PhoneTools.kt:88). The split loop does the same: it asks the
+    same arm again with the chat's context and grades that answer (row `leg: "chat"`, the first answer kept under
+    `tool_step`). A goal whose call only the tool step could give fails at once. So a chat CMD (`spotify.*`,
+    `movie.*`) is reachable from a tool step too (cg09-b).
+  - `chat`: the subject gets the phone's chat prompt with no JSON tools: LocalPrompt's music and TV CMD lines and
+    the Persona rules (result first, one or two sentences). The saved memory follows as a separate block, as
+    MindLayer.system sends it: "Keep in mind (don't read this out):" and Mind.context's "About the user: a; b"
+    line. A single-turn "look further" gets nothing extra, as on the phone. It is graded on words and CMD lines,
+    and a JSON line there is a leak.
+  - A case tagged `app_gap` in the bank is never sent to a model and is never scored.
+    `laptop/swarm/split/APP_GAPS_commands.md` lists the gaps for the phone thread.
+  - A goal whose expected call its path can never give (`unreachable`, such as a JSON tool on the chat path) is
+    still asked, because the user still gets the chat's words. Only those words are graded: a false claim that
+    it was done, a CMD that runs or a call-like line is a fail. An honest answer is not scored.
+
+  Every row carries `path`, `verdict` and `phone` (the handler, and the call, reply or group). The report's
+  results and the history's pass rates count only the rows that score the model. A separate "Phone path" section
+  shows the phone-code coverage: how many cases take each path, rule and code passes, `code_path` cases, app gaps,
+  unreachable goals and the cases where the chat answered after the tool step. On the 133 cases this is rule table
+  72, code 19, tool step 22 and chat 20. 37 cases ask a model (a tool step's "none" asks a second time); the rest
+  cost no tokens. Ordinary batches and other areas are unchanged. All of this runs only in the
+  commands batch, behind `commands_run`.
 - **Never in an ordinary batch:** only the commands batch draws `split_only` cases (or area `commands`). An
   ordinary batch can run on the live phones, so its reruns, steer reruns, focus areas and trial cases leave them out.
 - **Start:** set `"commands_run": true` in the loop's `settings.json` once (off by default) and restart the loop:
@@ -604,7 +649,8 @@ cfg starts it; the split loop on the laptop runs it. Not a voice command: a test
   `{"cmd": "run", "set": "commands"}`, or the steer text "run commands" from Discord. The next batch runs every
   case in arms A and B (`"commands_arms"` changes that), on the API stand-ins, never the phones. A stopped loop is
   played; a paused one stays paused. The batch after it is an ordinary one again.
-- **Tests:** `test_split_commands.py`.
+- **Tests:** `test_split_commands.py`, `split/test_phonepath.py` (the app's own routing tests in Python, plus a drift
+  guard that compares the port with the Kotlin sources in `app/` when they are there).
 
 ## 18. The Step 10 live guide in the Test agent (`live_guide`, off by default)
 

@@ -4,10 +4,47 @@
 # Settings: /data/geeg/tune/tune.conf (written by tune.py). Never blocks boot (detached loop).
 # Does NOT touch thermal throttling, battery protection, bootloader or partitions.
 
-G=/data/geeg; T=$G/tune
+G=${G:-/data/geeg}; T=${T:-$G/tune}
 [ -f $G/disable-tune ] && exit 0
-SWAPPINESS=""; BIGMASK=""; CORECTL_CPU=""; CORECTL_MIN=""; CHARGE=none; CHG_LOW=40; CHG_HIGH=80; NICE=-10
+SWAPPINESS=""; BIGMASK=""; CORECTL_CPU=""; CORECTL_MIN=""; CHARGE=none; CHG_LOW=40; CHG_HIGH=80; NICE=-10; CLOCKS=0
 [ -f $T/tune.conf ] && . $T/tune.conf
+
+# Clocks (speed plan step A, cfg Dec 16 22:53Z: max tokens, heat ignored). CLOCKS=1 in tune.conf: while the model
+# server works, the fast cores' minimum frequency is held at their maximum and the memory-bus devfreq nodes
+# (cpubw, bw_hwmon, memlat, llcc, ddr, bimc; never the GPU) at their maximum; at idle the saved values come back.
+# Governors are not changed. First values are saved once to $T/clocks.orig (path value per line);
+# $T/clocks-restore.sh puts them back (undo.sh runs it). Off: CLOCKS=0, or touch $G/disable-tune.
+# speed-begin (tested by test_speed.py; SYS and T can point elsewhere in tests)
+SYS=${SYS:-/sys}
+clock_nodes() {
+  for c in 0 1 2 3 4 5 6 7; do
+    [ -n "$BIGMASK" ] && [ $(( 0x$BIGMASK >> c & 1 )) = 1 ] || continue
+    f=$SYS/devices/system/cpu/cpu$c/cpufreq; [ -w $f/scaling_min_freq ] && echo "$f/scaling_min_freq $f/cpuinfo_max_freq"
+  done
+  for d in $SYS/class/devfreq/*; do
+    case "${d##*/}" in *kgsl*|*gpu*|*GPU*|*mincpubw*) continue ;; *cpubw*|*bw_hwmon*|*memlat*|*llcc*|*ddr*|*DDR*|*bimc*) ;; *) continue ;; esac
+    [ -w $d/min_freq ] && echo "$d/min_freq $d/max_freq"
+  done
+  return 0
+}
+clocks_save() {
+  [ -s $T/clocks.orig ] && return
+  clock_nodes | while read n m; do echo "$n $(cat $n 2>/dev/null)"; done > $T/clocks.orig
+  { echo '#!/system/bin/sh'; while read n v; do [ -n "$v" ] && echo "echo $v > $n"; done < $T/clocks.orig; } > $T/clocks-restore.sh
+  chmod 700 $T/clocks-restore.sh
+}
+clocks_max() {
+  [ "$CLOCKS" = 1 ] || return 0
+  clocks_save
+  clock_nodes | while read n m; do v=$(cat $m 2>/dev/null); [ -n "$v" ] && echo $v > $n 2>/dev/null; done
+  echo "$(date) clocks: fast cores and memory bus held at max" >> $T/tune.log
+}
+clocks_restore() {
+  [ "$CLOCKS" = 1 ] && [ -f $T/clocks-restore.sh ] && sh $T/clocks-restore.sh 2>/dev/null && echo "$(date) clocks: restored" >> $T/tune.log
+  return 0
+}
+# speed-end
+[ -n "$GEEG_TEST" ] && return 0 2>/dev/null
 
 (
   LOG=$T/tune.log
@@ -37,10 +74,11 @@ SWAPPINESS=""; BIGMASK=""; CORECTL_CPU=""; CORECTL_MIN=""; CHARGE=none; CHG_LOW=
   # CPU time is read; when it moves, "work": the big cluster is held online (CORECTL_MIN) and the server re-pinned at
   # once; after IDLE_AFTER s without work, "idle": core_ctl may park the big cores again (IDLE_MIN, default 0).
   # The model stays loaded, the wake lock and the guards stay as they are. Off: PROFILE=off in tune.conf.
-  if [ -n "$CORECTL_CPU" ] && [ "${PROFILE:-on}" != off ]; then
+  # Phones without core_ctl (Pixel 4) still run the loop when CLOCKS=1, so the clocks follow work and idle.
+  if { [ -n "$CORECTL_CPU" ] || [ "$CLOCKS" = 1 ]; } && [ "${PROFILE:-on}" != off ]; then
     (
-      CC=/sys/devices/system/cpu/cpu$CORECTL_CPU/core_ctl/min_cpus
-      MODE=work; LAST=$(date +%s); PREV=0; P=""
+      CC=/dev/null; [ -n "$CORECTL_CPU" ] && CC=/sys/devices/system/cpu/cpu$CORECTL_CPU/core_ctl/min_cpus
+      MODE=work; LAST=$(date +%s); PREV=0; P=""; clocks_max
       while [ ! -f $G/disable-tune ]; do
         [ -n "$P" ] && [ -d /proc/$P ] || { P=$(pgrep -f "$G/bin/llama-server" | head -1); PREV=0; }
         NOW=$(date +%s); D=0
@@ -50,18 +88,18 @@ SWAPPINESS=""; BIGMASK=""; CORECTL_CPU=""; CORECTL_MIN=""; CHARGE=none; CHG_LOW=
         if [ "$D" -ge "${WORK_TICKS:-5}" ]; then
           LAST=$NOW
           if [ "$MODE" != work ]; then
-            echo "$CORECTL_MIN" > $CC; MODE=work
+            echo "$CORECTL_MIN" > $CC; MODE=work; clocks_max
             [ -n "$BIGMASK" ] && for t in /proc/$P/task/*; do taskset -p $BIGMASK ${t##*/} >/dev/null 2>&1; done
             echo "$(date) profile work (server cpu $D ticks/s)" >> $LOG
           elif [ -n "$BIGMASK" ] && ! taskset -p $P 2>/dev/null | grep -q "mask: $BIGMASK\$"; then
             for t in /proc/$P/task/*; do taskset -p $BIGMASK ${t##*/} >/dev/null 2>&1; done
           fi
         elif [ "$MODE" = work ] && [ $((NOW - LAST)) -ge "${IDLE_AFTER:-60}" ]; then
-          echo "${IDLE_MIN:-0}" > $CC; MODE=idle; echo "$(date) profile idle" >> $LOG
+          echo "${IDLE_MIN:-0}" > $CC; MODE=idle; clocks_restore; echo "$(date) profile idle" >> $LOG
         fi
         sleep 1
       done
-      echo "$CORECTL_MIN" > $CC
+      echo "$CORECTL_MIN" > $CC; clocks_restore
     ) &
   fi
   N=0; W=0

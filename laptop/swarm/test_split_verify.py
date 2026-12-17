@@ -259,6 +259,18 @@ class VerifyStep(unittest.TestCase):
         self.assertFalse(r["ok"])
         self.assertIn("computed 0.05", r["why"])
 
+    def test_code_settles_skips_the_checker(self):
+        """Speed research Part 2 item 7: a step a code check passed needs no checker call (switch)."""
+        calls = []
+        ask = lambda prompt, n=None: calls.append(prompt) or '{"ok": true, "reason": "fine"}'  # noqa: E731
+        step = dict(BALL, checks=["hard", "format", "math", "checker"])
+        verify.verify_step(step, "$0.05", ask_checker=ask)
+        self.assertEqual(len(calls), 1)
+        r = verify.verify_step(step, "$0.05", ask_checker=ask, code_settles=True)
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(r["ok"] and r["code_verified"])
+        self.assertIsNone(r["checker"])
+
     def test_stops_at_first_fail(self):
         calls = []
 

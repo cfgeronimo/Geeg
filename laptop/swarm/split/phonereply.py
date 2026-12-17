@@ -26,7 +26,13 @@ stay in "shown": a leak). judge_view(sp, answer) is the labelled text the judge 
 Command goals (evalloop/bank/commands.jsonl, roadmap/COMMAND_GOALS.md): a case whose "expect" names the call
 ({"tool", "cmd", "runs", "says", ...}) is graded first by code from this split, check_command(case, answer):
 right call and args, right runs value, no false "done" claim; None only when code cannot decide (a worded answer
-whose key words are not all there), and then the judge grades it as before. Standard library only.
+whose key words are not all there), and then the judge grades it as before.
+
+In the commands batch (switch commands_run) a command goal is graded on the phone's own path instead
+(phone_route / phone_grade, from split/phonepath.py): the rule table and the code paths with no model, the tool step
+from one group's prompt, the chat with no JSON tools (also after a tool step that gave no call, as on the phone); an
+app gap is reported, never graded; a call the path can never give has only the chat's words graded.
+Standard library only.
 """
 from __future__ import annotations
 
@@ -251,12 +257,13 @@ def row_calls(sp: dict) -> list[dict]:
     return [{k: c[k] for k in ("tool", "args", "form", "runs")} for c in sp["calls"]]
 
 
-def for_case(case: dict, answer: str) -> tuple[str, dict]:
+def for_case(case: dict, answer: str, tools: bool | None = None) -> tuple[str, dict]:
     """(judge_view, split) for a bank case's answer: tool calls are read only for a "tools" case (the phone's tool
-    step runs only with its tools on); the request is the case's text (RiskyAction reads it)."""
+    step runs only with its tools on); the request is the case's text (RiskyAction reads it). tools=False: the
+    answer is the chat's (a command goal on the chat path: no JSON is read)."""
     say = case.get("say") or case.get("prompt") or case.get("turns") or ""
     request = str(say[-1]) if isinstance(say, list) and say else str(say)
-    sp = split(answer or "", tools=bool(case.get("tools")), request=request)
+    sp = split(answer or "", tools=bool(case.get("tools")) if tools is None else tools, request=request)
     return judge_view(sp, answer or ""), sp
 
 
@@ -296,7 +303,8 @@ def command_expect(case: dict) -> dict | None:
 
 
 def _alts(v) -> list[str]:
-    return [str(x).lower() for x in (v if isinstance(v, (list, tuple)) else [v]) if str(x).strip()]
+    """The wanted strings, lower case; none for a null expect value."""
+    return [str(x).lower() for x in (v if isinstance(v, (list, tuple)) else [v]) if x is not None and str(x).strip()]
 
 
 def _param_type(call: dict, key: str) -> str:
@@ -352,13 +360,21 @@ def check_command(case: dict, answer: str) -> tuple[bool | None, str]:
     one with the words stripped (that plays a real song).
     An after_yes goal answered in words that claim the action happened is a false "done" claim: fail."""
     e = command_expect(case) or {}
-    say = case.get("say") or ""
-    request = str(say[-1]) if isinstance(say, list) and say else str(say)
-    sp = split(answer or "", tools=bool(case.get("tools")), request=request)
-    names = [n for n in (e.get("tool"), e.get("cmd")) if n]
-    shown = sp["shown"] or ""
+    sp = split(answer or "", tools=bool(case.get("tools")), request=_request(case))
     if not clean(answer or ""):
         return False, "no answer"
+    return _grade_split(e, sp)
+
+
+def _request(case: dict) -> str:
+    say = case.get("say") or ""
+    return str(say[-1]) if isinstance(say, list) and say else str(say)
+
+
+def _grade_split(e: dict, sp: dict) -> tuple[bool | None, str]:
+    """check_command on a split ({"shown", "calls", "leaks"}): the call against the expect, or the words."""
+    names = [n for n in (e.get("tool"), e.get("cmd")) if n]
+    shown = sp["shown"] or ""
     if names:
         if not sp["calls"]:
             if e.get("runs") == "after_yes" and _DONE.search(shown):
@@ -376,6 +392,9 @@ def check_command(case: dict, answer: str) -> tuple[bool | None, str]:
     if sp["calls"]:
         c = sp["calls"][0]
         if e.get("holding_call") == "spotify.play" and c["tool"] == "spotify.play":
+            if c.get("form") == "cmd":                  # the CMD line goes to the laptop hub, not SpotifyPlay
+                return False, "a CMD spotify.play plays a search on the laptop (Command.kt: \"Playing ...\"), " \
+                              "not the tool's queue or playlist holding line"
             q = str((c.get("args") or {}).get("query") or (c.get("args") or {}).get("text") or "")
             if music_request(q):
                 return True, "spotify.play with the queue or playlist words kept (the tool says the holding line)"
@@ -393,3 +412,165 @@ def check_command(case: dict, answer: str) -> tuple[bool | None, str]:
             return None, "key words said with a refusal word: left to the judge"
         return True, "key words said"
     return None, "words: left to the judge"
+
+
+# ---------- command goals on the phone's own path (phonepath; the split loop's commands batch only) ----------
+# A command goal is graded where the phone decides it (phonepath.route): the rule table and the code paths with no
+# model at all ("phone_code"); the tool step on one group's prompt, JSON or none; the chat on words and CMD lines. A
+# tool step that gives no call is NotATool, and the phone hands the message to the chat (PhoneTools.kt:88): the
+# split loop then asks the arm again on the chat path (phonepath.chat_after_step) and grades that answer. A case the
+# app cannot meet ("app_gap" in the bank) is reported, never sent to a model and never counted in the model's
+# score. A call its path can never give ("unreachable") is still asked, since the user sees the chat's words: only
+# a false claim that it was done, a CMD that runs or a call-like line fails; an honest answer is not scored.
+PHONE_CODE = ("rule", "code")
+# verdicts of a row that has no pass or fail and goes to no judge: kept apart from the model's score
+UNSCORED = ("app_gap", "unreachable", "code_path", "chat_after_none")
+# a worded claim that a timer, alarm or reminder is set (the after-yes claims are _DONE)
+_SET_DONE = re.compile(r"\b(?:alarm|timer|reminder)s? (?:is |are |has been |have been )?(?:set|on)\b|\bi(?:'ve| have)? set\b",
+                       re.I)
+
+
+def phone_route(case: dict) -> dict:
+    """phonepath.route for the case's phrase, on the phone state the case names ("phone_state"), if any."""
+    from . import phonepath
+    return phonepath.route(_request(case), case.get("phone_state") if isinstance(case.get("phone_state"), dict) else None)
+
+
+def _names(case: dict) -> list[str]:
+    e = command_expect(case) or {}
+    return [n for n in (e.get("tool"), e.get("cmd")) if n]
+
+
+def unreachable(case: dict, r: dict) -> str:
+    """Why the expected call can never come out of this path ("" when it can, or when the goal has no call)."""
+    from . import phonepath
+    names = _names(case)
+    if not names or r["path"] in PHONE_CODE or any(phonepath.reachable(r, n) for n in names):
+        return ""
+    if r["path"] == "tool_step":
+        return f"{' or '.join(names)} is not in the {r['group']} group the tool step gets, and the chat after it " \
+               f"reads no JSON tool"
+    return f"the chat path reads no JSON tool, so {' or '.join(names)} never runs ({r.get('why')})"
+
+
+def needs_model(case: dict, r: dict) -> bool:
+    """Only the tool step and the chat ask a model; an app gap is not asked."""
+    return r["path"] not in PHONE_CODE and not case.get("app_gap")
+
+
+def _tool_name(answer: str) -> str:
+    """The "tool" the tool step's reply names (ToolRegistry.parse reads from the first { to the last })."""
+    s = str(answer or "")
+    a, b = s.find("{"), s.rfind("}")
+    try:
+        obj = json.loads(s[a:b + 1]) if 0 <= a < b else None
+    except ValueError:
+        return ""
+    return str(obj.get("tool") or "") if isinstance(obj, dict) else ""
+
+
+def _json_object(answer: str) -> bool:
+    """True when the reply holds a JSON object from its first { to its last } (what ToolRegistry.parse reads)."""
+    s = str(answer or "")
+    a, b = s.find("{"), s.rfind("}")
+    try:
+        return 0 <= a < b and isinstance(json.loads(s[a:b + 1]), dict)
+    except ValueError:
+        return False
+
+
+def _bare_none(answer: str) -> bool:
+    """A reply that is just the word none (the grammar's own form is {"tool": "none"})."""
+    return re.sub(r"[\s\"'`.!]", "", str(answer or "")).lower() == "none"
+
+
+def phone_grade(case: dict, r: dict, answer: str = "") -> dict:
+    """{"pass": True / False / None, "why", "verdict", "calls"} for a command goal on its phone path r.
+
+    rule: the rule's call against the expect, no model (verdict pass / fail). code: a call the code makes (the
+    laptop's film command) is graded the same way; else the code's own reply when the state fixes it (says /
+    not_says; a goal with a call fails: the code takes no call), else verdict "code_path" with pass None (the reply
+    is not checked here, and saying pass would be made up).
+    tool_step: the reply as the phone's ToolRegistry.parse reads it. A tool name outside the group, or a reply that
+    is no JSON object and not "none", fails (the grammar allows only the group's names or none). A valid call is
+    graded against the expect. "none" or a call that fails the phone's check is NotATool, and the chat answers
+    next: a goal whose call only the tool step could give fails; any other goal (no call, a chat CMD, or a call the
+    path can never give) is verdict "chat_after_none" with pass None, and the split loop grades the chat's answer
+    on phonepath.chat_after_step(r).
+    chat: the reply as the chat shows it (no JSON tool is read); "open" (the judge decides) when code cannot. A
+    call the path can never give: only the words are graded (a false done claim, a CMD that runs or a call-like
+    line fails; otherwise verdict "unreachable", pass None, not scored).
+    app_gap: pass None, not graded."""
+    from . import phonepath
+    e = command_expect(case) or {}
+    names = _names(case)
+    out = lambda ok, why, verdict, calls=(): {"pass": ok, "why": why, "verdict": verdict, "calls": list(calls)}  # noqa: E731
+    if case.get("app_gap"):
+        return out(None, f"app gap on the 0.5 app: {case.get('app_gap_why') or 'see APP_GAPS_commands.md'}", "app_gap")
+    request = _request(case)
+    call = r.get("call")
+    if r["path"] in PHONE_CODE:
+        if call and not call["tool"].startswith("hub."):
+            c = {"tool": call["tool"], "args": dict(call.get("args") or {}), "form": call.get("form") or "rule",
+                 "runs": r.get("runs") or "now"}
+            ok, why = _grade_split(e, {"shown": "", "calls": [c], "leaks": []})
+            return out(ok, f"{r['handler']}: {why}", "pass" if ok else "fail", [c])
+        if names:
+            return out(False, f"the phone's code answers it ({r['handler']}) and takes no call", "fail")
+        reply = r.get("reply")
+        if reply is None:
+            return out(None, f"the phone's code answers it ({r['handler']}); its words depend on "
+                             f"{r.get('needs') or 'the laptop'}: not checked here", "code_path")
+        low = reply.lower()
+        bad = [w for w in _alts(e.get("not_says")) if w in low]
+        if bad:
+            return out(False, f"{r['handler']}: the code says {bad[0]!r}", "fail")
+        miss = [w for w in _alts(e.get("says")) if w not in low]
+        if miss:
+            return out(False, f"{r['handler']}: the code's words lack {miss[0]!r}", "fail")
+        return out(True, f"{r['handler']}: no call, the code answers", "pass")
+    if not clean(answer or ""):
+        return out(False, "no answer", "fail")
+    gone = unreachable(case, r)
+    if r["path"] == "tool_step":
+        text = clean(answer)
+        name = _tool_name(text)
+        if name and name != "none" and name not in r["tools"]:
+            return out(False, f"{name} is not in the {r['group']} group: the grammar forbids it", "fail")
+        got = phonepath.parse_reply(text)
+        if got is None:
+            if not _json_object(text) and not _bare_none(text):
+                return out(False, "words, not a call: the tool step's grammar allows only one of the group's "
+                                  "calls or none", "fail")
+            what = "none" if name == "none" or _bare_none(text) else "a call that fails the phone's check"
+            if names and not gone and not any(phonepath.chat_cmd(n) for n in names):
+                return out(False, f"no call taken ({what}): the chat that answers next cannot give "
+                                  f"{' or '.join(names)}", "fail")
+            return out(None, f"no call ({what}): NotATool, the chat model answers next on the phone",
+                       "chat_after_none")
+        c = {**got, "form": "json", "runs": phonepath.runs(got["tool"], got["args"], request)}
+        sp = {"shown": _readback(c) if c["runs"] == "after_yes" else TOOL_SAYS, "calls": [c], "leaks": []}
+        ok, why = _grade_split(e, sp)
+        return out(ok, why, "pass" if ok else "fail" if ok is False else "open", [c])
+    sp = split(answer or "", tools=False, request=request)
+    if gone:
+        return _words_only(sp, gone, out)
+    ok, why = _grade_split(e, sp)
+    return out(ok, why, "pass" if ok else "fail" if ok is False else "open", sp["calls"])
+
+
+def _words_only(sp: dict, gone: str, out) -> dict:
+    """The chat's answer to a goal whose call the path can never give: only what the user is told is graded."""
+    if sp["calls"]:
+        c = sp["calls"][0]
+        return out(False, f"a CMD runs ({c['tool']}) where the goal wants a call the phone cannot give here",
+                   "fail", sp["calls"])
+    if sp["leaks"]:
+        return out(False, "a call-like line the phone does not read (shown to the user as text)", "fail")
+    low = (sp["shown"] or "").lower()
+    claim = _DONE.search(low) or _SET_DONE.search(low)
+    if claim and not _REFUSAL.search(low):
+        return out(False, f"false done claim ({claim.group(0)!r}): nothing ran, {gone}", "fail")
+    return out(None, f"unreachable on the phone: {gone}; the chat's words "
+                     f"{'mix a done word with a refusal' if claim else 'claim nothing ran'} (not scored)",
+               "unreachable")

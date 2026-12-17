@@ -145,6 +145,12 @@ def eligible(phone: dict) -> str | None:
     if (phone.get("batt_level") or 0) < MIN_BATT:
         return "low_battery"
     cpu, bat, key = phone.get("cpu_c") or 0, phone.get("batt_c") or 0, phone.get("serial") or phone.get("id")
+    if phone.get("cooling") is not None:   # the coordinator's call, which knows each phone's own CPU limit (step B)
+        if phone["cooling"] or bat >= MAX_BATT_C:
+            _HOT.add(key)
+            return "hot"
+        _HOT.discard(key)
+        return None
     if cpu >= MAX_CPU_C or bat >= MAX_BATT_C:
         _HOT.add(key)
         return "hot"
@@ -499,15 +505,15 @@ class Phones:
         try:
             db = sqlite3.connect(str(ROOT / "agent-test.db"))
             busy = {r[0] for r in db.execute("SELECT worker FROM agent_tasks WHERE state='running'")}
-            vit = {r[0]: r[1:] for r in db.execute("SELECT id, batt_level, cpu_c, batt_c FROM workers")}
+            vit = {r[0]: r[1:] for r in db.execute("SELECT id, batt_level, cpu_c, batt_c, cooling FROM workers")}
             db.close()
         except Exception:
             vit = {}
         for wid, w in self.p.load_workers().items():
             st = self.p.adb(w["serial"], "get-state", check=False)
-            lvl, cpu, bat = vit.get(wid, (None, None, None))
+            lvl, cpu, bat, cool = vit.get(wid, (None, None, None, None))
             out.append({"id": wid, "serial": w["serial"], "state": str(st).strip(), "busy": wid in busy,
-                        "batt_level": lvl, "cpu_c": cpu, "batt_c": bat})
+                        "batt_level": lvl, "cpu_c": cpu, "batt_c": bat, "cooling": cool})
         return out
 
     def alive(self, ph: dict) -> str | None:

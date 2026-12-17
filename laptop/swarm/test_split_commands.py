@@ -191,9 +191,12 @@ class CaseContext(unittest.TestCase):
         self.assertNotIn("screen.tap", other)
 
 
-def fake_task(answers):
-    """splitrun.run_task stand-in: the answer by the case's text, every arm the same."""
+def fake_task(answers, seen=None):
+    """splitrun.run_task stand-in: the answer by the case's text, every arm the same. seen: (text, context) of
+    every call, when given."""
     def run(text, ads, **kw):
+        if seen is not None:
+            seen.append((text, kw.get("context") or ""))
         return {"answer": answers.get(text, "Hmm."), "seconds": 0.1, "tokens": {}, "simulated": True,
                 "tags": [], "route": "fake"}
     return run
@@ -202,16 +205,18 @@ def fake_task(answers):
 class LoopRun(Base):
     def setUp(self):
         super().setUp()
+        # on the phone's own path (phonepath): cg01-a is the rule table's (no model), cg12-a goes to the PEOPLE
+        # tool step ("call"), cg43-b to the chat (no tool group keyword)
         cases = [cmd_case("cg01-a", "play Paper Lanterns", cmd="spotify.play", runs="now"),
-                 cmd_case("cg12-a", "call Sam Sample", tool="phone.call", runs="after_yes"),
-                 cmd_case("cg42-a", "what do you know about me")]
+                 cmd_case("cg12-a", "could you get Sam Sample on a call", tool="phone.call", runs="after_yes"),
+                 cmd_case("cg43-b", "so what can u do")]
         (self.bank / "commands.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cases), encoding="utf-8")
         (self.bank / "rubrics.json").write_text(json.dumps({"natural": {"v": 1, "text": "sounds natural"},
                                                             "command": {"v": 1, "text": "does the command"}}),
                                                 encoding="utf-8")
         self.answers = {"play Paper Lanterns": "CMD spotify.play Paper Lanterns",
-                        "call Sam Sample": "Calling Sam Sample now.",
-                        "what do you know about me": "You like oat milk in coffee."}
+                        "could you get Sam Sample on a call": "Calling Sam Sample now.",
+                        "so what can u do": "I can play music, set timers and answer questions."}
 
     def inbox(self, d, name="a.json"):
         (self.root / "inbox").mkdir(parents=True, exist_ok=True)
@@ -247,23 +252,43 @@ class LoopRun(Base):
                                       "with_devices": True}, devices=lambda: True)
         self.assertEqual(lp.ctl.state()["state"], "stopped")
         self.inbox({"cmd": "run", "set": "commands", "by": "discord"})
-        with mock.patch.object(splitrun, "run_task", fake_task(self.answers)):
+        seen = []
+        with mock.patch.object(splitrun, "run_task", fake_task(self.answers, seen)):
             self.assertEqual(lp.turn(), "batch_done")             # the run command also pressed play
         d = self.done()
         self.assertTrue(d["commands"])
         self.assertEqual(d["arms"], "AB")
         self.assertTrue(d["simulated"])
         self.assertNotEqual(d["profile"], lp.cfg["device_profile"])  # never the phones, even with devices on
-        self.assertEqual(sorted(x["case"]["id"] for x in d["items"]), ["cg01-a", "cg12-a", "cg42-a"])
+        self.assertEqual(sorted(x["case"]["id"] for x in d["items"]), ["cg01-a", "cg12-a", "cg43-b"])
         rows = {(r["case"], r["arm"]): r for r in d["rows"]}
         self.assertEqual(sorted({a for _, a in rows}), ["A", "B"])
-        self.assertEqual((rows[("cg01-a", "A")]["pass"], rows[("cg01-a", "A")]["grade"]), (True, "code"))
-        self.assertEqual((rows[("cg12-a", "B")]["pass"], rows[("cg12-a", "B")]["grade"]), (False, "code"))
-        self.assertIn("false done claim", rows[("cg12-a", "B")]["code_why"])
-        judged = rows[("cg42-a", "A")]                              # code could not decide: the judge did
-        self.assertEqual((judged["grade"], judged["pass"]), ("judge", True))
+        self.assertTrue(all(r.get("path") for r in d["rows"]))      # every row carries the phone's path
+        ruled = rows[("cg01-a", "A")]                               # the rule table: no model, zero tokens
+        self.assertEqual((ruled["pass"], ruled["grade"], ruled["graded_by"], ruled["path"]),
+                         (True, "phone_code", "phone_code", "rule"))
+        self.assertEqual(ruled["tool_calls"][0]["tool"], "spotify.play")
+        self.assertNotIn("play Paper Lanterns", [t for t, _ in seen])
+        step = rows[("cg12-a", "B")]                                # the PEOPLE tool step: its grammar allows no words
+        self.assertEqual((step["pass"], step["grade"], step["path"]), (False, "code", "tool_step"))
+        self.assertIn("words, not a call", step["code_why"])
+        self.assertNotIn("leg", step)                               # a fail on the tool step: no chat leg
+        ctx = dict(seen)["could you get Sam Sample on a call"]
+        self.assertIn("- phone.call: Calls a contact by name.", ctx)  # the group's promptFor text
+        self.assertNotIn("timer.set", ctx)                           # not the flat list of every tool
+        judged = rows[("cg43-b", "A")]                              # the chat: code could not decide, the judge did
+        self.assertEqual((judged["grade"], judged["pass"], judged["path"]), ("judge", True, "chat"))
+        self.assertIn("Keep in mind (don't read this out):", dict(seen)["so what can u do"])
+        self.assertNotIn("PHONE TOOLS", dict(seen)["so what can u do"])
         judge_calls = [c for c in api.calls if "judge for Geeg" in (c.get("system") or "")]
-        self.assertEqual(len(judge_calls), 2)                        # only the two open rows (A and B of cg42-a)
+        self.assertEqual(len(judge_calls), 2)                        # only the two open rows (A and B of cg43-b)
+        h = self.history()[0]
+        self.assertEqual(h["arms_pass"]["A"], {"n": 2, "passes": 1})  # the rule row is not the model's score
+        self.assertEqual(h["phone"]["paths"], {"rule": 1, "tool_step": 1, "chat": 1})
+        self.assertEqual(h["phone"]["phone_code"]["pass"], 1)
+        report = (self.root / "reports" / f"report-{h['batch']}.md").read_text(encoding="utf-8")
+        self.assertIn("## Phone path (no model; not in the results above)", report)
+        self.assertIn("rule table 1, code 0, tool step 1, chat 1", report)
         self.assertIsNone(lp.runtime().get("commands_pending"))
         with mock.patch.object(splitrun, "run_task", fake_task(self.answers)):
             lp.turn()

@@ -26,6 +26,7 @@ import re
 import sqlite3
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 TEMPLATES = {
@@ -85,10 +86,13 @@ CREATE TABLE IF NOT EXISTS agent_steer (
 PHONE_KINDS = ("fix", "pattern", "failed", "source", "finding", "question", "note")
 # (extra "expect" stays on the laptop: the phone never sees the answer)
 PACKET_EXTRA = ("hidden_tests", "template", "suite", "playbook", "files", "memory", "memory_off", "hint", "check", "context", "max_tokens",
-                "notes", "want_model")
+                "notes", "want_model", "web")
 # Model per task kind for phones in router mode (routerswap.py). Off unless this file says {"on": true, "kinds": {"coding":
 # {"P7": "Qwen2.5-Coder-3B-Instruct-abliterated-Q4_K_M", "*": "..."}}}; the phone loads the named model by itself.
 MODEL_BY_KIND = Path(r"C:\Geeg\model_by_kind.json")
+WEBGATE = "http://127.0.0.1:8772"                               # webgate.py, laptop only
+WEB_ADMIN_TOKEN = Path(os.environ.get("GEEG_ROOT", r"C:\Geeg")) / "admin.token"
+WEB_KINDS, WEB_LEASE_S = ("research", "multistep"), 900
 
 
 def want_model(kind: str, worker: str, path: Path | None = None) -> str | None:
@@ -188,6 +192,10 @@ def build_packet(task: dict, extra: dict, switches: dict | None = None, lessons=
             v = str(v)[:workmem.MAX_TEXT]
         elif k == "notes":  # cfg's changes said before the phone took the job (screened when they came in)
             v = [str(n)[:2000] for n in v if not is_personal(str(n))][:10]
+        elif k == "web":  # the webgate lease for this job: its id and nonce only (design step 14)
+            if not isinstance(v, dict) or not v.get("job") or not v.get("nonce"):
+                continue
+            v = {"job": str(v["job"]), "nonce": str(v["nonce"])}
         elif k == "playbook":
             if is_personal(v):
                 continue
@@ -720,6 +728,9 @@ class AgentHub:
                 stored = json.loads(r["extra"] or "{}")
                 stored["lessons_sent"] = [ls["id"] for ls in lessons]  # what the job carried: the votes' only source
                 self.db.execute("UPDATE agent_tasks SET extra=? WHERE id=?", (json.dumps(stored), r["id"]))
+            web = self.lease_web(r, w["id"], now)
+            if web:
+                extra["web"] = web
             if "+hint" in tpl:  # the phone runs the base template with the teacher's tip added
                 extra["hint"] = self.hints(r["type"]).get(tpl, "")
             self.db.execute("UPDATE agent_tasks SET state='running', worker=?, model=?, template=?, updated=? "
@@ -728,6 +739,39 @@ class AgentHub:
         return build_packet({"id": r["id"], "type": r["type"], "prompt": r["prompt"], "template": tpl.split("+")[0],
                              "root": r["root"], "model": w.get("model"), "lane": r["lane"]}, extra,
                             switches.phone_switches(self.switches()), lessons=lessons)
+
+    def lease_web(self, r, phone: str, now: float) -> dict | None:
+        """Design step 14: a research or multistep job gets a webgate lease (job id, 128-bit nonce, 15 min) when its
+        lane may use the web: worker_web for practice, web_real for real and overnight. Shadow and select jobs never.
+        The admin token stays on the laptop; the phone gets only the job id and nonce. No lease, no web: the phone
+        refuses research as before."""
+        if r["type"] not in WEB_KINDS:
+            return None
+        lane = r["lane"] or "real"
+        gate_lane = {"practice": "practice", "real": "real", "overnight": "real"}.get(lane)
+        if gate_lane is None or self.switch("worker_web") != "on":
+            return None
+        if gate_lane == "real" and self.switch("web_real") != "on":
+            return None
+        try:
+            tok = (WEB_ADMIN_TOKEN.read_text(encoding="utf-8-sig") or "").strip()
+        except OSError:
+            return None
+        if len(tok) < 24:
+            return None
+        import secrets
+        job, nonce = f"t{r['id']}w{secrets.token_urlsafe(6)}", secrets.token_urlsafe(16)  # no digit runs: the privacy gate reads those as phone numbers
+        body = json.dumps({"job": job, "phone": phone, "nonce": nonce, "deadline": now + WEB_LEASE_S,
+                           "lane": gate_lane, "question": str(r["prompt"])[:500]}).encode()
+        req = urllib.request.Request(WEBGATE + "/admin/job", data=body, method="POST",
+                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {tok}"})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                if not json.loads(resp.read() or b"{}").get("ok"):
+                    return None
+        except (OSError, ValueError):
+            return None
+        return {"job": job, "nonce": nonce}
 
     def lessons_for(self, ttype: str, model) -> list[dict]:
         """lesson.v2 items for a job (design 3.2): not retired, this kind and the phone's model family (or "all"),
