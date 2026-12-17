@@ -362,6 +362,11 @@ class Bank(unittest.TestCase):
             with self.subTest(cid):
                 self.assertEqual((got[cid]["path"], got[cid].get("group")), (path, group))
 
+    def test_tv_volume_over_100_is_the_laptops_refusal(self):
+        c = next(x for x in self.cases() if x["id"] == "cg09-c")
+        r = phonereply.phone_route(c)
+        self.assertEqual((r["path"], r.get("reply"), r.get("call")), ("code", "TV volume goes from 0 to 100.", None))
+
     def test_rule_and_code_cases_pass_by_the_phones_own_code(self):
         for c in self.cases():
             r = phonereply.phone_route(c)
@@ -441,8 +446,9 @@ class Grading(unittest.TestCase):
 
     def test_no_call_from_the_tool_step_goes_to_the_chat(self):
         # PhoneTools.send: NotATool -> fallback, the chat model (PhoneTools.kt:88). Never a pass on the tool step.
-        vol = self.case("TV volume 140")                              # cg09-c: PHONE tool step
-        r = phonereply.phone_route(vol)
+        vol = self.case("TV volume 140")          # PHONE tool step when the laptop doesn't take it (cg09-c with the
+        with mock.patch.object(pp, "laptop_command", return_value=None):   # laptop is code since media.py 0e94a47)
+            r = phonereply.phone_route(vol)
         self.assertEqual((r["path"], r["group"]), ("tool_step", "PHONE"))
         for reply in ('{"tool": "none"}', "none"):
             with self.subTest(reply):
@@ -502,7 +508,7 @@ class Grading(unittest.TestCase):
             seen.append(ctx)
             ans = '{"tool": "none"}' if casectx.TOOLS_MARK in ctx else "The TV volume goes from 0 to 100."
             return {"answer": ans, "seconds": 0.5, "tokens": {"x": {"in": 3, "out": 1}}, "simulated": True}
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(pp, "laptop_command", return_value=None):
             rows = splitarms.run_arms([vol], {}, run="r", arms=("A",), runs_dir=d, runner=runner, log=None,
                                       phone_path=True)
         self.assertEqual(len(seen), 2)

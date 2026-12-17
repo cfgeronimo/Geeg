@@ -957,6 +957,10 @@ def after_mind(req: str, st: dict) -> dict:
     film_via_app = bool(ruled and ruled[1]["tool"] == "app.open" and is_media(req) and _PLAY_WORD.search(req))
     if (ruled is None or film_via_app) and (asks_for_video(req) or is_media(req)) and st.get("laptop"):
         cmd = laptop_command(req.strip())
+        if cmd and cmd[0] == "movie.volume" and str(cmd[1] or "").isdigit() and int(cmd[1]) > 100:
+            # media.py run: a TV volume over 100 is refused with its own words, nothing runs (5m2v38 0e94a47)
+            return _code(req, "laptop/LaptopCommands.kt:said -> laptop media.py run (movie.volume over 100)",
+                         "TV volume goes from 0 to 100.")
         if cmd:                                         # the laptop's own words come back (Outcome.Cancelled)
             call = {"tool": cmd[0], "args": {"text": cmd[1]} if cmd[1] is not None else {}, "form": "laptop"}
             return _code(req, f"laptop/LaptopCommands.kt:said -> laptop media.py parse ({cmd[0]})", None,
