@@ -497,6 +497,16 @@ class WebTests(Base):
         web_testagent.handle(h, "GET", ["testagent", "conversations", str(cid)], {}, None, ag)
         self.assertEqual(h.sent[0], 404)
 
+    def test_phone_token_reaches_only_chat_stop_and_cards(self):
+        ok = [["testagent", "conversations"], ["testagent", "conversations", "4", "send"],
+              ["testagent", "conversations", "4", "stop"], ["testagent", "approvals", "a3"]]
+        no = [["testagent"], ["testagent", "conversations", "4"], ["testagent", "conversations", "4", "delete"],
+              ["testagent", "approvals"], ["testagent", "conversations", "4", "send", "x"]]
+        for p in ok:
+            self.assertTrue(web_testagent.phone_may(p), p)
+        for p in no:
+            self.assertFalse(web_testagent.phone_may(p), p)
+
     def test_page_gets_the_test_agent(self):
         import laptop_app
         page = b"<html><body><main></main></body></html>"

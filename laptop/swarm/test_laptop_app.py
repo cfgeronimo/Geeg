@@ -629,6 +629,13 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.call("/v1/models", tok=PHONE)[0], 200)
         self.assertEqual(self.call("/handoff", {"text": "x"}, tok=None)[0], 401)
         self.assertEqual(self.call("/workers")[0], 200)
+        # the Test agent: the phone may start a chat, send, stop and answer cards, nothing else (no model call here)
+        import web_testagent
+        with mock.patch.object(web_testagent, "handle", lambda h, m, parts, q, b, ag=None: h.send(200, {"route": parts})):
+            self.assertEqual(self.call("/testagent/conversations", {}, tok=PHONE)[0], 200)
+            self.assertEqual(self.call("/testagent/approvals/a1", {"answer": "yes"}, tok=PHONE)[0], 200)
+            self.assertEqual(self.call("/testagent/conversations/3/delete", {}, tok=PHONE)[0], 401)
+            self.assertEqual(self.call("/testagent/conversations", tok=PHONE)[0], 401)       # the list: GET, laptop only
 
     def test_openai_compatible_chat_and_stream(self):
         code, r = self.call("/v1/chat/completions", {"model": "geeg-CODE_OR_BUILD",

@@ -1,16 +1,18 @@
-"""The testing agent's routes in the laptop app (full token only; the N30's phone token never reaches them).
+"""The testing agent's routes in the laptop app. Full token for all; the N30's phone token only for the four POSTs
+marked [phone] (cfg Dec 17: the same Test agent inside the N30 app; the key and tools stay on the laptop).
 
     GET  /testagent                               models, the default pick, spend under "test-agent"
     GET  /testagent/conversations[?q=]            the chat list, newest first
-    POST /testagent/conversations                 a new chat -> {"id", "title"}
+    POST /testagent/conversations                 a new chat -> {"id", "title"}  [phone]
     GET  /testagent/conversations/<id>            the chat for the page (user turns, answers with their steps)
     POST /testagent/conversations/<id>            {"title"} renames it
     POST /testagent/conversations/<id>/delete
-    POST /testagent/conversations/<id>/send       {"text", "model", "effort", "edit_of"?, "retry"?} -> text/event-stream
-    POST /testagent/conversations/<id>/stop
-    POST /testagent/approvals/<aid>               {"answer": "yes"|"no"}: cfg's tap on a Yes / No card
+    POST /testagent/conversations/<id>/send       {"text", "model", "effort", "edit_of"?, "retry"?} -> text/event-stream  [phone]
+    POST /testagent/conversations/<id>/stop  [phone]
+    POST /testagent/approvals/<aid>               {"answer": "yes"|"no"}: cfg's tap on a Yes / No card  [phone]
 
-The stream's events are testagent.Agent.turn's (text, thinking, tool, tool_done, approval, note, error, done).
+The stream's events are testagent.Agent.turn's (text, thinking, tool, tool_done, approval, note, error, done);
+an approval event's card id is its "id".
 Closing the page or pressing Stop ends the model's stream too.
 """
 from __future__ import annotations
@@ -31,6 +33,14 @@ def agent() -> ta.Agent:
         if AGENT is None:
             AGENT = ta.Agent()
         return AGENT
+
+
+def phone_may(parts: list[str]) -> bool:
+    """POST routes the N30's phone token may use: new chat, send, stop, answer a card. Nothing that lists, reads,
+    renames or deletes chats."""
+    r = parts[1:]
+    return (r == ["conversations"] or (len(r) == 3 and r[0] == "conversations" and r[2] in ("send", "stop"))
+            or (len(r) == 2 and r[0] == "approvals"))
 
 
 def wants(parts: list[str]) -> bool:

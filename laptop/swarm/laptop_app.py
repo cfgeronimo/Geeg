@@ -1394,7 +1394,7 @@ def make_app_handler(store: c.Store, learner: Learner, jobs: Jobs, token: str, p
             if mind and web_mind.wants(parts):
                 return web_mind.handle(self, "POST", parts, q, mctx)
             if web_testagent.wants(parts):
-                if not self.gate(False):
+                if not self.gate(web_testagent.phone_may(parts)):     # the N30 may chat, stop and answer cards
                     return
                 b = self.body()
                 return None if b is None else web_testagent.handle(self, "POST", parts, q, b)
