@@ -47,6 +47,19 @@ object WakeWord {
     fun isOn(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ON, false)
 
+    /**
+     * Starts listening again when the switch is on but nothing listens: an app update or a reboot
+     * stops the service, and only the switch started it (0.5 live check). Called when Geeg opens
+     * (the power-button call opens it too); Android won't start the mic from the background.
+     */
+    fun resume(context: Context) {
+        if (!isOn(context)) return
+        runCatching {
+            val intent = Intent(context, WakeWordService::class.java)
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+        }
+    }
+
     /** Switches the wake word on or off. Call while Geeg is open: Android won't start the mic from the background. */
     fun set(context: Context, on: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ON, on).apply()

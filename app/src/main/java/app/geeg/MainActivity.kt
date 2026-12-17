@@ -17,6 +17,12 @@ class MainActivity : ComponentActivity() {
     /** Counts presses of the phone's assistant button; each one opens a voice call. */
     private val assistPresses = mutableIntStateOf(0)
 
+    override fun onStart() {
+        super.onStart()
+        // The wake word's service does not survive an update or reboot; start it again if its switch is on.
+        app.geeg.wakeword.WakeWord.resume(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
