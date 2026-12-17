@@ -164,6 +164,18 @@ class Queries(unittest.TestCase):
         self.assertEqual(wg.result_url("http://example.org/p"), "https://example.org/p")
 
 
+class Tokens(unittest.TestCase):
+    def test_phone_worker_tokens_come_from_swarm_db(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as d:
+            con = sqlite3.connect(str(Path(d) / "swarm.db"))
+            con.execute("CREATE TABLE workers (id TEXT PRIMARY KEY, token TEXT)")
+            con.execute("INSERT INTO workers VALUES ('P3', ?), ('P5', NULL)", (TOKEN,))
+            con.commit()
+            con.close()
+            self.assertEqual(wg.Gate(Path(d), net=FakeNet()).phone_tokens(), {TOKEN: "P3"})
+
+
 class GateFlow(Base):
     def test_off_by_default(self):
         g = wg.Gate(self.root / "fresh", net=self.net)

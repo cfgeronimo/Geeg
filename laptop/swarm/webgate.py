@@ -33,6 +33,7 @@ import os
 import re
 import secrets
 import socket
+import sqlite3
 import ssl
 import sys
 import threading
@@ -484,12 +485,26 @@ class Gate:
         return f.read_text(encoding="utf-8").strip()
 
     def phone_tokens(self) -> dict:
-        """{token: phone}: C:\\Geeg\\webgate_tokens.json (per phone); else the swarm token for any phone."""
+        """{token: phone}: C:\\Geeg\\webgate_tokens.json ; else each phone's worker token in swarm.db; else the swarm token."""
         try:
             got = json.loads((self.root / "webgate_tokens.json").read_text(encoding="utf-8"))
             return {str(k): str(v) for k, v in got.items() if len(str(k)) >= 24}
         except (OSError, ValueError):
             pass
+        # each phone's own worker token, as the coordinator stores it (read only)
+        db = Path(os.environ.get("GEEG_SWARM_DB") or self.root / "swarm.db")
+        if db.exists():
+            try:
+                con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=2)
+                try:
+                    rows = con.execute("SELECT id, token FROM workers").fetchall()
+                finally:
+                    con.close()
+                got = {str(t): str(i) for i, t in rows if t and len(str(t)) >= 24}
+                if got:
+                    return got
+            except sqlite3.Error:
+                pass
         try:
             conf = json.loads((self.root / "laptop.json").read_text(encoding="utf-8"))
             t = str(conf.get("swarm_token") or "")
