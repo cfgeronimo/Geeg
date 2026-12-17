@@ -485,26 +485,30 @@ class Gate:
         return f.read_text(encoding="utf-8").strip()
 
     def phone_tokens(self) -> dict:
-        """{token: phone}: C:\\Geeg\\webgate_tokens.json ; else each phone's worker token in swarm.db; else the swarm token."""
+        """{token: phone}: C:\\Geeg\\webgate_tokens.json ; else each phone's worker token (agent-test.db, swarm.db); else the swarm token."""
         try:
             got = json.loads((self.root / "webgate_tokens.json").read_text(encoding="utf-8"))
             return {str(k): str(v) for k, v in got.items() if len(str(k)) >= 24}
         except (OSError, ValueError):
             pass
-        # each phone's own worker token, as the coordinator stores it (read only)
-        db = Path(os.environ.get("GEEG_SWARM_DB") or self.root / "swarm.db")
-        if db.exists():
+        # each phone's own worker token, as the coordinators store them (read only; the live 8771 one uses
+        # agent-test.db, the older one swarm.db)
+        got = {}
+        for db in dict.fromkeys(Path(p) for p in (os.environ.get("GEEG_SWARM_DB"), self.root / "agent-test.db",
+                                                   self.root / "swarm.db") if p):
+            if not db.exists():
+                continue
             try:
                 con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=2)
                 try:
                     rows = con.execute("SELECT id, token FROM workers").fetchall()
                 finally:
                     con.close()
-                got = {str(t): str(i) for i, t in rows if t and len(str(t)) >= 24}
-                if got:
-                    return got
+                got.update({str(t): str(i) for i, t in rows if t and len(str(t)) >= 24})
             except sqlite3.Error:
-                pass
+                continue
+        if got:
+            return got
         try:
             conf = json.loads((self.root / "laptop.json").read_text(encoding="utf-8"))
             t = str(conf.get("swarm_token") or "")

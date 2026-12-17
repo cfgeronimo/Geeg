@@ -173,7 +173,12 @@ class Tokens(unittest.TestCase):
             con.execute("INSERT INTO workers VALUES ('P3', ?), ('P5', NULL)", (TOKEN,))
             con.commit()
             con.close()
-            self.assertEqual(wg.Gate(Path(d), net=FakeNet()).phone_tokens(), {TOKEN: "P3"})
+            con = sqlite3.connect(str(Path(d) / "agent-test.db"))
+            con.execute("CREATE TABLE workers (id TEXT PRIMARY KEY, token TEXT)")
+            con.execute("INSERT INTO workers VALUES ('P7', ?)", ("q" * 30,))
+            con.commit()
+            con.close()
+            self.assertEqual(wg.Gate(Path(d), net=FakeNet()).phone_tokens(), {TOKEN: "P3", "q" * 30: "P7"})
 
 
 class GateFlow(Base):
