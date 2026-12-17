@@ -60,7 +60,7 @@ class LaptopCommands(private val post: suspend (String) -> Pair<Int, String>?) {
 
         /** Requests about films, shows, the TV or the media server (not music). */
         private val MEDIA = Regex(
-            """\b(movie|film|episode|series|tv|apple tv|jellyfin|moonfin|media server|home ?hub)\b|\b(?:tv |the |a |my |this |that |next )shows?\b|\bwhat (was|am) i watching\b|\b(keep|continue|resume) watching\b|^watch\b""",
+            """\b(movie|film|episode|series|tv|apple tv|jelly ?fin|moonfin|media server|home ?hub)\b|\b(?:tv |the |a |my |this |that |next )shows?\b|\bwhat (was|am) i watch(?:ing|in)\b|\b(keep|continue|resume) watching\b|^watch\b""",
             RegexOption.IGNORE_CASE,
         )
 

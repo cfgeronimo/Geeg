@@ -178,9 +178,12 @@ class ToolRunner(
 
     private fun pickGroup(request: String): ToolGroup? =
         ToolGroup.entries
-            .map { it to it.keywords.findAll(request).count() }
-            .filter { it.second > 0 && registry.inGroup(it.first).isNotEmpty() }
-            .maxByOrNull { it.second }?.first
+            .map { it to it.keywords.findAll(request).toList() }
+            .filter { it.second.isNotEmpty() && registry.inGroup(it.first).isNotEmpty() }
+            // Most keyword hits wins; a tie goes to the group named first in the request
+            // ("translate good morning to japanese" is INFO, not PHONE).
+            .sortedWith(compareByDescending<Pair<ToolGroup, List<MatchResult>>> { it.second.size }.thenBy { it.second.first().range.first })
+            .firstOrNull()?.first
 
     private fun isNewRequest(reply: String): Boolean =
         reply.trim().split(Regex("\\s+")).size >= 3 && !RiskyAction.soundsLikeAnAnswer(reply)
