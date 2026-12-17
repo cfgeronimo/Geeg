@@ -168,13 +168,13 @@ BY_NAME = {t[0]: t for t in TOOLS}
 
 # ToolGroup (Tool.kt:37-45): the keywords that pick one group for the tool step, in enum order (the first maximum wins)
 GROUPS = [
-    ("TIME_MATH", r"""\b(time|date|day|clock|timer|alarm|remind|minutes?|hours?|seconds?|calculate|plus|minus|times|divided|percent|convert|how many|what'?s \d|\d+\s*[-+*/x×÷^]\s*\d+)\b"""),
-    ("PHONE", r"""\b(open|launch|close|wi-?fi|bluetooth|brightness|volume|flashlight|torch|do not disturb|dnd|airplane|battery|storage|clipboard|copy|paste|routine|goodnight|good night|good morning)\b"""),
+    ("TIME_MATH", r"""\b(time|date|day|clock|timer|alarms?|wake|remind|minutes?|hours?|seconds?|calculate|plus|minus|times|divided|percent|convert|how many|what'?s \d|\d+\s*[-+*/x×÷^]\s*\d+)\b"""),
+    ("PHONE", r"""\b(open|launch|close|wi-?fi|bluetooth|brightness|volume|flashlight|torch|do not disturb|dnd|airplane|battery|storage|clipboard|copy|paste|routine|goodnight|good night|good morning|brief(?:ing)?|dim|dimmer|brighter|darker)\b"""),
     ("MEDIA", r"""\b(play|pause|resume|skip|next|previous|song|music|track|spotify|queue|playlist)\b"""),
-    ("INFO", r"""\b(weather|forecast|search|look up|news|translate|where am i|directions|navigate|map|pok[eé]mon|pogo)\b"""),
-    ("PEOPLE", r"""\b(call|text|message|sms|calendar|meeting|event|appointment|notifications?)\b"""),
-    ("SCREEN", r"""\b(tap|press|click|scroll|swipe|go back|home screen|buttons?)\b"""),
-    ("MEMORY_FILES", r"""\b(remember|note|notes|forget|file|files|photo|picture|screen|script|termux)\b"""),
+    ("INFO", r"""\b(weather|forecast|rain|search|look up|news|translate|where am i|directions|navigate|map|pok[eé]mon|pogo)\b"""),
+    ("PEOPLE", r"""\b(call|text|message|msg|sms|calendar|meeting|event|appointment|notifications?|notifs?)\b"""),
+    ("SCREEN", r"""\b(tap|press|click|scroll|swipe|type|go back|home screen|buttons?)\b"""),
+    ("MEMORY_FILES", r"""\b(remember|note|notes|forget|say|said|told|file|files|photo|picture|pic|screen|script|termux)\b"""),
 ]
 _GROUP_RX = [(g, re.compile(p, _I)) for g, p in GROUPS]
 
@@ -395,17 +395,25 @@ def _next(md: tuple, today: datetime.date) -> datetime.date:
 # ---------- the rule table (tools/ToolRules.kt) ----------
 # ToolRules.kt:195-199: lead and tail cleaning, then the anchored rules on the cleaned text
 VIDEO_RULE = r"""^(?:a |an |the |some |my )?(?:random |next )?(?:movie|film|show|episode|tv show|series|video)\b|\bon (?:the )?(?:tv|apple tv|jellyfin)$"""
-LEAD = r"""^(hey |ok |okay )?(geeg[,.!]?\s*)?(please |can you |could you |would you )*"""
-TAIL = r"""[\s,]*(please|for me|thanks|thank you)?[\s.!]*$"""
+LEAD = r"""^(hey |ok |okay |yo )?(geeg[,.!]?\s*)?(please |can you |could you |would you )*"""
+TAIL = r"""[\s,]*(geeg)?[\s,]*(please|pls|plz|for me|thanks|thank you|real quick|lol)?[\s,]*(geeg)?[\s.!]*$"""
+POLITE_TAIL = r"""[\s,]*(please|pls|plz|for me|thanks|thank you|real quick|lol)?[\s.!]*$"""
 _VIDEO_RULE = re.compile(VIDEO_RULE, _I)
 _LEAD = re.compile(LEAD, _I)
 _TAIL = re.compile(TAIL, _I)
 
 
+_POLITE_TAIL = re.compile(POLITE_TAIL, _I)
+
+
 def clean(s: str) -> str:
-    """ToolRules.clean (ToolRules.kt:199)."""
-    t = _TAIL.sub("", _LEAD.sub("", s.strip(), count=1))
-    return re.sub(r"\s+", " ", t).strip()
+    """ToolRules.clean (ToolRules.kt:202-211): a trailing "geeg" goes only when words are left besides the verb
+    ("close geeg" keeps Geeg as the object)."""
+    led = _LEAD.sub("", s.strip(), count=1)
+    full = re.sub(r"\s+", " ", _TAIL.sub("", led, count=1)).strip()
+    if len(full.split(" ")) >= 2:
+        return full
+    return re.sub(r"\s+", " ", _POLITE_TAIL.sub("", led, count=1)).strip()
 
 
 def to_seconds(n: str, unit: str) -> int:
@@ -482,7 +490,7 @@ def _weather_tomorrow(m):
 
 
 def _note_find(m):
-    q = _g(m, 2) or _g(m, 6)
+    q = _g(m, 1) or _g(m, 5)
     return {"tool": "note.find", "args": {"query": q} if q.strip() else {}}
 
 
@@ -538,10 +546,10 @@ RULES = [
     (44, r"""^(set (a |an )?)?(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?) timer$""",
      lambda m: _call("timer.set", seconds=str(to_seconds(_g(m, 3), _g(m, 4))))),
     (47, r"""^(set (an )?alarm|wake me( up)?) (for |at )?(\d{1,2})(:(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?$""", _alarm),
-    (51, r"""^(show|list) (my )?alarms$""", lambda m: _call("alarm.show")),
+    (51, r"""^(show|list|lemme see|let me see) (my )?alarms$""", lambda m: _call("alarm.show")),
     # Calculator
     (53, r"""^(what('?s| is) |calculate |compute )?([-+*/x×÷^().%\d\s]+|.*\b(plus|minus|times|divided by|percent of|squared|cubed|square root of)\b.*)\??$""", _calc),
-    (57, r"""^(convert )?(-?[\d.]+)\s*([a-z°]+)\s+(to|in|into)\s+([a-z°]+)\??$""",
+    (57, r"""^(convert |what'?s |what is )?(-?[\d.]+)\s*([a-z°]+)\s+(to|in|into)\s+([a-z°]+)\??$""",
      lambda m: _call("calc.convert", value=_g(m, 2), **{"from": _g(m, 3)}, to=_g(m, 5))),
     # Apps (a file named in the request is opened as a file, not an app)
     (61, r"""^open (the |my )?(file|document) (called |named )?(.+)$""", lambda m: _call("file.open", name=_g(m, 4))),
@@ -588,14 +596,14 @@ RULES = [
     (113, r"""^(search( the web)?( for)?|look up|google) (.+)$""", lambda m: _call("web.search", query=_g(m, 4))),
     (114, r"""^(what('?s| is) the )?weather( like)?( today| now)?( in (.+?))?\??$""",
      lambda m: {"tool": "weather.get", "args": {"place": _g(m, 6)} if _g(m, 6).strip() else {}}),
-    (117, r"""^(what('?s| is) the )?weather( like)? tomorrow( in (.+?))?\??$|^(will it rain|is it going to rain) tomorrow( in (.+?))?\??$""", _weather_tomorrow),
-    (121, r"""^(what('?s| is) (on )?my (calendar|schedule)|what do i have)( (today|tomorrow|on .+))?\??$""",
+    (117, r"""^(what('?s| is) the )?weather( like)? tomorrow( in (.+?))?\??$|^(will it rain|is it (?:going to|gonna) rain) (?:tomorrow|tmrw)( in (.+?))?\??$""", _weather_tomorrow),
+    (121, r"""^(what('?s| is) (on )?my (calendar|schedule)|what do i (?:have|got))( (today|tomorrow|on .+))?\??$""",
      lambda m: {"tool": "calendar.day", "args": ({"date": _g(m, 6).removeprefix("on ").strip()}
                                                 if _g(m, 6).removeprefix("on ").strip() else {})}),
     (125, r"""^(call|ring|phone) (.+)$""", lambda m: _call("phone.call", who=_g(m, 2))),
-    (126, r"""^(text|message|sms) (.+?) (saying|that|to say) (.+)$""",
+    (126, r"""^(text|message|msg|sms) (.+?) (saying|that|to say) (.+)$""",
      lambda m: _call("phone.text", who=_g(m, 2), message=_g(m, 4))),
-    (127, r"""^(read( me)?|what are) (my )?notifications\??$""", lambda m: _call("notifications.read")),
+    (127, r"""^(read( me)?|what are) (my )?(?:notifications|notifs)\??$""", lambda m: _call("notifications.read")),
     (128, r"""^(clear|dismiss) (all )?(my )?notifications$""", lambda m: _call("notifications.clear")),
     # "reply to Alex saying sounds good": the name picks the message, it is never part of the words sent.
     (130, r"""^reply to (.+?),? (?:saying|with|that) (.+)$""",
@@ -605,11 +613,11 @@ RULES = [
     # "write a note that X": without this, a word like "day" in X can send it to a date tool.
     (136, r"""^(?:(?:write|take|make|add|jot)(?: down)?(?: me)? a (?:quick |short )?note(?::\s*| that | saying | )|write down (?:that )?)(.+)$""",
      lambda m: _call("note.save", text=_g(m, 1))),
-    (139, r"""^what did i (tell you|say) about (.+?)\??$|^(find|show) (my )?notes?( about (.+))?$""", _note_find),
+    (139, r"""^what(?: did|'d) i (?:tell you|say|said) (?:about|bout) (.+?)\??$|^(find|show) (my )?notes?( about (.+))?$""", _note_find),
     (143, r"""^forget (the note about |about )?(.+)$""", lambda m: _call("note.forget", query=_g(m, 2))),
     # Wave 3: files, photos, screen, maps, Termux, translate
     (145, r"""^(find|where('?s| is)) (my |the )?(file |document )?(called |named )?(.+?)( file| document)?\??$""", _file_find),
-    (149, r"""^(read|what does) (the text (in|on) )?(my |the )?(last |latest |newest )?(photo|picture|screenshot)( say)?\??$""",
+    (149, r"""^(read|what does) (the text (in|on) )?(my |the )?(last |latest |newest )?(photo|picture|pic|screenshot)( say)?\??$""",
      lambda m: _call("photo.read_text", which="screenshot" if _g(m, 6).lower() == "screenshot" else "photo")),
     (152, r"""^(read|what('?s| is) on) (my |the )?screen\??$""", lambda m: _call("screen.read")),
     # Wave 4: screen control (one step at a time)
@@ -628,7 +636,7 @@ RULES = [
     # Pokémon GO events (phase 13)
     (177, r"""^(what('?s| is| are) (on |happening )?(in )?|any )?(pok[eé]mon go|pogo)( events?)?( (today|this week|on))?\??$""",
      lambda m: _call("pogo.events")),
-    (178, r"""^(morning briefing|brief me|my briefing|daily briefing)$""", lambda m: _call("routine.run", name="good morning")),
+    (178, r"""^(?:(?:give|get) me |gimme |what'?s )?(?:my |the )?(?:morning |daily )?briefing$|^brief me$""", lambda m: _call("routine.run", name="good morning")),
     # Routines
     (180, r"""^(good ?night|good ?morning|i'?m (leaving|home)|run (my )?(.+) routine)$""",
      lambda m: _call("routine.run", name=_g(m, 4) or _g(m, 1))),
@@ -676,26 +684,34 @@ def asks_for_video(request: str) -> bool:
     return bool(_VIDEO.search(request.strip()))
 
 
+# ToolRunner.kt:237-240: "when is the test bin day?" is a question about a saved fact, not a date sum
+WHEN_FACT = r"""^(?:hey |ok |okay )?(?:geeg,? )?when(?:'s| is| was| are| were| do| does| did) (?!.*\b(?:alarms?|timers?|meetings?|calendar|events?|appointments?|sunrise|sunset|weather|rain|forecast)\b)"""
+_WHEN_FACT = re.compile(WHEN_FACT, _I)
+
+
 def not_a_tool(request: str) -> str:
-    """ToolRunner.notATool (ToolRunner.kt:220): "small talk" or "compose" when the request never reaches a
-    model-picked tool, else ""."""
+    """ToolRunner.notATool (ToolRunner.kt:230-231): "small talk", "compose" or "when fact" when the request never
+    reaches a model-picked tool, else "". (Not ported: a tier-A tool the model picked that fails also goes to the
+    chat, ToolRunner.kt:98-102; the port can't know a tool's result.)"""
     t = request.strip()
-    return "small talk" if _SMALL_TALK.search(t) else "compose" if _COMPOSE.search(t) else ""
+    return ("small talk" if _SMALL_TALK.search(t) else "compose" if _COMPOSE.search(t)
+            else "when fact" if _WHEN_FACT.search(t) else "")
 
 
 def pick_group(request: str) -> str | None:
-    """ToolRunner.pickGroup (ToolRunner.kt:172-176): the group whose keywords match most often; on a tie the first
-    in enum order (maxByOrNull keeps the first maximum); None when no keyword matches."""
-    best, n = None, 0
+    """ToolRunner.pickGroup (ToolRunner.kt:179-186): the group whose keywords match most often; on a tie the group
+    whose first keyword comes earliest in the request (a stable sort keeps enum order after that); None when no
+    keyword matches."""
+    hits = []
     for g, rx in _GROUP_RX:
-        c = sum(1 for _ in rx.finditer(request))
-        if c > n and in_group(g):
-            best, n = g, c
-    return best
+        found = [m.start() for m in rx.finditer(request)]
+        if found and in_group(g):
+            hits.append((-len(found), found[0], g))
+    return min(hits)[2] if hits else None
 
 
 # ---------- the laptop's media commands (laptop/LaptopCommands.kt) ----------
-MEDIA = r"""\b(movie|film|episode|series|tv|apple tv|jellyfin|moonfin|media server|home ?hub)\b|\b(?:tv |the |a |my |this |that |next )shows?\b|\bwhat (was|am) i watching\b|\b(keep|continue|resume) watching\b|^watch\b"""
+MEDIA = r"""\b(movie|film|episode|series|tv|apple tv|jelly ?fin|moonfin|media server|home ?hub)\b|\b(?:tv |the |a |my |this |that |next )shows?\b|\bwhat (was|am) i watch(?:ing|in)\b|\b(keep|continue|resume) watching\b|^watch\b"""
 _MEDIA = re.compile(MEDIA, _I)                          # LaptopCommands.kt:62-65
 
 
