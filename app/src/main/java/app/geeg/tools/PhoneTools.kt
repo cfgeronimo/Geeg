@@ -113,7 +113,10 @@ class PhoneTools(
     }
 
     private suspend fun failed(request: String, o: ToolRunner.Outcome.Ran) {
-        if (!o.result.ok) runCatching { onFailed(request, o.call.tool, o.result.spoken) }
+        if (!o.result.ok) {
+            app.geeg.router.AnswerPath.toolFailed()
+            runCatching { onFailed(request, o.call.tool, o.result.spoken) }
+        }
     }
 
     private fun answer(text: String) = RouteResult.Answered(text, Provider.ON_PHONE, MODEL_LABEL, emptyList())

@@ -92,8 +92,15 @@ class ToolRunner(
         }
         // No phone tool plays video; the model would pick Spotify ("Playing movie on Spotify").
         if (ruled == null && asksForVideo(request)) return Outcome.Cancelled(VIDEO_REPLY)
-        val call = ruled ?: (if (useModel && !notATool(request)) viaModel(request) else null) ?: return Outcome.NotATool
-        return gate(call, request)
+        if (ruled != null) return gate(ruled, request)
+        val picked = (if (useModel && !notATool(request)) viaModel(request) else null) ?: return Outcome.NotATool
+        val outcome = gate(picked, request)
+        // The model picked a look-up tool that couldn't use what it was given ("when is the bin day?"
+        // sent to the date tool): that was a question, not a tool request, so the chat answers it.
+        if (outcome is Outcome.Ran && !outcome.result.ok && registry[picked.tool]?.tier(picked.args) == Tier.A) {
+            return Outcome.NotATool
+        }
+        return outcome
     }
 
     /** Runs a call that is already known (rule table, learned shortcut or routine step) through the same gate. */
