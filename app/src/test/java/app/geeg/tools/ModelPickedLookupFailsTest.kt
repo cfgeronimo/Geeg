@@ -17,7 +17,11 @@ class ModelPickedLookupFailsTest {
         val runner = ToolRunner(ToolRegistry(listOf(DateMath(clock))), ToolRules()) { _, _ ->
             """{"tool":"time.date_math","args":{"date":"test bin day"}}"""
         }
+        AnswerPath.take()
         assertEquals(ToolRunner.Outcome.NotATool, runner.handle("when is the test bin day?"))
+        // The chat answers it, but the turn is not first try: the failed tool still counts.
+        AnswerPath.record(retried = false, handedOff = false, selfFixed = false)
+        assertFalse(AnswerPath.take().single().firstTry)
     }
 
     @Test
