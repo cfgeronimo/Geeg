@@ -74,9 +74,10 @@ clocks_restore() {
   # CPU time is read; when it moves, "work": the big cluster is held online (CORECTL_MIN) and the server re-pinned at
   # once; after IDLE_AFTER s without work, "idle": core_ctl may park the big cores again (IDLE_MIN, default 0).
   # The model stays loaded, the wake lock and the guards stay as they are. Off: PROFILE=off in tune.conf.
-  if [ -n "$CORECTL_CPU" ] && [ "${PROFILE:-on}" != off ]; then
+  # Phones without core_ctl (Pixel 4) still run the loop when CLOCKS=1, so the clocks follow work and idle.
+  if { [ -n "$CORECTL_CPU" ] || [ "$CLOCKS" = 1 ]; } && [ "${PROFILE:-on}" != off ]; then
     (
-      CC=/sys/devices/system/cpu/cpu$CORECTL_CPU/core_ctl/min_cpus
+      CC=/dev/null; [ -n "$CORECTL_CPU" ] && CC=/sys/devices/system/cpu/cpu$CORECTL_CPU/core_ctl/min_cpus
       MODE=work; LAST=$(date +%s); PREV=0; P=""; clocks_max
       while [ ! -f $G/disable-tune ]; do
         [ -n "$P" ] && [ -d /proc/$P ] || { P=$(pgrep -f "$G/bin/llama-server" | head -1); PREV=0; }

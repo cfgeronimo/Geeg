@@ -192,3 +192,11 @@ class WorkerHeatLine(unittest.TestCase):
             self.assertEqual(out.stdout.strip(), "95")
         finally:
             shutil.rmtree(g)
+
+
+class ProfileLoopWithoutCoreCtl(unittest.TestCase):
+    def test_clocks_run_without_core_ctl(self):
+        """P7 trial: the Pixel 4 has no core_ctl, so the work/idle loop (and with it the clocks) never ran."""
+        text = TUNE.read_text()
+        self.assertIn('if { [ -n "$CORECTL_CPU" ] || [ "$CLOCKS" = 1 ]; } && [ "${PROFILE:-on}" != off ]; then', text)
+        self.assertIn('CC=/dev/null; [ -n "$CORECTL_CPU" ] && CC=', text)
