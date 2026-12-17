@@ -3,6 +3,7 @@ No device, no network: a fake adb and a fake model server."""
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -73,6 +74,8 @@ class AgentStep2(unittest.TestCase):
     def job(self, **kw):
         return dict({"task": 5, "type": "shell", "template": "direct", "prompt": "id"}, **kw)
 
+    @unittest.skipUnless(os.name == "posix", "the worker agent runs on the phones (Termux); its shell task runs a "
+                                             "POSIX command, and on Windows that name can resolve to a laptop tool")
     def test_a_root_task_runs_nothing_as_root(self):
         out = agent.work(self.job(root=True, switches={"worker_shell_task": True}))
         self.assertTrue(self.calls)

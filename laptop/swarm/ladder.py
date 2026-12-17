@@ -148,7 +148,13 @@ class Ladder:
         while i < top:
             r = rungs[i]
             tries = [(r["label"], r["ask"])] + ([(r.get("retry_label") or r["label"], r["retry"])] if r.get("retry") else [])
-            for label, ask in tries:
+            fast = self.learner.knob("fail_fast", 1)
+            for n_try, (label, ask) in enumerate(tries):
+                if n_try and fast and climbs and climbs[-1]["result"] == "fail":
+                    # fail fast (speed research item 9): a retry at the same level rarely rescues an answer past
+                    # the model's ability, so a failed answer goes up a level; only a device error gets the retry
+                    climbs.append({"level": r["level"], "by": label, "result": "skipped", "why": "failed once: up a level"})
+                    break
                 if self.now() - t0 + (r.get("expect_s") or 0) > budget:
                     climbs.append({"level": r["level"], "by": label, "result": "skipped", "why": "no time left for this level"})
                     return {"text": None, "top": top, "climbs": climbs}

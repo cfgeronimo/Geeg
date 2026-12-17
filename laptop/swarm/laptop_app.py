@@ -822,12 +822,15 @@ class Jobs:
             self.store.transition(t["id"], "queued", note, expect={"awaiting_verification"},
                                   worker=None, request=json.dumps(req), not_before=0)
             return {}
-        if not p["redo"]:
+        big = self._biggest()
+        # fail fast (speed research item 9): the one targeted repair is a cut-off answer redone with more room;
+        # any other failure goes straight to the strongest model instead of looping at the same size
+        fast = self.learner.knob("fail_fast", 1) and why != "cut off" and big and big["id"] not in tried
+        if not p["redo"] and not fast:
             f = again(dict(t["request"], avoid=tried), f"{why}, redo elsewhere")
             return self._part(j["id"], p["idx"], check_task=None, redo=1, note=why, **f)
-        big = self._biggest()
-        if p["redo"] == 1 and big and big["id"] not in tried:
-            f = again(dict(t["request"], avoid=tried, biggest=True), f"{why} twice, escalated to {big['id']}")
+        if p["redo"] <= 1 and big and big["id"] not in tried:
+            f = again(dict(t["request"], avoid=tried, biggest=True), f"{why}{' twice' if p['redo'] else ''}, escalated to {big['id']}")
             return self._part(j["id"], p["idx"], check_task=None, redo=2, note=f"escalated to {big['id']}", **f)
         self.store.transition(t["id"], "failed", f"{why} after {p['redo'] + 1} tries", expect={"awaiting_verification"})
         self._part(j["id"], p["idx"], verdict="fail", note=why)
@@ -2119,7 +2122,13 @@ def main() -> int:
     jobs.outcome = disp.ctx_jobs.outcome
     handler = make_app_handler(store, learner, jobs, token, phone_token, vault, exps, tests,
                                                                  mind, engine, triage, hub)
-    srv = ThreadingHTTPServer((c.HOST, c.PORT), handler)
+    try:
+        srv = ThreadingHTTPServer((c.HOST, c.PORT), handler)
+    except OSError as e:
+        # the saved address is gone (laptop on another network): serve on 127.0.0.1 rather than not at all
+        print(f"could not listen on {c.HOST}: {e}; using 127.0.0.1", flush=True)
+        c.HOST = "127.0.0.1"
+        srv = ThreadingHTTPServer((c.HOST, c.PORT), handler)
     # `adb reverse` delivers the N30's USB route to 127.0.0.1, so listen there too (tokens still apply)
     if c.HOST not in ("127.0.0.1", "0.0.0.0", "localhost", ""):
         try:

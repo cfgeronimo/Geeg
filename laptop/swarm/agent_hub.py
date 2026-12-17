@@ -9,7 +9,8 @@ The laptop side (swarm token) uses:
   GET  /agent/tasks[/<id>]   GET /agent/scorecard
 
 Learning rule (per worker x task type x model): use the template with the best verified success rate,
-then the fastest; 1 time in 10 try another one. Logs are also appended to the 5 TB drive's
+then the fastest; 1 time in 10 try another one. With the `scorecard_ts` switch on, scorecard2.py decides instead
+(design 3.9: pooled cells, Thompson, at least 8 runs before "best", at most 2 arms per kind, utility, archive). Logs are also appended to the 5 TB drive's
 \\Geeg\\archive (GEEG_ARCHIVE, default D:\\Geeg\\archive) when that drive is mounted; nothing else is
 written there.
 """
@@ -41,7 +42,8 @@ TEMPLATES = {
 EXPLORE = 0.1
 # Never run every phone flat out: at most MAX_BUSY phones work at once (agent jobs and chat jobs together), and
 # while the cap is reached a phone that just finished rests REST_S before its next job, so the work rotates.
-MAX_BUSY = int(os.environ.get("GEEG_MAX_BUSY", "5"))
+# Design 3.12: 3, the same number as the shared power gate's lease cap (waves.MAX_LEASES).
+MAX_BUSY = int(os.environ.get("GEEG_MAX_BUSY", "3"))
 REST_S = float(os.environ.get("GEEG_REST_S", "60"))
 OVERNIGHT_HOURS = os.environ.get("GEEG_OVERNIGHT_HOURS", "0-7")  # local time; overnight jobs wait for it
 FARM_HOLD = Path(os.environ.get("GEEG_ROOT", r"C:\Geeg")) / "farm" / "hold.json"
@@ -52,6 +54,15 @@ ARCHIVE = Path(os.environ.get("GEEG_ARCHIVE", r"D:\Geeg\archive"))
 # request answered out of sight for comparison), practice (suite tasks while the queue is empty).
 LANES = ("real", "overnight", "shadow", "practice")
 PROVEN_RUNS, PROVEN_RATE = 3, 0.6   # a phone gets real jobs of a kind after 3 verified passes at 60% or better
+# Held-out and select discipline (design 3.8): the hub's own record decides a job's split (agent_tasks.split, set at
+# submit from extra's case id and the bank's ids files, checked again at use); a result body's "split" is ignored.
+BANK = Path(__file__).resolve().parents[2] / "evalloop" / "bank"
+PROTECTED = ("heldout", "select")
+GATE_HOLDER = "hub"
+# extra keys only the hub writes: the lesson.v2 ids it put in the packet (votes go to these only)
+HUB_ONLY_EXTRA = ("lessons", "lessons_sent")
+SC2_ARCHIVE_S = 3600  # scorecard_ts on: the template set (picks included) is archived at most hourly from results
+LESSON_CHARS = 200  # lesson.v2 text cap (worker_schemas.MAX_LESSON)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS agent_tasks (
@@ -149,8 +160,10 @@ def looks_personal(x) -> bool:
     return privacy.screen(x) is not None
 
 
-def build_packet(task: dict, extra: dict) -> dict:
-    """The only way a job is shaped for a worker: an allow-list of fields, personal-tagged items dropped."""
+def build_packet(task: dict, extra: dict, switches: dict | None = None, lessons=None) -> dict:
+    """The only way a job is shaped for a worker: an allow-list of fields, personal-tagged items dropped.
+    `lessons` (top level, worker_job.v1) are the lesson.v2 items the hub chose for this job (AgentHub.lessons_for);
+    a caller's own extra never supplies them."""
     x = {}
     for k in PACKET_EXTRA:
         if k not in extra:
@@ -180,8 +193,14 @@ def build_packet(task: dict, extra: dict) -> dict:
                 continue
             v = str(v.get("text", "") if isinstance(v, dict) else v)[:20000]
         x[k] = v
-    return {"task": task["id"], "type": task["type"], "prompt": task["prompt"], "template": task["template"],
-            "root": bool(task["root"]), "model": task.get("model"), "lane": task.get("lane") or "real", "extra": x}
+    p = {"task": task["id"], "type": task["type"], "prompt": task["prompt"], "template": task["template"],
+         "root": bool(task["root"]), "model": task.get("model"), "lane": task.get("lane") or "real", "extra": x}
+    if lessons:  # {id, text} only, at most 200 characters each, never a personal-looking one
+        p["lessons"] = [{"id": str(ls["id"]), "text": str(ls["text"])[:LESSON_CHARS]} for ls in lessons
+                        if isinstance(ls, dict) and ls.get("id") and ls.get("text") and not is_personal(ls)]
+    if switches:  # phone-side switches that are on (switches.phone_switches); absent means all off
+        p["switches"] = {k: True for k, v in switches.items() if v is True}
+    return p
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "worker-agent"))
@@ -197,10 +216,15 @@ def deny_names() -> tuple:
 class AgentHub:
     def __init__(self, db: sqlite3.Connection, lock: threading.RLock, workers=lambda: [],
                  archive: Path | None = ARCHIVE, rng=random.random, other_busy=lambda: set(),
-                 max_busy: int = MAX_BUSY, rest_s: float = REST_S, workmem_path=None):
+                 max_busy: int = MAX_BUSY, rest_s: float = REST_S, workmem_path=None, gate=None, guard=None):
         self.db, self.lock, self.workers, self.archive, self.rng = db, lock, workers, archive, rng
         self.other_busy, self.max_busy, self.rest_s = other_busy, max_busy, rest_s
+        # waves.SharedGate (the coordinator passes one): a phone gets a job only with a lease, never waiting for it
+        self.gate = gate
+        self._guard = guard
+        self.trainlog_root = None  # train_log's folder (None: trainlog.default_root(), C:\\Geeg\\trainlog)
         self.last_done: dict[str, float] = {}
+        self._sc2_archived = 0.0
         # the laptop's combined work memory from all phones (work_memory table in the coordinator's database)
         self.wm = workmem.WorkMemory(workmem_path, deny_names=deny_names()) if workmem_path else None
         import ctxjobs
@@ -214,7 +238,110 @@ class AgentHub:
                 self.db.execute("ALTER TABLE agent_tasks ADD COLUMN lane TEXT DEFAULT 'real'")
             if "lane" not in {r[1] for r in self.db.execute("PRAGMA table_info(agent_logs)")}:
                 self.db.execute("ALTER TABLE agent_logs ADD COLUMN lane TEXT")
+            if "split" not in cols:
+                self.db.execute("ALTER TABLE agent_tasks ADD COLUMN split TEXT DEFAULT 'train'")
             self.db.execute("CREATE TABLE IF NOT EXISTS hub_settings (k TEXT PRIMARY KEY, v TEXT)")
+
+    # ---- held-out and select (design 3.8) ----
+    @property
+    def guard(self):
+        if self._guard is None:
+            from split import heldout
+            self._guard = heldout.Guard(BANK)
+        return self._guard
+
+    def split_of(self, row) -> str:
+        """heldout | select | train from the hub's own record (stored split, extra's case id and marks, the ids
+        files now); the strongest wins, so a later heldout.ids still protects an old task."""
+        d = dict(row) if row is not None else {}
+        try:
+            ex = json.loads(d.get("extra") or "{}") if isinstance(d.get("extra"), str) else (d.get("extra") or {})
+        except ValueError:
+            ex = {}
+        now = self.guard.split(ex if isinstance(ex, dict) else {})
+        stored = d.get("split") or "train"
+        for s in ("heldout", "select"):
+            if s in (now, stored):
+                return s
+        return "train"
+
+    def no_memory(self, row) -> str | None:
+        """Why a job neither reads nor writes the shared pool (guard 4), or None."""
+        d = dict(row) if row is not None else {}
+        sp = self.split_of(d)
+        if sp in PROTECTED:
+            return sp
+        try:
+            ex = json.loads(d.get("extra") or "{}") if isinstance(d.get("extra"), str) else (d.get("extra") or {})
+        except ValueError:
+            ex = {}
+        if (d.get("lane") or "real") == "practice":
+            return "practice"
+        if (d.get("lane") or "") == "autoloop" or str(ex.get("source") or ex.get("origin") or "").startswith("autoloop"):
+            return "autoloop"
+        if ex.get("tainted") or ex.get("taint_from"):
+            return "tainted"
+        return None
+
+    def sync_splits(self) -> int:
+        """Bring the stored split up to the ids files now (only ever stronger: train -> select -> heldout), so SQL
+        views that read agent_tasks.split see a heldout.ids or select.ids written after the task. Runs when the
+        guard has read its files again; returns the number of tasks moved."""
+        g = self.guard
+        g.fresh()
+        if getattr(self, "_split_ver", None) == g.version:
+            return 0
+        n = 0
+        with self.lock:
+            rows = self.db.execute("SELECT id, extra, split FROM agent_tasks "
+                                   "WHERE IFNULL(split,'train') <> 'heldout'").fetchall()
+            for r in rows:
+                sp = self.split_of({"extra": r[1], "split": r[2]})
+                if sp != (r[2] or "train"):
+                    self.db.execute("UPDATE agent_tasks SET split=? WHERE id=?", (sp, r[0]))
+                    n += 1
+        self._split_ver = g.version
+        return n
+
+    def train_task_sql(self) -> str:
+        """SQL condition on agent_logs: the row's task is a train job (guard 5: views for teacher, Fable, GEPA).
+        The stored split is first brought up to the ids files now (sync_splits)."""
+        self.sync_splits()
+        return ("IFNULL(task,0) NOT IN (SELECT id FROM agent_tasks WHERE IFNULL(split,'train') IN ('heldout','select'))")
+
+    # ---- the shared power gate ----
+    def _sweep_lost(self) -> None:
+        """Expired hub leases: the job is lost; it goes back to the queue once, the second time it stays lost."""
+        if self.gate is None:
+            return
+        try:
+            lost = self.gate.take_lost(GATE_HOLDER)
+        except (OSError, TimeoutError):
+            return
+        for l in lost:
+            try:
+                tid = int(l.get("job") or 0)
+            except (TypeError, ValueError):
+                continue
+            with self.lock:
+                r = self.db.execute("SELECT state, extra FROM agent_tasks WHERE id=?", (tid,)).fetchone()
+                if not r or r[0] != "running":
+                    continue
+                ex = json.loads(r[1] or "{}")
+                if ex.get("lost_once"):
+                    self.db.execute("UPDATE agent_tasks SET state='lost', updated=? WHERE id=?", (time.time(), tid))
+                else:
+                    ex["lost_once"] = True
+                    self.db.execute("UPDATE agent_tasks SET state='pending', worker=NULL, extra=?, updated=? WHERE id=?",
+                                    (json.dumps(ex), time.time(), tid))
+
+    def _renew(self, wid: str, tid=None) -> None:
+        if self.gate is None:
+            return
+        try:
+            self.gate.renew(wid, GATE_HOLDER, int(tid) if tid else None)
+        except (OSError, TimeoutError, ValueError):
+            pass
 
     # ---- auth ----
     def worker_for(self, wid: str, auth_header: str) -> dict | None:
@@ -242,13 +369,15 @@ class AgentHub:
             raise ValueError("personal-tagged work is not sent to worker phones")
         if not isinstance(extra, dict) or (extra.get("template") and extra["template"] not in TEMPLATES[t]):
             raise ValueError("extra must be an object; extra.template one of " + ",".join(TEMPLATES[t]))
+        extra = {k: v for k, v in extra.items() if k not in HUB_ONLY_EXTRA}  # set by the hub, never by a caller
         now = time.time()
+        split = self.guard.split(extra)  # the ids files win over anything the caller says
         with self.lock:
             cur = self.db.execute(
-                "INSERT INTO agent_tasks (created, updated, type, prompt, want_worker, root, state, extra, lane) "
-                "VALUES (?,?,?,?,?,?, 'pending', ?, ?)",
+                "INSERT INTO agent_tasks (created, updated, type, prompt, want_worker, root, state, extra, lane, split) "
+                "VALUES (?,?,?,?,?,?, 'pending', ?, ?, ?)",
                 (now, now, t, body["prompt"][:20000], body.get("worker"), int(bool(body.get("root"))),
-                 json.dumps(extra)[:50000], lane))
+                 json.dumps(extra)[:50000], lane, split))
             if lane == "real":  # a real job waits for no practice: stop the oldest practice job if all are busy
                 if len(self.busy()) >= self.max_busy:
                     self.db.execute("UPDATE agent_tasks SET state='preempted', updated=? WHERE id=(SELECT id FROM "
@@ -277,13 +406,25 @@ class AgentHub:
                 "SELECT id, created, type, state, worker, model, template, verified, substr(prompt,1,80) AS prompt "
                 "FROM agent_tasks ORDER BY id DESC LIMIT ?", (limit,))]
 
+    @property
+    def sc2(self):
+        """Scorecard v2 (design 3.9, step 15), read only while the `scorecard_ts` switch is on."""
+        if getattr(self, "_sc2", None) is None:
+            import scorecard2
+            self._sc2 = scorecard2.Scorecard(self.db, self.lock, split_of=self.split_of,
+                                             options=lambda k: TEMPLATES.get(k, []) + list(self.hints(k)),
+                                             rng=random.Random())
+        return self._sc2
+
     def scorecard(self) -> list[dict]:
+        if self.switch("scorecard_ts") == "on":  # pooled cells, train rows only (guard 5)
+            return self.sc2.view()
         with self.lock:
             return [dict(r) for r in self.db.execute(
                 "SELECT worker, type, model, template, COUNT(*) AS runs, "
                 "ROUND(AVG(verified), 3) AS verified_rate, ROUND(AVG(ok), 3) AS ok_rate, "
                 "ROUND(AVG(gen_tps), 2) AS gen_tps, ROUND(AVG(seconds), 1) AS seconds, "
-                "ROUND(MAX(cpu_c), 1) AS max_cpu_c FROM agent_logs "
+                "ROUND(MAX(cpu_c), 1) AS max_cpu_c FROM agent_logs WHERE " + self.train_task_sql() + " "
                 "GROUP BY worker, type, model, template ORDER BY worker, type, verified_rate DESC")]
 
     # ---- learning ----
@@ -299,10 +440,13 @@ class AgentHub:
         options = TEMPLATES[ttype] + list(self.hints(ttype))
         if len(options) == 1:
             return options[0]
+        if self.switch("scorecard_ts") == "on":  # Thompson over at most 2 arms in the phone's pooled cell
+            return self.sc2.choose(worker, ttype, model, options)
         with self.lock:
             rows = {r["template"]: r for r in self.db.execute(
                 "SELECT template, AVG(verified) AS v, AVG(seconds) AS s, COUNT(*) AS n FROM agent_logs "
-                "WHERE worker=? AND type=? AND IFNULL(model,'')=IFNULL(?, '') GROUP BY template",
+                "WHERE worker=? AND type=? AND IFNULL(model,'')=IFNULL(?, '') AND " + self.train_task_sql() +
+                " GROUP BY template",
                 (worker, ttype, model))}
         untried = [t for t in options if t not in rows]
         if untried:
@@ -319,7 +463,8 @@ class AgentHub:
         with self.lock:
             rows = self.db.execute(
                 "SELECT worker, type, COUNT(*) AS runs, SUM(verified) AS passes, AVG(verified) AS rate, "
-                "AVG(seconds) AS seconds FROM agent_logs GROUP BY worker, type").fetchall()
+                "AVG(seconds) AS seconds FROM agent_logs WHERE " + self.train_task_sql() +
+                " GROUP BY worker, type").fetchall()
         return {(r["worker"], r["type"]): {"runs": r["runs"], "passes": r["passes"] or 0,
                                            "rate": round(r["rate"] or 0, 3), "seconds": round(r["seconds"] or 0, 1),
                                            "proven": (r["passes"] or 0) >= PROVEN_RUNS and (r["rate"] or 0) >= PROVEN_RATE}
@@ -333,17 +478,38 @@ class AgentHub:
             r = self.db.execute("SELECT v FROM hub_settings WHERE k=?", (k,)).fetchone()
         return r[0] if r else default
 
+    def switch(self, name: str) -> str:
+        import switches
+        return self.setting(name, switches.BY_NAME[name].default)
+
+    def switches(self) -> dict:
+        import switches
+        return {s.name: self.setting(s.name, s.default) for s in switches.REGISTRY}
+
     def settings(self, body: dict | None = None) -> dict:
-        """practice: on|off (default on); quiet_hours: "HH-HH" with no practice; overnight_hours: "HH-HH"."""
-        for k, v in (body or {}).items():
-            if k in ("practice", "quiet_hours", "overnight_hours"):
+        """Every switch of the registry (switches.py; all off, web_mode enforce, on a fresh database), plus
+        quiet_hours: "HH-HH" with no practice and overnight_hours: "HH-HH". {"command": "worker.profile on"} works
+        too. Admin token only for changes (coordinator)."""
+        import switches
+        body = dict(body or {})
+        if body.get("command"):
+            k, v = switches.parse_command(str(body.pop("command")))
+            body[k] = v
+        todo = []
+        for k, v in body.items():
+            if k in switches.BY_NAME:
+                todo.append((k, switches.validate(k, v)))
+            elif k in ("quiet_hours", "overnight_hours"):
                 v = str(v).strip().lower()
-                if (k == "practice" and v not in ("on", "off")) or (k != "practice" and v and not
-                                                                     re.fullmatch(r"\d{1,2}-\d{1,2}", v)):
+                if v and not re.fullmatch(r"\d{1,2}-\d{1,2}", v):
                     raise ValueError(f"bad {k}")
-                with self.lock:
-                    self.db.execute("INSERT OR REPLACE INTO hub_settings VALUES (?,?)", (k, v))
-        return {"practice": self.setting("practice", "on"), "quiet_hours": self.setting("quiet_hours", ""),
+                todo.append((k, v))
+            else:
+                raise ValueError(f"unknown setting {k}")
+        with self.lock:
+            for k, v in todo:
+                self.db.execute("INSERT OR REPLACE INTO hub_settings VALUES (?,?)", (k, v))
+        return {**self.switches(), "quiet_hours": self.setting("quiet_hours", ""),
                 "overnight_hours": self.setting("overnight_hours", OVERNIGHT_HOURS)}
 
     def still(self, w: dict, tid) -> dict:
@@ -353,6 +519,8 @@ class AgentHub:
         with self.lock:
             r = self.db.execute("SELECT state FROM agent_tasks WHERE id=? AND worker=?", (tid, w["id"])).fetchone()
             go = bool(r) and r[0] == "running"
+            if go:
+                self._renew(w["id"], tid)
             notes = []
             if go:
                 rows = self.db.execute("SELECT id, text FROM agent_steer WHERE task=? AND kind='note' AND taken IS NULL "
@@ -400,7 +568,9 @@ class AgentHub:
         return {"task": tid, "state": state, "notes": len(notes), "taken": True}
 
     def practice_once(self, workers: list[dict], suite: dict, now: float | None = None, available=None) -> list[int]:
-        """Queue one suite task for each idle, cool, charged phone while nothing real is waiting (max 5 busy)."""
+        """Queue one suite task for each idle, cool, charged phone while nothing real is waiting (at most MAX_BUSY
+        busy). Off by default (switch practice). Only cases the laptop grades by code (a known answer) are sent;
+        hidden tests are never copied into a practice packet, and held-out or select suite cases are never drawn."""
         now = now or time.time()
         s = self.settings()
         if s["practice"] != "on" or in_window(s["quiet_hours"], now):
@@ -414,7 +584,12 @@ class AgentHub:
             return []
         busy = self.busy()
         out = []
-        specs = [(k, sp) for k in ("coding", "reasoning", "multistep") for sp in suite.get(k, [])]
+        specs = [(k, sp) for k in ("coding", "reasoning", "multistep") for sp in suite.get(k, [])
+                 if isinstance(sp, dict) and "answer" in sp
+                 and self.guard.split({"id": sp.get("name"), **{x: sp.get(x) for x in ("split", "set", "held_out")}})
+                 == "train"]
+        if not specs:
+            return []
         for w in workers:
             if len(busy) + len(out) >= self.max_busy:
                 break
@@ -423,11 +598,7 @@ class AgentHub:
             if (w.get("batt_level") is not None and w["batt_level"] < 50):
                 continue
             kind, sp = specs[int(self.rng() * len(specs)) % len(specs)]
-            extra = {"suite": sp["name"]}
-            if sp.get("hidden"):
-                extra["hidden_tests"] = sp["hidden"]
-            if "answer" in sp:
-                extra["expect"] = expect_for(kind, sp)
+            extra = {"suite": sp["name"], "expect": expect_for(kind, sp)}  # graded here; no hidden tests copied
             out.append(self.submit({"type": kind, "prompt": sp["prompt"], "worker": w["id"], "lane": "practice",
                                     "extra": extra})["id"])
         return out
@@ -460,10 +631,20 @@ class AgentHub:
                 with self.lock:
                     self.db.execute("UPDATE agent_tasks SET state='failed', worker=NULL, result=? WHERE id=?",
                                     (json.dumps({"text": str(e)}), p["task"]))
+                self._release(w["id"], p["task"])  # the job never went out: its lease goes back at once
         return {}
+
+    def _release(self, wid: str, tid) -> None:
+        if self.gate is None:
+            return
+        try:
+            self.gate.release(wid, GATE_HOLDER, int(tid) if tid else None)
+        except (OSError, TimeoutError, ValueError):
+            pass
 
     def _next_for(self, w: dict) -> dict:
         now = time.time()
+        self._sweep_lost()
         import testfarm
         if w["id"] in testfarm.held(FARM_HOLD):  # the test farm has this phone for a run
             return {}
@@ -488,11 +669,26 @@ class AgentHub:
                 r = cand
                 break
             if not r:
-                # a task claimed more than 15 min ago and never answered goes back to the queue
+                # a task claimed more than 15 min ago and never answered goes back to the queue (and its lease too)
+                stale = self.db.execute("SELECT id, worker FROM agent_tasks WHERE state='running' AND updated < ?",
+                                        (now - 900,)).fetchall()
                 self.db.execute("UPDATE agent_tasks SET state='pending', worker=NULL WHERE state='running' "
                                 "AND updated < ?", (now - 900,))
+                for tid, wid in stale:
+                    if wid:
+                        self._release(wid, tid)
                 return {}
+            if self.gate is not None:  # the shared power gate, never waited on: no lease, no job this time
+                try:
+                    lease, why = self.gate.try_acquire(w["id"], GATE_HOLDER, int(r["id"]))
+                except (OSError, TimeoutError):
+                    lease, why = None, "gate file"
+                if lease is None:
+                    return {}
             extra = json.loads(r["extra"] or "{}")
+            if self.no_memory(r):  # held-out, select, practice, autoloop, tainted: no pool in or out (guard 4)
+                extra["memory_off"] = True
+                extra.pop("ctx_mem", None)
             if self.ctx and extra.get("ctx"):  # context by fingerprint: only what this phone doesn't hold
                 blocks = {b["h"]: b for b in self.ctx.text_of(extra["ctx"])}
                 mem = extra.get("ctx_mem") or {}
@@ -518,12 +714,45 @@ class AgentHub:
             tpl = extra.get("template") or self.choose_template(w["id"], r["type"], w.get("model"))
             if extra.get("memory_off"):  # measuring without lessons: no teacher tips either
                 tpl = tpl.split("+")[0]
+            lessons = []
+            if not extra.get("memory_off") and self.switch("lesson_votes") == "on":  # step 18: lesson.v2 in packets
+                lessons = self.lessons_for(r["type"], w.get("model"))
+                stored = json.loads(r["extra"] or "{}")
+                stored["lessons_sent"] = [ls["id"] for ls in lessons]  # what the job carried: the votes' only source
+                self.db.execute("UPDATE agent_tasks SET extra=? WHERE id=?", (json.dumps(stored), r["id"]))
             if "+hint" in tpl:  # the phone runs the base template with the teacher's tip added
                 extra["hint"] = self.hints(r["type"]).get(tpl, "")
             self.db.execute("UPDATE agent_tasks SET state='running', worker=?, model=?, template=?, updated=? "
                             "WHERE id=?", (w["id"], w.get("model"), tpl, now, r["id"]))
+        import switches
         return build_packet({"id": r["id"], "type": r["type"], "prompt": r["prompt"], "template": tpl.split("+")[0],
-                             "root": r["root"], "model": w.get("model"), "lane": r["lane"]}, extra)
+                             "root": r["root"], "model": w.get("model"), "lane": r["lane"]}, extra,
+                            switches.phone_switches(self.switches()), lessons=lessons)
+
+    def lessons_for(self, ttype: str, model) -> list[dict]:
+        """lesson.v2 items for a job (design 3.2): not retired, this kind and the phone's model family (or "all"),
+        by importance, whole lessons until the kind's token budget (workerprof.pack_lessons); none holding a run of
+        a held-out or select prompt or looking personal."""
+        import teacher2
+        import workerprof
+        with self.lock:
+            if not self.db.execute("SELECT 1 FROM sqlite_master WHERE name='lessons_v2'").fetchone():
+                return []
+            kind = teacher2.kind_of(ttype)
+            rows = self.db.execute("SELECT doc FROM lessons_v2 WHERE state<>'retired' AND kind=? AND family IN (?, 'all') "
+                                   "ORDER BY id", (kind, model_family(model))).fetchall()
+        docs = []
+        for (doc,) in rows:
+            try:
+                d = json.loads(doc)
+            except ValueError:
+                continue
+            text = str(d.get("text") or "")
+            if not text or len(text) > LESSON_CHARS or self.guard.leaks(text) or looks_personal(text):
+                continue
+            docs.append({"id": str(d.get("id")), "text": text, "importance": int(d.get("importance") or 0)})
+        docs.sort(key=lambda d: -d["importance"])
+        return [{"id": d["id"], "text": d["text"]} for d in workerprof.pack_lessons(docs, kind)]
 
     def result(self, w: dict, body: dict) -> dict:
         tid = int(body.get("task") or 0)
@@ -547,6 +776,7 @@ class AgentHub:
                  f("prompt_tokens"), f("gen_tokens"), f("gen_tps"), f("seconds"), f("cpu_c"), f("battery_c"),
                  int(bool(f("ok"))), int(bool(f("verified"))), str(f("result", ""))[:50000], now,
                  json.dumps(body)[:200000], r["lane"] if "lane" in r.keys() else None))
+            self._release(w["id"], tid)
             self.db.execute("UPDATE agent_tasks SET state=?, result=?, verified=?, updated=? WHERE id=?",
                             ("cancelled" if r["state"] == "cancelled" or f("cancelled") else
                              "preempted" if r["state"] == "preempted" or f("preempted") else "done" if f("ok") else "failed", json.dumps({"text": str(f("result", ""))[:50000],
@@ -577,11 +807,21 @@ class AgentHub:
         fam = model_family(r["model"] or w.get("model"))
         graded = bool(exr.get("expect") or exr.get("hidden_tests") or r["type"] == "check")
         won = bool(f("verified")) if graded else (True if f("verified") else None)  # failed a check = hurt
-        if exr.get("ctx_mem"):  # a job part: the pool items it carried were in its prompt, so they were used (H17)
+        blocked = self.no_memory(r)  # the hub's record, never the body's own "split"
+        if blocked:  # held-out, select, practice, autoloop, tainted: memory and used are dropped (guard 4)
+            body = {k: v for k, v in body.items() if k not in ("memory", "used")}
+        elif exr.get("ctx_mem"):  # a job part: the pool items it carried were in its prompt, so they were used (H17)
             body = dict(body, used=list(dict.fromkeys(list(body.get("used") or []) + list(exr["ctx_mem"].values()))))
         if self.ctx and ("cached_tokens" in body or "new_prompt_tokens" in body):
             self.ctx.record_tokens(tid, int(body.get("cached_tokens") or 0), int(body.get("new_prompt_tokens") or 0))
-        if self.wm:  # into the shared pool (scrubbed again here: the deny list is laptop-only), then credit
+        if (not blocked and bool(exr.get("expect") or exr.get("hidden_tests")) and r["state"] not in
+                ("cancelled", "preempted") and not f("preempted") and not f("cancelled")
+                and str(f("status") or "") not in ("preempted", "memguard")
+                and self.switch("lesson_votes") == "on"):  # step 18: lesson.v2 importance from code-checked outcomes
+            import teacher2
+            teacher2.vote(self.db, self.lock, teacher2.sent_lessons(exr), bool(f("verified")), tid,
+                          split_of=self.split_of)
+        if self.wm and not blocked:  # into the shared pool (scrubbed again: the deny list is laptop-only), then credit
             # small models never write rules: a phone adds evidence only (verified fixes, patterns, findings;
             # sources and failures it saw); lessons come from the teacher or the laptop's rule book
             mem = [dict(m, ttype=r["type"], state="trial", source=w["id"]) for m in (body.get("memory") or [])
@@ -591,8 +831,20 @@ class AgentHub:
                 if mem:
                     self.wm.add(mem, origin=w["id"])
                 self.wm.credit(body.get("used") or [], won, fam)
+        if self.switch("scorecard_ts") == "on" and now - self._sc2_archived >= SC2_ARCHIVE_S:
+            self._sc2_archived = now  # picks move with results: a changed template set becomes a new version (3.9)
+            try:
+                self.sc2.archive(note="scorecard tick")
+            except Exception:
+                pass
         self._archive({"task": tid, "worker": w["id"], "type": r["type"], "model": r["model"],
                        "template": r["template"], **{k: v for k, v in body.items() if k != "task"}})
+        if self.switch("train_log") == "on":  # step 23: a train_record.v1 (never held-out, select, tainted, personal)
+            try:
+                import trainlog
+                trainlog.from_hub(self, w, r, body)
+            except Exception:
+                pass
         return {"stored": tid}
 
     def job(self, body: dict, personal=None, wait: bool = True, timeout: float = 600, poll: float = 1.0) -> dict:

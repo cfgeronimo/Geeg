@@ -109,7 +109,8 @@ class LauncherTest(unittest.TestCase):
         loader.exec_module(m)
         d = Path(tempfile.mkdtemp())
         with mock.patch.object(m, "ROOT", d), mock.patch.object(m, "CONF", d / "laptop.json"), \
-                mock.patch.dict(os.environ, {"GEEG_SWARM_HOST": "192.168.1.7"}):
+                mock.patch.dict(os.environ, {"GEEG_SWARM_HOST": "192.168.1.7"}), \
+                mock.patch.object(m, "host_here", lambda h: True):   # cf99b05: a host not on this machine falls back
             c1 = m.config()
             c2 = m.config()
         self.assertEqual(c1, c2)

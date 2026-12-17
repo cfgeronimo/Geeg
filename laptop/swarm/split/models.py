@@ -72,6 +72,9 @@ ROLES: dict[str, dict] = {
     "log_triage": {"model": "claude-haiku-5-5", "effort": None},
     "test_agent": {"model": "claude-opus-5-5", "effort": "medium"},        # the built-in testing agent's chat
     "test_agent_planner": {"model": "claude-fable-5-2", "effort": "medium"},   # its "plan the next batches" asks
+    # the rotating pool's reassess after each pool batch (split/taskpool.py): one short JSON call on a compact
+    # summary (ids and counts only), so the cheapest model at low effort (cfg 22:06Z: tokens as low as possible)
+    "pool_reassess": {"model": "claude-haiku-5-5", "effort": "low"},
 }
 
 SUBJECTS: tuple[str, ...] = tuple(MODELS)       # all eight have a subject profile

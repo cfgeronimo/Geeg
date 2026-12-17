@@ -36,6 +36,18 @@ devices, arm A (the phone) on devices, unless the "arm" setting says otherwise; 
 root/ladder.json; the report gets a "## Limits" table, and a plain "needs a bigger brain" line when the N30 model
 ("n30_model") tops out below "main_chat_needs" {area: level}.
 
+The command goals (settings "commands_run": true, off by default; docs/COMMANDS.md section 17): the inbox command
+{"cmd": "run", "set": "commands"}, or a steer that only says "run commands", makes the next batch a commands batch:
+every case of evalloop/bank/commands.jsonl in "commands_arms" (default "AB"), on the subject's API stand-in, never
+the phones. Code grades them first (splitarms.grade_why); the judge only gets what code cannot decide.
+
+The rotating pool (settings "rotating_pool": true, off by default; split/taskpool.py, docs/COMMANDS.md section 19):
+every batch then draws its requests from the day's seeded subset of the task-request pool (the bank's train cases
+plus generated made-up requests), case order and arm order shuffled by a logged seed, always on the API stand-ins
+(never the phones: the pool holds command goals too). Open steering reruns still go first. After the batch, code
+counts passes per area and level and one cheap call (role pool_reassess, Haiku 5.5) reassesses the pool for the next
+day; its tokens are in the report's "Tokens and $" section. Inbox {"cmd": "pool", "do": "today" | "reassess"}.
+
 Held-out cases (split/heldout.py: split or set heldout/final, a held_out flag, an id in <bank>/worker/heldout.ids or
 final.ids, or in evalloop's frozen heldout.json) are never drawn: not by normal batches (rotation, focus, planner and
 steered reruns, steered trials, planner inputs) and not by the ladder.
@@ -68,7 +80,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import devloop, devtasks, heldout, intake, ladder, models, phonereply, splitarms, splitlog, splitrun
+from . import devloop, devtasks, heldout, intake, ladder, models, phonereply, splitarms, splitlog, splitrun, taskpool
 
 TAG = devloop.TAG                       # "split-loop": every Claude call of the loop is metered under it
 PORT = 8775
@@ -78,7 +90,10 @@ MAX_TRIES = 2                           # a case that was started this often wit
 START_GRACE_S = 90.0      # a loop copy younger than this is starting up, never killed
 STALE_HEARTBEAT_S = 180                 # the watchdog restarts a playing loop whose heartbeat is older
 STALL_S = 1800                          # the heartbeat thread stops beating when the main loop made no progress
-YES_KINDS = ("model_swap", "locked_target", "merge_main", "download", "bank_add", "prompt_change", "other")
+# design step 1: library_add (a model or tool into the library), fine_tune (a training run), device_root (anything
+# needing root on a phone) are cfg's to decide too
+YES_KINDS = ("model_swap", "locked_target", "merge_main", "download", "bank_add", "prompt_change", "library_add",
+             "fine_tune", "device_root", "other")
 # cfg Dec 16 19:56Z: "Slow cheap runs, real limits later": one batch an hour during the bake-off (settings.json overrides).
 SETTINGS = {"cases_per_batch": 4, "arms": "ABCD", "sleep_s": 3600.0, "idle_s": 5.0, "budget_s": 300.0, "rpm": 9.0,
             "with_devices": False, "device_profile": "local_live_api_plan", "dry": False, "max_new_cases": 3,
@@ -89,7 +104,20 @@ SETTINGS = {"cases_per_batch": 4, "arms": "ABCD", "sleep_s": 3600.0, "idle_s": 5
             # every arm gets what a case takes for granted on the phone (split/casectx.py; a bug fix, so on)
             "case_context": True,
             # the limit ladder (design 6.6), a switch, off by default: when on, every batch is a ladder batch
-            "ladder": dict(ladder.DEFAULTS), "main_chat_needs": {}, "n30_model": None}
+            "ladder": dict(ladder.DEFAULTS), "main_chat_needs": {}, "n30_model": None,
+            # the command goals run (evalloop/bank/commands.jsonl): a switch, off by default. When on, the inbox
+            # command {"cmd": "run", "set": "commands"} (or a steer that says "run commands") makes the next batch
+            # run every command-goal case in commands_arms only (not split work), on API stand-ins, never the phones
+            "commands_run": False, "commands_arms": "AB",
+            # the rotating task-request pool (split/taskpool.py), a switch, off by default. When on, every batch
+            # that is not a commands or ladder batch draws from the day's subset of the pool, on API stand-ins only;
+            # pool_reassess_model false keeps the reassess code-only (no tokens at all)
+            "rotating_pool": False, "pool_day_size": 24, "pool_no_repeat_days": 7, "pool_max_new": 3,
+            "pool_reassess_model": True}
+COMMANDS_AREA = "commands"
+_RUN_COMMANDS = re.compile(r"^\W*(please\W+)?(run|test|start)?\W*(the\W+)?commands?(\W+(set|goals|tests?|now))*\W*$", re.I)
+_POOL_WORDS = re.compile(r"^\W*((show\W+)?(today'?s|todays)\W+pool|pool\W+today|reassess(\W+the)?\W+pool(\W+now)?|"
+                        r"reassess\W+now)\W*$", re.I)
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0          # CREATE_NO_WINDOW
 DETACHED = 0x00000008 if os.name == "nt" else 0           # DETACHED_PROCESS
 BREAKAWAY = 0x01000000 if os.name == "nt" else 0          # CREATE_BREAKAWAY_FROM_JOB
@@ -401,6 +429,30 @@ def add_steer(root, *, by: str = "app", focus=None, text: str = "", rerun=None, 
     return d
 
 
+def is_split_only(c: dict) -> bool:
+    """A command-goal case: only the commands batch runs it (API stand-ins, never the phones)."""
+    return bool(c.get("split_only")) or c.get("area") in devtasks.SPLIT_AREAS
+
+
+def batch_areas() -> tuple:
+    """The areas an ordinary batch plans, focuses and writes trial cases for: devtasks._areas() without the
+    split-only ones ("commands" runs only as its own batch, by the run command)."""
+    return tuple(a for a in devtasks._areas() if a not in devtasks.SPLIT_AREAS)
+
+
+def steer_is_commands(d: dict) -> bool:
+    """A steer that only asks for the command goals: focus ["commands"] and nothing else, or text such as "run
+    commands" / "commands" (the same word cfg would type in Discord)."""
+    focus = d.get("focus")
+    focus = [str(a).strip().lower() for a in (focus if isinstance(focus, (list, tuple)) else [focus] if focus else [])]
+    text = str(d.get("text") or "").strip()
+    if d.get("rerun") or d.get("trials"):
+        return False
+    if focus and focus != [COMMANDS_AREA]:
+        return False
+    return bool(_RUN_COMMANDS.match(text)) if text else focus == [COMMANDS_AREA]
+
+
 def steers(root) -> list[dict]:
     """Every steering note with its latest state ("used_by" set once a batch took it)."""
     out: dict = {}
@@ -591,7 +643,8 @@ Rules:
   data, no contact details.
 - subject_models: model ids from the subject list only, best first.
 - prompt_changes: proposals only (target file, the change, why); nothing is applied without cfg's yes.
-- needs_yes: anything only cfg may decide (kind one of model_swap, locked_target, merge_main, download, other).
+- needs_yes: anything only cfg may decide (kind one of model_swap, locked_target, merge_main, download,
+  library_add, fine_tune, device_root, other).
   Never ask to add cases to the bank: the loop asks that itself, with the real counts from the files.
 - notes: one short plain sentence.
 Reply with the JSON object only."""
@@ -603,9 +656,10 @@ not contain; keep them robust), and "tests" (Python asserts when the case asks f
 Never use real people, real contact details or anything personal. Reply with the JSON object only."""
 
 
-def code_plan(history: list[dict], areas, subjects, n_batches: int) -> dict:
-    """The plan without a model (no API, or the credit is out): weakest areas first, last batch's failures again,
-    the next subject in the rotation."""
+def code_plan(history: list[dict], areas, subjects, n_batches: int, case_ids=None) -> dict:
+    """The plan without a model (no API, or the credit is out): weakest areas first, last batch's failures again
+    (only ids in case_ids when given: a command-goal failure is never rerun in an ordinary batch), the next
+    subject in the rotation."""
     rates: dict = {}
     for h in history[-10:]:
         for a, s in (h.get("by_area") or {}).items():
@@ -614,7 +668,8 @@ def code_plan(history: list[dict], areas, subjects, n_batches: int) -> dict:
             t[1] += int(s.get("passes") or 0)
     ranked = sorted(areas, key=lambda a: ((rates[a][1] / rates[a][0]) if rates.get(a) and rates[a][0] else 0.5, a))
     last = history[-1] if history else {}
-    return {"focus_areas": [a for a in ranked[:2]], "rerun_case_ids": list(last.get("failed_cases") or [])[:3],
+    failed = [i for i in last.get("failed_cases") or [] if case_ids is None or i in case_ids]
+    return {"focus_areas": [a for a in ranked[:2]], "rerun_case_ids": failed[:3],
             "new_cases": [], "subject_models": [subjects[n_batches % len(subjects)]] if subjects else [],
             "prompt_changes": [], "needs_yes": [], "notes": "planned by rotation (no planner call)"}
 
@@ -649,6 +704,9 @@ def validate_plan(raw, *, areas, case_ids, subjects, max_new: int = 3, max_rerun
     for x in raw.get("new_cases") or []:
         if not isinstance(x, dict) or not str(x.get("idea") or "").strip():
             probs.append("a new case without an idea dropped")
+            continue
+        if x.get("area") in devtasks.SPLIT_AREAS:
+            probs.append("a new case for a split-only area dropped (command goals are written by hand)")
             continue
         area = x.get("area") if x.get("area") in areas else (focus[0] if focus else None)
         lvl = x.get("level") if x.get("level") in (4, 5) else 4
@@ -817,11 +875,13 @@ class AutoLoop:
         """Held-out ids from the ids files and the frozen heldout.json (split/heldout.py)."""
         return heldout.held_ids(self.bank, self.cfg.get("evalloop_root"))
 
-    def drawable(self, cases: list[dict] | None = None) -> tuple[list[dict], set[str]]:
-        """(the cases a batch may draw, every blocked id): held-out cases are never drawn."""
+    def drawable(self, cases: list[dict] | None = None, *, commands: bool = False) -> tuple[list[dict], set[str]]:
+        """(the cases a batch may draw, every blocked id): held-out cases are never drawn. Command-goal cases
+        (split_only, or an area in devtasks.SPLIT_AREAS) are drawn only by the commands batch (commands=True):
+        an ordinary batch may run on the live phones, and these cases have tools on (a call, a text, a film)."""
         cases = self.cases() if cases is None else cases
         blocked = heldout.blocked_ids(cases, self.held_ids())
-        return [c for c in cases if str(c.get("id")) not in blocked], blocked
+        return [c for c in cases if str(c.get("id")) not in blocked and (commands or not is_split_only(c))], blocked
 
     def ladder_cases(self) -> list[dict]:
         """The bank (and approved cases) plus <bank>/worker/ladder.jsonl when it is there; first id wins."""
@@ -938,11 +998,20 @@ class AutoLoop:
             self.dev_line(f"Split loop: paused (by {by}).")
         elif cmd == "status":
             self.dev_line(self.status_text())
+        elif cmd == "run":
+            return self.ask_run(str(d.get("set") or ""), by)
+        elif cmd == "steer" and self.cfg.get("rotating_pool") and not d.get("rerun") and \
+                _POOL_WORDS.match(str(d.get("text") or "").strip()):
+            return self.pool_command(str(d.get("text")), by)
+        elif cmd == "steer" and self.cfg.get("commands_run") and steer_is_commands(d):
+            return self.ask_run(COMMANDS_AREA, by, via="steer")
         elif cmd == "steer":
             st = add_steer(self.root, by=by, focus=d.get("focus"), text=str(d.get("text") or ""),
                            rerun=d.get("rerun"), trials=d.get("trials"), clock=self.clock)
             self.dev_line(f"Split loop: steering noted for the next batch (by {by})." if st else
                           "Split loop: an empty steering note was ignored.")
+        elif cmd == "pool":
+            return self.pool_command(str(d.get("do") or d.get("text") or "today"), by)
         elif cmd in ("yes", "no"):
             iid = str(d.get("id") or "")
             ok = self.yes.answer(iid, cmd == "yes", by)
@@ -951,6 +1020,128 @@ class AutoLoop:
             self.log("warn", "inbox_unknown", cmd=cmd[:20])
             return "unknown"
         return cmd
+
+    def ask_run(self, which: str, by: str, via: str = "run") -> str:
+        """{"cmd": "run", "set": "commands"}: the next batch runs every command-goal case (switch commands_run).
+        A stopped loop is played, so this one command starts it; a paused one stays paused (its reason stands)."""
+        which = which.strip().lower()
+        if which != COMMANDS_AREA:
+            self.log("warn", "run_unknown_set", set=which[:20] or "?")
+            self.dev_line(f"Split loop: there is no set {which[:20]!r} to run; the one set is \"commands\".")
+            return "unknown"
+        if not self.cfg.get("commands_run"):
+            self.log("info", "run_off", set=which)
+            self.dev_line("Split loop: the commands run is off. Set \"commands_run\": true in settings.json, "
+                          "restart the loop (it reads settings.json only when it starts), then send it again.")
+            return "off"
+        self.set_runtime(commands_pending={"by": by, "at": _iso(self.now()), "via": via})
+        n = len(self.command_cases())
+        if self.ctl.state()["state"] == "stopped":
+            self.ctl.play(by)
+        self.log("info", "run_commands", by=by, via=via, cases=n)
+        self.dev_line(f"Split loop: the next batch runs the command goals ({n} cases, arms "
+                      f"{self.commands_arms()}) (by {by}).")
+        return "run"
+
+    # ----- the rotating pool (rotating_pool) -----
+    def pool(self) -> taskpool.Pool:
+        cases, _ = self.drawable(commands=True)         # held-out never; command goals too (stand-ins only)
+        return taskpool.Pool(self.root / "pool", cases=cases, guard=heldout.Guard(self.bank, self.cfg.get("evalloop_root")),
+                             settings={"day_size": self.cfg.get("pool_day_size"),
+                                       "no_repeat_days": self.cfg.get("pool_no_repeat_days"),
+                                       "max_new": self.cfg.get("pool_max_new")}, clock=self.clock)
+
+    def pool_command(self, what: str, by: str) -> str:
+        if not self.cfg.get("rotating_pool"):
+            self.dev_line("Split loop: the rotating pool is off. Set \"rotating_pool\": true in settings.json and "
+                          "restart the loop.")
+            return "off"
+        w = what.strip().lower()
+        if "reassess" in w:
+            r = self.pool_reassess(batch=f"asked-by-{by}")
+            self.dev_line("Split loop: pool reassessed (" + taskpool.report_line(r).lstrip("- ") + ")")
+            return "pool"
+        self.dev_line(self.pool().today_text())
+        return "pool"
+
+    def pool_reassess(self, batch: str = "", last: dict | None = None, pool: taskpool.Pool | None = None) -> dict:
+        """One reassess of the pool: the pool_reassess role when the paid API is usable and pool_reassess_model is
+        on, else the code-only fallback. Metered under the loop's tag; a spent credit or a rate limit is handled
+        as everywhere else."""
+        pool = pool or self.pool()
+        ok, why = self.paid_ok()
+        use = bool(self.cfg.get("pool_reassess_model", True)) and ok
+        role = models.role("pool_reassess", self.roles_file) if use else None
+        r = pool.reassess(devloop.Meter(self.api) if use else None, role=role, tag=TAG, last=last, batch=batch)
+        if not use:
+            r["error"] = r.get("error") or ("model off in settings" if ok else why)
+        if r.get("error") == "BudgetExhausted":
+            self.on_credit_out("pool reassess")
+        elif r.get("error") == "RateLimited":
+            self.on_rate_limit("pool reassess")
+        self.log("info", "pool_reassess", batch=batch, how=r["how"], tokens_in=r["tokens_in"],
+                 tokens_out=r["tokens_out"], cost_usd=r["cost_usd"])
+        return r
+
+    def new_pool_batch(self) -> dict:
+        """The day's pool: k requests drawn by a logged seed (case order and each case's arm order shuffled), open
+        steering reruns first. Always the subject's API stand-in profile: the pool holds command goals."""
+        now = self.now()
+        history = self.history()
+        batch = "b" + time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
+        if (self.root / "batches" / batch).exists():
+            batch += f"-{len(history) + 1}"
+        k = int(self.cfg["cases_per_batch"])
+        arms = "".join(dict.fromkeys(a for a in str(self.cfg["arms"]).upper() if a in "ABCD")) or "ABCD"
+        cases, blocked = self.drawable()
+        by_id = {c["id"]: c for c in cases}
+        steered = open_steers(self.root)
+        probs: list[str] = []
+        plan, _ = self.apply_steering({"focus_areas": [], "rerun_case_ids": []}, steered, by_id, probs, blocked)
+        chosen: list[dict] = []
+        for i in plan.get("rerun_case_ids") or []:
+            if len(chosen) < max(1, k // 2) and i in by_id:
+                chosen.append({"case": by_id[i], "why": "rerun", "trial": False})
+        pool = self.pool()
+        draw = pool.draw(batch, k - len(chosen), arms, prefer=plan.get("focus_areas") or ())
+        for i in draw["ids"]:
+            c = pool.case(i)
+            if c is None or heldout.is_heldout(c, blocked):
+                probs.append(f"pool request {i} could not be drawn")
+                continue
+            chosen.append({"case": c, "why": f"pool {c.get('pool_area')}", "trial": False,
+                           "arm_order": draw["arm_orders"].get(i), "pool": i})
+        rot = models.rotation(self.roles_file)
+        subject = rot[len(history) % len(rot)]
+        profile = models.subject_profile(subject)
+        paid, paid_why = self.paid_ok()
+        cp = {"batch": batch, "status": "running", "started": _iso(now), "t0": round(now, 3),
+              "plan": {"focus_areas": plan.get("focus_areas") or [], "rerun_case_ids": plan.get("rerun_case_ids") or [],
+                       "new_cases": [], "subject_models": [subject], "prompt_changes": [], "needs_yes": []},
+              "planned_by": f"rotating pool (day {draw['day']}, batch seed {draw['batch_seed']})",
+              "plan_problems": probs, "subject": subject, "profile": profile, "standin_profile": profile,
+              "simulated": True, "devices": "rotating pool: never the phones", "arms": arms, "items": chosen,
+              "index": 0, "tries": {}, "rows": [], "free": not paid and "rate limit" not in str(paid_why),
+              "free_why": "" if paid else paid_why, "cost_usd": 0.0, "calls": 0, "tokens_in": 0, "tokens_out": 0,
+              "notes": [], "steered": [d["id"] for d in steered], "trial_file": None,
+              "pool": {k2: draw[k2] for k2 in ("day", "day_seed", "batch_seed", "ids", "arm_orders")}}
+        self.save(cp)
+        if steered:
+            mark_steers_used(self.root, [d["id"] for d in steered], batch, self.clock)
+        self.log("info", "batch_start", batch=batch, profile=profile, cases=len(chosen), trials=0,
+                 planned_by="pool", free=cp["free"])
+        self.dev_line(f"Split loop: pool batch {batch} started: {len(chosen)} requests on {profile}, arms shuffled "
+                      f"per case (day {draw['day']}).")
+        return cp
+
+    def commands_arms(self) -> str:
+        arms = "".join(a for a in str(self.cfg.get("commands_arms") or "AB").upper() if a in "ABCD")
+        return "".join(dict.fromkeys(arms)) or "AB"
+
+    def command_cases(self) -> list[dict]:
+        """Every drawable command-goal case (area "commands" with a command expect); held-out ones never."""
+        cases, _ = self.drawable(commands=True)
+        return [c for c in cases if c.get("area") == COMMANDS_AREA and phonereply.command_expect(c) is not None]
 
     def status_text(self) -> str:
         s = self.ctl.state()
@@ -1025,8 +1216,9 @@ class AutoLoop:
     # ----- 1. plan -----
     def planner_inputs(self, history: list[dict], cases: list[dict], blocked=()) -> dict:
         last = history[-1] if history else {}
-        blocked = set(blocked or ())
-        return {"areas": list(devtasks._areas()), "subjects": list(models.rotation(self.roles_file)),
+        ids = {c.get("id") for c in cases}
+        blocked = set(blocked or ()) | {i for i in last.get("failed_cases") or [] if i not in ids}
+        return {"areas": list(batch_areas()), "subjects": list(models.rotation(self.roles_file)),
                 "last_batch": {k: ([i for i in last.get(k) or [] if i not in blocked] if k == "failed_cases"
                                    else last.get(k)) for k in ("batch", "profile", "arms_pass", "by_area",
                                                                "failed_cases", "open", "errors", "trial_cases")}
@@ -1058,9 +1250,9 @@ class AutoLoop:
         return j if isinstance(j, dict) else None
 
     def plan_next(self, history: list[dict], cases: list[dict], meter, blocked=()) -> tuple[dict, str, list[str]]:
-        areas, subjects = list(devtasks._areas()), list(models.rotation(self.roles_file))
+        areas, subjects = list(batch_areas()), list(models.rotation(self.roles_file))
         ids = {c["id"] for c in cases}
-        fallback = code_plan(history, areas, subjects, len(history))
+        fallback = code_plan(history, areas, subjects, len(history), case_ids=ids)
         ok, why = self.paid_ok()
         if not ok or meter is None:
             return fallback, f"rotation ({why})", []
@@ -1113,6 +1305,9 @@ class AutoLoop:
         raws = (raw or {}).get("cases") if isinstance(raw, dict) else None
         for i, rc in enumerate(raws if isinstance(raws, list) else []):
             idea = ideas[min(i, len(ideas) - 1)]
+            if idea.get("area") in devtasks.SPLIT_AREAS:
+                probs.append("a command-goal trial idea dropped (only the commands batch runs those)")
+                continue
             c = devtasks._proposed_case(rc, idea["area"], "reasoning step", tags, (4, 5),
                                         proposed_by=f"{TAG} {batch}")
             if not c:
@@ -1170,7 +1365,7 @@ class AutoLoop:
         if not steered:
             return plan, []
         plan = dict(plan)
-        areas = set(devtasks._areas())
+        areas = set(batch_areas())
         focus = [a for d in steered for a in d.get("focus") or [] if a in areas]
         plan["focus_areas"] = list(dict.fromkeys(focus + list(plan.get("focus_areas") or [])))[:3]
         rerun = [i for d in steered for i in d.get("rerun") or [] if i in by_id]
@@ -1186,6 +1381,9 @@ class AutoLoop:
                 if heldout.is_heldout(c, blocked):
                     probs.append("a held-out steered trial case dropped")
                     continue
+                if is_split_only(c):
+                    probs.append("a command-goal steered trial case dropped (only the commands batch runs those)")
+                    continue
                 if devtasks.screen(c):
                     probs.append("a steered trial case failed the privacy screen")
                     continue
@@ -1196,8 +1394,12 @@ class AutoLoop:
         return plan, trials
 
     def new_batch(self) -> dict:
+        if self.cfg.get("commands_run") and self.runtime().get("commands_pending"):
+            return self.new_commands_batch()
         if ladder.settings(self.cfg)["on"]:
             return self.new_ladder_batch()
+        if self.cfg.get("rotating_pool"):
+            return self.new_pool_batch()
         now = self.now()
         history = self.history()
         batch = "b" + time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
@@ -1234,7 +1436,7 @@ class AutoLoop:
             if len(chosen) < k:
                 add(c, "rotation")
         for c in trials:
-            if not heldout.is_heldout(c, blocked):
+            if not heldout.is_heldout(c, blocked) and not is_split_only(c):
                 add(c, "trial")
         # the profile: live phones when allowed (every other batch), else the subject's API stand-in profile
         profs = self.config.get("profiles") or {}
@@ -1279,6 +1481,42 @@ class AutoLoop:
         self.dev_line(f"Split loop: batch {batch} started: {len(chosen)} cases ({len(trials)} trial) on {profile}"
                       f"{' (free Groq-only)' if free else ''}, arms {cp['arms']}; focus "
                       f"{', '.join(plan.get('focus_areas') or []) or 'rotation'}.")
+        return cp
+
+    # ----- 1a. the command goals (commands_run) -----
+    def new_commands_batch(self) -> dict:
+        """Every command-goal case in commands_arms (default A and B), no planner, no trial cases. Always the
+        subject's API stand-in profile, never the live phones: nothing here may start a film or send a text. The
+        rows are graded by code first (splitarms.grade_why); only what code cannot decide goes to the judge."""
+        now = self.now()
+        history = self.history()
+        batch = "b" + time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
+        if (self.root / "batches" / batch).exists():
+            batch += f"-{len(history) + 1}"
+        pend = self.runtime().get("commands_pending") or {}
+        cases = self.command_cases()
+        rot = models.rotation(self.roles_file)
+        subject = rot[len(history) % len(rot)]
+        profile = models.subject_profile(subject)
+        arms = self.commands_arms()
+        paid, paid_why = self.paid_ok()
+        probs = [] if cases else ["commands: no command-goal cases in the bank (evalloop/bank/commands.jsonl)"]
+        items = [{"case": c, "why": "commands", "trial": False} for c in cases]
+        cp = {"batch": batch, "status": "running", "started": _iso(now), "t0": round(now, 3),
+              "plan": {"focus_areas": [COMMANDS_AREA], "rerun_case_ids": [], "new_cases": [],
+                       "subject_models": [subject], "prompt_changes": [], "needs_yes": []},
+              "planned_by": f"commands (asked by {pend.get('by') or '?'})", "plan_problems": probs,
+              "subject": subject, "profile": profile, "standin_profile": profile, "simulated": True,
+              "devices": "commands run: never the phones", "arms": arms, "items": items, "index": 0, "tries": {},
+              "rows": [], "free": not paid and "rate limit" not in str(paid_why), "free_why": "" if paid else paid_why,
+              "cost_usd": 0.0, "calls": 0, "tokens_in": 0, "tokens_out": 0, "notes": [], "steered": [],
+              "trial_file": None, "commands": True}
+        self.save(cp)
+        self.set_runtime(commands_pending=None, commands_last=batch)
+        self.log("info", "batch_start", batch=batch, profile=profile, cases=len(items), trials=0,
+                 planned_by="commands", free=cp["free"])
+        self.dev_line(f"Split loop: commands batch {batch} started: {len(items)} command-goal cases on {profile}, "
+                      f"arms {arms}.")
         return cp
 
     # ----- 1b. the limit ladder (design 6.6) -----
@@ -1410,10 +1648,12 @@ class AutoLoop:
 
     def combo_for(self, cp: dict, it: dict) -> dict:
         if self.is_free(cp):
-            return devloop.combo(devloop.GROQ_ONLY_FROM, cp["arms"] if it.get("ladder") else "ABD", "autoloop",
-                                 groq_only=True)
+            return devloop.combo(devloop.GROQ_ONLY_FROM, cp["arms"] if it.get("ladder") or cp.get("commands")
+                                 else "ABD", "autoloop", groq_only=True)
         prof = it.get("profile") or cp["profile"]       # a ladder item carries its own model's profile
         arms = cp["arms"]
+        if cp.get("commands"):
+            return devloop.combo(cp["standin_profile"], arms, "autoloop")     # never the phones
         if prof == self.cfg["device_profile"] and not self.devices_ok()[0]:
             prof = it.get("standin_profile") or cp["standin_profile"]    # phones not allowed now: the API stand-in
             if it.get("ladder") and cp.get("ladder_arm_auto"):
@@ -1425,7 +1665,8 @@ class AutoLoop:
         return [{"run": f"{cp['batch']}-{i:03d}", "case": c.get("id"), "area": c.get("area"), "level": c.get("level"),
                  "arm": a, "pass": None, "grade": "error", "answer": "", "error": why[:300], "simulated": True,
                  "batch": cp["batch"], "trial": bool(it.get("trial")), "tags": ["route"]}
-                for a in ("ABD" if self.is_free(cp) and not it.get("ladder") else cp["arms"])]
+                for a in ("ABD" if self.is_free(cp) and not (it.get("ladder") or cp.get("commands"))
+                          else cp["arms"])]
 
     def run_case(self, cp: dict, i: int, it: dict, meter, cache: dict) -> list[dict]:
         combo = self.combo_for(cp, it)
@@ -1438,7 +1679,10 @@ class AutoLoop:
             raise NothingRuns(f"no adapters for {combo['label']}")
         tail = "-free" if combo.get("groq_only") else ""
         bdir = self.root / "batches" / cp["batch"]
-        rows = splitarms.run_arms([it["case"]], ads, run=f"{cp['batch']}-{i:03d}{tail}", arms=tuple(combo["arms"]),
+        arms = tuple(combo["arms"])
+        if it.get("arm_order"):                         # a pool item: its own shuffled arm order (logged seed)
+            arms = tuple([a for a in it["arm_order"] if a in arms] + [a for a in arms if a not in it["arm_order"]])
+        rows = splitarms.run_arms([it["case"]], ads, run=f"{cp['batch']}-{i:03d}{tail}", arms=arms,
                                   runs_dir=bdir / "rows", budget_s=float(self.cfg["budget_s"]),
                                   runner=self.runner(m), job_root=bdir / "jobs" / f"{i:03d}{tail}", log=None,
                                   case_context=bool(self.cfg.get("case_context", True)))
@@ -1706,6 +1950,12 @@ class AutoLoop:
             self.feed_ladder(cp)
         cp["trials"] = facts = self.trial_facts(cp)
         self.ask_bank_add(cp, facts)
+        if cp.get("pool") and "pool_reassess" not in cp:    # once, also across a crash resume
+            pool = self.pool()
+            ids = [it.get("pool") for it in cp["items"] if it.get("pool")]
+            last = pool.record(cp["rows"], ids, cp["batch"])
+            cp["pool_reassess"] = self.pool_reassess(cp["batch"], last, pool)
+            self.save(cp)
         end = self.now()
         cp["ended"] = _iso(end)
         text = self.report_text(cp, summ, prev)
@@ -1761,6 +2011,10 @@ class AutoLoop:
                                                                         if cp.get("free") else "") + f"; arms {cp['arms']}.",
              f"- Cases: {len(cp['items'])}: " + ", ".join(f"{it['case']['id']} ({it['why']})" for it in cp["items"]) + ".",
              f"- Focus: {', '.join(cp['plan'].get('focus_areas') or []) or 'rotation'}; planned by {cp.get('planned_by')}.",
+             *([f"- Pool: day {cp['pool']['day']}, day seed {cp['pool']['day_seed']}, batch seed "
+                f"{cp['pool']['batch_seed']}; arm orders " + ", ".join(f"{i} {o}" for i, o in
+                                                                       cp['pool']['arm_orders'].items()) + "."]
+               if cp.get("pool") else []),
              trial_line(cp.get("trials") or self.trial_facts(cp)),
              "", "## Results"]
         for a in ("A", "B", "C", "D"):
@@ -1809,6 +2063,8 @@ class AutoLoop:
               f"- Split loop in all: ${self.spent():.2f} (no cap of ours)" +
               (("; claudeapi ledger left: " + ", ".join(f"{k} ${float(v):.2f}" for k, v in sorted(rem.items())))
                if rem else "") + "."]
+        if cp.get("pool_reassess"):
+            L.append(taskpool.report_line(cp["pool_reassess"]))
         L += ["", "## Questions and decisions for you"]
         open_ = self.yes.open_items()
         L += [f"- {d['id']} ({d['kind'].replace('_', ' ')}): {d['what']}."

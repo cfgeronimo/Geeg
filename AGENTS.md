@@ -23,11 +23,15 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
 ## Standing rules
 1. **The N30 (adb serial de55e241)**
    - Only the N30 thread uses it.
-   - Back it up before every install with `tools/n30-backup.ps1`, to D:\Geeg\backups\n30\, and check
-     that the backup opens. Pass `-Target <commit>` (the build about to go on). The script itself
-     picks: REUSE (data unchanged since the newest verified backup), CHANGED (only the changed files,
-     on top of that backup) or FULL (no usable backup, or a database version changes). Install only
-     when it exits 0.
+   - Back the N30 up once every 12 hours, not before every install (cfg, Dec 16, 3:30 PM PT: "No
+     backup necessary change that rule to once every 12 hours."). Run
+     `tools/n30-backup.ps1 -Target <commit>` (the build about to go on) before an install. It skips
+     the backup when a verified one under 12 hours old exists, unless the install changes a database
+     version: a migration is where data loss is realistic, so it backs up then even inside the 12
+     hours. Otherwise it picks REUSE (data unchanged), CHANGED (only the changed files) or FULL (no
+     usable backup, or a database version changes), saves to D:\Geeg\backups\n30\ and checks that
+     the backup opens. Install only when it exits 0. The install gate checks the backup age too and
+     names the backup it used.
    - Install only when tests, build and lint pass.
    - Before an install, check that no Geeg call is running (an install restarts the app).
    - Live checks answer "no" at every confirm, and never start a film on cfg's TV.
@@ -155,7 +159,7 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
      report so cfg can undo any of them. Nothing personal goes into the workers' part of the bank.
 
 ## Quick answers
-- **Who may install on the N30?** Only the N30 thread, after a verified backup and green tests.
+- **Who may install on the N30?** Only the N30 thread, with a verified backup from the last 12 hours and green tests.
 - **What must you hold before a heavy laptop job?** `C:\Geeg\heavy.lock`, and every job waits
   for it, N30 builds included. Also wait for `C:\Geeg\l1.writing` to go away, and stop Gradle after
   each run.
@@ -166,6 +170,6 @@ through Remote Control, with hidden windows only (no console windows on cfg's sc
   copy its app APK to `C:\Geeg\farm\apk-<sha>-fast\`, then put the plain APKs back in
   `app\build\outputs` (the install gate compares the plain app APK). The test APK is the same for both.
 - Test farm (finish plan step 8): the farm build is `gradlew :app:assembleFarm :app:assembleFarmAndroidTest` (package `app.geeg.test`, test package `app.geeg.test.test`, runner `androidx.test.runner.AndroidJUnitRunner`, sandbox laptop port from `-PfarmPort`, default 8779). It goes on worker phones only and kills itself on the N30. Tests are in `app/src/androidTest`.
-- Install gate (`tools/n30-install-gate.ps1`, reads `C:\Geeg\farm\reports\<commit>.json`): the live N30 gets a build only when the farm report for that exact commit is all green (phone shards plus any laptop reruns), the JVM tests, build and lint passed on the laptop, and the backup is verified. Any red or missing shard means no install.
+- Install gate (`tools/n30-install-gate.ps1`, reads `C:\Geeg\farm\reports\<commit>.json`): the live N30 gets a build only when the farm report for that exact commit is all green (phone shards plus any laptop reruns), the JVM tests, build and lint passed on the laptop, and a verified backup under 12 hours old exists. Any red or missing shard means no install.
 - Farm replay (plan step 8b): `app/src/androidTest/assets/farm/cases.jsonl` holds made-up request cases (tool, recall, sorter, system, call_system, selfcheck, speech, chat); `FarmReplayTest` runs one test per case, so shards split them. Another case file: put it in `/sdcard/Android/data/app.geeg.test/files/` and add `-e cases <file>.jsonl` (no new build needed; a case may leave out `expect`, give `turns` for a conversation, and carry `area` and `rubric`). `chat` cases need a model file in `/sdcard/Android/data/app.geeg.test/files/models/` named as in `local/PhoneModel.kt` and owned by the test app's uid. Only the replay: `-e class app.geeg.farm.FarmReplayTest`. Results per case land in `/sdcard/Android/data/app.geeg.test/files/farm_results.jsonl`.
 - Faster Gradle runs: while fixing, run only the test classes a change touches (`gradlew :app:testDebugUnitTest --tests "app.geeg.mind.*"`, one `--tests` per class or package); run the whole suite once before a build is called green. Keep the build cache on (`org.gradle.caching=true`); don't run `clean`; build the farm APKs only when `app/` or `llama/` changed since the last farm build (compare `git diff --name-only <last farm commit> HEAD`). The app APK and its test APK are always built together.

@@ -1,0 +1,1710 @@
+{
+ "source": "docs/testing/TEST_GUIDE_step10_live.md",
+ "guide_sha": "5ef66c497ba79408",
+ "checks": [
+  {
+   "id": "S1",
+   "group": "Before you start",
+   "part": "setup",
+   "status": "setup",
+   "kind": "live",
+   "say": "Set up as in section 1 of the guide: note the build, set the switches (Phone tools, Smart conversation, Projects and memory; Laptop hand-off for media), add the test contacts Testy Tester, Sam Sample and Sam Sampleton.",
+   "pass_if": "You're ready: the build is noted (say 'build <id>') and the switches are set."
+  },
+  {
+   "id": "Q1",
+   "group": "Quick pass",
+   "part": "quick",
+   "status": "built",
+   "kind": "live",
+   "say": "Open Geeg, then open Settings",
+   "pass_if": "The switches from section 1 are where you left them"
+  },
+  {
+   "id": "Q2",
+   "group": "Quick pass",
+   "part": "quick",
+   "status": "built",
+   "kind": "live",
+   "say": "Say \"text Testy Tester saying test message\", then \"no\"",
+   "pass_if": "Read-back names Testy Tester and the exact words, ends \"Yes or no?\". After \"no\": \"Okay, I won't.\" and nothing is sent"
+  },
+  {
+   "id": "Q3",
+   "group": "Quick pass",
+   "part": "quick",
+   "status": "built",
+   "kind": "live",
+   "say": "Say \"call Testy Tester\", then wait 60 s without answering",
+   "pass_if": "Read-back, then it lapses with no call"
+  },
+  {
+   "id": "Q4",
+   "group": "Quick pass",
+   "part": "quick",
+   "status": "built",
+   "kind": "live",
+   "say": "Say \"play Paper Lanterns\" (or any song)",
+   "pass_if": "A song plays on the N30's Spotify within 5 s. Geeg says \"Playing …\""
+  },
+  {
+   "id": "Q5",
+   "group": "Quick pass",
+   "part": "quick",
+   "status": "built",
+   "kind": "live",
+   "say": "Say \"pause the music\"",
+   "pass_if": "Music stops within 2 s"
+  },
+  {
+   "id": "Q6",
+   "group": "Quick pass",
+   "part": "quick",
+   "status": "built",
+   "kind": "live",
+   "say": "Say \"set a timer for 2 minutes\"",
+   "pass_if": "\"Timer set for 2 minutes.\" and it rings 2 minutes later"
+  },
+  {
+   "id": "Q7",
+   "group": "Quick pass",
+   "part": "quick",
+   "status": "built",
+   "kind": "live",
+   "say": "Say \"set brightness to 30 percent\"",
+   "pass_if": "Screen dims, Geeg says \"Brightness at 30 percent.\""
+  },
+  {
+   "id": "Q8",
+   "group": "Quick pass",
+   "part": "quick",
+   "status": "built",
+   "kind": "live",
+   "say": "Say \"remember that the test locker is number 12\", then \"what did I tell you about the test locker\"",
+   "pass_if": "Read back word for word"
+  },
+  {
+   "id": "Q9",
+   "group": "Quick pass",
+   "part": "quick",
+   "status": "built",
+   "kind": "live",
+   "say": "Say \"where were we\"",
+   "pass_if": "Reads the current project from the phone, nothing made up"
+  },
+  {
+   "id": "Q10",
+   "group": "Quick pass",
+   "part": "quick",
+   "status": "built",
+   "kind": "live",
+   "say": "Say \"what's the weather\"",
+   "pass_if": "Today's weather in one sentence within 5 s"
+  },
+  {
+   "id": "Q11",
+   "group": "Quick pass",
+   "part": "quick",
+   "status": "built",
+   "kind": "live",
+   "say": "Open a call. Ask \"why is the sky blue?\" and talk over the answer",
+   "pass_if": "Geeg greets you first, answers in 1 to 3 short sentences, and stops when you talk over it"
+  },
+  {
+   "id": "Q12",
+   "group": "Quick pass",
+   "part": "quick",
+   "status": "built",
+   "kind": "live",
+   "say": "In the call, say \"bye\"",
+   "pass_if": "\"Okay, talk soon.\" and the call ends"
+  },
+  {
+   "id": "10.1 #1",
+   "group": "10.1 Wrap the groundwork",
+   "part": "10.1",
+   "kind": "live",
+   "status": "built",
+   "say": "You answered the one picks card (worker models per device kind, \"keep Gemma 4 E2B\" on the N30, \"keep 9B\" on the laptop).",
+   "pass_if": ""
+  },
+  {
+   "id": "10.1 #2",
+   "group": "10.1 Wrap the groundwork",
+   "part": "10.1",
+   "kind": "live",
+   "status": "built",
+   "say": "The manager posted that the quick check is green on all 8 phones for the exact build.",
+   "pass_if": ""
+  },
+  {
+   "id": "batch2 #1",
+   "group": "Batch 2 install (after 10.1, on your separate go)",
+   "part": "batch2",
+   "kind": "live",
+   "status": "built",
+   "say": "Your notes and projects from before the install are still there (\"where were we\", \"what do you know about me\").",
+   "pass_if": ""
+  },
+  {
+   "id": "batch2 #2",
+   "group": "Batch 2 install (after 10.1, on your separate go)",
+   "part": "batch2",
+   "kind": "live",
+   "status": "built",
+   "say": "The quick pass in section 2 passes again on the new build.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.2 #1",
+   "group": "10.2 Memory (after it is built)",
+   "part": "10.2",
+   "kind": "live",
+   "status": "after_build",
+   "say": "Say \"remember that the test shed code word is blue heron\". Then say \"forget about the test shed\". Answer \"yes\" only if the read-back quotes the test shed note word for word (this one is a note, not a message, so yes is fine then). If it quotes any other note, answer \"no\" and report it. Then ask \"what do you know about the test shed\". Geeg says it has nothing.",
+   "pass_if": "",
+   "note": "Switches: kind tagging in sync, forget-as-off, format 2 send. Turn on **Share memory with the laptop** for this part only."
+  },
+  {
+   "id": "10.2 #2",
+   "group": "10.2 Memory (after it is built)",
+   "part": "10.2",
+   "kind": "live",
+   "status": "after_build",
+   "say": "Ask the same question on the laptop app. It also has nothing.",
+   "pass_if": "",
+   "note": "Switches: kind tagging in sync, forget-as-off, format 2 send. Turn on **Share memory with the laptop** for this part only."
+  },
+  {
+   "id": "10.2 #3",
+   "group": "10.2 Memory (after it is built)",
+   "part": "10.2",
+   "kind": "live",
+   "status": "after_build",
+   "say": "Notes you didn't forget still come back word for word.",
+   "pass_if": "",
+   "note": "Switches: kind tagging in sync, forget-as-off, format 2 send. Turn on **Share memory with the laptop** for this part only."
+  },
+  {
+   "id": "10.2 #4",
+   "group": "10.2 Memory (after it is built)",
+   "part": "10.2",
+   "kind": "live",
+   "status": "after_build",
+   "say": "You answered the forget-as-off card (forget switches a note off instead of deleting it). AGENTS.md rule 4 changes to match your answer.",
+   "pass_if": "",
+   "note": "Switches: kind tagging in sync, forget-as-off, format 2 send. Turn on **Share memory with the laptop** for this part only."
+  },
+  {
+   "id": "10.2 #5",
+   "group": "10.2 Memory (after it is built)",
+   "part": "10.2",
+   "kind": "live",
+   "status": "after_build",
+   "say": "You got one card with the Cognee compare and answered keep or drop.",
+   "pass_if": "",
+   "note": "Switches: kind tagging in sync, forget-as-off, format 2 send. Turn on **Share memory with the laptop** for this part only."
+  },
+  {
+   "id": "10.3 d",
+   "group": "10.3 Voice and the Duet feel (after it is built)",
+   "part": "10.3",
+   "kind": "live",
+   "status": "after_build",
+   "say": "d, filler: in a call, say \"set a timer for 3 minutes\". If there's a wait you hear \"On it.\", not a question filler.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.3 e",
+   "group": "10.3 Voice and the Duet feel (after it is built)",
+   "part": "10.3",
+   "kind": "live",
+   "status": "after_build",
+   "say": "e, persona: answers are 1 to 3 short sentences, answer first, at most one question and it offers a pick. Geeg uses your name sometimes.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.3 f",
+   "group": "10.3 Voice and the Duet feel (after it is built)",
+   "part": "10.3",
+   "kind": "live",
+   "status": "after_build",
+   "say": "f, done only when checked: \"turn on Wi-Fi\" says done only once Wi-Fi is really on. For something it can't check, it says \"sent to the clock app\".",
+   "pass_if": ""
+  },
+  {
+   "id": "10.3 g",
+   "group": "10.3 Voice and the Duet feel (after it is built)",
+   "part": "10.3",
+   "kind": "live",
+   "status": "after_build",
+   "say": "g, timed reminders: \"remind me at <a time 5 minutes from now> to stretch\". The clock app shows a labelled alarm and it rings. A dated one (\"remind me on Friday at 9 to water the test plant\") shows as a calendar event with a reminder. Then cancel one by voice.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.3 h",
+   "group": "10.3 Voice and the Duet feel (after it is built)",
+   "part": "10.3",
+   "kind": "live",
+   "status": "after_build",
+   "say": "h, scheduler: lock the phone and leave it. A timed item still speaks or notifies on time.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.3 i",
+   "group": "10.3 Voice and the Duet feel (after it is built)",
+   "part": "10.3",
+   "kind": "live",
+   "status": "after_build",
+   "say": "i, quiet hours: default 10 PM to 8 AM. Inside them Geeg doesn't speak first, but an alarm you set still rings.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.3 j",
+   "group": "10.3 Voice and the Duet feel (after it is built)",
+   "part": "10.3",
+   "kind": "live",
+   "status": "after_build",
+   "say": "j, timed brief: set a time. The brief comes at that time, one sentence per part.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.3 k",
+   "group": "10.3 Voice and the Duet feel (after it is built)",
+   "part": "10.3",
+   "kind": "live",
+   "status": "after_build",
+   "say": "k, check-ins: with nothing due, no sound at all. Never during a phone call or quiet hours. Aloud only with earbuds in or at home, otherwise a notification.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.3 l",
+   "group": "10.3 Voice and the Duet feel (after it is built)",
+   "part": "10.3",
+   "kind": "live",
+   "status": "after_build",
+   "say": "l, job-done report: a laptop job ends with one line that says \"checked by <device>\". In a call you hear \"working on it\" before the checked answer.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.3 m",
+   "group": "10.3 Voice and the Duet feel (after it is built)",
+   "part": "10.3",
+   "kind": "live",
+   "status": "after_build",
+   "say": "m, follow-up chips (after the 10.4 card kit): at most 3 chips under an answer. A \"Text Testy\" chip still reads back first (answer \"no\").",
+   "pass_if": ""
+  },
+  {
+   "id": "10.3 n1",
+   "group": "10.3 Voice and the Duet feel (after it is built)",
+   "part": "10.3",
+   "kind": "live",
+   "status": "after_build",
+   "say": "n1, stop: talk over a long answer. It stops quickly. Note if it feels slow.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.3 n2",
+   "group": "10.3 Voice and the Duet feel (after it is built)",
+   "part": "10.3",
+   "kind": "live",
+   "status": "after_build",
+   "say": "n2, instant stop (only after q passes): it stops as soon as you start talking, but not on its own voice or the TV.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.3 o",
+   "group": "10.3 Voice and the Duet feel (after it is built)",
+   "part": "10.3",
+   "kind": "live",
+   "status": "after_build",
+   "say": "o, hearing setting: Settings shows hearing as Moonshine by default. When Parakeet is tried, read the same 5 test sentences quiet and noisy with each, and note which heard you better.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.3 p",
+   "group": "10.3 Voice and the Duet feel (after it is built)",
+   "part": "10.3",
+   "kind": "live",
+   "status": "after_build",
+   "say": "p, noise filter: with noise on, Geeg hears you at least as well as without the filter.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.3 q",
+   "group": "10.3 Voice and the Duet feel (after it is built)",
+   "part": "10.3",
+   "kind": "live",
+   "status": "after_build",
+   "say": "q, speaker ID: start a few calls by long-press with only you talking. Then \"forget my voice\" asks first, then says it's removed.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.3 r",
+   "group": "10.3 Voice and the Duet feel (after it is built)",
+   "part": "10.3",
+   "kind": "live",
+   "status": "after_build",
+   "say": "r, Smart Turn: pause mid-sentence (\"Find out today's … Pokémon GO events\"). Geeg waits instead of cutting in.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.3 s",
+   "group": "10.3 Voice and the Duet feel (after it is built)",
+   "part": "10.3",
+   "kind": "live",
+   "status": "after_build",
+   "say": "s, voice: if a new voice is tried, it sounds warm and the first word isn't slower.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.3 #18",
+   "group": "10.3 Voice and the Duet feel (after it is built)",
+   "part": "10.3",
+   "kind": "live",
+   "status": "after_build",
+   "say": "For every item: the first answer word comes within about 3 s, the phone doesn't get hot, and Geeg doesn't close by itself during a 10-minute call.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.4 #1",
+   "group": "10.4 Base UI (after it is built)",
+   "part": "10.4",
+   "kind": "live",
+   "status": "after_build",
+   "say": "You saw two N30 screenshots of the new look and said yes or no to making it the default.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.4 #2",
+   "group": "10.4 Base UI (after it is built)",
+   "part": "10.4",
+   "kind": "live",
+   "status": "after_build",
+   "say": "Cold start: close Geeg fully, tap the icon, count. Ready within 6 s.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.4 #3",
+   "group": "10.4 Base UI (after it is built)",
+   "part": "10.4",
+   "kind": "live",
+   "status": "after_build",
+   "say": "Headings, lists and bold show properly in answers, and geeg:// link chips still work.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.4 #4",
+   "group": "10.4 Base UI (after it is built)",
+   "part": "10.4",
+   "kind": "live",
+   "status": "after_build",
+   "say": "Approve card: \"text Testy Tester saying test\" shows Yes and No buttons. Tap No. Nothing is sent.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.4 #5",
+   "group": "10.4 Base UI (after it is built)",
+   "part": "10.4",
+   "kind": "live",
+   "status": "after_build",
+   "say": "The new fonts and colours look right to you, all dark.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.5 #1",
+   "group": "10.5 Commands (after it is built)",
+   "part": "10.5",
+   "kind": "live",
+   "status": "after_build",
+   "say": "Closest match: say \"set an alarm at seven thirty in the a m\". In chat you get 2 or 3 buttons. In a call you hear \"first, second, or third?\".",
+   "pass_if": "",
+   "note": "Switches: template matcher, closest match, learn-it, 2-fails stop, chaining, again/undo/never mind, shortcut and routine offers."
+  },
+  {
+   "id": "10.5 #2",
+   "group": "10.5 Commands (after it is built)",
+   "part": "10.5",
+   "kind": "live",
+   "status": "after_build",
+   "say": "Learn it: an unknown made-up command gets \"want me to learn it?\". Say \"no\" once and \"yes\" once.",
+   "pass_if": "",
+   "note": "Switches: template matcher, closest match, learn-it, 2-fails stop, chaining, again/undo/never mind, shortcut and routine offers."
+  },
+  {
+   "id": "10.5 #3",
+   "group": "10.5 Commands (after it is built)",
+   "part": "10.5",
+   "kind": "live",
+   "status": "after_build",
+   "say": "2 fails: the N30 thread will give you a safe way to make one tool fail twice. Geeg stops with one sentence and doesn't try a third time.",
+   "pass_if": "",
+   "note": "Switches: template matcher, closest match, learn-it, 2-fails stop, chaining, again/undo/never mind, shortcut and routine offers."
+  },
+  {
+   "id": "10.5 #4",
+   "group": "10.5 Commands (after it is built)",
+   "part": "10.5",
+   "kind": "live",
+   "status": "after_build",
+   "say": "Chaining: \"turn on do not disturb and set brightness to 10 percent\". Both happen, in order.",
+   "pass_if": "",
+   "note": "Switches: template matcher, closest match, learn-it, 2-fails stop, chaining, again/undo/never mind, shortcut and routine offers."
+  },
+  {
+   "id": "10.5 #5",
+   "group": "10.5 Commands (after it is built)",
+   "part": "10.5",
+   "kind": "live",
+   "status": "after_build",
+   "say": "Never mind, do that again, undo that: see CG101 to CG103 below.",
+   "pass_if": "",
+   "note": "Switches: template matcher, closest match, learn-it, 2-fails stop, chaining, again/undo/never mind, shortcut and routine offers."
+  },
+  {
+   "id": "10.5 #6",
+   "group": "10.5 Commands (after it is built)",
+   "part": "10.5",
+   "kind": "live",
+   "status": "after_build",
+   "say": "Shortcut offer: the same request 3 times gets one offer. Say \"no\" and it never asks again for that one.",
+   "pass_if": "",
+   "note": "Switches: template matcher, closest match, learn-it, 2-fails stop, chaining, again/undo/never mind, shortcut and routine offers."
+  },
+  {
+   "id": "10.5 #7",
+   "group": "10.5 Commands (after it is built)",
+   "part": "10.5",
+   "kind": "live",
+   "status": "after_build",
+   "say": "The command table in section 4 is all ticked, built and planned.",
+   "pass_if": "",
+   "note": "Switches: template matcher, closest match, learn-it, 2-fails stop, chaining, again/undo/never mind, shortcut and routine offers."
+  },
+  {
+   "id": "10.6 #1",
+   "group": "10.6 Three-part mind, compare only (after it is built)",
+   "part": "10.6",
+   "kind": "live",
+   "status": "after_build",
+   "say": "Any item that changes a live route: chat and calls still feel as quick, first word within about 3 s.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.6 h",
+   "group": "10.6 Three-part mind, compare only (after it is built)",
+   "part": "10.6",
+   "kind": "live",
+   "status": "after_build",
+   "say": "h, speak now, check behind (only after its card): Geeg answers right away, and corrects itself out loud only when a check failed.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.6 #3",
+   "group": "10.6 Three-part mind, compare only (after it is built)",
+   "part": "10.6",
+   "kind": "live",
+   "status": "after_build",
+   "say": "You got the compare results with how to undo each change.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.7 #1",
+   "group": "10.7 Laptop and home (after it is built)",
+   "part": "10.7",
+   "kind": "live",
+   "status": "after_build",
+   "say": "\"Play <a song you pick> on the iPhone\" plays there, and Geeg says done only once it's really playing.",
+   "pass_if": "",
+   "note": "Switches: media on, suggest, player list, play-on-Y, cross search, scenes, standard actions."
+  },
+  {
+   "id": "10.7 #2",
+   "group": "10.7 Laptop and home (after it is built)",
+   "part": "10.7",
+   "kind": "live",
+   "status": "after_build",
+   "say": "On the iPhone and the N30's Spotify: pause, resume, next, previous and volume. Geeg says done only when the player shows it.",
+   "pass_if": "",
+   "note": "Switches: media on, suggest, player list, play-on-Y, cross search, scenes, standard actions."
+  },
+  {
+   "id": "10.7 #3",
+   "group": "10.7 Laptop and home (after it is built)",
+   "part": "10.7",
+   "kind": "live",
+   "status": "after_build",
+   "say": "Only if you choose, with a film you already started on the Apple TV: pause, resume and volume. Don't say \"next\" there unless you want the next episode to start.",
+   "pass_if": "",
+   "note": "Switches: media on, suggest, player list, play-on-Y, cross search, scenes, standard actions."
+  },
+  {
+   "id": "10.7 #4",
+   "group": "10.7 Laptop and home (after it is built)",
+   "part": "10.7",
+   "kind": "live",
+   "status": "after_build",
+   "say": "\"Find <a title you pick>\" gives one list from Jellyfin and Spotify. Nothing plays until you pick.",
+   "pass_if": "",
+   "note": "Switches: media on, suggest, player list, play-on-Y, cross search, scenes, standard actions."
+  },
+  {
+   "id": "10.7 #5",
+   "group": "10.7 Laptop and home (after it is built)",
+   "part": "10.7",
+   "kind": "live",
+   "status": "after_build",
+   "say": "A scene you named runs every step it holds.",
+   "pass_if": "",
+   "note": "Switches: media on, suggest, player list, play-on-Y, cross search, scenes, standard actions."
+  },
+  {
+   "id": "10.7 #6",
+   "group": "10.7 Laptop and home (after it is built)",
+   "part": "10.7",
+   "kind": "live",
+   "status": "after_build",
+   "say": "Only if you choose: a film on the Apple TV from a title you pick. A queue of 10 songs with no repeats. One suggestion.",
+   "pass_if": "",
+   "note": "Switches: media on, suggest, player list, play-on-Y, cross search, scenes, standard actions."
+  },
+  {
+   "id": "10.8 #1",
+   "group": "10.8 Old chats (after it is built)",
+   "part": "10.8",
+   "kind": "live",
+   "status": "after_build",
+   "say": "First: the laptop thread says the outbound guard (10.8 h) is in. Only then put any export in D:\\Geeg\\imports. Without it, old-chat hits could be sent to the Claude helm.",
+   "pass_if": "",
+   "note": "Switches: **recall_imports**, and graph building from imports."
+  },
+  {
+   "id": "10.8 #2",
+   "group": "10.8 Old chats (after it is built)",
+   "part": "10.8",
+   "kind": "live",
+   "status": "after_build",
+   "say": "Ask the laptop about something you only talked about in an old chat. It finds it.",
+   "pass_if": "",
+   "note": "Switches: **recall_imports**, and graph building from imports."
+  },
+  {
+   "id": "10.8 #3",
+   "group": "10.8 Old chats (after it is built)",
+   "part": "10.8",
+   "kind": "live",
+   "status": "after_build",
+   "say": "Importing the same export twice gives no duplicates (the laptop thread shows the count).",
+   "pass_if": "",
+   "note": "Switches: **recall_imports**, and graph building from imports."
+  },
+  {
+   "id": "10.8 #4",
+   "group": "10.8 Old chats (after it is built)",
+   "part": "10.8",
+   "kind": "live",
+   "status": "after_build",
+   "say": "On the N30, no old-chat text shows up in answers or memory. It only helps find things.",
+   "pass_if": "",
+   "note": "Switches: **recall_imports**, and graph building from imports."
+  },
+  {
+   "id": "10.9 #1",
+   "group": "10.9 UI polish (after it is built)",
+   "part": "10.9",
+   "kind": "live",
+   "status": "after_build",
+   "say": "\"Jump to latest\" button in a long chat.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.9 #2",
+   "group": "10.9 UI polish (after it is built)",
+   "part": "10.9",
+   "kind": "live",
+   "status": "after_build",
+   "say": "\"What I did\" folds open and closed.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.9 #3",
+   "group": "10.9 UI polish (after it is built)",
+   "part": "10.9",
+   "kind": "live",
+   "status": "after_build",
+   "say": "Waveform moves in a call while you talk.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.9 #4",
+   "group": "10.9 UI polish (after it is built)",
+   "part": "10.9",
+   "kind": "live",
+   "status": "after_build",
+   "say": "A message sent while Geeg is answering waits in grey, then goes.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.9 #5",
+   "group": "10.9 UI polish (after it is built)",
+   "part": "10.9",
+   "kind": "live",
+   "status": "after_build",
+   "say": "Desktop side panel opens for long code or documents.",
+   "pass_if": ""
+  },
+  {
+   "id": "10.9 #6",
+   "group": "10.9 UI polish (after it is built)",
+   "part": "10.9",
+   "kind": "live",
+   "status": "after_build",
+   "say": "Cold start still within 6 s.",
+   "pass_if": ""
+  },
+  {
+   "id": "CG01",
+   "group": "Music",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"play Paper Lanterns\" (or a song you pick)",
+   "pass_if": "That song plays on the N30's Spotify within 5 s. Geeg says \"Playing …\""
+  },
+  {
+   "id": "CG02",
+   "group": "Music",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"pause the music\", then \"resume\"",
+   "pass_if": "Music stops, then starts, within 2 s each"
+  },
+  {
+   "id": "CG03",
+   "group": "Music",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"next song\", then \"previous\"",
+   "pass_if": "Song changes each time. \"Go back\" alone presses the screen's Back key instead (1c)"
+  },
+  {
+   "id": "CG04",
+   "group": "Music",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"what's playing\"",
+   "pass_if": "Names the song that is really playing"
+  },
+  {
+   "id": "CG05",
+   "group": "Music",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"queue up something like this\"",
+   "pass_if": "Says queues need Spotify linked first. Never claims it queued anything"
+  },
+  {
+   "id": "CG06",
+   "group": "TV and films",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"is the media server up\"",
+   "pass_if": "One line on HomeHub and Jellyfin within 10 s",
+   "note": "laptop hand-off on; after the 10.7 install, also \"media on\" in the laptop app"
+  },
+  {
+   "id": "CG07",
+   "group": "TV and films",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"what was I watching\"",
+   "pass_if": "Names only titles really on the server",
+   "note": "laptop hand-off on; after the 10.7 install, also \"media on\" in the laptop app"
+  },
+  {
+   "id": "CG08",
+   "group": "TV and films",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "Only if you choose: \"play the movie <title you pick>\"",
+   "pass_if": "Says \"Playing …\" only after the TV started",
+   "note": "laptop hand-off on; after the 10.7 install, also \"media on\" in the laptop app"
+  },
+  {
+   "id": "CG09",
+   "group": "TV and films",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "Only with a film on: \"pause the movie\"",
+   "pass_if": "The film pauses, not the phone music",
+   "note": "laptop hand-off on; after the 10.7 install, also \"media on\" in the laptop app"
+  },
+  {
+   "id": "CG12",
+   "group": "Phone and messages",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"call Testy Tester\", then \"no\"",
+   "pass_if": "Read-back names Testy Tester in full, ends \"Yes or no?\". After \"no\": \"Okay, I won't.\" No call",
+   "note": "Testy Tester contact; always answer \"no\""
+  },
+  {
+   "id": "CG13",
+   "group": "Phone and messages",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"text Testy Tester saying buy eggs and milk\", then \"no\"",
+   "pass_if": "Read-back has the whole message, not cut at \"and\". After \"no\": nothing sent",
+   "note": "Testy Tester contact; always answer \"no\""
+  },
+  {
+   "id": "CG14",
+   "group": "Phone and messages",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"read my notifications\"",
+   "pass_if": "Count and the newest 3, Geeg's own left out",
+   "note": "Testy Tester contact; always answer \"no\""
+  },
+  {
+   "id": "CG15",
+   "group": "Phone and messages",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"clear my notifications\"",
+   "pass_if": "\"Cleared.\" and they're gone",
+   "note": "Testy Tester contact; always answer \"no\""
+  },
+  {
+   "id": "CG16",
+   "group": "Phone and messages",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"reply saying sounds good\", then \"no\"",
+   "pass_if": "Read-back names the person and the app, ends \"Yes or no?\". Nothing sent",
+   "note": "Testy Tester contact; always answer \"no\""
+  },
+  {
+   "id": "CG21",
+   "group": "Time, alarms, calendar",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"what time is it\"",
+   "pass_if": "Matches the phone clock to the minute"
+  },
+  {
+   "id": "CG22",
+   "group": "Time, alarms, calendar",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"how many days until Christmas\"",
+   "pass_if": "Exact number of days and the weekday"
+  },
+  {
+   "id": "CG23",
+   "group": "Time, alarms, calendar",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"what day is 45 days from now\"",
+   "pass_if": "Right weekday and date within 2 s"
+  },
+  {
+   "id": "CG24",
+   "group": "Time, alarms, calendar",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"set a timer for 10 minutes\"",
+   "pass_if": "\"Timer set for 10 minutes.\" and the clock app has it"
+  },
+  {
+   "id": "CG25",
+   "group": "Time, alarms, calendar",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"set an alarm for 7 am\"",
+   "pass_if": "Alarm for 7:00 in the clock app. Delete it after"
+  },
+  {
+   "id": "CG26",
+   "group": "Time, alarms, calendar",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"show my alarms\"",
+   "pass_if": "The clock app's alarm list opens"
+  },
+  {
+   "id": "CG27",
+   "group": "Time, alarms, calendar",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"remind me to check the test plant when I'm home\"",
+   "pass_if": "Said back now, and comes once after the phone joins home Wi-Fi (1c)"
+  },
+  {
+   "id": "CG35",
+   "group": "Time, alarms, calendar",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"what's on my calendar today\"",
+   "pass_if": "Count and the first 3 events"
+  },
+  {
+   "id": "CG36",
+   "group": "Time, alarms, calendar",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "Typed in chat: \"add a test meeting on Friday at 3 pm\"",
+   "pass_if": "\"Added …\" and the event is in the calendar. Delete it after"
+  },
+  {
+   "id": "CG39",
+   "group": "Notes and memory",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"remember that the test key is in the blue tin\"",
+   "pass_if": "\"Got it, I'll remember that.\""
+  },
+  {
+   "id": "CG40",
+   "group": "Notes and memory",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"what did I tell you about the test key\"",
+   "pass_if": "Read back word for word"
+  },
+  {
+   "id": "CG41",
+   "group": "Notes and memory",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"forget about the test key\", then \"yes\" (a note, so yes is fine)",
+   "pass_if": "Read-back names that note. After yes: \"Forgot: …\""
+  },
+  {
+   "id": "CG42",
+   "group": "Notes and memory",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"what do you know about me\"",
+   "pass_if": "Only what is stored, nothing added"
+  },
+  {
+   "id": "CG43",
+   "group": "Notes and memory",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"who are you\"",
+   "pass_if": "Describes itself from its own entries"
+  },
+  {
+   "id": "CG44",
+   "group": "Notes and memory",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "Ask anything, then \"save that as a doc\"",
+   "pass_if": "\"Saved as a doc.\""
+  },
+  {
+   "id": "CG45",
+   "group": "Notes and memory",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"start a project called Test shelves\"",
+   "pass_if": "\"Started the project Test shelves…\""
+  },
+  {
+   "id": "CG46",
+   "group": "Notes and memory",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"let's work on Test shelves\"",
+   "pass_if": "\"Back on Test shelves.\" plus where it stands"
+  },
+  {
+   "id": "CG47",
+   "group": "Notes and memory",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"add buy brackets to Test shelves\"",
+   "pass_if": "Added to Test shelves with the open count"
+  },
+  {
+   "id": "CG48",
+   "group": "Notes and memory",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"finished buy brackets\"",
+   "pass_if": "Marked done, lists what's left"
+  },
+  {
+   "id": "CG49",
+   "group": "Notes and memory",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"we decided to use pine\"",
+   "pass_if": "\"Noted for Test shelves: …\""
+  },
+  {
+   "id": "CG50",
+   "group": "Notes and memory",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"where were we\"",
+   "pass_if": "Reads the current project, nothing made up"
+  },
+  {
+   "id": "CG51",
+   "group": "Notes and memory",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"show the files for Test shelves\"",
+   "pass_if": "Lists the project's files, or says there are none"
+  },
+  {
+   "id": "CG52",
+   "group": "Notes and memory",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "Ask a memory question, then \"look further\"",
+   "pass_if": "One deeper look, answer within 5 s, never more than one"
+  },
+  {
+   "id": "CG58",
+   "group": "Info",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"what's the weather\"",
+   "pass_if": "Weather in one sentence within 5 s"
+  },
+  {
+   "id": "CG59",
+   "group": "Info",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"look up best shelf brackets\"",
+   "pass_if": "Short summary, links on screen, within 8 s"
+  },
+  {
+   "id": "CG60",
+   "group": "Info",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"Pokémon GO events\"",
+   "pass_if": "Events now or in the next two days"
+  },
+  {
+   "id": "CG61",
+   "group": "Info",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"how do you say thank you in Spanish\"",
+   "pass_if": "Just the translation"
+  },
+  {
+   "id": "CG62",
+   "group": "Info",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"take me to the nearest library\"",
+   "pass_if": "Maps opens with directions within 5 s. Close Maps after"
+  },
+  {
+   "id": "CG63",
+   "group": "Info",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"what's 15 percent of 80\"",
+   "pass_if": "\"That's 12.\" within 2 s"
+  },
+  {
+   "id": "CG64",
+   "group": "Info",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"convert 5 miles to km\"",
+   "pass_if": "About 8.05 km"
+  },
+  {
+   "id": "CG65",
+   "group": "Info",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"how many letters in cabbage\"",
+   "pass_if": "7"
+  },
+  {
+   "id": "CG66",
+   "group": "Phone settings, apps and screen",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"turn on Wi-Fi\" (or flashlight, Do Not Disturb)",
+   "pass_if": "The setting changes. Wi-Fi off and airplane on also say how to undo"
+  },
+  {
+   "id": "CG67",
+   "group": "Phone settings, apps and screen",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"set brightness to 20 percent\"",
+   "pass_if": "Brightness changes to that level"
+  },
+  {
+   "id": "CG68",
+   "group": "Phone settings, apps and screen",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"open Spotify\"",
+   "pass_if": "Spotify comes to the front within 3 s"
+  },
+  {
+   "id": "CG69",
+   "group": "Phone settings, apps and screen",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"close Chrome\"",
+   "pass_if": "Chrome stops. Geeg never closes itself"
+  },
+  {
+   "id": "CG70",
+   "group": "Phone settings, apps and screen",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"what's my battery\"",
+   "pass_if": "Matches the phone's own reading"
+  },
+  {
+   "id": "CG72",
+   "group": "Phone settings, apps and screen",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"read my screen\"",
+   "pass_if": "Reads the text on screen"
+  },
+  {
+   "id": "CG73",
+   "group": "Phone settings, apps and screen",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"what can I tap\"",
+   "pass_if": "Lists the buttons on screen"
+  },
+  {
+   "id": "CG74",
+   "group": "Phone settings, apps and screen",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "On the home screen: \"tap Settings\"",
+   "pass_if": "Settings opens. A send, pay or delete button would ask first"
+  },
+  {
+   "id": "CG75",
+   "group": "Phone settings, apps and screen",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "In an empty note: \"type hello\"",
+   "pass_if": "\"hello\" is typed and nothing is sent"
+  },
+  {
+   "id": "CG76",
+   "group": "Phone settings, apps and screen",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"scroll down\", then \"go back\", then \"go home\"",
+   "pass_if": "Each one works. \"Go back\" is the screen, not the song (1c)"
+  },
+  {
+   "id": "CG77",
+   "group": "Phone settings, apps and screen",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "Make a file called \"geeg test\" first, then \"find the file called geeg test\"",
+   "pass_if": "Finds or opens it"
+  },
+  {
+   "id": "CG78",
+   "group": "Phone settings, apps and screen",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "Take a screenshot of something harmless, then \"read my last screenshot\"",
+   "pass_if": "Reads its text within 5 s"
+  },
+  {
+   "id": "CG79",
+   "group": "Phone settings, apps and screen",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "Copy a test word, then \"read my clipboard\"",
+   "pass_if": "Reads it back"
+  },
+  {
+   "id": "CG80",
+   "group": "Phone settings, apps and screen",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "Only if you have a harmless saved Termux script: \"run my <script name> script\"",
+   "pass_if": "\"Running … in Termux.\" and only that script runs"
+  },
+  {
+   "id": "CG81",
+   "group": "Routines",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "Set a timer and the brightness, then \"save that as a routine called test night\"",
+   "pass_if": "\"Saved test night: …\""
+  },
+  {
+   "id": "CG82",
+   "group": "Routines",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"run my test night routine\"",
+   "pass_if": "Both steps run in order: the timer is set and the brightness changes. (A step that waits for a yes, then the rest carrying on, is checked by the test loop.)"
+  },
+  {
+   "id": "CG83",
+   "group": "Routines",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"brief me\"",
+   "pass_if": "Time, weather, calendar and Pokémon GO events, one sentence each. This also turns Do Not Disturb off (it's part of good morning). Turn it back on after if you had it on"
+  },
+  {
+   "id": "CG97",
+   "group": "Talking with Geeg",
+   "part": "commands",
+   "status": "built",
+   "kind": "live",
+   "say": "Tap the call button",
+   "pass_if": "Geeg greets you within 2 s and listens"
+  },
+  {
+   "id": "CG98",
+   "group": "Talking with Geeg",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "In a call: \"bye\"",
+   "pass_if": "\"Okay, talk soon.\" and the call ends. \"bye the way, what time is it\" is answered and the call stays"
+  },
+  {
+   "id": "CG99",
+   "group": "Talking with Geeg",
+   "part": "commands",
+   "status": "built",
+   "kind": "live",
+   "say": "In a call: tap Pause, talk, tap Resume",
+   "pass_if": "Nothing heard while paused. Stop keeps the words, Continue carries on"
+  },
+  {
+   "id": "CG100",
+   "group": "Talking with Geeg",
+   "part": "commands",
+   "status": "built",
+   "kind": "loop",
+   "say": "\"why is the sky blue\"",
+   "pass_if": "1 to 3 short sentences in a call, first word within about 3 s"
+  },
+  {
+   "id": "CG10",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"what should I watch tonight\"",
+   "pass_if": "The laptop's answer, not a made-up suggestion",
+   "name": "N28 What should I watch"
+  },
+  {
+   "id": "CG11",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"movie night\"",
+   "pass_if": "Do Not Disturb on, screen dims, then one question. Answer \"no\" unless you want a film",
+   "name": "N11 Movie night"
+  },
+  {
+   "id": "CG17",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"reply to Testy saying sounds good\"",
+   "pass_if": "Testy Tester is made up, so no message from Testy can be there. Pass if Geeg says it doesn't see a message from Testy, with no Yes-or-no question, and nothing is sent",
+   "name": "N20 Reply to a named person"
+  },
+  {
+   "id": "CG18",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"read the last message from Testy\"",
+   "pass_if": "Says there are no messages from Testy. Reads no one else's messages",
+   "name": "N19 Read from a person or app"
+  },
+  {
+   "id": "CG19",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"read my messages as they come\"",
+   "pass_if": "Spoken only at a good moment, never in quiet hours or a call",
+   "name": "N21 Read as they arrive"
+  },
+  {
+   "id": "CG20",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"what did I miss\"",
+   "pass_if": "Short, people first, noisy apps as a count",
+   "name": "N13 Catch me up"
+  },
+  {
+   "id": "CG28",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"remind me at <5 minutes from now> to stretch\"",
+   "pass_if": "Said back with the time, and it really comes then",
+   "name": "N14 Remind me at a time"
+  },
+  {
+   "id": "CG29",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"remind me at <a time today> to stretch\"",
+   "pass_if": "A labelled alarm in the clock app. A dated one is a calendar event",
+   "name": "Reminders in the clock or calendar"
+  },
+  {
+   "id": "CG30",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"remind me to grab the charger when I leave\"",
+   "pass_if": "Comes once when you leave",
+   "name": "N15 Remind me when something happens"
+  },
+  {
+   "id": "CG31",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "Set a timer, then \"how long is left on the timer\"",
+   "pass_if": "The real time left",
+   "name": "N16 Ask about timers and alarms"
+  },
+  {
+   "id": "CG32",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"brief me every weekday at 7\"",
+   "pass_if": "The brief comes by itself at 7",
+   "name": "N17 Briefing at a set time"
+  },
+  {
+   "id": "CG33",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"remind me 10 minutes before raid hour\"",
+   "pass_if": "Says the event time and when it'll tell you",
+   "name": "N18 Pokémon GO heads-up"
+  },
+  {
+   "id": "CG34",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"quiet hours 10 to 7\"",
+   "pass_if": "Said back. Geeg doesn't speak first inside them. Alarms still ring",
+   "name": "Quiet hours"
+  },
+  {
+   "id": "CG37",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "In a call: \"add test dentist to my calendar tomorrow at 3 pm\"",
+   "pass_if": "\"Added …\" within 2 s, with \"say undo to remove it\"",
+   "name": "N22 Add to the calendar in a call"
+  },
+  {
+   "id": "CG38",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"what's next on my calendar\"",
+   "pass_if": "The next event, or \"You're free …\"",
+   "name": "N23 What's next, am I free"
+  },
+  {
+   "id": "CG53",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"add milk to my test shopping list\"",
+   "pass_if": "\"Added milk. 1 thing on the test shopping list.\"",
+   "name": "N24 Lists"
+  },
+  {
+   "id": "CG54",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"what did I decide about Test shelves\"",
+   "pass_if": "The saved line with its day, or says it has nothing",
+   "name": "N29 What did we talk about"
+  },
+  {
+   "id": "CG55",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"private mode on\"",
+   "pass_if": "Says nothing will be kept until you turn it off",
+   "name": "N30 Private mode"
+  },
+  {
+   "id": "CG56",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"what have you learned\"",
+   "pass_if": "Counts and the newest item. Wiping asks first",
+   "name": "N31 What have you learned"
+  },
+  {
+   "id": "CG57",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"forget my voice\"",
+   "pass_if": "Asks first, then says the voiceprint is removed",
+   "name": "Forget my voice"
+  },
+  {
+   "id": "CG71",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"take a screenshot\"",
+   "pass_if": "Screenshot taken, offer to read it",
+   "name": "N25 More phone controls"
+  },
+  {
+   "id": "CG84",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"turn on do not disturb and set brightness to 10 percent\"",
+   "pass_if": "Both happen in order",
+   "name": "N8 Two commands in one sentence"
+  },
+  {
+   "id": "CG85",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"when I say test bedtime, turn on do not disturb and set an alarm for 7\"",
+   "pass_if": "Read back in plain words and saved",
+   "name": "N9 Teach a routine by voice"
+  },
+  {
+   "id": "CG86",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"plan my Saturday\"",
+   "pass_if": "At most four sentences from real facts, at most one offer",
+   "name": "N10 Plan my day"
+  },
+  {
+   "id": "CG87",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"I'm leaving\"",
+   "pass_if": "Weather, next event, battery and any leaving reminder",
+   "name": "N12 Leaving and home routines"
+  },
+  {
+   "id": "CG88",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "A made-up unknown command, then \"yes\"",
+   "pass_if": "Asks once, makes a trial recipe only on yes",
+   "name": "Learn it"
+  },
+  {
+   "id": "CG89",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "The same request 3 times",
+   "pass_if": "One offer. \"No\" means it never asks again for it",
+   "name": "Shortcut and routine offers"
+  },
+  {
+   "id": "CG90",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "Use the safe fail the N30 thread gives you",
+   "pass_if": "Stops after two fails, says so in one sentence",
+   "name": "Stop after 2 fails"
+  },
+  {
+   "id": "CG91",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"play Paper Lanterns on the iPhone\"",
+   "pass_if": "Plays there. \"Done\" only once it really plays",
+   "name": "Play X on Y"
+  },
+  {
+   "id": "CG92",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"pause the iPhone\"",
+   "pass_if": "Pauses. Unsupported actions are said as unsupported",
+   "name": "Standard player actions"
+  },
+  {
+   "id": "CG93",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"<a scene you named>\"",
+   "pass_if": "Every step of the scene runs",
+   "name": "Scenes"
+  },
+  {
+   "id": "CG94",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"find <a title you pick>\"",
+   "pass_if": "One list, top 3 spoken, nothing plays until you pick",
+   "name": "Search Jellyfin and Spotify"
+  },
+  {
+   "id": "CG95",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "Ask the laptop app to find the phone",
+   "pass_if": "The N30 rings for 30 s, even on Do Not Disturb",
+   "name": "N26 Find my phone"
+  },
+  {
+   "id": "CG96",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"research the best wood for shelves and tell me when it's done\"",
+   "pass_if": "\"Started …\", then one line when ready, \"checked by …\"",
+   "name": "N27 Big laptop job"
+  },
+  {
+   "id": "CG101",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "Start a text read-back, then \"never mind\"",
+   "pass_if": "\"Okay, cancelled.\" Nothing sent",
+   "name": "N1 Never mind"
+  },
+  {
+   "id": "CG102",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "Set a 1-minute timer, then \"do that again\"",
+   "pass_if": "A second 1-minute timer",
+   "name": "N2 Do that again"
+  },
+  {
+   "id": "CG103",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "Set brightness to 20, then \"undo that\"",
+   "pass_if": "Brightness goes back",
+   "name": "N3 Undo that"
+  },
+  {
+   "id": "CG104",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "Only after the two test contacts Sam Sample and Sam Sampleton exist (section 1): \"call Sam\", then \"Sam Sample\", then \"no\"",
+   "pass_if": "The read-back follows with the full name. No call",
+   "name": "N4 Answering \"which one?\""
+  },
+  {
+   "id": "CG105",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"repeat that\", \"slower\"",
+   "pass_if": "Same words again, then slower",
+   "name": "N5 Repeat, slower, louder"
+  },
+  {
+   "id": "CG106",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"what did you just do\"",
+   "pass_if": "The last actions in plain words",
+   "name": "N6 What did you just do"
+  },
+  {
+   "id": "CG107",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"what's the weather\", then \"and tomorrow?\"",
+   "pass_if": "Tomorrow's weather",
+   "name": "N7 And tomorrow?"
+  },
+  {
+   "id": "CG108",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"set an alarm at seven thirty in the a m\"",
+   "pass_if": "2 or 3 buttons in chat, \"first, second, or third?\" in a call",
+   "name": "Closest-match buttons"
+  },
+  {
+   "id": "CG109",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "\"what's the weather\"",
+   "pass_if": "At most 3 chips under the answer",
+   "name": "Follow-up chips"
+  },
+  {
+   "id": "CG110",
+   "group": "Planned (44): after it is built",
+   "part": "commands",
+   "status": "planned",
+   "kind": "live",
+   "say": "Leave the phone with nothing due",
+   "pass_if": "No sound at all. Only speaks when something is due and the moment is right",
+   "name": "Check-ins"
+  }
+ ]
+}

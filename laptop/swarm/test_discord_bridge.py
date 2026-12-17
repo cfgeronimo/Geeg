@@ -599,8 +599,11 @@ class BridgeTest(unittest.TestCase):
 
 class StartsWithTheService(unittest.TestCase):
     def test_bridge_starts_only_when_set_up(self):
+        import importlib.util
         from importlib.machinery import SourceFileLoader
-        g = SourceFileLoader("geeglaptop_dc", str(Path(__file__).parent / "GeegLaptop.pyw")).load_module()
+        loader = SourceFileLoader("geeglaptop_dc", str(Path(__file__).parent / "GeegLaptop.pyw"))
+        g = importlib.util.module_from_spec(importlib.util.spec_from_loader("geeglaptop_dc", loader))
+        loader.exec_module(g)                  # load_module() is gone in Python 3.15
         root = Path(tempfile.mkdtemp())
         calls = []
         self.assertFalse(g.start_discord_bridge(root / "discord.json", popen=lambda *a, **k: calls.append(a)))

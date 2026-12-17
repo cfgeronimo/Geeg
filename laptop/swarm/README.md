@@ -182,11 +182,20 @@ takes `"lane"`:
   sight by an idle phone for comparison. Refused (400) if the prompt or extras hold anything personal (tags, an
   email, phone number, street address or a deny-listed name). Results go to the scorecard, lesson pool and back to
   the laptop app, never to cfg directly.
-- `practice`: queued by the coordinator itself every minute while nothing real, overnight or shadow is waiting,
-  one suite task per idle, cool phone with 50% battery or more, at most 5 phones busy. A practice job asks
-  `POST /agent/still` before each model call and stops at once when a real job needs its slot.
+- `practice`: off by default (switch `practice`). When on, queued by the coordinator itself every minute while
+  nothing real, overnight or shadow is waiting, one suite task with a known answer per idle, cool phone with 50%
+  battery or more, at most 3 phones busy; never hidden tests, never a held-out or select case, no shared pool.
+  A practice job asks `POST /agent/still` before each model call and stops at once when a real job needs its slot.
 
-`GET`/`POST /agent/settings`: `{"practice": "on"|"off", "quiet_hours": "23-7" (no practice), "overnight_hours": "0-7"}`.
+`GET`/`POST /agent/settings` (POST: only the admin token in `C:\Geeg\admin.token`; a worker token gets 403, and so
+does the swarm token on POST): every switch of `switches.py`
+(all off, `web_mode` enforce, on a fresh database; docs/COMMANDS.md section 16), `"quiet_hours": "23-7"` (no
+practice), `"overnight_hours": "0-7"`, or `{"command": "worker.profile on"}`.
+
+A phone gets an agent job only when the shared power gate (`waves.SharedGate`, `C:\Geeg\gate\leases.json`) grants
+it a lease (at most 3 phones across every process, 20 s apart, one of P1/P2/P4, none cooling or low on battery,
+none while heavy.lock is held); the hub and the `/tasks` chat dispatcher never wait for one. `/agent/still` renews the lease, the result releases it; a lease not
+renewed for 240 s frees the slot and the job goes back to the queue once.
 
 ## Job parts with context by fingerprint (`POST /jobs`)
 
