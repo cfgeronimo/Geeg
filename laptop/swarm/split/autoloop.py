@@ -29,7 +29,8 @@ while the state is "playing", runs one batch cycle:
        listed in the batch report and root/for_cfg.md (asked in the project chat). The loop never waits for an answer.
 
 The limit ladder (settings "ladder": {"on": true, "models": [...], "areas": [...]}, off by default; split/ladder.py,
-design 6.6): every batch is then a ladder batch. No planner: for each unfinished (model, area), one bank case at the
+design 6.6): every batch is then a ladder batch (with the rotating pool on too, ladder and pool batches take
+turns). No planner: for each unfinished (model, area), one bank case at the
 pair's current level (never held-out; the bank plus <bank>/worker/ladder.jsonl), run in one arm only on that
 model's subject profile (or the device profile when devices are on): arm B (L1 = the subject model itself) without
 devices, arm A (the phone) on devices, unless the "arm" setting says otherwise; graded as usual, fed into
@@ -1396,9 +1397,13 @@ class AutoLoop:
     def new_batch(self) -> dict:
         if self.cfg.get("commands_run") and self.runtime().get("commands_pending"):
             return self.new_commands_batch()
-        if ladder.settings(self.cfg)["on"]:
+        lad, pool = ladder.settings(self.cfg)["on"], bool(self.cfg.get("rotating_pool"))
+        if lad and pool:                                 # both on: take turns, so neither starves the other
+            last = next((h.get("planned_by") for h in reversed(self.history()) if h.get("planned_by")), "")
+            return self.new_pool_batch() if str(last).startswith("ladder") else self.new_ladder_batch()
+        if lad:
             return self.new_ladder_batch()
-        if self.cfg.get("rotating_pool"):
+        if pool:
             return self.new_pool_batch()
         now = self.now()
         history = self.history()
@@ -1486,8 +1491,12 @@ class AutoLoop:
     # ----- 1a. the command goals (commands_run) -----
     def new_commands_batch(self) -> dict:
         """Every command-goal case in commands_arms (default A and B), no planner, no trial cases. Always the
-        subject's API stand-in profile, never the live phones: nothing here may start a film or send a text. The
-        rows are graded by code first (splitarms.grade_why); only what code cannot decide goes to the judge."""
+        subject's API stand-in profile, never the live phones: nothing here may start a film or send a text. Each
+        goal is graded on the phone's own path (phonepath.route, phonereply.phone_grade): the rule table and the code
+        paths by code with no model; the tool step and the chat by code (a tool step's "none" asks the arm again on
+        the chat path, as the phone does), and only what code cannot decide goes to the judge; an app gap, and an
+        honest answer to a call its path can never give, are reported, not scored. See docs/COMMANDS.md section
+        17."""
         now = self.now()
         history = self.history()
         batch = "b" + time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
@@ -1685,7 +1694,9 @@ class AutoLoop:
         rows = splitarms.run_arms([it["case"]], ads, run=f"{cp['batch']}-{i:03d}{tail}", arms=arms,
                                   runs_dir=bdir / "rows", budget_s=float(self.cfg["budget_s"]),
                                   runner=self.runner(m), job_root=bdir / "jobs" / f"{i:03d}{tail}", log=None,
-                                  case_context=bool(self.cfg.get("case_context", True)))
+                                  case_context=bool(self.cfg.get("case_context", True)),
+                                  # a commands batch (commands_run only) grades each goal on the phone's own path
+                                  phone_path=bool(cp.get("commands")))
         live = combo["profile"] == self.cfg["device_profile"] and not combo.get("groq_only")
         for r in rows:
             r.update(batch=cp["batch"], profile=combo["label"], trial=bool(it.get("trial")), why=it.get("why"))
@@ -1822,7 +1833,9 @@ class AutoLoop:
                     r["judged"] = "no rubric"
                     continue
                 # the judge grades what the user gets: the shown text and the calls the phone takes off the reply
-                view, sp = phonereply.for_case(c, r.get("answer", ""))
+                view, sp = phonereply.for_case(c, r.get("answer", ""),        # the chat's answer reads no JSON
+                                               tools=False if r.get("path") == "chat" or r.get("leg") == "chat"
+                                               else None)
                 r["tool_calls"] = phonereply.row_calls(sp)
                 data = {"ask": devtasks.case_text(c), "ideal": c.get("ideal", ""), "answer": view}
                 if devtasks.screen(data, names):
@@ -1973,6 +1986,8 @@ class AutoLoop:
                  "simulated_rows": summ["simulated"], "report": str(rpath), "planned_by": cp.get("planned_by")}
         if cp.get("ladder"):
             entry["ladder"] = True
+        if summ.get("phone"):
+            entry["phone"] = summ["phone"]              # a commands batch: the phone's own code coverage
         if not already:                                 # a crash resume never adds it (or posts it) twice
             append_jsonl(self.root / "history.jsonl", entry)
         cp["status"] = "done"
@@ -2002,7 +2017,8 @@ class AutoLoop:
                        if better < -0.05 else "split and solo were about even")
         else:
             verdict = "too few graded answers to compare split and solo"
-        sim = " (all rows are stand-ins: simulated, nothing promotes)" if s["simulated"] == len(cp["rows"]) else ""
+        sim = (" (all rows are stand-ins: simulated, nothing promotes)"
+               if splitarms.model_rows(cp["rows"]) and s["simulated"] == len(splitarms.model_rows(cp["rows"])) else "")
         L = [f"# Split loop report {cp['batch']}", "",
              f"**Verdict:** {verdict}; split {sp[0]}/{sp[1]}, solo {so[0]}/{so[1]} on {len(cp['items'])} cases"
              f"{sim}. ${float(cp.get('cost_usd') or 0):.2f} spent.", "",
@@ -2023,7 +2039,10 @@ class AutoLoop:
         for area, d in sorted(s["by_area"].items()):
             L.append(f"- {area}: {d['passes']}/{d['n']} pass")
         L.append(f"- Open (not graded): {s['open']}; errors: {s['errors']}; simulated rows: {s['simulated']} of "
-                 f"{len(cp['rows'])}.")
+                 f"{len(splitarms.model_rows(cp['rows']))}.")
+        if s.get("phone"):                              # a commands batch: the phone's own code, apart from the model
+            L += ["", "## Phone path (no model; not in the results above)"]
+            L += [f"- {x}" for x in splitarms.phone_lines(s["phone"])]
         if cp.get("ladder"):
             L += [""] + ladder.limits_lines(ladder.load(self.root), cp.get("ladder_models") or [],
                                             cp.get("ladder_areas") or [], self.cfg.get("main_chat_needs") or {},
@@ -2107,9 +2126,13 @@ def append_text(path, text: str) -> None:
 
 
 def summarize(rows: list[dict]) -> dict:
+    """Pass rates per arm and area of the rows that score the model. A commands batch's phone-code rows (the rule
+    table and code paths), app gaps and unreachable goals are left out of those and counted under "phone"."""
     arms: dict = {}
     by_area: dict = {}
     failed: list[str] = []
+    phone = splitarms.phone_summary(rows)
+    rows = splitarms.model_rows(rows)
     for r in rows:
         if r.get("pass") is None:
             continue
@@ -2122,10 +2145,13 @@ def summarize(rows: list[dict]) -> dict:
             b["passes"] += 1
         elif r.get("case") not in failed:
             failed.append(r.get("case"))
-    return {"arms": arms, "by_area": by_area, "failed_cases": failed,
-            "open": sum(1 for r in rows if r.get("pass") is None and not r.get("error")),
-            "errors": sum(1 for r in rows if r.get("error")),
-            "simulated": sum(1 for r in rows if r.get("simulated"))}
+    out = {"arms": arms, "by_area": by_area, "failed_cases": failed,
+           "open": sum(1 for r in rows if r.get("pass") is None and not r.get("error")),
+           "errors": sum(1 for r in rows if r.get("error")),
+           "simulated": sum(1 for r in rows if r.get("simulated"))}
+    if phone:
+        out["phone"] = phone
+    return out
 
 
 # ---------- the service ----------
