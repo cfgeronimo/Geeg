@@ -36,11 +36,16 @@ class ParseTest(unittest.TestCase):
             "play Redbone by Childish Gambino": ("spotify.play", "redbone childish gambino"), "play Alien": ("spotify.play", "alien"),
             "listen to Blinding Lights": ("spotify.play", "blinding lights"), "is jellyfin up": ("hub.status", None),
             "what should I watch tonight": ("hub.home", None), "what's new on the server": ("hub.home", None),
+            "is jelly fin running": ("hub.status", None), "what was I watchin last night": ("hub.home", None),
+            "what was i watching yesterday": ("hub.home", None), "skip ahead like five minutes": ("movie.skip", "5 minutes"),
+            "go back about thirty seconds": ("movie.back", "30 seconds"), "skip twenty five seconds": ("movie.skip", "25 seconds"),
+            "skip ahead a minute": ("movie.skip", "1 minute"), "rewind half a minute": ("movie.back", "30 seconds"),
+            "tv volume 400": ("movie.volume", "400"),
         }.items():
             self.assertEqual(media.parse(text), want, text)
 
     def test_ordinary_talk_is_left_alone(self):
-        for text in ("continue", "stop", "what's new", "play a game with me", "play it", "play music", "tv volume 400",
+        for text in ("continue", "stop", "what's new", "play a game with me", "play it", "play music",
                      "write a plan to watch movies", "what is on tv tonight", "stop talking", "how do I play chess", ""):
             self.assertIsNone(media.parse(text), text)
 
@@ -71,6 +76,7 @@ class RunTest(unittest.TestCase):
         for cmd, arg in (("movie.delete", "alien"), ("hub.stop", None), ("spotify.play", "--login"), ("movie.volume", "900"), ("movie.play", "")):
             self.assertFalse(m.run(cmd, arg)["ok"], cmd)
         self.assertEqual(run.calls, [])
+        self.assertEqual(m.run("movie.volume", "150")["text"], "TV volume goes from 0 to 100.")
 
     def test_failures_are_said_in_plain_words(self):
         run = FakeRun(R(1, "", "Error: Moonfin for tvOS is not connected.\n"), R(1, "", "Error: Spotify can't see your phone. Devices: none\n"),

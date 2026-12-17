@@ -29,7 +29,40 @@ COMMANDS = tuple("movie." + c for c in MOVIE_NOARG + ("play", "skip", "back", "v
 
 _TV = r"(?:(?:on|to) (?:the )?(?:apple ?tv|tv|television|big screen))"
 _FILM = r"(?:movie|film)"
-_AMOUNT = r"(\d+(?::\d\d){1,2}|\d+\s*(?:s|sec|secs|seconds?|m|min|mins|minutes?|h|hours?)?)"
+_UNITS = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+          "seventeen eighteen nineteen").split()
+_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+_NUMW = (r"(?:(?:" + "|".join(_TENS) + r")(?:[ -](?:" + "|".join(_UNITS[1:10]) + r"))?|" + "|".join(sorted(_UNITS, key=len, reverse=True))
+         + r"|a couple(?: of)?|a few|an?|half an?)")
+_UNIT = r"(?:s|sec|secs|seconds?|m|min|mins|minutes?|h|hours?)"
+_AMOUNT = (r"(?:(?:like|about|around|roughly|maybe|just) )?(\d+(?::\d\d){1,2}|\d+\s*" + _UNIT + r"?|" + _NUMW + r"\s+" + _UNIT
+           + r"|" + _NUMW + r"(?= |$))")
+
+
+def _digits(amount: str) -> str:
+    """'five minutes' -> '5 minutes', 'twenty five seconds' -> '25 seconds', 'a minute' -> '1 minute', 'half a minute' -> '30 seconds'."""
+    a = amount.strip()
+    m = re.match(r"^half an? (minute|hour)s?$", a)
+    if m:
+        return "30 seconds" if m.group(1) == "minute" else "30 minutes"
+    words = a.replace("-", " ").split()
+    n, used = None, 0
+    if words[:2] == ["a", "couple"]:
+        n, used = 2, 2 + (words[2:3] == ["of"])
+    elif words[:2] == ["a", "few"]:
+        n, used = 3, 2
+    elif words[0] in ("a", "an"):
+        n, used = 1, 1
+    elif words[0] in _TENS:
+        n, used = _TENS[words[0]], 1
+        if len(words) > 1 and words[1] in _UNITS[1:10]:
+            n, used = n + _UNITS.index(words[1]), 2
+    elif words[0] in _UNITS:
+        n, used = _UNITS.index(words[0]), 1
+    if n is None:
+        return a
+    rest = " ".join(words[used:])
+    return f"{n} {rest}".strip()
 _RULES = [
     (re.compile(rf"^(?:what(?:'s| is) (?:playing|on)(?: (?:right )?now)?(?: {_TV})?|what am i watching|what {_FILM} is (?:this|playing|on))$"), "movie.now", None),
     (re.compile(rf"^(?:pause|hold)(?: (?:the|this|my))?(?: {_FILM}| tv| it)?(?: {_TV})?$"), "movie.pause", None),
@@ -52,9 +85,9 @@ _RULES = [
     (re.compile(r"^(?:play|listen to) (.+?) on spotify$"), "spotify.play", 1),
     (re.compile(r"^listen to (.+)$"), "spotify.play", 1),
     (re.compile(r"^play (?!a game\b|with\b|along\b|it safe\b|the role\b)(.+)$"), "spotify.play", 1),
-    (re.compile(r"^(?:is|are) (?:the |my )?(?:media server|home ?hub|jellyfin|plex|movie server)s? (?:up|running|on|online|working|ok(?:ay)?|down)$|"
-                r"^(?:media server|home ?hub|jellyfin) status$|^how(?:'s| is) the (?:media server|home ?hub)(?: doing)?$"), "hub.status", None),
-    (re.compile(rf"^what(?:'s| is) new (?:on (?:the |my )?(?:media )?server|on jellyfin|to watch)$|^what (?:was|am) i watching$|"
+    (re.compile(r"^(?:is|are) (?:the |my )?(?:media server|home ?hub|jelly ?fin|plex|movie server)s? (?:up|running|on|online|working|ok(?:ay)?|down)$|"
+                r"^(?:media server|home ?hub|jelly ?fin) status$|^how(?:'s| is) the (?:media server|home ?hub)(?: doing)?$"), "hub.status", None),
+    (re.compile(rf"^what(?:'s| is) new (?:on (?:the |my )?(?:media )?server|on jelly ?fin|to watch)$|^what (?:was|were|am) (?:i|we) watch(?:ing|in)(?: (?:last night|yesterday|earlier|before|last))?$|"
                 rf"^(?:show |what(?:'s| is) in )?(?:my )?continue watching$|^what (?:should|can|could) (?:i|we) watch(?: tonight| now| next)?$|"
                 rf"^(?:any )?new {_FILM}s?(?: on the server)?$"), "hub.home", None),
 ]
@@ -73,8 +106,8 @@ def parse(text: str) -> tuple[str, str | None] | None:
             arg = (m.group(grp) or "").strip() if grp else None
             if cmd in ("movie.play", "spotify.play") and (not arg or arg in ("it", "that", "this", "something", "music", "a song", "a movie", "a film")):
                 return None                    # nothing named: the brain asks what cfg wants
-            if cmd == "movie.volume" and not 0 <= int(arg) <= 100:
-                return None
+            if cmd in ("movie.skip", "movie.back") and arg:
+                arg = _digits(arg)
             if cmd == "spotify.play":
                 arg = re.sub(r"\s+by\s+", " ", arg)
             return cmd, (arg or None)
@@ -196,6 +229,8 @@ class Media:
             return self._done(cmd, *self.hub_status(), t0)
         if cmd == "hub.home":
             return self._done(cmd, *self.hub_home(), t0)
+        if cmd == "movie.volume" and (arg or "").isdigit() and int(arg) > 100:
+            return self._done(cmd, False, "TV volume goes from 0 to 100.", t0)    # said, so the phone doesn't fall back to its own volume
         try:
             argv = self.argv(cmd, arg)
         except ValueError as e:
