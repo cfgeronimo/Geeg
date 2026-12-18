@@ -1,0 +1,10 @@
+[package]
+name = "geeg-storage"
+description = "The encrypted database, its migrations, the artifact store, backup and export"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

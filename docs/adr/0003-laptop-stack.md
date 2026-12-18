@@ -34,7 +34,7 @@ yet (`PROJECT_INVENTORY.md`, section 7).
 
 ### What the web view is allowed
 
-7. The web view gets three plugins: dialog (2.9.0), notification (2.8.1) and global-shortcut
+7. The web view gets three plugins: dialog (2.8.4), notification (2.8.1) and global-shortcut
    (2.4.1). The tray icon is a feature of Tauri itself, not a plugin.
 8. The web view does not get the sql, fs, shell or http plugins, although the handoff lists them.
    The Rust core does that work behind typed commands. Giving the least-trusted layer raw SQL,
@@ -82,6 +82,23 @@ yet (`PROJECT_INVENTORY.md`, section 7).
 
 16. The app is one process plus the system web view. It runs no local model, no Docker and no
     database server. Its memory use is measured at Gate 2 and recorded in `docs/TEST_PLAN.md`.
+
+## Amended at Gate 2 (2026-12-18)
+
+- Point 7 first named dialog 2.9.0, the newest release. That release needs Tauri 2.13, and the
+  handoff pins Tauri 2.12.x. The pin stands, so the dialog plugin is 2.8.4, the newest release
+  that accepts Tauri 2.12.
+- `tauri-build` is 2.7.6 and `tauri-plugin` is 2.7.4. They are the releases built against the
+  same `tauri-utils` (2.10.4) as Tauri 2.12.7.
+- Point 15: the build tools are Visual Studio Build Tools 2022 (17.14), with MSVC 14.44 and the
+  Windows SDK 10.0.26100. Rust is 1.100.1 and Node.js is 26.15.1. `docs/TOOLCHAIN.md` has the
+  full list.
+- The UI packages, as pinned in `laptop/package.json`: React 19.3.1, TypeScript 7.1.2, Vite 8.4.4
+  and Vitest 5.1.2.
+- A library crate was added to the ten in point 11: `core`, the main loop that feeds events to the
+  orchestrator and stores them. `docs/ARCHITECTURE.md`, section 4, describes that loop without
+  naming a crate for it; keeping it out of the Tauri program lets it be tested, and lets
+  `geeg-simhost` use the same code, without building Tauri.
 
 ## Not used
 

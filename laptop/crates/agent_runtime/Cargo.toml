@@ -1,0 +1,10 @@
+[package]
+name = "geeg-agent-runtime"
+description = "The agent loop, context building, streaming, checkpoints and run history"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -41,3 +41,18 @@ google-services.json
 
 # Phase 2: heavy-job wrapper state (journal and logs)
 .heavy/
+
+# Phase 2: Rust and Node build folders
+target/
+node_modules/
+laptop/dist/
+laptop/src-tauri/gen/
+
+# Phase 2: Python environments, local databases and evaluation traces
+.venv/
+__pycache__/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+tester/traces/

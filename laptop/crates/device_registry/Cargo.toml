@@ -1,0 +1,10 @@
+[package]
+name = "geeg-device-registry"
+description = "Pairing, device keys, manifests, tiers and online state"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

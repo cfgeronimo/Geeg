@@ -1,0 +1,4 @@
+# This laptop also runs the 0.5 system and has lost power under load (docs/TEST_PLAN.md,
+# section 3). Four compile jobs keep a build to about a third of its twelve threads.
+[build]
+jobs = 4

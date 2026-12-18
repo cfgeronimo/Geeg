@@ -1,0 +1,36 @@
+[package]
+name = "geeg-harness"
+description = "Geeg Harness: the laptop coordinator and agent harness"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "geeg_harness"
+
+[[bin]]
+name = "geeg-harness"
+path = "src/main.rs"
+
+# Tauri is pinned exactly, as the handoff asks: 2.12.x (docs/adr/0003-laptop-stack.md).
+[build-dependencies]
+tauri-build = { version = "=2.7.6", features = [] }
+
+[dependencies]
+tauri = { version = "=2.12.7", features = [] }
+tauri-plugin-dialog = "=2.8.4"
+tauri-plugin-notification = "=2.8.1"
+tauri-plugin-global-shortcut = "=2.4.1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[features]
+# With `custom-protocol` the program carries its own UI files from laptop/dist. It is on by
+# default, so plain `cargo build` and `cargo test` make the same program the owner runs. For the
+# Vite dev server instead: `npm run tauri dev -- -- --no-default-features`.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[lints]
+workspace = true

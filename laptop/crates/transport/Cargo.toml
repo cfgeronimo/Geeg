@@ -1,0 +1,10 @@
+[package]
+name = "geeg-transport"
+description = "The TLS listener, WebSocket sessions, artifact transfer and discovery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

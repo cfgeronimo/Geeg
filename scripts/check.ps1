@@ -1,0 +1,205 @@
+<#
+.SYNOPSIS
+  Runs every Phase 2 check, in order, each heavy step through scripts/heavy.ps1
+  (docs/TEST_PLAN.md, section 2).
+
+.DESCRIPTION
+  Steps:
+    guard    app/, docs/SPEC.md and docs/DECISIONS.md are the same as on main
+    secrets  no key-shaped string and no 0.5 credential file name in the tree
+    scripts  the tests of the scripts themselves
+    phase1   the Phase 1 tests, compared with docs/TEST_BASELINE.md
+    ui       the UI's tests, type check and build
+    fmt      cargo fmt --check
+    clippy   cargo clippy, warnings as errors
+    rust     cargo test for the whole workspace
+
+  A step that fails stops the run. Every step is listed at the end as passed, failed or not run.
+
+.EXAMPLE
+  scripts\check.ps1
+  scripts\check.ps1 -Only rust,clippy
+  scripts\check.ps1 -Skip phase1
+#>
+[CmdletBinding()]
+param(
+    [string[]]$Only = @(),
+    [string[]]$Skip = @()
+)
+
+$ErrorActionPreference = 'Stop'
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+$Heavy = Join-Path $PSScriptRoot 'heavy.ps1'
+$LogDir = Join-Path $RepoRoot '.heavy\logs'
+if (-not (Test-Path -LiteralPath $LogDir)) { New-Item -ItemType Directory -Path $LogDir -Force | Out-Null }
+. (Join-Path $PSScriptRoot 'env.ps1')
+
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$results = New-Object System.Collections.Generic.List[object]
+
+function Get-Tail([string]$path, [int]$lines = 30) {
+    if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path -Tail $lines | ForEach-Object { "    $_" } }
+}
+
+# Runs one command under the heavy-job lock. A resumable command (a Cargo build) that passes its
+# ten-minute hold is stopped, the lock is given back, and the command is started again: Cargo
+# keeps what it has compiled, so each hold stays near the ten minutes the house rule asks for.
+function Invoke-HeavyStep {
+    param([string]$What, [string]$Command, [string]$WorkDir = $RepoRoot, [int]$Minutes = 10,
+        [switch]$Gradle, [int]$Resumes = 0, [string]$LogName)
+    $log = Join-Path $LogDir "$stamp-$LogName.log"
+    for ($try = 0; $try -le $Resumes; $try++) {
+        $heavyArgs = @{ What = "check: $What"; Command = $Command; WorkDir = $WorkDir; TimeoutMinutes = $Minutes; Log = $log }
+        if ($Gradle) { $heavyArgs.Gradle = $true }
+        & $Heavy @heavyArgs | ForEach-Object { Write-Host "  $_" }
+        $code = $LASTEXITCODE
+        if ($code -ne 124 -or $try -eq $Resumes) { break }
+        Write-Host "  the hold ran out; giving the lock a rest, then going on"
+        Start-Sleep -Seconds 20
+    }
+    return @{ Code = $code; Log = $log }
+}
+
+function Step-Guard {
+    $changed = & cmd.exe /d /c "git -C `"$RepoRoot`" diff --name-only main -- app docs/SPEC.md docs/DECISIONS.md 2>&1"
+    if ($LASTEXITCODE -ne 0) { return "git diff failed: $changed" }
+    $untracked = & cmd.exe /d /c "git -C `"$RepoRoot`" ls-files --others --exclude-standard -- app 2>&1"
+    $all = @($changed) + @($untracked) | Where-Object { $_ }
+    if ($all.Count -gt 0) { return "these differ from main: $($all -join ', ')" }
+    return $null
+}
+
+function Step-Secrets {
+    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'scan-secrets.ps1') -Root $RepoRoot
+    $code = $LASTEXITCODE
+    $out | ForEach-Object { Write-Host "  $_" }
+    if ($code -ne 0) { return 'the secret scan found something' }
+    return $null
+}
+
+function Step-Scripts {
+    foreach ($t in (Get-ChildItem (Join-Path $PSScriptRoot 'tests') -Filter '*.tests.ps1' | Sort-Object Name)) {
+        $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $t.FullName
+        $code = $LASTEXITCODE
+        Write-Host "  $($t.Name): $($out | Select-Object -Last 1)"
+        if ($code -ne 0) {
+            $out | Where-Object { $_ -match '^FAIL' } | ForEach-Object { Write-Host "    $_" }
+            return "$($t.Name) failed"
+        }
+    }
+    return $null
+}
+
+function Get-BaselineNumber([string]$label) {
+    $doc = Get-Content -LiteralPath (Join-Path $RepoRoot 'docs\TEST_BASELINE.md')
+    foreach ($line in $doc) {
+        if ($line -match ('^\|\s*' + [regex]::Escape($label) + '\s*\|\s*(\d+)\s*\|')) { return [int]$Matches[1] }
+    }
+    throw "docs/TEST_BASELINE.md has no row '$label'"
+}
+
+function Step-Phase1 {
+    $cmd = '.\gradlew.bat testDebugUnitTest --console=plain --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process'
+    $r = Invoke-HeavyStep -What 'phase 1 tests' -Command $cmd -Gradle -Minutes 12 -LogName 'phase1'
+    if ($r.Code -ne 0) { Get-Tail $r.Log | Write-Host; return "gradlew exited with $($r.Code)" }
+    $tests = 0; $failed = 0; $errors = 0; $skipped = 0
+    $xmlFiles = @(Get-ChildItem (Join-Path $RepoRoot 'app\build\test-results\testDebugUnitTest') -Filter '*.xml' -ErrorAction SilentlyContinue)
+    foreach ($f in $xmlFiles) {
+        $suite = ([xml](Get-Content -LiteralPath $f.FullName -Raw)).testsuite
+        $tests += [int]$suite.tests; $failed += [int]$suite.failures; $errors += [int]$suite.errors; $skipped += [int]$suite.skipped
+    }
+    $wantTests = Get-BaselineNumber 'Tests run'
+    $wantSkipped = Get-BaselineNumber 'Skipped'
+    Write-Host "  phase 1: $tests run, $failed failed, $errors errors, $skipped skipped (baseline: $wantTests run, 0 failed, $wantSkipped skipped)"
+    if ($failed -ne 0 -or $errors -ne 0) { return "$failed failed, $errors errors" }
+    if ($tests -ne $wantTests -or $skipped -ne $wantSkipped) { return "the counts differ from docs/TEST_BASELINE.md" }
+    return $null
+}
+
+function Step-Ui {
+    $ui = Join-Path $RepoRoot 'laptop'
+    if (-not (Test-Path -LiteralPath (Join-Path $ui 'node_modules'))) {
+        return 'laptop\node_modules is missing. Run: npm ci --ignore-scripts (in laptop\)'
+    }
+    $r = Invoke-HeavyStep -What 'ui tests' -Command 'npm test' -WorkDir $ui -Minutes 10 -LogName 'ui-test'
+    if ($r.Code -ne 0) { Get-Tail $r.Log 60 | Write-Host; return "npm test exited with $($r.Code)" }
+    Get-Content -LiteralPath $r.Log | Where-Object { $_ -match 'Test Files|Tests ' } | ForEach-Object { Write-Host "  $($_.Trim())" }
+    $r = Invoke-HeavyStep -What 'ui build' -Command 'npm run build' -WorkDir $ui -Minutes 10 -LogName 'ui-build'
+    if ($r.Code -ne 0) { Get-Tail $r.Log 60 | Write-Host; return "npm run build exited with $($r.Code)" }
+    return $null
+}
+
+function Step-Fmt {
+    $out = & cmd.exe /d /c "cd /d `"$RepoRoot`" && cargo fmt --all --check 2>&1"
+    if ($LASTEXITCODE -ne 0) { $out | Select-Object -First 40 | ForEach-Object { Write-Host "    $_" }; return 'cargo fmt --check found differences' }
+    return $null
+}
+
+function Step-Clippy {
+    $r = Invoke-HeavyStep -What 'clippy' -Command 'cargo clippy --workspace --all-targets --locked -- -D warnings' -Minutes 10 -Resumes 4 -LogName 'clippy'
+    if ($r.Code -ne 0) { Get-Tail $r.Log 60 | Write-Host; return "cargo clippy exited with $($r.Code)" }
+    return $null
+}
+
+function Step-Rust {
+    $r = Invoke-HeavyStep -What 'rust build for tests' -Command 'cargo test --workspace --locked --no-run' -Minutes 10 -Resumes 6 -LogName 'rust-build'
+    if ($r.Code -ne 0) { Get-Tail $r.Log 60 | Write-Host; return "cargo test --no-run exited with $($r.Code)" }
+    $r = Invoke-HeavyStep -What 'rust tests' -Command 'cargo test --workspace --locked' -Minutes 10 -LogName 'rust-test'
+    $passed = 0; $failedTests = 0; $ignored = 0
+    if (Test-Path -LiteralPath $r.Log) {
+        foreach ($line in (Get-Content -LiteralPath $r.Log)) {
+            if ($line -match '^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored') {
+                $passed += [int]$Matches[1]; $failedTests += [int]$Matches[2]; $ignored += [int]$Matches[3]
+            }
+        }
+    }
+    Write-Host "  rust: $passed passed, $failedTests failed, $ignored ignored"
+    if ($r.Code -ne 0) { Get-Tail $r.Log 80 | Write-Host; return "cargo test exited with $($r.Code)" }
+    return $null
+}
+
+$steps = [ordered]@{
+    guard   = ${function:Step-Guard}
+    secrets = ${function:Step-Secrets}
+    scripts = ${function:Step-Scripts}
+    phase1  = ${function:Step-Phase1}
+    ui      = ${function:Step-Ui}
+    fmt     = ${function:Step-Fmt}
+    clippy  = ${function:Step-Clippy}
+    rust    = ${function:Step-Rust}
+}
+
+foreach ($name in @($Only) + @($Skip)) {
+    if ($name -and -not $steps.Contains($name)) { throw "unknown step '$name'. Steps: $($steps.Keys -join ', ')" }
+}
+
+$stopped = $false
+foreach ($name in $steps.Keys) {
+    if (($Only.Count -gt 0 -and $Only -notcontains $name) -or ($Skip -contains $name)) {
+        $results.Add([pscustomobject]@{ Step = $name; Result = 'not run'; Seconds = ''; Note = 'left out on the command line' })
+        continue
+    }
+    if ($stopped) {
+        $results.Add([pscustomobject]@{ Step = $name; Result = 'not run'; Seconds = ''; Note = 'an earlier step failed' })
+        continue
+    }
+    Write-Host "== $name"
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $problem = $null
+    try { $problem = & $steps[$name] } catch { $problem = $_.Exception.Message }
+    $seconds = [math]::Round($watch.Elapsed.TotalSeconds, 1)
+    if ($problem) {
+        $results.Add([pscustomobject]@{ Step = $name; Result = 'FAILED'; Seconds = $seconds; Note = "$problem" })
+        $stopped = $true
+    }
+    else {
+        $results.Add([pscustomobject]@{ Step = $name; Result = 'passed'; Seconds = $seconds; Note = '' })
+    }
+}
+
+Write-Host ''
+$commit = (& cmd.exe /d /c "git -C `"$RepoRoot`" rev-parse --short HEAD 2>nul")
+Write-Host "check.ps1 at commit $commit"
+($results | Format-Table -AutoSize | Out-String).TrimEnd() | Write-Host
+if ($results | Where-Object { $_.Result -eq 'FAILED' }) { exit 1 }
+exit 0

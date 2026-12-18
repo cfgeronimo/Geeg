@@ -1,0 +1,10 @@
+[package]
+name = "geeg-eval-bridge"
+description = "Starts the tester and keeps its budget ledger"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
