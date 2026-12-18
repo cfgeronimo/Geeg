@@ -16,6 +16,10 @@ serde_json = "1.0.157"
 uuid = { version = "1.29.3", features = ["serde", "v4", "v5"] }
 sha2 = "0.11.3"
 hmac = "0.13.0"
+zeroize = "1.9.2"
+getrandom = "0.4.4"
+# Windows DPAPI (docs/adr/0007).
+windows = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 # SQLite with SQLCipher, built from source with its own OpenSSL (docs/adr/0007).
 rusqlite = { version = "=0.44.0", features = ["bundled-sqlcipher-vendored-openssl"] }
 
