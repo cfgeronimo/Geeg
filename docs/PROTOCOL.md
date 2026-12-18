@@ -1,0 +1,368 @@
+# Protocol
+
+This is version 1 of the protocol between the laptop and the phones: pairing, sessions, tasks,
+leases, approvals and artifacts. It follows the handoff (`docs/ARCHITECT_HANDOFF.md`, sections 5
+and 7), ADR 0004 and ADR 0008. The parts of the system are described in `docs/ARCHITECTURE.md`.
+
+The JSON Schemas in `protocol/v1/` are written in the first slice, from this document. Both the
+Rust code and the Android code check messages against them.
+
+This protocol is sized for one owner on a home network. It has not been formally analysed.
+
+## 1. Rules that hold everywhere
+
+1. Phones connect to the laptop. The laptop never connects to a phone, and phones never talk to
+   each other.
+2. Everything runs over TLS 1.3 on one port of the laptop, 47611 by default.
+3. Only the laptop's clock counts. A time sent by a phone is information, never authority.
+4. Every message that must arrive is repeated until it is acknowledged, so every receiver expects
+   duplicates and removes them.
+5. No message carries a model-provider key. A worker never receives one.
+6. A message is never trusted for who sent it. The session it arrived on says who sent it.
+
+## 2. Frames and versions
+
+Each WebSocket message is one JSON object, at most 1 MiB by default. Anything larger travels as an
+artifact.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `v` | integer | Protocol version. This document is 1 |
+| `type` | string | The message type, such as `task.offer` |
+| `msg_id` | UUID | Unique per message. Receivers use it to drop repeats |
+| `re` | UUID, optional | The `msg_id` this message answers |
+| `sent_at` | integer, optional | The sender's clock, in UTC milliseconds. Information only |
+| `age_ms` | integer, optional | How long the message waited in the sender's outbox |
+| `body` | object | The content, by type |
+
+Versions:
+
+- `hello` lists the versions the sender speaks. The laptop picks the highest one both speak. If
+  there is none, it answers `unsupported_version` and closes.
+- A receiver ignores fields it does not know. A new optional field is therefore not a new version.
+- A change that a receiver must understand to behave correctly is a new version.
+
+Encodings: ids are UUIDs, except `device_id`. Hashes are lowercase hexadecimal. Other binary
+values are base64. Money is whole micro-dollars. Durations say their unit in the field name.
+
+## 3. Pairing
+
+Pairing happens once per device (ADR 0008).
+
+1. The owner chooses "Pair a device" on the laptop. The laptop shows a one-time code: eight
+   characters with no look-alike letters, valid for five minutes and for one use. Only one pairing
+   can be open at a time. The code is never sent over the network.
+2. The owner types the code into the phone.
+3. The phone connects. For this one exchange it accepts a certificate it does not know yet. It
+   sends `pair.start` with its public key and its manifest.
+4. The laptop answers `pair.ready` with a pairing id.
+5. Both sides compute a six-digit check string and show it. The owner compares the two and
+   confirms on each device.
+6. The laptop sends `pair.laptop_confirmed` when the owner has confirmed there.
+7. After the owner has confirmed on the phone as well, the phone sends `pair.confirm` with a keyed
+   hash of the exchange.
+8. The laptop checks the keyed hash and answers `pair.done` with the device's id, name and tier.
+   The phone stores the laptop certificate's fingerprint. The laptop stores the phone's public
+   key, id, tier and manifest.
+
+Any failure ends the pairing and uses up the code: a wrong keyed hash, a "no" on either screen, or
+the five minutes running out. Pairing again needs a new code.
+
+How the values are made:
+
+| Value | Made from |
+|---|---|
+| Fingerprint | SHA-256 of the laptop's certificate in DER form: 32 bytes |
+| Public key | The phone's ECDSA P-256 public key as DER SubjectPublicKeyInfo |
+| Check string | SHA-256 of `geeg-pair-v1`, a zero byte, the fingerprint, the public key and the code. The first four bytes, read as an unsigned big-endian number, modulo 1,000,000, written as six digits |
+| Keyed hash | HMAC-SHA-256 over `geeg-pair-confirm-v1`, a zero byte, the fingerprint, the public key and the pairing id. The key is SHA-256 of `geeg-pair-key-v1`, a zero byte and the code |
+| `device_id` | The first 16 bytes of SHA-256 of the public key, as 32 hexadecimal characters |
+
+Someone in the middle would have to present a different certificate or a different key. That
+changes the check string on one side, and without the code they cannot make the two match except
+by a one in a million chance. The keyed hash is sent only after the owner has seen matching
+strings.
+
+The owner chooses the tier on the laptop during pairing. A device cannot claim a tier.
+
+## 4. Opening a session
+
+Every later connection:
+
+1. The phone checks the laptop's certificate against its stored fingerprint. A mismatch ends the
+   connection and is shown to the owner.
+2. The phone sends `hello`: its `device_id`, the versions it speaks, its program (`bridge` or
+   `worker`) and its program version.
+3. If the device is unknown or unpaired, the laptop answers `error` with `not_paired`, and nothing
+   more.
+4. Otherwise the laptop sends `challenge`: 32 random bytes and the version it chose.
+5. The phone sends `proof`: an ECDSA P-256 signature, with SHA-256 and in DER form, over the
+   challenge, the laptop's fingerprint, its own `device_id` and the version. It sends its current
+   manifest with it.
+6. The laptop checks the signature against the stored public key and sends `welcome`: a session
+   token, the heartbeat interval, the default lease length, the device's tier and the size limits.
+
+The session token is 32 random bytes. It authorises artifact requests (section 11) and stops
+working when the WebSocket closes. It is an auth header, so it is never logged.
+
+## 5. Capability manifest
+
+A device describes itself in its manifest. It sends the manifest at pairing and at the start of
+every session, because a phone changes: an Android update, Shizuku switched off, a new limit.
+
+| Field | Meaning |
+|---|---|
+| `device_id`, `display_name`, `model` | Who it is |
+| `android_version`, `sdk_int` | Read from the phone. Nothing assumes Android 15 |
+| `program`, `app_version` | `bridge` or `worker`, and its version |
+| `key_storage` | `keystore` or `file`: where its identity key is kept |
+| `capabilities.compute` | CPU type, core count, memory |
+| `capabilities.storage` | Total space for tasks |
+| `capabilities.shell` | Whether it can run shell commands |
+| `capabilities.termux` | Whether it runs inside Termux, and whether Termux's API add-on is present |
+| `capabilities.shizuku` | Whether Shizuku is installed. Whether it is running is in the heartbeat |
+| `capabilities.network` | Which kinds of network it has |
+| `capabilities.battery` | Whether it reports charge and temperature |
+| `capabilities.display` | Whether it has a screen. No capture of any kind |
+| `capabilities.sensors` | Names of sensors, never a camera |
+| `limits.concurrent_tasks` | How many tasks at once |
+| `limits.max_artifact_bytes` | The largest artifact it will send or receive |
+| `limits.battery_min_pct`, `limits.thermal_max` | When it declines work |
+| `limits.allowed_hours` | When it accepts work, in the laptop's local time |
+
+There is no imaging or capture capability in version 1.
+
+The trust tier is not something a device reports. The laptop keeps it with the manifest:
+`personal`, `worker` or `untrusted`. An `untrusted` device has been seen but not paired, or was
+unpaired. It gets no tasks.
+
+A task names what it needs as a list of requirements, each a capability name with an optional
+minimum, such as free storage of 500 MB. It can also list capabilities a device must not have.
+
+## 6. Heartbeat
+
+A device sends `heartbeat` on an interval the laptop sets, 10 seconds by default.
+
+| Field | Meaning |
+|---|---|
+| `battery_pct`, `charging`, `battery_temp_c` | Power state, where the phone reports it |
+| `thermal_level` | The phone's own heat level, where it reports one |
+| `storage_free_mb` | Free space for tasks |
+| `network` | The network in use now |
+| `shizuku_running` | Whether Shizuku answers now |
+| `free_slots` | How many more tasks it can take |
+| `leases` | The `lease_id` of every task it is running |
+
+The laptop answers `heartbeat.ack` with the leases it renewed and the leases the device must
+abandon. A device is offline when its connection closes or three heartbeats are missed.
+
+## 7. Tasks
+
+### Submitting
+
+The N30 sends `task.submit`. It makes the `idempotency_key`; the laptop makes the `task_id` and
+returns it in `task.accepted`. A second submission with the same key from the same device creates
+nothing: the laptop returns the same `task_id`.
+
+In version 1 a worker cannot submit a task. The origin value `worker` is reserved.
+
+### The envelope
+
+| Field | Meaning |
+|---|---|
+| `task_id` | Made by the laptop |
+| `idempotency_key` | Made by the origin |
+| `origin`, `origin_device_id` | `n30`, `laptop` or `worker`, and which device |
+| `parent_task_id`, `correlation_id` | Its place in a larger job |
+| `depends_on` | Tasks that must succeed first |
+| `kind` | `agent` or `work` |
+| `task_class` | A name used by standing approvals and by routing |
+| `sensitivity` | `personal` or `work`. A `worker` device receives `work` only |
+| `goal` | What is wanted, in words |
+| `inputs` | For `work`: the action (`shell`, `script` or `probe`), its arguments and input artifacts |
+| `constraints` | Narrowing for this task: network, paths, Shizuku, run time. Each with a written reason |
+| `required_capabilities`, `forbidden_capabilities` | For routing |
+| `priority` | An integer. Higher runs first |
+| `deadline_s`, `created_at` | Seconds allowed from acceptance, and when the laptop accepted it |
+| `budget` | Most micro-dollars, most turns, most seconds of run time |
+| `approval_policy` | Ask, or follow the grants of the task class, and on a denial fail or route elsewhere |
+| `artifact_policy` | The largest artifact, and the names the task must produce |
+| `lease` | Lease length and heartbeat interval, if not the defaults |
+| `retry` | Most tries, and the wait between them |
+| `idempotent` | True by default. False when a repeat would do harm |
+
+A deadline is a length of time, never a clock time from a phone. The laptop works out the moment
+on its own clock.
+
+The packet a worker receives is built from the envelope by one function that copies only listed
+fields. It never carries memory or a transcript (ADR 0004).
+
+### States
+
+`created`, `queued`, `assigned`, `running`, `blocked`, `needs_approval`, `succeeded`, `failed`,
+`canceled`, `expired`. The transitions are in `docs/ARCHITECTURE.md`, section 6.
+
+### Running a task
+
+| Message | From | Meaning |
+|---|---|---|
+| `task.offer` | Laptop | The packet, the attempt number and a lease |
+| `task.claim` | Device | It has started. The task is now `running` |
+| `task.decline` | Device | It will not take it, with a reason: busy, battery, heat or capability |
+| `task.progress` | Device | A short note, and output so far. Optional |
+| `task.result` | Device | The outcome, under a `lease_id` |
+| `task.cancel` | Laptop | Stop this task |
+| `task.state` | Laptop | Sent to the N30 when one of its tasks changes state |
+
+A result carries: the `lease_id`, `succeeded` or `failed`, an exit code where there is one, a
+bounded summary, the artifacts it made (name, SHA-256, size), run time, and on failure an error
+(section 13). Every artifact a result names must be uploaded and verified before the task can
+become `succeeded`.
+
+A device that receives an offer for a task and attempt it has already run does not run it again.
+It sends the result it recorded.
+
+## 8. Leases
+
+- A lease has a `lease_id` and a length in milliseconds. The default is 30 seconds.
+- Listing a `lease_id` in a heartbeat asks to renew it. The acknowledgement says whether it was
+  renewed.
+- The device counts the lease from the moment it sent its last acknowledged heartbeat, on a clock
+  that keeps running while the phone sleeps. The laptop counts from the moment it received that
+  heartbeat, plus 2 seconds. So the device always gives up first.
+- A device that cannot renew stops the task's process when its count runs out. On waking from
+  sleep it checks its leases before anything else.
+- A result is accepted only if its `lease_id` is the task's current lease. Any other is recorded,
+  answered with `lease_superseded` and dropped.
+- When a lease runs out, an idempotent task returns to the queue within one heartbeat interval. A
+  task that is not idempotent becomes `blocked` for the owner.
+
+The guarantee: at most one attempt of a task holds a live lease at any time; at most one result is
+ever accepted for a task; and a task marked not idempotent is never started a second time without
+the owner.
+
+Whether the worker's clock keeps counting through sleep on these phones is checked on a real phone
+at Gate 4.
+
+## 9. Delivery, duplicates and being offline
+
+- Every device keeps an outbox on disk. A message that must arrive stays there until the laptop
+  sends `ack` for its `msg_id`. This covers task submissions, approval answers, results and ledger
+  entries.
+- The laptop does the same for what it sends to the N30.
+- Offers are not queued for an offline device. An offer goes only to a device that is connected.
+- Receivers remember recent `msg_id` values and drop repeats. Tasks are also protected by
+  `idempotency_key`, and attempts by task id and attempt number.
+- After a reconnect a screen does not replay what it missed. The bridge sends `sync.request` and
+  gets `sync.snapshot`: the current state of its tasks and of the approvals that are waiting.
+
+## 10. Approvals
+
+| Message | From | Meaning |
+|---|---|---|
+| `approval.request` | Laptop | What wants to run: the task, the tool, its class, its arguments after redaction, any warnings, and when the request expires |
+| `approval.answer` | N30 | Approve or deny, and the scope: once, this session, or this task class |
+| `approval.resolved` | Laptop | The final answer, who gave it, and when |
+
+- Only a `personal` device may answer. An answer from a `worker` device is refused and audited.
+- The laptop holds the one record. The first answer wins, from either screen. A later answer gets
+  the stored result back.
+- A request expires after 15 minutes, and an expired request counts as denied (ADR 0010).
+
+## 11. Artifacts
+
+Artifacts travel over HTTPS on the same port. Each is named by the SHA-256 of its content.
+
+| Request | Meaning |
+|---|---|
+| `HEAD /v1/artifacts/{sha256}` | How many bytes the laptop already holds, and whether it is complete |
+| `PUT /v1/artifacts/{sha256}` with a byte range | Send the next part |
+| `GET /v1/artifacts/{sha256}` with a byte range | Fetch all or part |
+
+- Every request carries the session token.
+- A transfer that breaks continues from the byte count that `HEAD` reports.
+- When the last byte arrives, the receiver hashes the whole file. If the hash is not the name, the
+  file is deleted, the sender gets `artifact_hash_mismatch`, and the event is audited. A device
+  checks what it downloads in the same way.
+- A worker may upload artifacts for tasks it holds a lease on, and download the inputs of those
+  tasks. The N30 may download the artifacts of tasks it can see.
+- The size limit is the smallest of the device's limit, the task's `artifact_policy` and the
+  laptop's setting. Over the limit is `artifact_too_large`.
+
+Results are never overwritten silently. Every attempt's result is kept. If a later result replaces
+an earlier one as the task's result, the earlier one stays in the record and an audit note says
+what replaced it and why. The results of a fan-out are listed per child, never merged without a
+record.
+
+## 12. Action ledger
+
+A worker writes every action to an append-only file on the phone, and sends the entries to the
+laptop in `ledger.append`. The laptop acknowledges them by sequence number and copies them into
+its audit log.
+
+An entry has: a sequence number, the task and attempt, the action and its target, how long it
+took, whether it worked, and the phone's own time, which is information only.
+
+## 13. Errors
+
+An error is an object with four fields: `code`, `message` (safe to show, never containing a key or
+a path outside the workspace), `retryable`, and `diagnostics_ref`, which points to stored detail.
+
+| Code | Meaning |
+|---|---|
+| `unsupported_version` | No version in common |
+| `not_paired` | The device is unknown or was unpaired |
+| `bad_message` | The message failed its schema |
+| `no_capable_device` | No paired device has a required capability |
+| `lease_expired` | The lease ran out |
+| `lease_superseded` | The result came under an old lease |
+| `duplicate` | Already received. The earlier answer is returned |
+| `approval_denied`, `approval_expired` | The owner said no, or did not answer in time |
+| `artifact_hash_mismatch`, `artifact_too_large` | The artifact was refused |
+| `budget_exceeded`, `deadline_exceeded` | A limit stopped the task |
+| `dependency_failed` | A task it waited for failed or was canceled |
+| `policy_blocked` | The active policy does not allow the action |
+| `model_unavailable` | The configured model could not be used. Nothing was substituted |
+| `canceled` | The task was canceled |
+| `internal` | Anything else. The detail is behind `diagnostics_ref` |
+
+## 14. Unpairing
+
+Either side may send `unpair`. On the laptop it deletes the device's public key, closes its
+connection and is audited. The device's leases run out and its tasks return to the queue. On the
+phone it deletes the stored fingerprint, and the phone tells the laptop when it can next reach it.
+Pairing again starts with a new code.
+
+## 15. Finding the laptop
+
+A device tries, in order: the address that worked last time; mDNS, service `_geeg._tcp`; a UDP
+broadcast probe on the same port number; an address typed by hand; and the laptop's mesh address
+if the owner set one. Discovery only finds an address. Trust comes from the pinned fingerprint.
+
+## 16. Schema files
+
+```
+protocol/v1/
+  frame.schema.json            task-submission.schema.json   artifact.schema.json
+  session.schema.json          task-envelope.schema.json     ledger.schema.json
+  pairing.schema.json          task-messages.schema.json     error.schema.json
+  manifest.schema.json         approval.schema.json          sync.schema.json
+  heartbeat.schema.json
+  examples/valid/              examples/invalid/
+```
+
+The examples are test data. The Rust tests and the Android tests both load every file in
+`examples/valid` and expect it to pass, and every file in `examples/invalid` and expect it to
+fail. That keeps the two implementations reading the schemas the same way. The pairing values in
+section 3 get fixed test vectors in the same folders.
+
+The handoff names the files `protocol/*.schema.json`. They sit one folder down, in `v1`, so a
+second version can live beside the first.
+
+## 17. Left out of version 1
+
+- Signatures on envelopes and on artifacts, and any certificate authority (handoff section 5).
+- Tasks submitted by a worker.
+- A relay. Only its interface exists in the code (ADR 0008).
+- Any message between two phones.
+- Imaging, capture and screen content.
