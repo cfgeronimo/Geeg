@@ -198,6 +198,8 @@ pub enum CoreError {
     NotFound,
     /// There is no paired device with this id.
     NoSuchDevice,
+    /// There is no approval request with this id.
+    NoSuchApproval,
     /// Another Geeg Harness already runs on this data folder.
     AlreadyRunning,
     Storage(StorageError),
@@ -215,6 +217,7 @@ impl fmt::Display for CoreError {
             CoreError::Refused(error) => f.write_str(&error.message),
             CoreError::NotFound => f.write_str("There is no such task."),
             CoreError::NoSuchDevice => f.write_str("There is no such paired device."),
+            CoreError::NoSuchApproval => f.write_str("There is no such approval request."),
             CoreError::AlreadyRunning => {
                 f.write_str("Geeg Harness is already running. Use the window that is open.")
             }

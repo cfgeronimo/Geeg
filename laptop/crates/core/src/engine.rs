@@ -9,7 +9,8 @@ use geeg_orchestrator::{
 };
 use geeg_protocol::schema::{self, Schema};
 use geeg_protocol::types::{
-    Action, Envelope, Inputs, Millis, Origin, Requirement, Sensitivity, State, TaskId, TaskKind,
+    Action, DeviceId, Envelope, Inputs, Millis, Origin, Requirement, Sensitivity, State, TaskId,
+    TaskKind,
 };
 use geeg_secrets::{Protector, load_or_create_key};
 use geeg_storage::{Database, EventRow, StorageError, TaskRow, Writer};
@@ -18,7 +19,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::fake::FakeDevice;
+use crate::approvals::{ApprovalView, push_notes};
+use crate::fake::{Act, FakeDevice};
 use crate::links::{Devices, state_message};
 use crate::view::{CoreError, LogEntry, NewTask, TaskView};
 
@@ -52,11 +54,38 @@ impl Paths {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Options {
     /// Start the built-in fake device. For debug builds only.
     pub fake_device: bool,
     pub config: Config,
+    /// How long an approval request waits for an answer before it expires (ADR 0010).
+    pub approval_ms: Millis,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options {
+            fake_device: false,
+            config: Config::default(),
+            approval_ms: 15 * 60 * 1_000,
+        }
+    }
+}
+
+/// A message for a phone that must arrive. It is put in the outbox in the same write as the
+/// change it tells of, and stays there until the phone acknowledges it.
+#[derive(Clone, Debug)]
+pub(crate) struct Note {
+    pub device_id: DeviceId,
+    pub msg_id: String,
+    /// The message type, such as `task.state`.
+    pub kind: &'static str,
+    /// What it is about: a task or an approval.
+    pub subject: String,
+    pub body: String,
+    /// It replaces an older message of the same type about the same subject that still waits.
+    pub replace: bool,
 }
 
 /// The answer to a request to create a task.
@@ -74,6 +103,9 @@ pub struct Engine {
     fake: Option<FakeDevice>,
     /// Phones: the open pairing, the paired devices and their connections.
     pub(crate) devices: Devices,
+    /// The approval requests nobody has answered yet.
+    pub(crate) approvals: BTreeMap<Uuid, ApprovalView>,
+    pub(crate) approval_ms: Millis,
     /// What was last written for each task, and whether that was a final state. A task is
     /// written again only when it differs from this.
     written: BTreeMap<TaskId, (String, bool)>,
@@ -225,6 +257,12 @@ impl Engine {
         let mut db = Database::open(&paths.database, key.expose(), now)?;
         drop(key);
         let devices = Devices::load(&mut db, now)?;
+        let mut approvals = BTreeMap::new();
+        for row in db.approvals_pending()? {
+            let approval = ApprovalView::from_row(&row)
+                .ok_or_else(|| CoreError::Corrupt(format!("approval {}", row.id)))?;
+            approvals.insert(approval.id, approval);
+        }
 
         let mut tasks = Vec::new();
         let mut written = BTreeMap::new();
@@ -254,6 +292,8 @@ impl Engine {
             config: options.config,
             fake,
             devices,
+            approvals,
+            approval_ms: options.approval_ms,
             written,
             fresh: Vec::new(),
             stopped: None,
@@ -406,8 +446,21 @@ impl Engine {
             self.apply(now, Event::Tick)?;
         }
         if let Some(fake) = self.fake.as_mut() {
-            for event in fake.act(now, &self.orchestrator) {
-                self.apply(now, event)?;
+            for act in fake.act(now, &self.orchestrator) {
+                match act {
+                    Act::Send(event) => {
+                        self.apply(now, event)?;
+                    }
+                    // A request the task can no longer make, because it ended meanwhile, is
+                    // simply not made.
+                    Act::Ask(ask) => {
+                        if let Err(error @ (CoreError::Storage(_) | CoreError::Stopped(_))) =
+                            self.request_approval(now, ask)
+                        {
+                            return Err(error);
+                        }
+                    }
+                }
             }
         }
         Ok(())
@@ -547,7 +600,7 @@ impl Engine {
 
         // What the phone that sent a task is told about it. It waits in the outbox until the
         // phone acknowledges it, so it is stored in the same write as the change itself.
-        let mut notes = Vec::new();
+        let mut notes: Vec<Note> = Vec::new();
         for effect in &effects {
             if let Effect::StateChanged { task_id, .. } = effect
                 && let Some(task) = self.orchestrator.task(*task_id)
@@ -555,9 +608,19 @@ impl Engine {
                 && let Some(message) = state_message(task, effect, now)
                 && let Ok(body) = serde_json::to_string(&message)
             {
-                notes.push((device_id, Uuid::new_v4().to_string(), *task_id, body));
+                notes.push(Note {
+                    device_id,
+                    msg_id: Uuid::new_v4().to_string(),
+                    kind: "task.state",
+                    subject: task_id.to_string(),
+                    body,
+                    // A newer state of the same task replaces one that still waits.
+                    replace: true,
+                });
             }
         }
+        // A task that waited for an approval and ended another way closes its request.
+        let withdrawn = self.withdrawals(&effects, now);
 
         let redactor = self.redactor.clone();
         let written = self.db.write(|w| {
@@ -579,17 +642,9 @@ impl Engine {
                     w.append_audit(now, &who, action, subject.as_deref(), &detail.to_string())?;
                 }
             }
-            for (device_id, msg_id, task_id, body) in &notes {
-                // A newer state of the same task replaces one that still waits.
-                w.push_outbox(
-                    device_id.as_str(),
-                    msg_id,
-                    "task.state",
-                    Some(&task_id.to_string()),
-                    body,
-                    now,
-                    true,
-                )?;
+            push_notes(w, &notes, now)?;
+            for withdrawal in &withdrawn {
+                withdrawal.write(w, now)?;
             }
             extra(w)?;
             Ok(entries)
@@ -617,8 +672,14 @@ impl Engine {
                 fake.receive(effect);
             }
         }
-        for (device_id, ..) in &notes {
-            self.devices.outbox_changed(device_id);
+        for withdrawal in &withdrawn {
+            self.approvals.remove(&withdrawal.id);
+        }
+        for note in notes
+            .iter()
+            .chain(withdrawn.iter().flat_map(|withdrawal| &withdrawal.notes))
+        {
+            self.devices.outbox_changed(&note.device_id);
         }
         for effect in &effects {
             // Three heartbeats were missed: the connection is finished, and the phone opens a

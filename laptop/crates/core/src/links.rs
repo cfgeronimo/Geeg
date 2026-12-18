@@ -98,6 +98,13 @@ impl Reply {
         Reply::default()
     }
 
+    pub(crate) fn of(frames: Vec<Frame>) -> Reply {
+        Reply {
+            frames,
+            ..Reply::default()
+        }
+    }
+
     fn one(frame: Frame) -> Reply {
         Reply {
             frames: vec![frame],
@@ -230,6 +237,21 @@ impl Devices {
                 .get(device_id)
                 .is_some_and(|device| device.tier.is_some());
         paired.then(|| device_id.clone())
+    }
+
+    pub(crate) fn is_personal(&self, device_id: &DeviceId) -> bool {
+        self.known
+            .get(device_id)
+            .is_some_and(|device| device.tier == Some(WireTier::Personal))
+    }
+
+    /// Every paired device of the personal tier: the ones that are shown approvals.
+    pub(crate) fn personal(&self) -> Vec<DeviceId> {
+        self.known
+            .iter()
+            .filter(|(_, device)| device.tier == Some(WireTier::Personal))
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     /// Tells a device's connection that something waits in its outbox.
@@ -625,8 +647,10 @@ impl Engine {
 
     // ---- inside ----
 
-    /// Closes what has run out of time: the pairing, and connections that never signed in.
+    /// Closes what has run out of time: the pairing, connections that never signed in, and
+    /// approval requests nobody answered.
     pub(crate) fn sweep(&mut self, now: Millis) {
+        self.expire_approvals(now);
         if self.devices.desk.expire(now) {
             if let Some(link) = self.devices.pairing_link.take() {
                 let told = ProtocolError::new(ErrorCode::NotPaired, "The pairing code ran out.");
@@ -662,7 +686,7 @@ impl Engine {
         reply
     }
 
-    fn check_running(&self) -> Result<(), CoreError> {
+    pub(crate) fn check_running(&self) -> Result<(), CoreError> {
         match &self.stopped {
             Some(why) => Err(CoreError::Stopped(why.clone())),
             None => Ok(()),
@@ -670,7 +694,7 @@ impl Engine {
     }
 
     /// Writes one audit row that no event of the orchestrator stands behind.
-    fn record(
+    pub(crate) fn record(
         &mut self,
         now: Millis,
         actor: &str,
@@ -1088,6 +1112,7 @@ impl Engine {
         let answer = match kind {
             Kind::Heartbeat => self.on_heartbeat(now, device_id, frame),
             Kind::TaskSubmit => self.on_submit(now, device_id, frame),
+            Kind::ApprovalAnswer => self.on_approval_answer(now, device_id, frame),
             Kind::SyncRequest => Ok(Reply::one(Frame::reply(
                 frame,
                 Kind::SyncSnapshot,
@@ -1187,12 +1212,7 @@ impl Engine {
         device_id: &DeviceId,
         frame: &Frame,
     ) -> Result<Reply, CoreError> {
-        let personal = self
-            .devices
-            .known
-            .get(device_id)
-            .is_some_and(|device| device.tier == Some(WireTier::Personal));
-        if !personal {
+        if !self.devices.is_personal(device_id) {
             // In version 1 a worker cannot submit a task.
             let error = ProtocolError::new(
                 ErrorCode::PolicyBlocked,
@@ -1318,9 +1338,18 @@ impl Engine {
             room -= size;
             listed.push(entry);
         }
+        // Only the owner's own phone is shown what waits for an answer.
+        let approvals = if self.devices.is_personal(device_id) {
+            self.approvals_pending()
+                .iter()
+                .map(|approval| approval.request())
+                .collect()
+        } else {
+            Vec::new()
+        };
         SyncSnapshot {
             tasks: listed,
-            approvals: Vec::new(),
+            approvals,
         }
     }
 }

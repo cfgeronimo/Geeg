@@ -28,7 +28,7 @@ No phone is paired yet, so a debug build starts a built-in fake device that runs
 counts as part of the laptop. A
 release build has none, and every task fails with "No paired device can run this task" until
 Gate 3 and Gate 4 bring real devices. Words in a task's goal change what the fake device does:
-`fake:run=20s`, `fake:fail`, `fake:flaky`, `fake:stall`, `fake:decline`
+`fake:run=20s`, `fake:fail`, `fake:flaky`, `fake:stall`, `fake:decline`, `fake:approve`
 (`laptop/crates/core/src/fake.rs`).
 
 ### Layout

@@ -359,6 +359,15 @@ at Gate 4.
 - The laptop holds the one record. The first answer wins, from either screen. A later answer gets
   the stored result back.
 - A request expires after 15 minutes, and an expired request counts as denied (ADR 0010).
+- `approval.request` and `approval.resolved` go to every paired `personal` device, through the
+  laptop's outbox. A `worker` device is sent neither.
+- The laptop answers `approval.answer` with `approval.resolved`, naming the answer in `re`, and
+  then `ack`. The result is the one that is stored: the phone's own when it was first, the
+  earlier one when it was late. The phone that answered is not sent the result a second time.
+- A request for a task that stops waiting for another reason (a cancel, a deadline, a lease that
+  ran out) is closed as `expired`, answered by `nobody`, so that no screen keeps showing it.
+- The scope of an answer is stored with the request. Grants that last for a session or a task
+  class take effect with the tool registry, at Gate 5.
 
 ## 11. Artifacts
 

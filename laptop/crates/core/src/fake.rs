@@ -15,13 +15,26 @@
 //! | `fake:stall` | claims the first try and then stops answering for it |
 //! | `fake:stall-always` | does that on every try |
 //! | `fake:decline` | declines the first offer |
+//! | `fake:approve` | asks the owner for an approval before it works |
 
 use std::collections::BTreeMap;
 
 use geeg_orchestrator::{
-    DeclineReason, DeviceInfo, Effect, Event, Orchestrator, Outcome, ResultReport, Tier,
+    Cause, DeclineReason, DeviceInfo, Effect, Event, Orchestrator, Outcome, ResultReport, Tier,
 };
-use geeg_protocol::types::{DeviceId, ErrorCode, LeaseId, Millis, ProtocolError, TaskId};
+use geeg_protocol::messages::ToolClass;
+use geeg_protocol::types::{DeviceId, ErrorCode, LeaseId, Millis, ProtocolError, State, TaskId};
+use serde_json::json;
+
+use crate::approvals::ApprovalAsk;
+
+/// What the fake device does next.
+pub(crate) enum Act {
+    /// A message to the orchestrator, as a phone would send it.
+    Send(Event),
+    /// A request for the owner's approval, as a tool call makes it.
+    Ask(ApprovalAsk),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stall {
@@ -38,6 +51,7 @@ struct Plan {
     flaky: bool,
     stall: Stall,
     decline: bool,
+    approve: bool,
 }
 
 impl Plan {
@@ -48,6 +62,7 @@ impl Plan {
             flaky: false,
             stall: Stall::Never,
             decline: false,
+            approve: false,
         };
         for word in goal.split_whitespace() {
             match word {
@@ -56,6 +71,7 @@ impl Plan {
                 "fake:stall" => plan.stall = Stall::FirstTry,
                 "fake:stall-always" => plan.stall = Stall::EveryTry,
                 "fake:decline" => plan.decline = true,
+                "fake:approve" => plan.approve = true,
                 _ => {
                     let seconds = word
                         .strip_prefix("fake:run=")
@@ -80,6 +96,15 @@ struct Run {
     plan: Plan,
     /// It claimed the try and then went silent about it.
     stalled: bool,
+    /// It has yet to ask the owner, or waits for the answer. It does not work meanwhile.
+    approval: Approval,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Approval {
+    NotNeeded,
+    ToAsk,
+    Waiting,
 }
 
 pub struct FakeDevice {
@@ -120,6 +145,13 @@ impl FakeDevice {
             | Effect::CancelSent { device_id, .. }
             | Effect::HeartbeatAck { device_id, .. }
             | Effect::ClaimRefused { device_id, .. } => *device_id == self.info.id,
+            // The owner approved what one of its tasks asked for.
+            Effect::StateChanged {
+                task_id,
+                to: State::Running,
+                cause: Cause::Approved,
+                ..
+            } => self.runs.contains_key(task_id),
             _ => false,
         };
         if mine {
@@ -129,8 +161,27 @@ impl FakeDevice {
 
     /// What the device does at this moment: answer what it received, send a heartbeat when one
     /// is due, and report the tries that are finished.
-    pub fn act(&mut self, now: Millis, orchestrator: &Orchestrator) -> Vec<Event> {
+    pub(crate) fn act(&mut self, now: Millis, orchestrator: &Orchestrator) -> Vec<Act> {
         let device_id = self.info.id.clone();
+        let mut asks = Vec::new();
+        // A task that was claimed on the last turn and needs the owner's yes asks for it now.
+        for (task_id, run) in &mut self.runs {
+            if run.approval == Approval::ToAsk && !run.stalled {
+                run.approval = Approval::Waiting;
+                asks.push(Act::Ask(ApprovalAsk {
+                    task_id: *task_id,
+                    tool: "shell".to_string(),
+                    tool_class: ToolClass::SideEffect,
+                    arguments: json!({ "command": "echo fake" })
+                        .as_object()
+                        .cloned()
+                        .unwrap_or_default(),
+                    warnings: vec![
+                        "The fake device asks so that approvals can be tried.".to_string(),
+                    ],
+                }));
+            }
+        }
         let mut out = Vec::new();
         for effect in std::mem::take(&mut self.inbox) {
             match effect {
@@ -169,6 +220,11 @@ impl FakeDevice {
                             finish_at: now + plan.run_ms,
                             plan,
                             stalled,
+                            approval: if plan.approve {
+                                Approval::ToAsk
+                            } else {
+                                Approval::NotNeeded
+                            },
                         },
                     );
                     out.push(Event::Claim {
@@ -180,6 +236,14 @@ impl FakeDevice {
                 }
                 Effect::CancelSent { task_id, .. } => {
                     self.runs.remove(&task_id);
+                }
+                Effect::StateChanged { task_id, .. } => {
+                    // Approved: the work starts now.
+                    if let Some(run) = self.runs.get_mut(&task_id) {
+                        run.approval = Approval::NotNeeded;
+                        run.started_at = now;
+                        run.finish_at = now + run.plan.run_ms;
+                    }
                 }
                 Effect::HeartbeatAck { abandon, .. } => {
                     self.runs.retain(|_, run| !abandon.contains(&run.lease_id))
@@ -217,7 +281,9 @@ impl FakeDevice {
         let finished: Vec<TaskId> = self
             .runs
             .iter()
-            .filter(|(_, run)| !run.stalled && run.finish_at <= now)
+            .filter(|(_, run)| {
+                !run.stalled && run.approval == Approval::NotNeeded && run.finish_at <= now
+            })
             .map(|(task_id, _)| *task_id)
             .collect();
         for task_id in finished {
@@ -249,6 +315,6 @@ impl FakeDevice {
                 },
             });
         }
-        out
+        out.into_iter().map(Act::Send).chain(asks).collect()
     }
 }

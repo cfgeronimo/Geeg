@@ -21,7 +21,9 @@ impl From<CoreError> for UiError {
         let code = match &error {
             CoreError::BadRequest(_) => "bad_request".to_string(),
             CoreError::Refused(refused) => refused.code.as_str().to_string(),
-            CoreError::NotFound | CoreError::NoSuchDevice => "not_found".to_string(),
+            CoreError::NotFound | CoreError::NoSuchDevice | CoreError::NoSuchApproval => {
+                "not_found".to_string()
+            }
             CoreError::Stopped(_) => "stopped".to_string(),
             CoreError::AlreadyRunning => "already_running".to_string(),
             CoreError::Storage(_) | CoreError::Secrets(_) | CoreError::Corrupt(_) => {
