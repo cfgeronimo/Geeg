@@ -1379,6 +1379,19 @@ name = "geeg-agent-runtime"
 version = "0.1.0"
 
 [[package]]
+name = "geeg-core"
+version = "0.1.0"
+dependencies = [
+ "geeg-orchestrator",
+ "geeg-protocol",
+ "geeg-secrets",
+ "geeg-storage",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "geeg-device-registry"
 version = "0.1.0"
 
@@ -1442,6 +1455,10 @@ dependencies = [
 [[package]]
 name = "geeg-telemetry"
 version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
+]
 
 [[package]]
 name = "geeg-tool-registry"
