@@ -37,7 +37,12 @@ pub fn check_string(fingerprint: &[u8; 32], public_key_der: &[u8], code: &str) -
 ///
 /// HMAC-SHA-256 over `geeg-pair-confirm-v1`, a zero byte, the fingerprint, the public key and the
 /// pairing id. The key is SHA-256 of `geeg-pair-key-v1`, a zero byte and the code.
-pub fn keyed_hash(fingerprint: &[u8; 32], public_key_der: &[u8], code: &str, pairing_id: &str) -> [u8; 32] {
+pub fn keyed_hash(
+    fingerprint: &[u8; 32],
+    public_key_der: &[u8],
+    code: &str,
+    pairing_id: &str,
+) -> [u8; 32] {
     let mut key = Sha256::new();
     key.update(b"geeg-pair-key-v1");
     key.update([0u8]);
@@ -56,5 +61,8 @@ pub fn keyed_hash(fingerprint: &[u8; 32], public_key_der: &[u8], code: &str, pai
 /// A device's id: the first 16 bytes of SHA-256 of its public key, as 32 hexadecimal characters.
 pub fn device_id(public_key_der: &[u8]) -> String {
     let digest: [u8; 32] = Sha256::digest(public_key_der).into();
-    digest[..16].iter().map(|byte| format!("{byte:02x}")).collect()
+    digest[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }

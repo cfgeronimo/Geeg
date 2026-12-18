@@ -8,7 +8,9 @@ use geeg_protocol::types::{Envelope, ErrorCode, ProtocolError, State};
 use serde_json::Value;
 
 fn example(name: &str) -> Value {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../protocol/v1/examples/valid").join(name);
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../protocol/v1/examples/valid")
+        .join(name);
     serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
 }
 
@@ -32,19 +34,40 @@ fn the_states_are_the_ten_in_the_schema() {
 
 #[test]
 fn a_state_is_written_as_its_schema_name() {
-    assert_eq!(serde_json::to_value(State::NeedsApproval).unwrap(), Value::from("needs_approval"));
-    assert_eq!(serde_json::from_value::<State>(Value::from("canceled")).unwrap(), State::Canceled);
+    assert_eq!(
+        serde_json::to_value(State::NeedsApproval).unwrap(),
+        Value::from("needs_approval")
+    );
+    assert_eq!(
+        serde_json::from_value::<State>(Value::from("canceled")).unwrap(),
+        State::Canceled
+    );
 }
 
 #[test]
 fn the_terminal_states_are_succeeded_failed_canceled_and_expired() {
-    let terminal: Vec<State> = State::ALL.iter().copied().filter(|s| s.is_terminal()).collect();
-    assert_eq!(terminal, [State::Succeeded, State::Failed, State::Canceled, State::Expired]);
+    let terminal: Vec<State> = State::ALL
+        .iter()
+        .copied()
+        .filter(|s| s.is_terminal())
+        .collect();
+    assert_eq!(
+        terminal,
+        [
+            State::Succeeded,
+            State::Failed,
+            State::Canceled,
+            State::Expired
+        ]
+    );
 }
 
 #[test]
 fn the_error_codes_are_the_ones_in_the_schema() {
-    let ours: Vec<String> = ErrorCode::ALL.iter().map(|c| c.as_str().to_string()).collect();
+    let ours: Vec<String> = ErrorCode::ALL
+        .iter()
+        .map(|c| c.as_str().to_string())
+        .collect();
     assert_eq!(ours, schema_enum(Schema::Error, "/properties/code/enum"));
 }
 
@@ -61,7 +84,13 @@ fn an_error_is_written_in_a_form_the_schema_accepts() {
 fn only_some_errors_can_be_retried() {
     assert!(ErrorCode::LeaseExpired.retryable_by_default());
     assert!(ErrorCode::Internal.retryable_by_default());
-    for code in [ErrorCode::BadMessage, ErrorCode::NoCapableDevice, ErrorCode::DependencyFailed, ErrorCode::Canceled, ErrorCode::PolicyBlocked] {
+    for code in [
+        ErrorCode::BadMessage,
+        ErrorCode::NoCapableDevice,
+        ErrorCode::DependencyFailed,
+        ErrorCode::Canceled,
+        ErrorCode::PolicyBlocked,
+    ] {
         assert!(!code.retryable_by_default(), "{code:?}");
     }
 }
@@ -75,7 +104,8 @@ fn the_full_envelope_example_reads_and_writes_back_unchanged() {
 
 #[test]
 fn the_minimal_envelope_example_reads_with_the_defaults() {
-    let envelope: Envelope = serde_json::from_value(example("task-envelope.agent-minimal.json")).unwrap();
+    let envelope: Envelope =
+        serde_json::from_value(example("task-envelope.agent-minimal.json")).unwrap();
     assert!(envelope.depends_on.is_empty());
     assert!(envelope.required_capabilities.is_empty());
     assert!(envelope.inputs.is_none());
@@ -84,8 +114,15 @@ fn the_minimal_envelope_example_reads_with_the_defaults() {
 
 #[test]
 fn a_written_envelope_passes_the_schema() {
-    for name in ["task-envelope.work-full.json", "task-envelope.agent-minimal.json"] {
+    for name in [
+        "task-envelope.work-full.json",
+        "task-envelope.agent-minimal.json",
+    ] {
         let envelope: Envelope = serde_json::from_value(example(name)).unwrap();
-        schema::validate(Schema::TaskEnvelope, &serde_json::to_value(&envelope).unwrap()).unwrap();
+        schema::validate(
+            Schema::TaskEnvelope,
+            &serde_json::to_value(&envelope).unwrap(),
+        )
+        .unwrap();
     }
 }

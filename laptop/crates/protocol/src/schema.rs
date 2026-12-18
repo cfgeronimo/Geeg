@@ -34,7 +34,12 @@ pub enum Schema {
 
 macro_rules! source {
     ($stem:literal) => {
-        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../protocol/v1/", $stem, ".schema.json"))
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../protocol/v1/",
+            $stem,
+            ".schema.json"
+        ))
     };
 }
 
@@ -75,7 +80,10 @@ impl Schema {
     }
 
     pub fn from_stem(stem: &str) -> Option<Schema> {
-        Self::ALL.iter().copied().find(|schema| schema.stem() == stem)
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|schema| schema.stem() == stem)
     }
 
     /// The schema file's text, as compiled in.
@@ -102,7 +110,10 @@ impl Schema {
     }
 
     fn index(self) -> usize {
-        Self::ALL.iter().position(|schema| *schema == self).expect("every schema is in ALL")
+        Self::ALL
+            .iter()
+            .position(|schema| *schema == self)
+            .expect("every schema is in ALL")
     }
 }
 
@@ -117,7 +128,12 @@ pub struct Invalid {
 
 impl fmt::Display for Invalid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "does not match {}.schema.json: {}", self.schema.stem(), self.problems.join("; "))
+        write!(
+            f,
+            "does not match {}.schema.json: {}",
+            self.schema.stem(),
+            self.problems.join("; ")
+        )
     }
 }
 
@@ -125,15 +141,19 @@ impl std::error::Error for Invalid {}
 
 fn validators() -> &'static [Validator] {
     static BUILT: OnceLock<Vec<Validator>> = OnceLock::new();
-    BUILT.get_or_init(|| build().expect("the built-in protocol schemas are valid and refer only to each other"))
+    BUILT.get_or_init(|| {
+        build().expect("the built-in protocol schemas are valid and refer only to each other")
+    })
 }
 
 fn build() -> Result<Vec<Validator>, String> {
     let mut builder = Registry::new();
     for schema in Schema::ALL {
-        let document: Value =
-            serde_json::from_str(schema.source()).map_err(|e| format!("{}.schema.json is not JSON: {e}", schema.stem()))?;
-        builder = builder.add(schema.id(), document).map_err(|e| format!("{}: {e}", schema.stem()))?;
+        let document: Value = serde_json::from_str(schema.source())
+            .map_err(|e| format!("{}.schema.json is not JSON: {e}", schema.stem()))?;
+        builder = builder
+            .add(schema.id(), document)
+            .map_err(|e| format!("{}: {e}", schema.stem()))?;
     }
     let registry = builder.prepare().map_err(|e| e.to_string())?;
     Schema::ALL
@@ -160,7 +180,10 @@ pub fn validate(schema: Schema, value: &Value) -> Result<(), Invalid> {
             let at = error.instance_path().to_string();
             let rule = error.schema_path().to_string();
             let rule = rule.rsplit('/').next().unwrap_or("").to_string();
-            format!("{} breaks '{rule}'", if at.is_empty() { "/".to_string() } else { at })
+            format!(
+                "{} breaks '{rule}'",
+                if at.is_empty() { "/".to_string() } else { at }
+            )
         })
         .collect();
     problems.sort();

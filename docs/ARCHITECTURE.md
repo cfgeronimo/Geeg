@@ -154,12 +154,15 @@ any open state -> canceled, or expired when the deadline passes
 | queued | failed | No paired device has a required capability (`no_capable_device`) |
 | assigned | running | The worker claimed the offer |
 | assigned | queued | The worker declined, or the lease ran out unclaimed |
+| assigned | blocked | The offer of a task marked not idempotent ran out unclaimed: the device may have started it |
 | running | needs_approval | A tool call or action waits for the owner |
 | needs_approval | running | Approved |
 | needs_approval | failed or queued | Denied or expired: fail, or route elsewhere, as the task's policy says |
+| needs_approval | queued, blocked or failed | Its lease ran out while it waited: treated as for a running task |
 | running | blocked | The outcome is unknown and a repeat could do harm, or the run needs the owner for something other than an approval |
-| blocked | running, queued, succeeded or canceled | The owner decided |
+| blocked | queued, succeeded, failed or canceled | The owner decided: run it again, accept a result that came late, or cancel it |
 | running | queued | The attempt failed or its lease ran out, and tries remain |
+| running | blocked | The same, for a task marked not idempotent: another try would be a second start |
 | running | succeeded | A result arrived under the current lease, and every artifact it names is stored and verified |
 | running | failed | The attempt failed and no tries remain, or the error cannot be retried |
 | any open state | canceled | The owner or the parent canceled it |
@@ -193,7 +196,14 @@ Routing uses no model (ADR 0004). For each queued task the router:
 4. Picks the device with the fewest running tasks. The device id breaks a tie.
 
 The laptop sends the chosen device an offer with a lease. The device claims it, or declines with a
-reason. A decline returns the task to the queue with that device left out.
+reason. A decline returns the task to the queue with that device left out. So does an offer that
+nobody claims. When every capable device that is connected has been left out, the list is cleared
+and the task is offered again after the first retry wait.
+
+The laptop itself is a device of its own tier, `local`. An `agent` task runs only there, on the
+agent runtime, which shows as the capability `agent`. A `personal` device may run any `work` task.
+A `worker` device may run a `work` task whose sensitivity is `work`. An `untrusted` device gets
+nothing.
 
 Real phones also follow a power policy: at most three start work in one wave, 20 seconds apart,
 one member of a listed group per wave, and charge held between 40 and 80 percent. Every number is
@@ -214,7 +224,15 @@ a setting (ADR 0004).
 - When a lease runs out, a task marked idempotent returns to the queue within one heartbeat
   interval. A task marked not idempotent becomes `blocked`, and the owner decides: run it again,
   accept a result that was recorded late, or cancel it.
-- Retries: three tries by default, waiting 5 seconds and then doubling, up to 300 seconds.
+- Retries: three tries by default, waiting 5 seconds and then doubling, up to 300 seconds. A try
+  is an attempt that started, which means it was claimed. A declined or unclaimed offer is not a
+  try. A lease that runs out is a try, and the task waits after it like after any failed try.
+- For a task marked not idempotent there is no second try by itself. A failed attempt that could
+  be retried, a lease that runs out, and an offer that runs out unclaimed all leave it `blocked`.
+  The owner's "run again" allows one more start.
+- A result that claims success while the task waits for approval is recorded and dropped.
+- A lease's id follows from the task's id and the attempt number, so the same events always give
+  the same ids.
 - Duplicates are removed twice: by `idempotency_key` when a task is submitted, and by task id and
   attempt number at the worker.
 - After the laptop restarts, each lease that was live gets one fresh full term, so the laptop's

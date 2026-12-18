@@ -43,7 +43,10 @@ pub struct DeviceId(String);
 impl DeviceId {
     /// Accepts exactly 32 lowercase hexadecimal characters.
     pub fn parse(text: &str) -> Option<DeviceId> {
-        let well_formed = text.len() == 32 && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        let well_formed = text.len() == 32
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
         well_formed.then(|| DeviceId(text.to_string()))
     }
 
@@ -61,7 +64,8 @@ impl TryFrom<String> for DeviceId {
     type Error = String;
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
-        DeviceId::parse(&text).ok_or_else(|| "a device id is 32 lowercase hexadecimal characters".to_string())
+        DeviceId::parse(&text)
+            .ok_or_else(|| "a device id is 32 lowercase hexadecimal characters".to_string())
     }
 }
 
@@ -124,7 +128,10 @@ impl State {
 
     /// A task in a terminal state never changes again.
     pub const fn is_terminal(self) -> bool {
-        matches!(self, State::Succeeded | State::Failed | State::Canceled | State::Expired)
+        matches!(
+            self,
+            State::Succeeded | State::Failed | State::Canceled | State::Expired
+        )
     }
 
     pub const fn is_open(self) -> bool {
@@ -210,7 +217,10 @@ impl ErrorCode {
     /// Whether another try can help, when the laptop itself raises the error. A device that
     /// reports an error says so itself, in the error's `retryable` field.
     pub const fn retryable_by_default(self) -> bool {
-        matches!(self, ErrorCode::LeaseExpired | ErrorCode::ArtifactHashMismatch | ErrorCode::Internal)
+        matches!(
+            self,
+            ErrorCode::LeaseExpired | ErrorCode::ArtifactHashMismatch | ErrorCode::Internal
+        )
     }
 }
 
@@ -233,7 +243,12 @@ pub struct ProtocolError {
 
 impl ProtocolError {
     pub fn new(code: ErrorCode, message: impl Into<String>) -> ProtocolError {
-        ProtocolError { code, message: message.into(), retryable: code.retryable_by_default(), diagnostics_ref: None }
+        ProtocolError {
+            code,
+            message: message.into(),
+            retryable: code.retryable_by_default(),
+            diagnostics_ref: None,
+        }
     }
 }
 
@@ -319,7 +334,10 @@ pub struct Requirement {
 
 impl Requirement {
     pub fn named(name: impl Into<String>) -> Requirement {
-        Requirement { name: name.into(), min: None }
+        Requirement {
+            name: name.into(),
+            min: None,
+        }
     }
 
     pub fn min_value(&self) -> Option<f64> {
