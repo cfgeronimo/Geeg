@@ -24,6 +24,9 @@ export interface TaskView {
   kind: "agent" | "work";
   task_class: string;
   sensitivity: "personal" | "work";
+  /** Where the task came from: typed on the laptop, or sent from the owner's phone. */
+  origin: "laptop" | "n30" | "worker";
+  origin_device_id: string | null;
   idempotent: boolean;
   attempt: number;
   tries: number;
@@ -70,6 +73,72 @@ export interface AppStatus {
   fake_device: boolean;
   last_seq: number;
 }
+
+/** A phone that is or was paired. */
+export interface DeviceView {
+  id: string;
+  name: string;
+  /** What the owner chose at pairing. "untrusted" once the device is unpaired. */
+  tier: "personal" | "worker" | "untrusted" | "local";
+  program: "bridge" | "worker";
+  model: string;
+  android_version: string;
+  app_version: string;
+  key_storage: "keystore" | "file";
+  online: boolean;
+  unpaired: boolean;
+  paired_at: number;
+  last_seen_at: number | null;
+  battery_pct: number | null;
+  charging: boolean | null;
+  network: string | null;
+}
+
+/** What a device is to the owner. A device cannot claim this itself. */
+export type PairTier = "personal" | "worker";
+
+/** The open pairing. The code is on this screen and nowhere else. */
+export interface PairingView {
+  code: string;
+  tier: PairTier;
+  stage: "waiting" | "compare" | "confirmed";
+  expires_at: number;
+  check_string: string | null;
+  device_id: string | null;
+  device_name: string | null;
+  device_model: string | null;
+}
+
+/** Where phones can reach the laptop. */
+export interface ListenerStatus {
+  running: boolean;
+  on_network: boolean;
+  /** Kept on the laptop's own address by a setting, whatever the owner has opened. */
+  held: boolean;
+  port: number;
+  addresses: string[];
+  fingerprint: string | null;
+  problem: string | null;
+}
+
+/** One approval request. */
+export interface ApprovalView {
+  id: string;
+  task_id: string;
+  tool: string;
+  tool_class: "read_only" | "side_effect";
+  arguments: Record<string, unknown>;
+  warnings: string[];
+  state: "pending" | "approved" | "denied" | "expired";
+  scope: "once" | "session" | "task_class" | null;
+  answered_by: "laptop" | "n30" | "nobody" | null;
+  answered_by_device: string | null;
+  created_at: number;
+  expires_at: number;
+  resolved_at: number | null;
+}
+
+export type ApprovalDecision = "approve" | "deny";
 
 /** An error from the core: a code to act on and a message that is safe to show. */
 export interface UiError {

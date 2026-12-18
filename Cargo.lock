@@ -1631,6 +1631,7 @@ dependencies = [
  "geeg-orchestrator",
  "geeg-protocol",
  "geeg-secrets",
+ "geeg-transport",
  "rusqlite",
  "serde",
  "serde_json",

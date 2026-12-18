@@ -3,9 +3,18 @@
 //! The functions here are plain: they take the runtime and their arguments. The Tauri wrappers
 //! in `lib.rs` only pass things through, so these are what the tests call.
 
-use geeg_core::{CoreError, Created, NewTask, Runtime, Sink, TaskView};
+use std::net::UdpSocket;
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use geeg_core::{
+    ApprovalView, CoreError, Created, DeviceView, NewTask, PairingView, Runtime, Sink, TaskView,
+};
 use geeg_orchestrator::Decision;
-use geeg_protocol::types::TaskId;
+use geeg_protocol::messages::{ApprovalDecision, ApprovalScope, WireTier};
+use geeg_protocol::types::{DeviceId, TaskId};
+use geeg_secrets::Protector;
+use geeg_transport::{Bind, DEFAULT_PORT, Identity, Listener};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -37,33 +46,220 @@ impl From<CoreError> for UiError {
     }
 }
 
+/// How the listener for phones is set up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListenerSettings {
+    pub port: u16,
+    /// Never leave the loopback address, whatever the owner has opened. The end-to-end run
+    /// sets this, so that it never makes Windows ask about the network.
+    pub loopback_only: bool,
+}
+
+impl Default for ListenerSettings {
+    fn default() -> ListenerSettings {
+        ListenerSettings {
+            port: DEFAULT_PORT,
+            loopback_only: false,
+        }
+    }
+}
+
+/// Where the listener belongs: on the loopback address until the owner first opens pairing,
+/// on the network after that (ADR 0008, point 4).
+pub fn bind_for(exposed: bool, settings: &ListenerSettings) -> Bind {
+    if exposed && !settings.loopback_only {
+        Bind::Network(settings.port)
+    } else {
+        Bind::Loopback(settings.port)
+    }
+}
+
+/// The listener for phones, and what the app needs to start it again elsewhere.
+struct Phones {
+    /// `None` until [`AppState::start_listener`] has read or made the certificate.
+    identity: Option<Identity>,
+    settings: ListenerSettings,
+    listener: Option<Listener>,
+    /// What the running listener was asked to bind.
+    bound: Option<Bind>,
+    problem: Option<String>,
+}
+
 /// What the app holds for its commands: the running core, or why it could not start.
 pub struct AppState {
-    core: Result<Runtime, String>,
+    core: Result<Arc<Runtime>, String>,
     fake_device: bool,
+    phones: Mutex<Phones>,
 }
+
+const NOT_STARTED: &str = "The listener for phones has not been started.";
 
 impl AppState {
     pub fn started(runtime: Runtime, fake_device: bool) -> AppState {
         AppState {
-            core: Ok(runtime),
+            core: Ok(Arc::new(runtime)),
             fake_device,
+            phones: Mutex::new(Phones {
+                identity: None,
+                settings: ListenerSettings::default(),
+                listener: None,
+                bound: None,
+                problem: Some(NOT_STARTED.to_string()),
+            }),
         }
     }
 
     /// The core could not start. The app still opens, and shows the message.
     pub fn failed(message: String) -> AppState {
         AppState {
-            core: Err(message),
+            core: Err(message.clone()),
             fake_device: false,
+            phones: Mutex::new(Phones {
+                identity: None,
+                settings: ListenerSettings::default(),
+                listener: None,
+                bound: None,
+                problem: Some(message),
+            }),
         }
     }
 
     pub fn runtime(&self) -> Result<&Runtime, UiError> {
-        self.core.as_ref().map_err(|message| UiError {
-            code: "not_ready".to_string(),
-            message: message.clone(),
-        })
+        match &self.core {
+            Ok(runtime) => Ok(runtime.as_ref()),
+            Err(message) => Err(UiError {
+                code: "not_ready".to_string(),
+                message: message.clone(),
+            }),
+        }
+    }
+
+    fn phones(&self) -> MutexGuard<'_, Phones> {
+        self.phones
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Reads the laptop's certificate from `dir`, or makes it on the first start, and starts
+    /// the listener for phones. A failure is kept and shown; the rest of the app goes on.
+    pub fn start_listener(
+        &self,
+        dir: &Path,
+        protector: &dyn Protector,
+        settings: ListenerSettings,
+    ) {
+        {
+            let mut phones = self.phones();
+            phones.settings = settings;
+            match Identity::load_or_create(dir, protector) {
+                Ok(identity) => phones.identity = Some(identity),
+                Err(error) => {
+                    phones.problem = Some(error.to_string());
+                    return;
+                }
+            }
+        }
+        self.match_listener();
+    }
+
+    /// Puts the listener where it belongs now, starting it again if that changed. It is also
+    /// the retry after a failure, such as a port that was in use.
+    fn match_listener(&self) {
+        let Ok(core) = &self.core else { return };
+        let exposed = core.call(|engine, _| engine.listener_exposed());
+        let mut phones = self.phones();
+        let wanted = bind_for(exposed, &phones.settings);
+        if phones.listener.is_some() && phones.bound == Some(wanted) {
+            return;
+        }
+        if let Some(old) = phones.listener.take() {
+            old.stop();
+        }
+        phones.bound = None;
+        let started = match &phones.identity {
+            Some(identity) => Listener::start(core.clone(), identity, wanted),
+            // Never started: the certificate could not be read. The problem is already kept.
+            None => return,
+        };
+        match started {
+            Ok(listener) => {
+                phones.listener = Some(listener);
+                phones.bound = Some(wanted);
+                phones.problem = None;
+            }
+            Err(error) => phones.problem = Some(error.to_string()),
+        }
+    }
+}
+
+/// Where phones can reach the laptop, for the pairing screen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ListenerStatus {
+    pub running: bool,
+    /// False while it takes connections from this laptop only.
+    pub on_network: bool,
+    /// It is kept on the loopback address by a setting, whatever the owner has opened.
+    pub held: bool,
+    pub port: u16,
+    /// The addresses to type into a phone. Finding the laptop by itself comes at a later gate.
+    pub addresses: Vec<String>,
+    /// The fingerprint of the laptop's certificate, in hexadecimal.
+    pub fingerprint: Option<String>,
+    /// Why phones cannot connect.
+    pub problem: Option<String>,
+}
+
+/// The address this laptop has on the network it would use to reach others. Nothing is sent:
+/// a UDP socket only asks the system which of its addresses it would send from.
+fn lan_addresses() -> Vec<String> {
+    let found = UdpSocket::bind("0.0.0.0:0").and_then(|socket| {
+        // An address reserved for documentation. No packet goes to it.
+        socket.connect("192.0.2.1:9")?;
+        socket.local_addr()
+    });
+    match found {
+        Ok(address) if !address.ip().is_unspecified() && !address.ip().is_loopback() => {
+            vec![address.ip().to_string()]
+        }
+        _ => Vec::new(),
+    }
+}
+
+pub fn listener_status(state: &AppState) -> ListenerStatus {
+    let phones = state.phones();
+    let on_network = matches!(phones.bound, Some(Bind::Network(_)));
+    match &phones.listener {
+        Some(listener) => ListenerStatus {
+            running: true,
+            on_network,
+            held: phones.settings.loopback_only,
+            port: listener.local_addr().port(),
+            addresses: if on_network {
+                lan_addresses()
+            } else {
+                vec!["127.0.0.1".to_string()]
+            },
+            fingerprint: Some(
+                listener
+                    .fingerprint()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect(),
+            ),
+            problem: None,
+        },
+        None => ListenerStatus {
+            running: false,
+            on_network: false,
+            held: phones.settings.loopback_only,
+            port: phones.settings.port,
+            addresses: Vec::new(),
+            fingerprint: None,
+            problem: phones
+                .problem
+                .clone()
+                .or_else(|| Some(NOT_STARTED.to_string())),
+        },
     }
 }
 
@@ -148,4 +344,77 @@ pub fn events_follow(runtime: &Runtime, after: i64, sink: Sink) -> Result<u64, U
 
 pub fn events_unfollow(runtime: &Runtime, follower: u64) {
     runtime.unfollow(follower);
+}
+
+// ---- phones ----
+
+fn parse_device(text: &str) -> Result<DeviceId, UiError> {
+    DeviceId::parse(text).ok_or_else(|| UiError {
+        code: "bad_request".to_string(),
+        message: "That is not a device id.".to_string(),
+    })
+}
+
+/// Every device that is or was paired, by name.
+pub fn device_list(runtime: &Runtime) -> Vec<DeviceView> {
+    runtime.call(|engine, _| engine.devices())
+}
+
+/// "Unpair device". Returns the devices as they are afterwards.
+pub fn device_unpair(
+    runtime: &Runtime,
+    id: &str,
+    reason: Option<String>,
+) -> Result<Vec<DeviceView>, UiError> {
+    let id = parse_device(id)?;
+    Ok(runtime.call(|engine, now| {
+        engine.unpair_device(now, &id, reason.as_deref())?;
+        Ok::<_, CoreError>(engine.devices())
+    })?)
+}
+
+/// The open pairing, if there is one. The screen asks again every second while it shows it.
+pub fn pairing_status(runtime: &Runtime) -> Option<PairingView> {
+    runtime.call(|engine, now| engine.pairing(now))
+}
+
+/// "Pair a device". The first time, this also moves the listener from the loopback address to
+/// the network: that is the owner's word that phones may reach the laptop.
+pub fn pairing_open(state: &AppState, tier: WireTier) -> Result<PairingView, UiError> {
+    let opened = state
+        .runtime()?
+        .call(|engine, now| engine.open_pairing(now, tier))?;
+    state.match_listener();
+    Ok(opened)
+}
+
+/// The owner says that the two check strings match.
+pub fn pairing_confirm(runtime: &Runtime) -> Result<PairingView, UiError> {
+    Ok(runtime.call(|engine, now| engine.confirm_pairing(now))?)
+}
+
+pub fn pairing_cancel(runtime: &Runtime) -> Result<(), UiError> {
+    Ok(runtime.call(|engine, now| engine.cancel_pairing(now))?)
+}
+
+// ---- approvals ----
+
+/// The approval requests nobody has answered yet, oldest first.
+pub fn approval_list(runtime: &Runtime) -> Vec<ApprovalView> {
+    runtime.call(|engine, _| engine.approvals_pending())
+}
+
+/// The owner's answer on the laptop, for this one request. Answers that reach further take
+/// effect with the tool registry, so the screen does not offer them yet.
+pub fn approval_answer(
+    runtime: &Runtime,
+    id: &str,
+    decision: ApprovalDecision,
+) -> Result<ApprovalView, UiError> {
+    let id = Uuid::parse_str(id).map_err(|_| UiError {
+        code: "bad_request".to_string(),
+        message: "That is not an approval id.".to_string(),
+    })?;
+    Ok(runtime
+        .call(|engine, now| engine.answer_approval(now, id, decision, ApprovalScope::Once))?)
 }

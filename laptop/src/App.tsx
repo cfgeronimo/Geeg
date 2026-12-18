@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Api } from "./api";
+import { DevicesPage } from "./devices/DevicesPage";
+import { PairPage } from "./devices/PairPage";
+import { PATHS, type Route, useRoute } from "./lib/route";
 import { type Command, CommandPalette } from "./palette/CommandPalette";
 import { Board } from "./tasks/Board";
 import { NewTaskDialog } from "./tasks/NewTaskDialog";
@@ -15,12 +18,20 @@ function isTyping(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.matches("input, textarea, select") || target.isContentEditable);
 }
 
-export function App({ api }: { api: Api }) {
+/** The pages the header leads to. Pairing is reached from the devices. */
+const NAV: { to: Route; label: string }[] = [
+  { to: "tasks", label: "Tasks" },
+  { to: "devices", label: "Devices" },
+];
+
+export function App({ api, pollMs = 2000 }: { api: Api; pollMs?: number }) {
   const { phase, error, status, tasks, upsert, reload } = useTasks(api);
+  const [route, go] = useRoute();
   const [view, setView] = useState<View>("board");
   const [query, setQuery] = useState("");
   const [over, setOver] = useState<Over>(null);
   const search = useRef<HTMLInputElement>(null);
+  const deviceSearch = useRef<HTMLInputElement>(null);
 
   // When the core says it has stopped, what the page shows may never have been stored. Read
   // the status again: the page then says what happened instead of showing stale tasks.
@@ -37,27 +48,59 @@ export function App({ api }: { api: Api }) {
         return;
       }
       if (over || event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target)) return;
-      if (event.key === "n" || event.key === "N") {
+      if ((event.key === "n" || event.key === "N") && route === "tasks") {
         event.preventDefault();
         setOver({ kind: "new" });
-      } else if (event.key === "/") {
+      } else if (event.key === "/" && route !== "pair") {
         event.preventDefault();
-        search.current?.focus();
+        (route === "devices" ? deviceSearch : search).current?.focus();
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [over]);
+  }, [over, route]);
 
   const commands: Command[] = useMemo(
     () => [
-      { id: "new", label: "New task", keys: "N", run: () => setOver({ kind: "new" }) },
-      { id: "board", label: "Show the board", run: () => setView("board") },
-      { id: "list", label: "Show the list", run: () => setView("list") },
-      { id: "search", label: "Search tasks", keys: "/", run: () => search.current?.focus() },
+      {
+        id: "new",
+        label: "New task",
+        keys: "N",
+        run: () => {
+          go("tasks");
+          setOver({ kind: "new" });
+        },
+      },
+      {
+        id: "board",
+        label: "Show the board",
+        run: () => {
+          go("tasks");
+          setView("board");
+        },
+      },
+      {
+        id: "list",
+        label: "Show the list",
+        run: () => {
+          go("tasks");
+          setView("list");
+        },
+      },
+      { id: "devices", label: "Show the devices", run: () => go("devices") },
+      { id: "pair", label: "Pair a device", run: () => go("pair") },
+      {
+        id: "search",
+        label: "Search tasks",
+        keys: "/",
+        run: () => {
+          go("tasks");
+          search.current?.focus();
+        },
+      },
       { id: "reload", label: "Read the tasks again", run: reload },
     ],
-    [reload],
+    [reload, go],
   );
 
   const words = query.trim().toLowerCase();
@@ -66,90 +109,125 @@ export function App({ api }: { api: Api }) {
 
   return (
     <div className="shell">
-      <a className="skip" href="#main">
-        Skip to the tasks
+      <a
+        className="skip"
+        href="#main"
+        onClick={(event) => {
+          // The address after "#" names the page, so the jump is made by hand.
+          event.preventDefault();
+          document.getElementById("main")?.focus();
+        }}
+      >
+        Skip to the page
       </a>
       <header className="shell-bar">
-        <h1 className="shell-name">Geeg Harness</h1>
+        <div className="shell-start">
+          <h1 className="shell-name">Geeg Harness</h1>
+          <nav className="nav" aria-label="Pages">
+            {NAV.map(({ to, label }) => {
+              const here = route === to || (to === "devices" && route === "pair");
+              return (
+                <a
+                  key={to}
+                  href={PATHS[to]}
+                  className={here ? "nav-link on" : "nav-link"}
+                  aria-current={here ? "page" : undefined}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    go(to);
+                  }}
+                >
+                  {label}
+                </a>
+              );
+            })}
+          </nav>
+        </div>
         <button type="button" className="quiet" onClick={() => setOver({ kind: "palette" })}>
           Commands <kbd>Ctrl K</kbd>
         </button>
       </header>
 
-      <main className="page" id="main" tabIndex={-1}>
-        <div className="page-head">
-          <div>
-            <h2 className="page-title">Tasks</h2>
-            <p className="page-about">Work the laptop hands to devices, by state.</p>
-          </div>
-          <button type="button" className="primary" onClick={() => setOver({ kind: "new" })}>
-            New task <kbd>N</kbd>
-          </button>
-        </div>
-
-        <div className="toolbar">
-          <input
-            ref={search}
-            type="search"
-            className="search"
-            aria-label="Search tasks"
-            placeholder="Search tasks  /"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                setQuery("");
-                event.currentTarget.blur();
-              }
-            }}
-          />
-          <fieldset className="views">
-            <legend className="hidden">View</legend>
-            <label className={view === "board" ? "view on" : "view"}>
-              <input type="radio" name="view" checked={view === "board"} onChange={() => setView("board")} />
-              Board
-            </label>
-            <label className={view === "list" ? "view on" : "view"}>
-              <input type="radio" name="view" checked={view === "list"} onChange={() => setView("list")} />
-              List
-            </label>
-          </fieldset>
-        </div>
-
-        <div className="frame">
-          {phase === "loading" ? <p className="frame-note">Loading tasks…</p> : null}
-          {phase === "error" ? (
-            <div className="frame-note" role="alert">
-              <p className="problem-title">The tasks cannot be shown.</p>
-              <p>{error}</p>
-              <button type="button" onClick={reload}>
-                Try again
+      <main className={route === "pair" ? "page page-narrow" : "page"} id="main" tabIndex={-1}>
+        {route === "devices" ? <DevicesPage api={api} pollMs={pollMs} onPair={() => go("pair")} search={deviceSearch} onFailure={onFailure} /> : null}
+        {route === "pair" ? <PairPage api={api} pollMs={pollMs} onDone={() => go("devices")} onFailure={onFailure} /> : null}
+        {route === "tasks" ? (
+          <>
+            <div className="page-head">
+              <div>
+                <h2 className="page-title">Tasks</h2>
+                <p className="page-about">Work the laptop hands to devices, by state.</p>
+              </div>
+              <button type="button" className="primary" onClick={() => setOver({ kind: "new" })}>
+                New task <kbd>N</kbd>
               </button>
             </div>
-          ) : null}
-          {phase === "ready" ? (
-            <>
-              {tasks.length === 0 ? (
-                <p className="frame-banner">
-                  No tasks yet. Press <kbd>N</kbd> to create one, or <kbd>Ctrl K</kbd> for every command.
-                </p>
-              ) : null}
-              {tasks.length > 0 && shown.length === 0 ? (
-                <p className="frame-banner">
-                  No task matches “{query.trim()}”.{" "}
-                  <button type="button" className="quiet" onClick={() => setQuery("")}>
-                    Clear search
+
+            <div className="toolbar">
+              <input
+                ref={search}
+                type="search"
+                className="search"
+                aria-label="Search tasks"
+                placeholder="Search tasks  /"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    setQuery("");
+                    event.currentTarget.blur();
+                  }
+                }}
+              />
+              <fieldset className="views">
+                <legend className="hidden">View</legend>
+                <label className={view === "board" ? "view on" : "view"}>
+                  <input type="radio" name="view" checked={view === "board"} onChange={() => setView("board")} />
+                  Board
+                </label>
+                <label className={view === "list" ? "view on" : "view"}>
+                  <input type="radio" name="view" checked={view === "list"} onChange={() => setView("list")} />
+                  List
+                </label>
+              </fieldset>
+            </div>
+
+            <div className="frame">
+              {phase === "loading" ? <p className="frame-note">Loading tasks…</p> : null}
+              {phase === "error" ? (
+                <div className="frame-note" role="alert">
+                  <p className="problem-title">The tasks cannot be shown.</p>
+                  <p>{error}</p>
+                  <button type="button" onClick={reload}>
+                    Try again
                   </button>
-                </p>
+                </div>
               ) : null}
-              {view === "board" ? (
-                <Board tasks={shown} onOpen={(id) => setOver({ kind: "task", id })} />
-              ) : (
-                <TaskTable tasks={shown} onOpen={(id) => setOver({ kind: "task", id })} />
-              )}
-            </>
-          ) : null}
-        </div>
+              {phase === "ready" ? (
+                <>
+                  {tasks.length === 0 ? (
+                    <p className="frame-banner">
+                      No tasks yet. Press <kbd>N</kbd> to create one, or <kbd>Ctrl K</kbd> for every command.
+                    </p>
+                  ) : null}
+                  {tasks.length > 0 && shown.length === 0 ? (
+                    <p className="frame-banner">
+                      No task matches “{query.trim()}”.{" "}
+                      <button type="button" className="quiet" onClick={() => setQuery("")}>
+                        Clear search
+                      </button>
+                    </p>
+                  ) : null}
+                  {view === "board" ? (
+                    <Board tasks={shown} onOpen={(id) => setOver({ kind: "task", id })} />
+                  ) : (
+                    <TaskTable tasks={shown} onOpen={(id) => setOver({ kind: "task", id })} />
+                  )}
+                </>
+              ) : null}
+            </div>
+          </>
+        ) : null}
       </main>
 
       <footer className="status-bar">

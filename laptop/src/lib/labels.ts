@@ -1,4 +1,4 @@
-import type { TaskState, TaskView } from "../types";
+import type { DeviceView, TaskState, TaskView } from "../types";
 
 export const STATE_LABEL: Record<TaskState, string> = {
   created: "Created",
@@ -30,4 +30,34 @@ export function when(ms: number): string {
   const d = new Date(ms);
   const two = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+
+/** What a device is to the owner. */
+export function kindOf(device: DeviceView): string {
+  if (device.unpaired) return "None";
+  return device.tier === "personal" ? "Your phone" : "Worker";
+}
+
+export function statusOf(device: DeviceView): "Online" | "Offline" | "Unpaired" {
+  if (device.unpaired) return "Unpaired";
+  return device.online ? "Online" : "Offline";
+}
+
+/** The charge a device last reported, or nothing when it has not said. */
+export function batteryOf(device: DeviceView): string {
+  if (device.battery_pct === null) return "";
+  return device.charging ? `${device.battery_pct}%, charging` : `${device.battery_pct}%`;
+}
+
+/** A one-time code in two groups of four, which is easier to read across to a phone. */
+export function grouped(text: string, size: number): string {
+  const parts: string[] = [];
+  for (let at = 0; at < text.length; at += size) parts.push(text.slice(at, at + size));
+  return parts.join(" ");
+}
+
+/** Minutes and seconds left until a time, never below zero. */
+export function timeLeft(until: number, now: number): string {
+  const seconds = Math.max(0, Math.ceil((until - now) / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }

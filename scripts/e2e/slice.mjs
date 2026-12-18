@@ -6,10 +6,11 @@
 //
 // It uses a throwaway data folder (GEEG_HARNESS_DATA_DIR), so no real data is touched. That
 // variable is honoured by debug builds only.
-import { spawn, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { connect as connectTo, launch as launchApp, sleep } from "./lib.mjs";
 
 const [exe, outDir] = process.argv.slice(2);
 if (!exe || !outDir) {
@@ -19,81 +20,12 @@ if (!exe || !outDir) {
 mkdirSync(outDir, { recursive: true });
 const dataDir = mkdtempSync(join(tmpdir(), "geeg-e2e-"));
 const port = 9300 + Math.floor(Math.random() * 500);
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// The listener for phones is held on the loopback address, on a port of its own, so this run
+// neither clashes with a running app nor makes Windows ask about the network.
+const launch = () => launchApp(exe, dataDir, port, { GEEG_HARNESS_LOOPBACK_ONLY: "1", GEEG_HARNESS_PORT: String(47700 + Math.floor(Math.random() * 200)) });
+const connect = () => connectTo(port, outDir);
 const report = { steps: [], dataDir, started: new Date().toISOString() };
 const say = (text) => console.log(`[e2e ${new Date().toTimeString().slice(0, 8)}] ${text}`);
-
-function launch() {
-  const env = { ...process.env, GEEG_HARNESS_DATA_DIR: dataDir, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` };
-  return spawn(exe, [], { env, stdio: "ignore", detached: false });
-}
-
-/** Connects to the app's page over the debugging port. */
-async function connect() {
-  let target;
-  for (let i = 0; i < 100 && !target; i++) {
-    await sleep(300);
-    try {
-      const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-      target = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
-    } catch {
-      // Not listening yet.
-    }
-  }
-  if (!target) throw new Error("the app's web view did not open a debugging port");
-  const socket = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    socket.onopen = resolve;
-    socket.onerror = () => reject(new Error("could not connect to the web view"));
-  });
-  let next = 1;
-  const waiting = new Map();
-  socket.onmessage = (message) => {
-    const data = JSON.parse(message.data);
-    if (data.id && waiting.has(data.id)) {
-      const { resolve, reject } = waiting.get(data.id);
-      waiting.delete(data.id);
-      data.error ? reject(new Error(data.error.message)) : resolve(data.result);
-    }
-  };
-  const send = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      const id = next++;
-      waiting.set(id, { resolve, reject });
-      socket.send(JSON.stringify({ id, method, params }));
-    });
-  const evaluate = async (expression) => {
-    const result = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
-    return result.result.value;
-  };
-  // A real key press, through the browser's input pipeline.
-  const key = async (name, { ctrl = false, code = name, vk = 0, text } = {}) => {
-    const base = { key: name, code, windowsVirtualKeyCode: vk, modifiers: ctrl ? 2 : 0 };
-    await send("Input.dispatchKeyEvent", { ...base, type: text ? "keyDown" : "rawKeyDown", ...(text ? { text } : {}) });
-    await send("Input.dispatchKeyEvent", { ...base, type: "keyUp" });
-    await sleep(120);
-  };
-  const type = async (words) => {
-    for (const ch of words) {
-      await send("Input.dispatchKeyEvent", { type: "keyDown", key: ch, text: ch });
-      await send("Input.dispatchKeyEvent", { type: "keyUp", key: ch });
-    }
-    await sleep(120);
-  };
-  const shot = async (name) => {
-    const { data } = await send("Page.captureScreenshot", { format: "png" });
-    writeFileSync(join(outDir, `${name}.png`), Buffer.from(data, "base64"));
-  };
-  const waitFor = async (what, expression, seconds) => {
-    for (let i = 0; i < seconds * 4; i++) {
-      if (await evaluate(expression)) return;
-      await sleep(250);
-    }
-    throw new Error(`timed out after ${seconds} s waiting for: ${what}`);
-  };
-  return { socket, send, evaluate, key, type, shot, waitFor };
-}
 
 const columnOf = (goal) => `(() => {
   const card = [...document.querySelectorAll('[data-card]')].find((c) => c.textContent.includes(${JSON.stringify(goal)}));

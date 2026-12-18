@@ -1,8 +1,9 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Api } from "../api";
-import { STATE_LABEL, isOpen, when } from "../lib/labels";
+import { STATE_LABEL, isOpen, shortId, when } from "../lib/labels";
 import { type Decision, type TaskView, messageOf } from "../types";
 import { Overlay } from "../ui/Overlay";
+import { ApprovalCard } from "./ApprovalCard";
 
 interface Props {
   api: Api;
@@ -18,6 +19,22 @@ export function TaskDetail({ api, task, onChanged, onFailure, onClose }: Props) 
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const close = useRef<HTMLButtonElement>(null);
+  // A task that came from a phone names the phone, by the name the owner knows it under.
+  const [phone, setPhone] = useState<string | null>(null);
+  const from = task.origin_device_id;
+  useEffect(() => {
+    if (!from) return;
+    let live = true;
+    api
+      .listDevices()
+      .then((devices) => {
+        if (live) setPhone(devices.find((device) => device.id === from)?.name ?? null);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [api, from]);
 
   async function act(work: () => Promise<TaskView>) {
     setBusy(true);
@@ -57,6 +74,7 @@ export function TaskDetail({ api, task, onChanged, onFailure, onClose }: Props) 
           <p>Accept it if you trust it. Running the task again would run it a second time.</p>
         </div>
       ) : null}
+      {task.state === "needs_approval" ? <ApprovalCard api={api} task={task} onChanged={onChanged} onFailure={onFailure} /> : null}
       {problem ? (
         <p className="problem" role="alert">
           {problem}
@@ -106,6 +124,8 @@ export function TaskDetail({ api, task, onChanged, onFailure, onClose }: Props) 
             <dd>{when(task.retry_at)}</dd>
           </>
         ) : null}
+        <dt>From</dt>
+        <dd>{from ? (phone ? `${phone}, the owner's phone` : `A phone (${shortId(from)})`) : "This laptop"}</dd>
         <dt>Device</dt>
         <dd className="mono">{task.device_id ?? "none"}</dd>
         <dt>Runs twice safely</dt>

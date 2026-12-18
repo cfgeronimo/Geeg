@@ -13,7 +13,8 @@
     fmt      cargo fmt --check
     clippy   cargo clippy, warnings as errors
     rust     cargo test for the whole workspace
-    e2e      the built app, driven by keyboard through the five steps of the first slice.
+    e2e      the built app, driven by keyboard: the five steps of the first slice, and then
+             a stand-in phone that pairs, sends tasks and is unpaired.
              It opens the app's window for about two minutes, so it runs only when asked
              for: -E2e, or -Only e2e
 
@@ -163,17 +164,23 @@ function Step-Rust {
     return $null
 }
 
-# The app itself, by keyboard: scripts/e2e/slice.mjs. It uses a throwaway data folder.
+# The app itself, by keyboard. Each run uses a throwaway data folder and holds the listener for
+# phones on the loopback address.
+#   slice.mjs   the five steps of the first slice (Gate 2)
+#   bridge.mjs  a stand-in for the N30's bridge pairs, sends tasks and is unpaired (Gate 3)
 function Step-E2e {
     $r = Invoke-HeavyStep -What 'app build' -Command 'cargo build -p geeg-harness --locked' -Minutes 10 -Resumes 4 -LogName 'app-build'
     if ($r.Code -ne 0) { Get-Tail $r.Log 40 | Write-Host; return "cargo build exited with $($r.Code)" }
     $exe = Join-Path $RepoRoot 'target\debug\geeg-harness.exe'
-    $out = Join-Path $RepoRoot '.heavy\e2e'
-    $log = Join-Path $LogDir "$stamp-e2e.log"
-    & cmd.exe /d /c "node `"$(Join-Path $PSScriptRoot 'e2e\slice.mjs')`" `"$exe`" `"$out`" > `"$log`" 2>&1"
-    $code = $LASTEXITCODE
-    Get-Content -LiteralPath $log | Where-Object { $_ -match '^\[e2e' } | ForEach-Object { Write-Host "  $_" }
-    if ($code -ne 0) { Get-Tail $log 30 | Write-Host; return "the end-to-end run exited with $code" }
+    foreach ($run in @(@{ Script = 'slice.mjs'; Out = '.heavy\e2e' }, @{ Script = 'bridge.mjs'; Out = '.heavy\e2e-bridge' })) {
+        $out = Join-Path $RepoRoot $run.Out
+        $log = Join-Path $LogDir "$stamp-e2e-$([IO.Path]::GetFileNameWithoutExtension($run.Script)).log"
+        Write-Host "  $($run.Script)"
+        & cmd.exe /d /c "node `"$(Join-Path $PSScriptRoot "e2e\$($run.Script)")`" `"$exe`" `"$out`" > `"$log`" 2>&1"
+        $code = $LASTEXITCODE
+        Get-Content -LiteralPath $log | Where-Object { $_ -match '^\[e2e' } | ForEach-Object { Write-Host "  $_" }
+        if ($code -ne 0) { Get-Tail $log 30 | Write-Host; return "the end-to-end run $($run.Script) exited with $code" }
+    }
     return $null
 }
 

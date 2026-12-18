@@ -670,3 +670,262 @@ table.tasks {
     transition: border-color 80ms linear;
   }
 }
+
+/* The pages in the header */
+.shell-start {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.nav {
+  display: flex;
+  gap: 2px;
+}
+
+.nav-link {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 10px;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.nav-link:hover {
+  color: var(--text);
+}
+
+.nav-link.on {
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+/* The devices */
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.search-field label {
+  color: var(--muted);
+}
+
+.notice {
+  min-height: 0;
+  color: var(--good);
+}
+
+.notice:empty {
+  display: none;
+}
+
+.problem-line {
+  color: var(--bad);
+}
+
+.cell-name {
+  width: 28%;
+}
+
+.device-status {
+  font-weight: 600;
+}
+
+.device-status.status-online {
+  color: var(--good);
+}
+
+.device-status.status-offline,
+.device-status.status-unpaired {
+  color: var(--muted);
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 16px 12px;
+  color: var(--muted);
+}
+
+.empty-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  height: 36px;
+  padding: 0 8px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+
+/* Pairing: one narrow column, a list of steps, and one step's content */
+.page-narrow {
+  overflow: auto;
+}
+
+.wizard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(640px, 100%);
+  margin: 0 auto;
+}
+
+.steps {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-right: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.step:last-child {
+  border-right: 0;
+}
+
+.step.now {
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.step.done {
+  color: var(--good);
+}
+
+.step-number {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.wizard-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.wizard-body form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wizard-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* The step's title takes the focus so that a screen reader announces it. It is not a control,
+   so it shows no ring. */
+.wizard-title:focus-visible {
+  outline: none;
+}
+
+.wizard-label {
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.wizard-value {
+  font-size: 14px;
+}
+
+.wizard-actions {
+  position: sticky;
+  bottom: 0;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.choice:has(input:checked) {
+  border-color: var(--accent);
+}
+
+.choice input {
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.code {
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+}
+
+.result-good {
+  color: var(--good);
+  font-weight: 600;
+}
+
+.result-bad {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+/* An approval request in the task panel: set apart, so its two answers are not taken for the
+   actions of the task itself. Only its title carries the warning colour. */
+.approval {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+}
+
+.approval-title {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.approval-arguments {
+  margin: 0;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
