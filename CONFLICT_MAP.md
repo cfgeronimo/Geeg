@@ -111,3 +111,4 @@ not on `main`, and the handoff does not mention it. While the 0.5 system is inst
 | 0010 | Approvals (one record, two screens) |
 | 0011 | The device bridge module, its host app, and installing it on the N30 beside the 0.5 build |
 | 0012 | The tester's budget guard and isolation |
+| 0013 | Decisions made while building Gate 2, and the defects left for later |

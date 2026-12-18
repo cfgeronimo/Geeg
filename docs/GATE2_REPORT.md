@@ -135,7 +135,8 @@ used a throwaway folder under the temp folder.
 
 ## Where the plan was changed
 
-Each of these is a decision made during the build. The owner may overrule any of them.
+Each of these is a decision made during the build. The owner may overrule any of them. ADR 0013
+has every decision, with what it costs if it is wrong; these are the ones that changed a document.
 
 | Change | Where it is recorded |
 |---|---|
@@ -175,7 +176,8 @@ Fixed, in commit `0321eaf`, each with a test that failed before the fix:
 Changed on the reviewer's advice: a task typed on the laptop is now personal by default, so the
 owner's own words cannot reach a worker phone unless the owner says so.
 
-Left as they are, each for a later gate or the owner's word. None changes what Gate 2 shows:
+Left as they are, each for a later gate or the owner's word. None changes what Gate 2 shows. The
+full list of seventeen is in ADR 0013; the main ones:
 
 - A result's attempt number is the device's own, and an accepted late result is not written to
   the table of tries.
