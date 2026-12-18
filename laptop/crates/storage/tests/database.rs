@@ -631,3 +631,20 @@ fn events_can_be_read_without_one_kind_and_the_limit_counts_what_is_returned() {
     let rest = db.events_after_without(first[3].seq, "in", 100).unwrap();
     assert_eq!(rest.len(), 6);
 }
+
+#[test]
+fn tasks_that_refer_to_each_other_are_stored_in_any_order_within_one_write() {
+    let mut db = Database::open(&temp_dir().join("geeg.db"), &KEY, NOW).unwrap();
+    let mut waits = task("t1", "k1", "waits for the second");
+    waits.depends_on = vec!["t2".to_string()];
+    let mut child = task("t0", "k0", "child of the second");
+    child.parent_task_id = Some("t2".to_string());
+    db.write(|w| {
+        w.put_task(&child)?;
+        w.put_task(&waits)?;
+        w.put_task(&task("t2", "k2", "second"))
+    })
+    .unwrap();
+    assert_eq!(db.tasks().unwrap().len(), 3);
+    assert_eq!(db.task("t1").unwrap().unwrap().depends_on, ["t2"]);
+}

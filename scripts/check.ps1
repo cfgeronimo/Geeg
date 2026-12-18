@@ -103,7 +103,8 @@ function Get-BaselineNumber([string]$label) {
 }
 
 function Step-Phase1 {
-    $cmd = '.\gradlew.bat testDebugUnitTest --console=plain --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process'
+    # --rerun: the tests are run, not taken from an earlier run that Gradle finds up to date.
+    $cmd = '.\gradlew.bat testDebugUnitTest --rerun --console=plain --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process'
     $r = Invoke-HeavyStep -What 'phase 1 tests' -Command $cmd -Gradle -Minutes 12 -LogName 'phase1'
     if ($r.Code -ne 0) { Get-Tail $r.Log | Write-Host; return "gradlew exited with $($r.Code)" }
     $tests = 0; $failed = 0; $errors = 0; $skipped = 0

@@ -21,7 +21,7 @@ export function task(overrides: Partial<TaskView> = {}): TaskView {
     device_id: null,
     error: null,
     summary: null,
-    has_late_result: false,
+    late_result: null,
     retry_at: null,
     depends_on: [],
     parent_task_id: null,
@@ -78,7 +78,8 @@ export function fakeApi(initial: TaskView[] = [], status: Partial<AppStatus> = {
       };
     }),
     change(id, patch) {
-      tasks.set(id, { ...tasks.get(id)!, ...patch });
+      const before = tasks.get(id)!;
+      tasks.set(id, { ...before, updated_at: before.updated_at + 1, ...patch });
       listener?.({ seq: ++seq, at: 0, kind: "task", task_id: id, body: { to: patch.state } });
     },
   };

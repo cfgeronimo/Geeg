@@ -10,8 +10,8 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use geeg_core::{CoreError, Engine, NewTask, Options, Paths, TaskView};
-use geeg_orchestrator::{Decision, Orchestrator};
-use geeg_protocol::types::{ErrorCode, Millis, State, TaskId};
+use geeg_orchestrator::{Decision, Event, Orchestrator, Outcome, ResultReport};
+use geeg_protocol::types::{ErrorCode, Millis, Sensitivity, State, TaskId};
 use geeg_secrets::Dpapi;
 
 const T0: Millis = 1_800_000_000_000;
@@ -123,8 +123,10 @@ impl Bench {
     /// Stops the engine without any goodbye and opens it again later.
     fn restart(&mut self, later_ms: Millis) {
         self.now += later_ms;
-        let fresh = open(&self.dir, self.now);
-        self.engine = fresh;
+        // The old engine must be gone before the new one opens: one data folder, one engine.
+        let parked = open(&temp_dir(), self.now);
+        drop(std::mem::replace(&mut self.engine, parked));
+        self.engine = open(&self.dir, self.now);
     }
 }
 
@@ -528,4 +530,175 @@ fn a_process_stopped_in_the_middle_of_a_task_leaves_it_to_finish_after_a_restart
     bench.run_until(id, State::Succeeded, 120);
     assert_eq!(bench.view(id).attempt, 2);
     assert_eq!(&bench.engine.replay().unwrap(), bench.engine.orchestrator());
+}
+
+#[test]
+fn a_second_engine_on_the_same_data_folder_is_refused() {
+    let bench = Bench::new();
+    let second = Engine::open(&Paths::in_dir(&bench.dir), &Dpapi, Options::default(), T0);
+    assert!(
+        matches!(second, Err(CoreError::AlreadyRunning)),
+        "two engines would each run every task"
+    );
+    let dir = bench.dir.clone();
+    drop(bench);
+    assert!(
+        Engine::open(&Paths::in_dir(&dir), &Dpapi, Options::default(), T0 + 1).is_ok(),
+        "the folder stays locked after the engine is gone"
+    );
+}
+
+#[test]
+fn a_deadline_too_long_to_count_is_refused_and_a_year_is_allowed() {
+    let mut bench = Bench::new();
+    let too_long = bench.engine.create_task(
+        bench.now,
+        NewTask {
+            deadline_s: Some(u64::MAX),
+            ..new_task("fine")
+        },
+    );
+    assert!(matches!(too_long, Err(CoreError::BadRequest(_))));
+    let a_year = bench
+        .engine
+        .create_task(
+            bench.now,
+            NewTask {
+                deadline_s: Some(31_536_000),
+                ..new_task("fine")
+            },
+        )
+        .unwrap();
+    assert_eq!(a_year.task.deadline_at, Some(bench.now + 31_536_000_000));
+}
+
+#[test]
+fn a_task_typed_on_the_laptop_is_personal() {
+    let mut bench = Bench::new();
+    let id = bench.create("say hello");
+    assert_eq!(
+        bench.view(id).sensitivity,
+        Sensitivity::Personal,
+        "the owner's own words must not be open to worker phones by default"
+    );
+    bench.run_until(id, State::Succeeded, 30);
+}
+
+#[test]
+fn a_long_sleep_is_not_charged_to_the_device() {
+    let mut bench = Bench::new();
+    let id = bench.create("fake:run=300s");
+    bench.run_until(id, State::Running, 5);
+    // The laptop sleeps for two minutes: no tick comes, and then one comes late.
+    bench.now += 120_000;
+    bench.engine.tick(bench.now).unwrap();
+    assert_eq!(
+        bench.state(id),
+        State::Running,
+        "the laptop's own sleep ran the lease out"
+    );
+    bench.run_until(id, State::Succeeded, 200);
+    assert_eq!(
+        bench.view(id).attempt,
+        1,
+        "the task was started again after the sleep"
+    );
+}
+
+/// Opens the engine's database from outside and renames a table, so the next write fails.
+fn break_the_database(dir: &Path) {
+    let paths = Paths::in_dir(dir);
+    let key = geeg_secrets::load_or_create_key(&paths.key_file, &Dpapi).unwrap();
+    let hex: String = key
+        .expose()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let conn = rusqlite::Connection::open(&paths.database).unwrap();
+    conn.execute_batch(&format!(
+        "PRAGMA key = \"x'{hex}'\"; ALTER TABLE events RENAME TO events_gone;"
+    ))
+    .unwrap();
+}
+
+#[test]
+fn a_failed_write_stops_the_engine_and_it_says_so() {
+    let mut bench = Bench::new();
+    bench.create("say hello");
+    assert_eq!(bench.engine.stopped(), None);
+    break_the_database(&bench.dir);
+    let first = bench
+        .engine
+        .create_task(bench.now, new_task("never stored"));
+    assert!(matches!(first, Err(CoreError::Storage(_))), "{first:?}");
+    assert!(
+        bench
+            .engine
+            .stopped()
+            .is_some_and(|why| why.contains("database"))
+    );
+    assert!(matches!(
+        bench.engine.create_task(bench.now, new_task("nor this")),
+        Err(CoreError::Stopped(_))
+    ));
+    assert!(matches!(
+        bench.engine.tick(bench.now + 60_000),
+        Err(CoreError::Stopped(_))
+    ));
+}
+
+#[test]
+fn the_view_of_a_blocked_task_names_the_late_results_outcome_and_summary() {
+    let mut bench = Bench::new();
+    let id = bench
+        .engine
+        .create_task(
+            bench.now,
+            NewTask {
+                idempotent: Some(false),
+                ..new_task("fake:stall")
+            },
+        )
+        .unwrap()
+        .task
+        .id;
+    bench.run_until(id, State::Blocked, 60);
+    assert_eq!(bench.view(id).late_result, None);
+    let doubt = bench
+        .engine
+        .orchestrator()
+        .task(id)
+        .unwrap()
+        .unsettled_lease
+        .clone()
+        .expect("the lease in doubt is kept");
+    let report = ResultReport {
+        task_id: id,
+        attempt: doubt.attempt,
+        lease_id: doubt.id,
+        outcome: Outcome::Succeeded,
+        exit_code: Some(0),
+        summary: "done after all".to_string(),
+        artifacts: vec![],
+        run_ms: 5,
+        error: None,
+    };
+    bench
+        .engine
+        .receive(
+            bench.now,
+            Event::Result {
+                device_id: doubt.device_id,
+                report,
+            },
+        )
+        .unwrap();
+    let late = bench
+        .view(id)
+        .late_result
+        .expect("the late result is shown");
+    assert_eq!(
+        (late.outcome, late.summary.as_str()),
+        (Outcome::Succeeded, "done after all")
+    );
 }

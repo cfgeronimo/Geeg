@@ -6,11 +6,13 @@ import { Overlay } from "../ui/Overlay";
 interface Props {
   api: Api;
   onCreated: (task: TaskView) => void;
+  /** Called with what the core answered when the task was refused. */
+  onFailure: (failure: unknown) => void;
   onClose: () => void;
 }
 
 /** Asks for a goal and creates the task. Enter sends it; Shift+Enter makes a new line. */
-export function NewTaskDialog({ api, onCreated, onClose }: Props) {
+export function NewTaskDialog({ api, onCreated, onFailure, onClose }: Props) {
   const goalId = useId();
   const [goal, setGoal] = useState("");
   const [once, setOnce] = useState(false);
@@ -34,6 +36,7 @@ export function NewTaskDialog({ api, onCreated, onClose }: Props) {
     } catch (failure) {
       setProblem(messageOf(failure));
       setBusy(false);
+      onFailure(failure);
     }
   }
 

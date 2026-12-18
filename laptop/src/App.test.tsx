@@ -337,3 +337,93 @@ test("stops following the log when the screen goes away", async () => {
   view.unmount();
   expect(api.stopped).toBe(true);
 });
+
+describe("findings of the Gate 2 review", () => {
+  test("after an action in the task panel the keyboard still works: the focus goes to Close", async () => {
+    const user = userEvent.setup();
+    const running = task({ goal: "long job", state: "running" });
+    render(<App api={fakeApi([running])} />);
+    await ready();
+    await user.click(screen.getByRole("button", { name: /long job/ }));
+    const panel = screen.getByRole("dialog", { name: "Task" });
+    within(panel).getByRole("button", { name: "Cancel task" }).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(within(panel).getByRole("button", { name: /Close/ })).toHaveFocus());
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  test("a blocked task's panel opens with the focus on Close, not on Run again", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi([task({ goal: "pay once", state: "blocked", idempotent: false })]);
+    render(<App api={api} />);
+    await ready();
+    screen.getByRole("button", { name: /pay once/ }).focus();
+    await user.keyboard("{Enter}");
+    const panel = screen.getByRole("dialog", { name: "Task" });
+    expect(within(panel).getByRole("button", { name: /Close/ })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(api.decide).not.toHaveBeenCalled();
+  });
+
+  test("a late result is shown with its outcome and summary before the owner accepts it", async () => {
+    const user = userEvent.setup();
+    const blocked = task({ goal: "pay once", state: "blocked", idempotent: false, late_result: { outcome: "succeeded", summary: "Paid, receipt 4411." } });
+    const api = fakeApi([blocked]);
+    render(<App api={api} />);
+    await ready();
+    await user.click(screen.getByRole("button", { name: /pay once/ }));
+    const panel = within(screen.getByRole("dialog", { name: "Task" }));
+    expect(panel.getByText(/A result came in late/)).toBeInTheDocument();
+    expect(panel.getByText("Paid, receipt 4411.")).toBeInTheDocument();
+    expect(panel.getByText(/It says the task succeeded/)).toBeInTheDocument();
+    await user.click(panel.getByRole("button", { name: "Accept late result" }));
+    expect(api.decide).toHaveBeenCalledWith(blocked.id, "accept_late_result");
+  });
+
+  test("a command chosen in a palette that was opened with the mouse still gets the focus it asks for", async () => {
+    const user = userEvent.setup();
+    render(<App api={fakeApi()} />);
+    await ready();
+    await user.click(screen.getByRole("button", { name: /Commands/ }));
+    await user.keyboard("search{Enter}");
+    expect(screen.getByRole("searchbox", { name: "Search tasks" })).toHaveFocus();
+  });
+
+  test("an answer about a task that arrives late does not replace a newer one", async () => {
+    const moving = task({ goal: "moves along", state: "queued" });
+    const api = fakeApi([moving]);
+    const answers: Array<() => void> = [];
+    vi.mocked(api.getTask).mockImplementation(
+      (id) =>
+        new Promise((resolve) => {
+          const snapshot = { ...moving, id, state: answers.length === 0 ? ("running" as const) : ("succeeded" as const), updated_at: moving.updated_at + 1 + answers.length };
+          answers.push(() => resolve(snapshot));
+        }),
+    );
+    render(<App api={api} />);
+    await ready();
+    act(() => api.change(moving.id, { state: "running" }));
+    act(() => api.change(moving.id, { state: "succeeded" }));
+    expect(answers).toHaveLength(2);
+    // The answer to the second question comes first.
+    await act(async () => answers[1]!());
+    await act(async () => answers[0]!());
+    expect(column("Succeeded").getByRole("button", { name: /moves along/ })).toBeInTheDocument();
+    expect(column("Running").queryAllByRole("button")).toHaveLength(0);
+  });
+
+  test("when the core has stopped after an error, the page says so instead of showing stale tasks", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi([task({ goal: "old" })]);
+    const why = "Geeg Harness stopped taking work after an error and must be started again.";
+    vi.mocked(api.createTask).mockRejectedValue({ code: "stopped", message: why });
+    render(<App api={api} />);
+    await ready();
+    vi.mocked(api.status).mockResolvedValue({ ready: false, message: why, version: "0.1.0", fake_device: false, last_seq: 100 });
+    await user.keyboard("n");
+    await user.keyboard("one more{Enter}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument());
+    expect(screen.queryByRole("region", { name: "Queued" })).not.toBeInTheDocument();
+  });
+});

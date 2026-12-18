@@ -309,6 +309,11 @@ impl Database {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sqlite("begin a write"))?;
+        // Rows of one write may refer to each other in any order: a task and the task it waits
+        // for arrive together. What they refer to is checked when the write is committed.
+        transaction
+            .pragma_update(None, "defer_foreign_keys", "ON")
+            .map_err(sqlite("begin a write"))?;
         let value = work(&Writer { conn: &transaction })?;
         transaction.commit().map_err(sqlite("commit a write"))?;
         Ok(value)

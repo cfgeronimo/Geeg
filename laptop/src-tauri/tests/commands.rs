@@ -69,7 +69,7 @@ fn a_created_task_is_listed_and_can_be_read() {
     let (runtime, _) = runtime();
     let created = commands::task_create(&runtime, request("say hello")).unwrap();
     assert!(!created.duplicate);
-    let listed = commands::task_list(&runtime);
+    let listed = commands::task_list(&runtime).unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0], created.task);
     assert_eq!(
@@ -87,6 +87,7 @@ fn tasks_are_listed_oldest_first() {
         commands::task_create(&runtime, request(goal)).unwrap();
     }
     let goals: Vec<String> = commands::task_list(&runtime)
+        .unwrap()
         .into_iter()
         .map(|t| t.goal)
         .collect();
@@ -99,7 +100,7 @@ fn a_request_that_breaks_a_rule_is_a_bad_request_with_words_for_the_owner() {
     let error = commands::task_create(&runtime, request("   ")).unwrap_err();
     assert_eq!(error.code, "bad_request");
     assert_eq!(error.message, "A task needs a goal.");
-    assert!(commands::task_list(&runtime).is_empty());
+    assert!(commands::task_list(&runtime).unwrap().is_empty());
 }
 
 #[test]
@@ -286,4 +287,53 @@ fn a_view_of_a_task_is_written_for_the_web_view_in_plain_names() {
     assert_eq!(json["task"]["goal"], "say hello");
     assert!(json["task"]["id"].is_string());
     assert!(json["task"]["error"].is_null());
+}
+
+#[test]
+fn after_a_failed_write_the_status_is_not_ready_and_the_list_is_refused() {
+    let dir = temp_dir();
+    let engine = Engine::open(
+        &Paths::in_dir(&dir),
+        &Dpapi,
+        Options {
+            fake_device: true,
+            ..Options::default()
+        },
+        T0,
+    )
+    .unwrap();
+    let runtime = Runtime::new(engine, || T0);
+    commands::task_create(&runtime, request("stored")).unwrap();
+    // Rename a table from outside, so the next write fails.
+    let paths = Paths::in_dir(&dir);
+    let key = geeg_secrets::load_or_create_key(&paths.key_file, &Dpapi).unwrap();
+    let hex: String = key
+        .expose()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    rusqlite::Connection::open(&paths.database)
+        .unwrap()
+        .execute_batch(&format!(
+            "PRAGMA key = \"x'{hex}'\"; ALTER TABLE events RENAME TO events_gone;"
+        ))
+        .unwrap();
+
+    assert_eq!(
+        code(commands::task_create(&runtime, request("not stored"))),
+        "internal"
+    );
+    assert_eq!(
+        code(commands::task_list(&runtime)),
+        "stopped",
+        "the list would show tasks that were never stored"
+    );
+    let state = AppState::started(runtime, true);
+    let status = commands::app_status(&state);
+    assert!(!status.ready);
+    assert!(
+        status
+            .message
+            .is_some_and(|message| message.contains("must be started again"))
+    );
 }

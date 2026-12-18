@@ -30,6 +30,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
 
+[dev-dependencies]
+rusqlite = { workspace = true }
+
 [features]
 # With `custom-protocol` the program carries its own UI files from laptop/dist. It is on by
 # default, so plain `cargo build` and `cargo test` make the same program the owner runs. For the

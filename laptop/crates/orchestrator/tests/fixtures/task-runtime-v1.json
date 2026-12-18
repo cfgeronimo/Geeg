@@ -1,0 +1,143 @@
+[
+  {
+    "envelope": {
+      "task_id": "00000000-0000-0000-0000-000000000001",
+      "idempotency_key": "key-1",
+      "origin": "laptop",
+      "origin_device_id": null,
+      "kind": "work",
+      "task_class": "test",
+      "sensitivity": "work",
+      "goal": "task 1",
+      "inputs": {
+        "action": "shell",
+        "input_artifacts": []
+      },
+      "required_capabilities": [
+        {
+          "name": "shell"
+        }
+      ],
+      "priority": 0,
+      "created_at": 1800000000000,
+      "idempotent": true
+    },
+    "state": "succeeded",
+    "seq": 0,
+    "attempt": 1,
+    "tries": 1,
+    "owner_starts": 0,
+    "lease": null,
+    "not_before": 0,
+    "left_out": [],
+    "error": null,
+    "result": {
+      "device_id": "00000000000000000000000000000001",
+      "received_at": 1800000000000,
+      "report": {
+        "task_id": "00000000-0000-0000-0000-000000000001",
+        "attempt": 1,
+        "lease_id": "58f04322-0845-5f14-a52c-f0c54574230b",
+        "outcome": "succeeded",
+        "exit_code": 0,
+        "summary": "done",
+        "artifacts": [],
+        "run_ms": 10
+      }
+    },
+    "unsettled_lease": null,
+    "late_result": null,
+    "updated_at": 1800000000000
+  },
+  {
+    "envelope": {
+      "task_id": "00000000-0000-0000-0000-000000000002",
+      "idempotency_key": "key-2",
+      "origin": "laptop",
+      "origin_device_id": null,
+      "kind": "work",
+      "task_class": "test",
+      "sensitivity": "work",
+      "goal": "task 2",
+      "inputs": {
+        "action": "shell",
+        "input_artifacts": []
+      },
+      "required_capabilities": [
+        {
+          "name": "shell"
+        }
+      ],
+      "priority": 2,
+      "deadline_s": 600,
+      "created_at": 1800000000000,
+      "idempotent": true
+    },
+    "state": "running",
+    "seq": 1,
+    "attempt": 1,
+    "tries": 1,
+    "owner_starts": 0,
+    "lease": {
+      "id": "c57a6cef-91d1-5b72-8294-ea9fed29a3b9",
+      "device_id": "00000000000000000000000000000001",
+      "attempt": 1,
+      "expires_at": 1800000052000,
+      "claimed": true
+    },
+    "not_before": 0,
+    "left_out": [],
+    "error": null,
+    "result": null,
+    "unsettled_lease": null,
+    "late_result": null,
+    "updated_at": 1800000000000
+  },
+  {
+    "envelope": {
+      "task_id": "00000000-0000-0000-0000-000000000003",
+      "idempotency_key": "key-3",
+      "origin": "laptop",
+      "origin_device_id": null,
+      "kind": "work",
+      "task_class": "test",
+      "sensitivity": "work",
+      "goal": "task 3",
+      "inputs": {
+        "action": "shell",
+        "input_artifacts": []
+      },
+      "required_capabilities": [
+        {
+          "name": "shell"
+        }
+      ],
+      "priority": 0,
+      "created_at": 1800000000000,
+      "idempotent": false
+    },
+    "state": "blocked",
+    "seq": 2,
+    "attempt": 1,
+    "tries": 1,
+    "owner_starts": 0,
+    "lease": null,
+    "not_before": 0,
+    "left_out": [],
+    "error": {
+      "code": "lease_expired",
+      "message": "The lease ran out.",
+      "retryable": true
+    },
+    "result": null,
+    "unsettled_lease": {
+      "id": "20dc7145-dd3f-54e0-ac84-8c2bc6458074",
+      "device_id": "00000000000000000000000000000001",
+      "attempt": 1,
+      "expires_at": 1800000032000,
+      "claimed": true
+    },
+    "late_result": null,
+    "updated_at": 1800000035000
+  }
+]

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use geeg_core::{CoreError, Engine, NewTask, Options, Paths};
-use geeg_orchestrator::Decision;
+use geeg_orchestrator::{Decision, Event, Outcome, ResultReport};
 use geeg_protocol::types::{Millis, State, TaskId};
 use geeg_secrets::Dpapi;
 use geeg_storage::AuditRow;
@@ -351,4 +351,125 @@ fn every_state_change_in_the_log_has_its_audit_row() {
     assert!(changes > 15);
     assert_eq!(audited, changes);
     let _: Option<TaskId> = None;
+}
+
+#[test]
+fn a_key_in_a_devices_result_is_removed_before_it_is_stored() {
+    let dir = temp_dir();
+    let key = fake_key();
+    let mut engine = open(&dir);
+    let id = engine
+        .create_task(T0, new_task("fake:run=60s"))
+        .unwrap()
+        .task
+        .id;
+    run(&mut engine, T0, 2);
+    let lease = engine
+        .orchestrator()
+        .task(id)
+        .unwrap()
+        .lease
+        .clone()
+        .expect("the task is running");
+    let error = geeg_protocol::types::ProtocolError {
+        code: geeg_protocol::types::ErrorCode::Internal,
+        message: format!("failed with {key}"),
+        retryable: false,
+        diagnostics_ref: None,
+    };
+    let report = ResultReport {
+        task_id: id,
+        attempt: lease.attempt,
+        lease_id: lease.id,
+        outcome: Outcome::Failed,
+        exit_code: Some(1),
+        summary: format!("the token was {key}"),
+        artifacts: vec![],
+        run_ms: 5,
+        error: Some(error),
+    };
+    engine
+        .receive(
+            T0 + 3_000,
+            Event::Result {
+                device_id: lease.device_id,
+                report,
+            },
+        )
+        .unwrap();
+
+    let task = engine.task(id).unwrap();
+    assert_eq!(task.state, State::Failed);
+    assert_eq!(
+        task.error.as_ref().map(|e| e.message.as_str()),
+        Some("failed with [redacted]")
+    );
+    let db = engine.database();
+    let mut stored: Vec<String> = db
+        .events_after(0, 100_000)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.body)
+        .collect();
+    stored.extend(
+        db.tasks()
+            .unwrap()
+            .into_iter()
+            .map(|row| format!("{row:?}")),
+    );
+    stored.push(format!("{:?}", db.attempts(&id.to_string()).unwrap()));
+    stored.extend(audit(&engine).into_iter().map(|row| format!("{row:?}")));
+    stored.push(
+        String::from_utf8_lossy(&fs::read(Paths::in_dir(&dir).event_file).unwrap()).into_owned(),
+    );
+    for text in &stored {
+        assert!(
+            !text.contains("FAKEFAKE"),
+            "the key is stored: {}",
+            &text[..text.len().min(300)]
+        );
+    }
+    assert_eq!(
+        &engine.replay().unwrap(),
+        engine.orchestrator(),
+        "what was stored is what was acted on"
+    );
+}
+
+#[test]
+fn a_change_made_by_a_timer_is_audited_as_the_systems_not_the_owners() {
+    let dir = temp_dir();
+    let mut engine = open(&dir);
+    let old = engine
+        .create_task(
+            T0,
+            NewTask {
+                deadline_s: Some(5),
+                ..new_task("fake:run=600s")
+            },
+        )
+        .unwrap()
+        .task
+        .id;
+    // No tick in between: the owner's next request is the event that notices the deadline.
+    engine
+        .create_task(T0 + 10_000, new_task("say hello"))
+        .unwrap();
+    assert_eq!(engine.task(old).unwrap().state, State::Expired);
+    let rows = audit(&engine);
+    let expiry = rows
+        .iter()
+        .find(|r| {
+            r.subject.as_deref() == Some(&old.to_string()) && r.detail.contains("\"expired\"")
+        })
+        .expect("the expiry is audited");
+    assert_eq!(expiry.actor, "system");
+    let offered = rows
+        .iter()
+        .find(|r| r.action == "task.state" && r.detail.contains("\"offered\""))
+        .unwrap();
+    assert_eq!(
+        offered.actor, "system",
+        "the laptop offers tasks, not the owner"
+    );
 }

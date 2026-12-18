@@ -219,3 +219,25 @@ fn a_task_marked_not_idempotent_that_fails_for_good_is_failed_not_blocked() {
     sim.fail(1, ErrorCode::PolicyBlocked, false);
     assert_eq!(sim.state(1), State::Failed);
 }
+
+#[test]
+fn running_a_blocked_task_again_waits_for_the_lease_in_doubt_to_run_out() {
+    let mut sim = Sim::with(vec![worker(1), worker(2)]);
+    sim.submit(work(1).not_idempotent().on_denial(OnDenial::RouteElsewhere));
+    let old = sim.start(1);
+    sim.send(Event::ApprovalNeeded {
+        task_id: task_id(1),
+    });
+    sim.send(Event::ApprovalResolved {
+        task_id: task_id(1),
+        outcome: ApprovalOutcome::Denied,
+    });
+    assert_eq!(sim.state(1), State::Blocked);
+    let effects = sim.decide(1, Decision::RunAgain);
+    assert!(
+        offers(&effects).is_empty(),
+        "offered while the first device may still hold its lease"
+    );
+    sim.now = old.expires_at;
+    assert_eq!(offers(&sim.heartbeat(2)).len(), 1);
+}

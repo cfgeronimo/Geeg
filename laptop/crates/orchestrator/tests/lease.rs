@@ -285,3 +285,31 @@ fn a_restart_forgets_every_connection() {
     }
     assert_eq!(sim.orch.next_wakeup(), None);
 }
+
+#[test]
+fn a_lease_and_a_deadline_too_long_to_count_do_not_break_the_clock() {
+    let mut sim = Sim::with(vec![worker(1)]);
+    sim.submit(work(1).lease_ms(u64::MAX).deadline_s(u64::MAX));
+    assert_eq!(sim.state(1), State::Assigned);
+    assert_eq!(sim.lease(1).expires_at, Millis::MAX);
+    sim.claim(1);
+    assert!(sim.orch.next_wakeup().is_some_and(|at| at > sim.now));
+    sim.pass(1_000);
+    assert_eq!(sim.state(1), State::Running);
+    sim.send(Event::Restarted);
+    assert_eq!(sim.lease(1).expires_at, Millis::MAX);
+}
+
+#[test]
+fn a_wait_between_tries_too_long_to_count_is_the_longest_wait() {
+    let mut sim = Sim::with(vec![worker(1)]);
+    let mut spec = work(1);
+    spec.0.retry = Some(RetrySpec {
+        max_tries: Some(3),
+        wait_s: Some(u64::MAX),
+    });
+    sim.submit(spec);
+    sim.start(1);
+    sim.fail(1, ErrorCode::Internal, true);
+    assert_eq!(sim.task(1).not_before, sim.now + 300_000);
+}

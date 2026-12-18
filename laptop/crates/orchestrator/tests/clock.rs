@@ -213,3 +213,44 @@ fn a_restored_task_waits_for_its_paired_device_to_connect() {
     restored.handle(T0 + 2_000, Event::DeviceSeen { device: worker(1) });
     assert_eq!(restored.task(task_id(1)).unwrap().state, State::Assigned);
 }
+
+/// A task as the first version stored it. If this stops reading, every database made before the
+/// change opens as damaged: add a default for the new field, or a migration.
+#[test]
+fn a_task_stored_by_the_first_version_still_reads() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/task-runtime-v1.json");
+    let text = std::fs::read_to_string(path).expect("the fixture exists; make it with: cargo test -p geeg-orchestrator -- --ignored write_the_task_fixture");
+    let tasks: Vec<Task> =
+        serde_json::from_str(&text).expect("a task stored by the first version reads");
+    assert!(tasks.len() >= 3);
+    assert!(tasks.iter().any(|task| task.lease.is_some()));
+    assert!(tasks.iter().any(|task| task.result.is_some()));
+    assert!(
+        tasks
+            .iter()
+            .any(|task| task.state == State::Blocked && task.unsettled_lease.is_some())
+    );
+}
+
+#[test]
+#[ignore = "writes tests/fixtures/task-runtime-v1.json; run once when the stored form is first fixed"]
+fn write_the_task_fixture() {
+    let mut sim = Sim::with(vec![with_slots(worker(1), 3)]);
+    sim.submit(work(1));
+    sim.start(1);
+    sim.succeed(1);
+    sim.submit(work(2).deadline_s(600).priority(2));
+    sim.start(2);
+    sim.submit(work(3).not_idempotent());
+    sim.start(3);
+    sim.now += 20_000;
+    sim.heartbeat_with(1, vec![sim.lease(2).id]);
+    sim.pass(15_000);
+    let mut tasks: Vec<&Task> = sim.orch.tasks().collect();
+    tasks.sort_by_key(|task| task.seq);
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/task-runtime-v1.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, serde_json::to_string_pretty(&tasks).unwrap() + "\n").unwrap();
+}

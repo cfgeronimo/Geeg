@@ -95,7 +95,8 @@ impl FakeDevice {
         let capabilities = BTreeMap::from([("shell".to_string(), 1.0), ("fake".to_string(), 1.0)]);
         let info = DeviceInfo {
             id: DeviceId::from_public_key(b"geeg harness built-in fake device"),
-            tier: Tier::Worker,
+            // It lives in the laptop program, so it may run the owner's own tasks.
+            tier: Tier::Local,
             capabilities,
             slots: 2,
         };

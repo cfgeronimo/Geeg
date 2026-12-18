@@ -5,6 +5,10 @@ $ErrorActionPreference = 'Stop'
 $heavy = Join-Path (Split-Path -Parent $PSScriptRoot) 'heavy.ps1'
 $script:failed = 0
 $script:ran = 0
+# These tests point the wrapper at a sandbox. The variables are put back at the end, so a session
+# that ran the tests cannot go on to skip the real lock.
+$savedLock = $env:GEEG_HEAVY_LOCK
+$savedJournal = $env:GEEG_HEAVY_JOURNAL
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $me = 'phase2 harness'
 
@@ -245,7 +249,52 @@ Test-Case 'reports an earlier job that never finished, once' {
     Assert ($r2.Out -notmatch 'did not finish') 'reported a second time'
 }
 
+function Get-Marked($guid) {
+    @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$guid*" -and $_.CommandLine -notlike '*heavy.ps1*' })
+}
+
+Test-Case 'stops the job when the wrapper itself is killed' {
+    $d = New-Sandbox
+    $guid = [guid]::NewGuid().ToString('N')
+    $p = Start-Heavy $d @('-What', 'unit test', '-Command', "powershell -NoProfile -Command Start-Sleep -Seconds 120; echo $guid")
+    try {
+        for ($i = 0; $i -lt 200 -and (Get-Marked $guid).Count -eq 0; $i++) { Start-Sleep -Milliseconds 200 }
+        Assert ((Get-Marked $guid).Count -gt 0) 'the job never started'
+        Stop-Process -Id $p.Id -Force
+        for ($i = 0; $i -lt 50 -and (Get-Marked $guid).Count -gt 0; $i++) { Start-Sleep -Milliseconds 200 }
+        Assert ((Get-Marked $guid).Count -eq 0) 'the job went on running after its wrapper was killed: a build with no lock'
+    }
+    finally { Get-Marked $guid | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
+}
+
+Test-Case 'does not delete a lock that another job took while it was deciding' {
+    $d = New-Sandbox
+    Write-Json "$d\heavy.lock" @{ who = 'gone'; what = 'x'; at = [int](Get-Now) - 46 * 60 }
+    $p = Start-Heavy $d @('-What', 'unit test', '-Command', (Touch $d), '-TakePauseMilliseconds', '3000', '-MaxWaitSeconds', '6')
+    Start-Sleep -Milliseconds 1500
+    Write-Json "$d\heavy.lock" @{ who = 'other'; what = 'y'; at = [int](Get-Now); pid = $PID; started = (Get-MyStart) }
+    $p.WaitForExit()
+    Assert ($p.ExitCode -eq 125) "exit code was $($p.ExitCode)"
+    Assert (-not (Test-Path "$d\ran.txt")) 'the job ran beside the other job'
+    Assert ((Read-Json "$d\heavy.lock").who -eq 'other') 'the other job''s fresh lock was deleted'
+}
+
+Test-Case 'the 0.5 tool reads the lock as held by this wrapper' {
+    $tool = 'C:\Geeg-github-v05\laptop\swarm\heavy.py'
+    if (-not (Test-Path $tool) -or -not (Get-Command py -ErrorAction SilentlyContinue)) {
+        Write-Output '      (skipped: the 0.5 checkout or Python is not here)'
+        return
+    }
+    $d = New-Sandbox
+    $r = Invoke-Heavy $d @('-What', 'interop check', '-Command', "py -I $tool holder")
+    Assert ($r.Code -eq 0) "heavy.py holder exited with $($r.Code): it saw no live holder. $($r.Out)"
+    $holder = (Get-Content "$d\job.log" | Where-Object { $_ -match '^\{' } | Select-Object -First 1) | ConvertFrom-Json
+    Assert ($holder.who -eq $me -and $holder.what -eq 'interop check') "holder was $($holder.who): $($holder.what)"
+}
+
 Write-Output ''
 Write-Output "$($script:ran) tests, $($script:ran - $script:failed) passed, $($script:failed) failed"
+$env:GEEG_HEAVY_LOCK = $savedLock
+$env:GEEG_HEAVY_JOURNAL = $savedJournal
 if ($script:failed -gt 0) { exit 1 }
 exit 0

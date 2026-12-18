@@ -72,18 +72,23 @@ fn an_approval_that_expires_counts_as_denied() {
 }
 
 #[test]
-fn a_denied_approval_can_route_the_task_elsewhere() {
+fn a_denied_approval_routes_the_task_elsewhere_only_when_the_old_lease_has_run_out() {
     let mut sim = waiting(work(1).on_denial(OnDenial::RouteElsewhere));
+    let old = sim.lease(1);
     let effects = resolve(&mut sim, ApprovalOutcome::Denied);
     assert_eq!(
         changes(&effects, 1),
-        [
-            (State::Queued, Cause::ApprovalDenied),
-            (State::Assigned, Cause::Offered)
-        ]
+        [(State::Queued, Cause::ApprovalDenied)]
     );
+    assert!(
+        offers(&effects).is_empty(),
+        "offered while the first device may still hold its lease"
+    );
+    sim.now = old.expires_at - 1;
+    assert!(offers(&sim.heartbeat(2)).is_empty());
+    sim.now = old.expires_at;
     assert_eq!(
-        offers(&effects),
+        offers(&sim.heartbeat(2)),
         [(device_id(2), task_id(1))],
         "the device it was denied on is left out"
     );

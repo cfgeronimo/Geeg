@@ -231,31 +231,9 @@ impl Observer {
                         belief.over = false;
                         belief.valid_until = now + belief.lease_ms;
                     }
-                    for lease in abandon {
-                        if let Some(belief) = self.beliefs.get_mut(lease)
-                            && belief.device == *device_id
-                        {
-                            belief.over = true;
-                        }
-                    }
-                }
-                Effect::CancelSent { device_id, task_id } => {
-                    for belief in self.beliefs.values_mut() {
-                        if belief.task == *task_id && belief.device == *device_id {
-                            belief.over = true;
-                        }
-                    }
-                }
-                Effect::ClaimRefused {
-                    lease_id,
-                    device_id,
-                    ..
-                } => {
-                    if let Some(belief) = self.beliefs.get_mut(lease_id)
-                        && belief.device == *device_id
-                    {
-                        belief.over = true;
-                    }
+                    // Being told to abandon, a cancel and a refused claim are messages that may
+                    // never arrive. The device is done only when it says so or its count runs out.
+                    let _ = abandon;
                 }
                 Effect::ResultRecorded {
                     task_id,
@@ -338,7 +316,7 @@ fn random_task(rng: &mut Rng, n: u128) -> Spec {
     if rng.chance(10) {
         spec = spec.personal();
     }
-    if rng.chance(10) {
+    if rng.chance(40) {
         spec = spec.on_denial(OnDenial::RouteElsewhere);
     }
     spec
@@ -509,16 +487,28 @@ fn run(seed: u64, steps: usize) -> (Orchestrator, Observer) {
                 now += rng.below(120_000) as Millis;
                 Event::Restarted
             }
-            97 => Event::ApprovalNeeded { task_id: some_task },
-            98 => {
-                let outcome = [
-                    ApprovalOutcome::Approved,
-                    ApprovalOutcome::Denied,
-                    ApprovalOutcome::Expired,
-                ][rng.below(3) as usize];
-                Event::ApprovalResolved {
-                    task_id: some_task,
-                    outcome,
+            // Approvals go to tasks that can take them, or they would almost never happen.
+            97 | 98 => {
+                let mut in_state = |wanted: State| -> Option<TaskId> {
+                    let found: Vec<TaskId> = observer
+                        .states
+                        .iter()
+                        .filter(|(_, state)| **state == wanted)
+                        .map(|(id, _)| *id)
+                        .collect();
+                    (!found.is_empty()).then(|| found[rng.below(found.len() as u64) as usize])
+                };
+                if let Some(task_id) = in_state(State::NeedsApproval) {
+                    let outcome = [
+                        ApprovalOutcome::Approved,
+                        ApprovalOutcome::Denied,
+                        ApprovalOutcome::Expired,
+                    ][rng.below(3) as usize];
+                    Event::ApprovalResolved { task_id, outcome }
+                } else if let Some(task_id) = in_state(State::Running) {
+                    Event::ApprovalNeeded { task_id }
+                } else {
+                    Event::ApprovalNeeded { task_id: some_task }
                 }
             }
             _ => Event::DeviceRemoved {

@@ -15,8 +15,13 @@ export function useTasks(api: Api) {
   const [byId, setById] = useState<ReadonlyMap<string, TaskView>>(new Map());
   const [round, setRound] = useState(0);
 
+  // Answers can arrive out of order. One that is older than what is shown is dropped.
   const upsert = useCallback((task: TaskView) => {
-    setById((before) => new Map(before).set(task.id, task));
+    setById((before) => {
+      const shown = before.get(task.id);
+      if (shown && shown.updated_at > task.updated_at) return before;
+      return new Map(before).set(task.id, task);
+    });
   }, []);
 
   useEffect(() => {

@@ -300,10 +300,15 @@ impl Orchestrator {
         match decision {
             Decision::RunAgain => {
                 task.owner_starts += 1;
-                task.unsettled_lease = None;
+                // If the lease in doubt has not run out, its device may still be working. The
+                // next offer waits until it cannot be.
+                let held_until = task
+                    .unsettled_lease
+                    .take()
+                    .map_or(0, |lease| lease.expires_at);
                 task.late_result = None;
                 task.left_out.clear();
-                task.not_before = 0;
+                task.not_before = if held_until > now { held_until } else { 0 };
                 self.set_state(now, id, State::Queued, Cause::OwnerRunAgain, None, out);
             }
             Decision::AcceptLateResult => {
@@ -405,7 +410,7 @@ impl Orchestrator {
                 Some(task) => {
                     let length = lease_length(&task.envelope, default_length);
                     if let Some(lease) = task.lease.as_mut() {
-                        lease.expires_at = now + length + grace;
+                        lease.expires_at = lease_end(now, length, grace);
                     }
                     renewed.push(lease_id);
                 }
@@ -444,7 +449,7 @@ impl Orchestrator {
 
     /// Marks the current lease claimed and the task running. A repeat changes nothing.
     fn start_if_unclaimed(&mut self, now: Millis, id: TaskId, out: &mut Vec<Effect>) {
-        let expires_at = now + self.lease_ms(id) + self.config.lease_grace_ms;
+        let expires_at = lease_end(now, self.lease_ms(id), self.config.lease_grace_ms);
         let task = self
             .tasks
             .get_mut(&id)
@@ -608,8 +613,10 @@ impl Orchestrator {
             task_id: id,
         });
         if task.envelope.idempotent {
+            // The first device holds its lease until the cancel reaches it, or until the lease
+            // runs out. Only the second is certain, so the next offer waits for that.
+            task.not_before = lease.expires_at;
             task.left_out.insert(lease.device_id);
-            task.not_before = 0;
             self.set_state(now, id, State::Queued, cause, Some(error), out);
         } else {
             // It started once. Starting it on another device needs the owner.
@@ -624,7 +631,7 @@ impl Orchestrator {
         for task in self.tasks.values_mut() {
             let length = lease_length(&task.envelope, default_length);
             if let Some(lease) = task.lease.as_mut() {
-                lease.expires_at = now + length + grace;
+                lease.expires_at = lease_end(now, length, grace);
             }
         }
         // What was known about connections is gone with the old process.
@@ -719,9 +726,12 @@ impl Orchestrator {
     }
 
     fn mark_silent_devices(&mut self, now: Millis, out: &mut Vec<Effect>) {
-        let limit = self.config.heartbeat_ms * Millis::from(self.config.missed_heartbeats);
+        let limit = self
+            .config
+            .heartbeat_ms
+            .saturating_mul(Millis::from(self.config.missed_heartbeats));
         for device in self.devices.values_mut() {
-            if device.online && now - device.last_heartbeat_at >= limit {
+            if device.online && now.saturating_sub(device.last_heartbeat_at) >= limit {
                 device.online = false;
                 out.push(Effect::DeviceChanged {
                     device_id: device.info.id.clone(),
@@ -871,7 +881,7 @@ impl Orchestrator {
 
     fn offer(&mut self, now: Millis, id: TaskId, device_id: DeviceId, out: &mut Vec<Effect>) {
         let lease_ms = self.lease_ms(id);
-        let expires_at = now + lease_ms + self.config.lease_grace_ms;
+        let expires_at = lease_end(now, lease_ms, self.config.lease_grace_ms);
         let task = self
             .tasks
             .get_mut(&id)
@@ -923,7 +933,13 @@ impl Orchestrator {
         }
         if !task.envelope.idempotent {
             // A retry would be a second start. Only the owner may allow that.
-            task.unsettled_lease = task.lease.take();
+            task.unsettled_lease = task.lease.take().map(|mut lease| {
+                if cause == Cause::AttemptFailed {
+                    // The device reported the end itself: it no longer holds the lease.
+                    lease.expires_at = lease.expires_at.min(now);
+                }
+                lease
+            });
             self.set_state(now, id, State::Blocked, cause, Some(error), out);
             return false;
         }
@@ -1044,7 +1060,9 @@ impl Orchestrator {
             .retry
             .as_ref()
             .and_then(|retry| retry.wait_s)
-            .map_or(self.config.retry_wait_ms, |s| s as Millis * 1000);
+            .map_or(self.config.retry_wait_ms, |s| {
+                millis(s).saturating_mul(1000)
+            });
         let doublings = task.tries.saturating_sub(1).min(32);
         first
             .saturating_mul(1 << doublings)
@@ -1052,9 +1070,22 @@ impl Orchestrator {
     }
 
     fn silent_at(&self, device: &Device) -> Millis {
-        device.last_heartbeat_at
-            + self.config.heartbeat_ms * Millis::from(self.config.missed_heartbeats)
+        let limit = self
+            .config
+            .heartbeat_ms
+            .saturating_mul(Millis::from(self.config.missed_heartbeats));
+        device.last_heartbeat_at.saturating_add(limit)
     }
+}
+
+/// A count from a message as a time. A count too large to be a time is the longest time.
+fn millis(count: u64) -> Millis {
+    Millis::try_from(count).unwrap_or(Millis::MAX)
+}
+
+/// When the laptop stops honouring a lease: its length and the laptop's extra wait from now.
+fn lease_end(now: Millis, length: Millis, grace: Millis) -> Millis {
+    now.saturating_add(length).saturating_add(grace)
 }
 
 /// The moment a task's deadline passes, on the laptop's clock.
@@ -1062,7 +1093,7 @@ fn deadline(task: &Task) -> Option<Millis> {
     task.envelope.deadline_s.map(|seconds| {
         task.envelope
             .created_at
-            .saturating_add((seconds as Millis).saturating_mul(1000))
+            .saturating_add(millis(seconds).saturating_mul(1000))
     })
 }
 
@@ -1071,7 +1102,7 @@ fn lease_length(envelope: &Envelope, default_length: Millis) -> Millis {
         .lease
         .as_ref()
         .and_then(|lease| lease.lease_ms)
-        .map_or(default_length, |ms| ms as Millis)
+        .map_or(default_length, millis)
 }
 
 /// True when this lease is the task's current one and this device holds it.

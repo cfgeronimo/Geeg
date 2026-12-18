@@ -127,6 +127,9 @@ it (ADR 0007). Schema changes are numbered migrations that run at start.
 Secrets are not in the database. Provider keys, the listener's private key and the database key
 are DPAPI blobs in their own files.
 
+One program at a time uses a data folder. The core holds a lock file there while it runs, and a
+second copy of the app says that it is already running.
+
 Artifacts are files in a folder, each named by its SHA-256. The database holds their size, type
 and links.
 
@@ -158,7 +161,7 @@ any open state -> canceled, or expired when the deadline passes
 | assigned | blocked | The offer of a task marked not idempotent ran out unclaimed: the device may have started it |
 | running | needs_approval | A tool call or action waits for the owner |
 | needs_approval | running | Approved |
-| needs_approval | failed or queued | Denied or expired: fail, or route elsewhere, as the task's policy says |
+| needs_approval | failed or queued | Denied or expired: fail, or route elsewhere, as the task's policy says. Routed elsewhere, it is offered again only when the first device's lease has run out |
 | needs_approval | queued, blocked or failed | Its lease ran out while it waited: treated as for a running task |
 | running | blocked | The outcome is unknown and a repeat could do harm, or the run needs the owner for something other than an approval |
 | blocked | queued, succeeded, failed or canceled | The owner decided: run it again, accept a result that came late, or cancel it |
@@ -237,7 +240,14 @@ a setting (ADR 0004).
 - Duplicates are removed twice: by `idempotency_key` when a task is submitted, and by task id and
   attempt number at the worker.
 - After the laptop restarts, each lease that was live gets one fresh full term, so the laptop's
-  own downtime is not charged to a worker.
+  own downtime is not charged to a worker. A sleep counts the same: when the core sees that more
+  than 15 seconds passed between two looks at the clock, it treats it as a restart.
+- A task is offered to a second device only when the first can no longer hold its lease: the
+  device said so itself, by declining or by reporting a result, or the lease ran out on the
+  laptop's clock. A cancel that was sent is not enough, because it may not have arrived. This
+  also holds when the owner runs a blocked task again.
+- Lengths of time in a task are bounded: a deadline of at most a year, a lease of at most a day.
+  The code counts times without overflow.
 
 The guarantee: at most one attempt of a task holds a live lease at any time; at most one result is
 ever accepted for a task; and a task marked not idempotent is never started a second time without
@@ -402,6 +412,8 @@ described in section 16.
   unless the owner sets an address.
 - Every event passes a redaction step before it is written. A test feeds a fake key through each
   path and fails if any part of it appears in a log, a trace, an event or an error message.
+- The core redacts each event before it is acted on, whoever sent it: the owner's request or a
+  device's result. What is stored is then what was acted on.
 - The audit log is a table that is only appended to. It records every tool call, every worker
   action, every approval and grant, pairing and unpairing, and each change to settings.
 - Crash reports stay on the laptop and pass the same redaction.

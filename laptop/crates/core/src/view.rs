@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use geeg_orchestrator::Task;
+use geeg_orchestrator::{Outcome, Task};
 use geeg_protocol::types::{
     DeviceId, ErrorCode, Millis, ProtocolError, Sensitivity, State, TaskId, TaskKind,
 };
@@ -35,6 +35,13 @@ pub struct ErrorView {
     pub message: String,
 }
 
+/// A result that arrived for a blocked task, as the screen shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LateResultView {
+    pub outcome: Outcome,
+    pub summary: String,
+}
+
 /// One task as the screen shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskView {
@@ -56,8 +63,9 @@ pub struct TaskView {
     pub error: Option<ErrorView>,
     /// The summary of the result that settled the task.
     pub summary: Option<String>,
-    /// For a blocked task: a result has come in that the owner can accept.
-    pub has_late_result: bool,
+    /// For a blocked task: the result that came in after its lease was in doubt, which the
+    /// owner can accept.
+    pub late_result: Option<LateResultView>,
     /// The task waits until this time before its next try.
     pub retry_at: Option<Millis>,
     pub depends_on: Vec<TaskId>,
@@ -90,14 +98,20 @@ impl TaskView {
                 .result
                 .as_ref()
                 .map(|result| result.report.summary.clone()),
-            has_late_result: task.late_result.is_some(),
+            late_result: task.late_result.as_ref().map(|late| LateResultView {
+                outcome: late.report.outcome,
+                summary: late.report.summary.clone(),
+            }),
             retry_at: (task.state == State::Queued && task.not_before > 0)
                 .then_some(task.not_before),
             depends_on: envelope.depends_on.clone(),
             parent_task_id: envelope.parent_task_id,
-            deadline_at: envelope
-                .deadline_s
-                .map(|seconds| envelope.created_at + seconds as Millis * 1_000),
+            deadline_at: envelope.deadline_s.map(|seconds| {
+                let length = Millis::try_from(seconds)
+                    .unwrap_or(Millis::MAX)
+                    .saturating_mul(1_000);
+                envelope.created_at.saturating_add(length)
+            }),
             created_at: envelope.created_at,
             updated_at: task.updated_at,
         }
@@ -123,6 +137,8 @@ pub enum CoreError {
     /// The orchestrator refused the request. Nothing changed.
     Refused(ProtocolError),
     NotFound,
+    /// Another Geeg Harness already runs on this data folder.
+    AlreadyRunning,
     Storage(StorageError),
     Secrets(SecretsError),
     /// Something stored cannot be read back.
@@ -137,6 +153,9 @@ impl fmt::Display for CoreError {
             CoreError::BadRequest(message) => f.write_str(message),
             CoreError::Refused(error) => f.write_str(&error.message),
             CoreError::NotFound => f.write_str("There is no such task."),
+            CoreError::AlreadyRunning => {
+                f.write_str("Geeg Harness is already running. Use the window that is open.")
+            }
             CoreError::Storage(error) => write!(f, "The database failed: {error}."),
             CoreError::Secrets(error) => write!(f, "The secret store failed: {error}."),
             CoreError::Corrupt(what) => write!(f, "Stored data cannot be read: {what}."),

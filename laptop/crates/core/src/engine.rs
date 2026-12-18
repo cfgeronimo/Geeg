@@ -1,6 +1,7 @@
 //! The loop itself: one event at a time, stored before anything is done about it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 
 use geeg_orchestrator::{
@@ -11,7 +12,7 @@ use geeg_protocol::types::{
     Action, Envelope, Inputs, Millis, Origin, Requirement, Sensitivity, State, TaskId, TaskKind,
 };
 use geeg_secrets::{Protector, load_or_create_key};
-use geeg_storage::{Database, EventRow, TaskRow, Writer};
+use geeg_storage::{Database, EventRow, StorageError, TaskRow, Writer};
 use geeg_telemetry::{EventFile, Redactor};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -35,6 +36,8 @@ pub struct Paths {
     pub key_file: PathBuf,
     /// The local event file, as JSON Lines.
     pub event_file: PathBuf,
+    /// Held locked while an engine runs, so that only one does.
+    pub lock_file: PathBuf,
 }
 
 impl Paths {
@@ -43,6 +46,7 @@ impl Paths {
             database: dir.join("geeg-harness.db"),
             key_file: dir.join("geeg-harness.key"),
             event_file: dir.join("logs").join("events.jsonl"),
+            lock_file: dir.join("geeg-harness.lock"),
         }
     }
 }
@@ -78,6 +82,39 @@ pub struct Engine {
     /// The local event file. `None` when it could not be opened or written: telemetry never
     /// stops the core.
     events: Option<EventFile>,
+    /// When the engine last saw the time. A long gap means the laptop slept.
+    last_seen_at: Millis,
+    /// Locked for as long as this engine lives. The operating system frees it if the process dies.
+    _lock: File,
+}
+
+/// A gap between two looks at the clock longer than this means the laptop slept or stood still.
+/// The app looks every second.
+const SLEEP_GAP_MS: Millis = 15_000;
+
+/// Takes the data folder for this engine alone. Two engines on one database would each run
+/// every task, and on a first start each would make its own database key.
+fn lock_folder(path: &Path) -> Result<File, CoreError> {
+    let failed = |error: std::io::Error| {
+        CoreError::Storage(StorageError::Io {
+            what: "lock the data folder",
+            kind: error.kind(),
+        })
+    };
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder).map_err(failed)?;
+    }
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .map_err(failed)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(CoreError::AlreadyRunning),
+        Err(std::fs::TryLockError::Error(error)) => Err(failed(error)),
+    }
 }
 
 /// Who an event came from, for the audit log.
@@ -175,6 +212,7 @@ impl Engine {
         options: Options,
         now: Millis,
     ) -> Result<Engine, CoreError> {
+        let lock = lock_folder(&paths.lock_file)?;
         let key = load_or_create_key(&paths.key_file, protector)?;
         let db = Database::open(&paths.database, key.expose(), now)?;
         drop(key);
@@ -207,6 +245,8 @@ impl Engine {
             stopped: None,
             redactor,
             events,
+            last_seen_at: now,
+            _lock: lock,
         };
         let task_count = engine.written.len();
         engine.emit(
@@ -244,7 +284,8 @@ impl Engine {
             depends_on: Vec::new(),
             kind: TaskKind::Work,
             task_class: "manual".to_string(),
-            sensitivity: Sensitivity::Work,
+            // The owner's own words. They go to a worker phone only when the owner says so.
+            sensitivity: Sensitivity::Personal,
             goal,
             inputs: Some(Inputs {
                 action: Action::Probe,
@@ -336,6 +377,16 @@ impl Engine {
 
     /// Lets time pass: the orchestrator's timers, when one is due, and the fake device.
     pub fn tick(&mut self, now: Millis) -> Result<(), CoreError> {
+        // After a sleep every lease would look run out. The laptop's own downtime is not charged
+        // to a device, so a long gap counts as a restart: each live lease gets a fresh term.
+        let slept = now.saturating_sub(self.last_seen_at) > SLEEP_GAP_MS;
+        self.last_seen_at = now;
+        if slept {
+            self.apply(now, Event::Restarted)?;
+            if let Some(device) = self.fake.as_ref().map(|fake| fake.info().clone()) {
+                self.apply(now, Event::DeviceSeen { device })?;
+            }
+        }
         if self.orchestrator.next_wakeup().is_some_and(|at| at <= now) {
             self.apply(now, Event::Tick)?;
         }
@@ -345,6 +396,16 @@ impl Engine {
             }
         }
         Ok(())
+    }
+
+    /// Takes a message from a device. The transport calls this at Gate 3.
+    pub fn receive(&mut self, now: Millis, event: Event) -> Result<(), CoreError> {
+        self.apply(now, event).map(|_| ())
+    }
+
+    /// Why the engine stopped taking work, if it did. Only a restart clears it.
+    pub fn stopped(&self) -> Option<&str> {
+        self.stopped.as_deref()
     }
 
     /// Every task, oldest first.
@@ -414,8 +475,13 @@ impl Engine {
         if let Some(why) = &self.stopped {
             return Err(CoreError::Stopped(why.clone()));
         }
-        let body = serde_json::to_string(&event)
-            .map_err(|_| CoreError::Corrupt("an event could not be written".to_string()))?;
+        // Anything shaped like a key is taken out of the event itself, whoever sent it. What is
+        // stored is then exactly what is acted on, so a replay still gives the same state.
+        let unreadable = || CoreError::Corrupt("an event could not be written".to_string());
+        let mut as_json = serde_json::to_value(&event).map_err(|_| unreadable())?;
+        self.redactor.redact_json(&mut as_json);
+        let body = as_json.to_string();
+        let event: Event = serde_json::from_value(as_json).map_err(|_| unreadable())?;
         let about = task_of_event(&event).map(|id| id.to_string());
         let report = match &event {
             Event::Result { report, .. } => Some(report.clone()),
@@ -646,7 +712,20 @@ fn audit_of(
             cause,
             error,
         } => Some((
-            actor.to_string(),
+            // A change the laptop's own rules made is the system's, whoever's message set the
+            // rules going. A deadline that passes is not the doing of the next person to ask.
+            match cause {
+                Cause::Submitted
+                | Cause::Canceled
+                | Cause::ParentEnded
+                | Cause::OwnerRunAgain
+                | Cause::OwnerAcceptedLateResult
+                | Cause::Claimed
+                | Cause::Declined
+                | Cause::Result
+                | Cause::AttemptFailed => actor.to_string(),
+                _ => "system".to_string(),
+            },
             "task.state",
             Some(task_id.to_string()),
             json!({ "from": from, "to": to, "cause": cause, "attempt": attempt, "error_code": error.as_ref().map(|e| e.code) }),

@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useId, useState } from "react";
+import { flushSync } from "react-dom";
 import { Overlay } from "../ui/Overlay";
 
 export interface Command {
@@ -23,6 +24,13 @@ export function CommandPalette({ commands, onClose }: Props) {
   const found = commands.filter((command) => command.label.toLowerCase().includes(words));
   const selected = found.length === 0 ? -1 : Math.min(chosen, found.length - 1);
 
+  // The palette is gone, and the focus back where it was, before the command runs. A command
+  // that moves the focus then keeps it.
+  function run(command: Command) {
+    flushSync(onClose);
+    command.run();
+  }
+
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -32,10 +40,7 @@ export function CommandPalette({ commands, onClose }: Props) {
     } else if (event.key === "Enter") {
       event.preventDefault();
       const command = found[selected];
-      if (command) {
-        onClose();
-        command.run();
-      }
+      if (command) run(command);
     }
   }
 
@@ -69,8 +74,7 @@ export function CommandPalette({ commands, onClose }: Props) {
             className="palette-item"
             onMouseDown={(event) => {
               event.preventDefault();
-              onClose();
-              command.run();
+              run(command);
             }}
           >
             <span>{command.label}</span>

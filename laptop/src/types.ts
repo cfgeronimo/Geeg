@@ -30,7 +30,8 @@ export interface TaskView {
   device_id: string | null;
   error: { code: string; message: string } | null;
   summary: string | null;
-  has_late_result: boolean;
+  /** For a blocked task: the result that came in late, which the owner can accept. */
+  late_result: { outcome: "succeeded" | "failed"; summary: string } | null;
   retry_at: number | null;
   depends_on: string[];
   parent_task_id: string | null;
@@ -74,6 +75,13 @@ export interface AppStatus {
 export interface UiError {
   code: string;
   message: string;
+}
+
+export function codeOf(error: unknown): string {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
+    return error.code;
+  }
+  return "";
 }
 
 export function messageOf(error: unknown): string {

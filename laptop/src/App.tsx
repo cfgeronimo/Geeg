@@ -6,6 +6,7 @@ import { NewTaskDialog } from "./tasks/NewTaskDialog";
 import { TaskDetail } from "./tasks/TaskDetail";
 import { TaskTable } from "./tasks/TaskTable";
 import { useTasks } from "./tasks/useTasks";
+import { codeOf } from "./types";
 
 type Over = { kind: "palette" } | { kind: "new" } | { kind: "task"; id: string } | null;
 type View = "board" | "list";
@@ -20,6 +21,12 @@ export function App({ api }: { api: Api }) {
   const [query, setQuery] = useState("");
   const [over, setOver] = useState<Over>(null);
   const search = useRef<HTMLInputElement>(null);
+
+  // When the core says it has stopped, what the page shows may never have been stored. Read
+  // the status again: the page then says what happened instead of showing stale tasks.
+  function onFailure(failure: unknown) {
+    if (codeOf(failure) === "stopped") reload();
+  }
 
   // Keys that work anywhere: Ctrl+K for the palette, N for a new task, / for the search.
   useEffect(() => {
@@ -155,6 +162,7 @@ export function App({ api }: { api: Api }) {
       {over?.kind === "new" ? (
         <NewTaskDialog
           api={api}
+          onFailure={onFailure}
           onClose={() => setOver(null)}
           onCreated={(task) => {
             upsert(task);
@@ -162,7 +170,7 @@ export function App({ api }: { api: Api }) {
           }}
         />
       ) : null}
-      {open ? <TaskDetail api={api} task={open} onChanged={upsert} onClose={() => setOver(null)} /> : null}
+      {open ? <TaskDetail api={api} task={open} onChanged={upsert} onFailure={onFailure} onClose={() => setOver(null)} /> : null}
     </div>
   );
 }

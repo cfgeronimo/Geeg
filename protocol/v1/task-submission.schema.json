@@ -92,7 +92,8 @@
         "deadline_s": {
           "type": "integer",
           "minimum": 1,
-          "description": "Seconds allowed from acceptance. Never a clock time from a phone."
+          "description": "Seconds allowed from acceptance. Never a clock time from a phone.",
+          "maximum": 31536000
         },
         "budget": {
           "$ref": "task-envelope.schema.json#/$defs/budget"

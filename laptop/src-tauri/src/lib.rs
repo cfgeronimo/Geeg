@@ -55,14 +55,14 @@ fn start_core(dir: &Path) -> AppState {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn app_status(state: State<'_, AppState>) -> AppStatus {
     commands::app_status(&state)
 }
 
 #[tauri::command(async)]
 fn task_list(state: State<'_, AppState>) -> Result<Vec<TaskView>, UiError> {
-    Ok(commands::task_list(state.runtime()?))
+    commands::task_list(state.runtime()?)
 }
 
 #[tauri::command(async)]

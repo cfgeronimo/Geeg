@@ -21,7 +21,11 @@ What runs today, on the laptop alone, with no phone:
 - Tasks, their tries, the session log and the audit log are in one SQLite database, encrypted with
   SQLCipher. Its key is wrapped by Windows DPAPI.
 
-No phone is paired yet, so a debug build starts a built-in fake device that runs the tasks. A
+A task typed on the laptop is marked personal: it is the owner's own words, and it never goes to
+a worker phone unless the owner says so, which a later gate adds to the screen.
+
+No phone is paired yet, so a debug build starts a built-in fake device that runs the tasks. It
+counts as part of the laptop. A
 release build has none, and every task fails with "No paired device can run this task" until
 Gate 3 and Gate 4 bring real devices. Words in a task's goal change what the fake device does:
 `fake:run=20s`, `fake:fail`, `fake:flaky`, `fake:stall`, `fake:decline`

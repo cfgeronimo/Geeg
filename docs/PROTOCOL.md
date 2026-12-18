@@ -216,7 +216,8 @@ In version 1 a worker cannot submit a task. The origin value `worker` is reserve
 | `idempotent` | True by default. False when a repeat would do harm |
 
 A deadline is a length of time, never a clock time from a phone. The laptop works out the moment
-on its own clock.
+on its own clock. A deadline is at most a year, a lease at most a day and a heartbeat interval at
+most an hour; the schema refuses more.
 
 The packet a worker receives is built from the envelope by one function that copies only listed
 fields: `task_id`, `kind`, `task_class`, `goal`, `inputs`, `constraints`, `budget`,

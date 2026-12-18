@@ -13,4 +13,4 @@ mod view;
 
 pub use engine::{Created, Engine, Options, Paths};
 pub use runtime::{Runtime, Sink};
-pub use view::{CoreError, ErrorView, LogEntry, NewTask, TaskView};
+pub use view::{CoreError, ErrorView, LateResultView, LogEntry, NewTask, TaskView};

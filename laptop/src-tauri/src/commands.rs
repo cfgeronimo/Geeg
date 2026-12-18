@@ -23,6 +23,7 @@ impl From<CoreError> for UiError {
             CoreError::Refused(refused) => refused.code.as_str().to_string(),
             CoreError::NotFound => "not_found".to_string(),
             CoreError::Stopped(_) => "stopped".to_string(),
+            CoreError::AlreadyRunning => "already_running".to_string(),
             CoreError::Storage(_) | CoreError::Secrets(_) | CoreError::Corrupt(_) => {
                 "internal".to_string()
             }
@@ -79,15 +80,21 @@ pub struct AppStatus {
 }
 
 pub fn app_status(state: &AppState) -> AppStatus {
-    let last_seq = match &state.core {
-        Ok(runtime) => runtime
-            .call(|engine, _| engine.database().last_event_seq())
-            .unwrap_or(0),
-        Err(_) => 0,
+    // Not ready when the core never started, and when it stopped after a failed write.
+    let (problem, last_seq) = match &state.core {
+        Ok(runtime) => runtime.call(|engine, _| {
+            (
+                engine
+                    .stopped()
+                    .map(|why| CoreError::Stopped(why.to_string()).to_string()),
+                engine.database().last_event_seq().unwrap_or(0),
+            )
+        }),
+        Err(message) => (Some(message.clone()), 0),
     };
     AppStatus {
-        ready: state.core.is_ok(),
-        message: state.core.as_ref().err().cloned(),
+        ready: problem.is_none(),
+        message: problem,
         version: env!("CARGO_PKG_VERSION"),
         fake_device: state.fake_device,
         last_seq,
@@ -101,9 +108,13 @@ fn parse_id(text: &str) -> Result<TaskId, UiError> {
     })
 }
 
-/// Every task, oldest first.
-pub fn task_list(runtime: &Runtime) -> Vec<TaskView> {
-    runtime.call(|engine, _| engine.tasks())
+/// Every task, oldest first. Refused once the engine has stopped: what it remembers then is
+/// ahead of what is stored.
+pub fn task_list(runtime: &Runtime) -> Result<Vec<TaskView>, UiError> {
+    runtime.call(|engine, _| match engine.stopped() {
+        Some(why) => Err(CoreError::Stopped(why.to_string()).into()),
+        None => Ok(engine.tasks()),
+    })
 }
 
 pub fn task_get(runtime: &Runtime, id: &str) -> Result<TaskView, UiError> {
