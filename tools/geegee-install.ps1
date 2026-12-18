@@ -1,10 +1,13 @@
 # Puts the Geegee build (package app.geegee) on the N30 beside Geeg and makes it ready to use:
-#   1. installs the APK (it has its own package, so app.geeg and its data are not touched);
+#   1. installs the APK (it has its own package, so app.geeg and its data are not touched) and grants
+#      it the microphone and notifications through root (the N30 does not let adb grant them);
 #   2. copies the speech files and the phone's model from Geeg's folders into Geegee's own (on the
 #      phone, with root; Geeg's files are only read);
 #   3. gives it the same voice and hearing choice as Geeg (shared_prefs/geeg_call.xml);
-#   4. links it to the Geeg Laptop app with the phone token from C:\Geeg\laptop.json. The token goes
-#      straight from that file to the phone and is never printed.
+#   4. saves the link to the Geeg Laptop app with the phone token from C:\Geeg\laptop.json. The token
+#      goes straight from that file to the phone and is never printed. Geegee stands on its own:
+#      the link is only used once cfg switches "Laptop hand-off" on in its Settings.
+# An update (the app is already there) needs only: -SkipFiles -SkipLink.
 # Build first: gradlew :app:assembleGeegee.
 #   powershell -NoProfile -File tools\geegee-install.ps1 [-Serial de55e241] [-LaptopUrl http://192.168.1.30:8770]
 #       [-SkipFiles] [-SkipLink] [-NoGrant] [-NoStart]
@@ -35,14 +38,21 @@ $model = (Adb shell getprop ro.product.model | Out-String).Trim()
 if ($model -ne "CPH2513") { Write-Output "Device $Serial is '$model', not the N30 (CPH2513). Nothing installed."; exit 1 }
 
 Step "installing $Apk"
-$installArgs = @("install", "-r")
-if (-not $NoGrant) { $installArgs += "-g" }
-$installArgs += $Apk
-$out = (Adb @installArgs | Out-String).Trim()
+$out = (Adb install -r $Apk | Out-String).Trim()
 Write-Output $out
 if ($out -notmatch "Success") { exit 1 }
+if (-not $NoGrant) {
+    # The N30 does not let adb grant permissions; root does. Only the two Geegee needs to talk and to tell
+    # cfg about a finished job. The rest it asks root for itself, once cfg allows it root in Magisk.
+    foreach ($p in "android.permission.RECORD_AUDIO", "android.permission.POST_NOTIFICATIONS") {
+        Adb shell "su -c 'pm grant $pkg $p'" | Out-Null
+    }
+    Step "microphone and notifications granted"
+}
 
-$uid = ((Adb shell "dumpsys package $pkg" | Select-String -Pattern 'userId=(\d+)' | Select-Object -First 1).Matches.Groups[1].Value)
+$uid = ""
+$listed = (Adb shell "pm list packages -U $pkg" | Out-String)
+if ($listed -match "package:$([regex]::Escape($pkg))\s+uid:(\d+)") { $uid = $Matches[1] }
 if (-not $uid) { Write-Output "Could not read $pkg's uid."; exit 1 }
 Step "$pkg is uid $uid"
 

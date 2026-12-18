@@ -32,6 +32,8 @@ class DotViewModel(
     /** True while one of the phone's tools waits for a yes or no. */
     private val toolAsks: () -> Boolean = { false },
     private val prefs: SharedPreferences? = null,
+    /** True while a laptop is linked for hand-offs; on its own Geegee says nothing about one. */
+    val laptop: () -> Boolean = { false },
 ) : ViewModel() {
 
     private val _accent = MutableStateFlow(prefs?.getInt(ACCENT, 0) ?: 0)
@@ -48,7 +50,7 @@ class DotViewModel(
     fun hello() {
         if (prefs?.getBoolean(HELLO, false) == true) return
         prefs?.edit()?.putBoolean(HELLO, true)?.apply()
-        if (lines.value.isEmpty()) say(DotPrompt.HELLO)
+        if (lines.value.isEmpty()) say(DotPrompt.hello(runCatching { laptop() }.getOrDefault(false)))
     }
 
     fun toolWaiting(): Boolean = runCatching { toolAsks() }.getOrDefault(false)
@@ -84,6 +86,7 @@ class DotViewModel(
                     say = { text -> container.conversation.add(ChatMessage(ChatMessage.Role.ASSISTANT, text), Channel.TASK) },
                     toolAsks = { container.phoneTools.runner.waitingForYes },
                     prefs = container.appContext.getSharedPreferences("geegee_dot", Context.MODE_PRIVATE),
+                    laptop = { container.laptopLinked },
                 )
             }
         }

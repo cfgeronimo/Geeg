@@ -43,6 +43,18 @@ class LaptopJobsTest {
     }
 
     @Test
+    fun theTaskGoesWithItsOwnPlainBriefAndNothingAboutCfg() = runTest {
+        // The laptop adds its own persona (with lines about cfg) unless the request brings a system
+        // message; its last privacy check then refuses the task. The brief keeps the job impersonal.
+        laptop.start("research e-bikes")
+        val messages = body()["messages"]!!.let { it as kotlinx.serialization.json.JsonArray }
+        assertEquals(listOf("system", "user"), messages.map { it.jsonObject["role"]!!.jsonPrimitive.content })
+        assertEquals(DotPrompt.TASK_BRIEF, messages[0].jsonObject["content"]!!.jsonPrimitive.content)
+        assertEquals("research e-bikes", messages[1].jsonObject["content"]!!.jsonPrimitive.content)
+        assertFalse(Regex("""\b(cfg|los|geeg)\b""", RegexOption.IGNORE_CASE).containsMatchIn(DotPrompt.TASK_BRIEF))
+    }
+
+    @Test
     fun aJobTheLaptopHoldsForAYesSaysSoAndHowItWouldRun() = runTest {
         postReply = 201 to """{"id":"j3","state":"awaiting_approval","progress":"awaiting_approval","text":null,"error":null,"final":false,""" +
             """"triage":{"route":"swarm","kind":"LONG_RESEARCH","needs_confirm":true}}"""

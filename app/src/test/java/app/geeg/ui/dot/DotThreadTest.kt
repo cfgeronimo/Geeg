@@ -167,6 +167,14 @@ class DotThreadTest {
     }
 
     @Test
+    fun whileACallIsGettingReadyTheScreenSaysSo() {
+        // Opening the voice takes several seconds on the N30 (the voice and the hearing load): not "Active", not silence.
+        val starting = CallUiState(starting = true)
+        assertEquals("Getting ready to listen…", DotThread.status(starting, ChatUiState(), emptyList()))
+        assertEquals(DotThread.Mood.THINKING, DotThread.mood(starting, ChatUiState(), emptyList()))
+    }
+
+    @Test
     fun aCallsLengthIsShownAsMinutesAndSeconds() {
         assertEquals("00:07", DotThread.clock(7_400))
         assertEquals("02:34", DotThread.clock(154_000))

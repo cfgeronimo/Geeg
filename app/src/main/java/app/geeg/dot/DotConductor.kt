@@ -64,13 +64,14 @@ class DotConductor(
         Conductor.Intent.Yes -> waitingJob()?.let { Turn.Said(approve(it.id)) } ?: Turn.Pass
         Conductor.Intent.No -> waitingJob()?.let { Turn.Said(deny(it.id)) } ?: Turn.Pass
         is Conductor.Intent.Feedback -> lastTold()?.let { Turn.Said(rate(it.id, intent.good)) } ?: Turn.Pass
-        Conductor.Intent.Redo ->
-            if (previous.isNullOrBlank()) {
-                Turn.Said("Do what on the laptop? Tell me the job.")
-            } else {
+        Conductor.Intent.Redo -> when {
+            !linked() -> Turn.Said("The laptop isn't linked yet. Switch on Laptop hand-off in Settings and I can hand things over.")
+            previous.isNullOrBlank() -> Turn.Said("Do what on the laptop? Tell me the job.")
+            else -> {
                 learned.corrected(previous, toLaptop = true)
-                start(previous.trim())
+                start(previous.trim(), named = true)
             }
+        }
         Conductor.Intent.JustAnswer -> takeBack()
         is Conductor.Intent.Delegate, Conductor.Intent.Chat -> Turn.Pass
     }
@@ -78,11 +79,13 @@ class DotConductor(
     /** Hands [said] to the laptop when it is work for it. [Turn.Pass] when it is not. */
     suspend fun delegate(said: String): Turn {
         val intent = Conductor.intent(said, learned = learned::prefers)
-        return if (intent is Conductor.Intent.Delegate) start(intent.task) else Turn.Pass
+        return if (intent is Conductor.Intent.Delegate) start(intent.task, intent.named) else Turn.Pass
     }
 
-    private suspend fun start(task: String): Turn {
-        if (!linked()) return Turn.Lead("The laptop isn't linked, so I can't hand that off. Here's my own quick take.")
+    /** [named]: cfg said "the laptop" himself, so he hears it when there is none. */
+    private suspend fun start(task: String, named: Boolean): Turn {
+        // On its own Geegee simply answers: no laptop is mentioned unless cfg asked for it.
+        if (!linked()) return if (named) Turn.Lead("The laptop isn't linked yet, so I'll take this one myself.") else Turn.Pass
         val view = when (val started = laptop.start(task)) {
             is LaptopJobs.Started.Failed ->
                 return Turn.Lead(

@@ -4,7 +4,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -59,6 +61,14 @@ class LaptopJobs(
     suspend fun start(task: String, swarm: Boolean? = null, kind: String? = null): Started {
         val body = buildJsonObject {
             put("text", task)
+            // The job's own brief as the system message: nothing about cfg goes with a job (see DotPrompt.TASK_BRIEF).
+            put(
+                "messages",
+                buildJsonArray {
+                    add(buildJsonObject { put("role", "system"); put("content", DotPrompt.TASK_BRIEF) })
+                    add(buildJsonObject { put("role", "user"); put("content", task) })
+                },
+            )
             if (swarm == null) {
                 put("swarm", "auto")
             } else {

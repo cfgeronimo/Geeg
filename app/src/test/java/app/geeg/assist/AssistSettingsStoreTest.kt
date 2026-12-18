@@ -32,7 +32,9 @@ class AssistSettingsStoreTest {
         val geegee = AssistSettingsStore(storage.dataStore, AssistSettings.GEEGEE)
         val s = geegee.get()
         assertEquals(AssistSettings.GEEGEE, s)
-        assertEquals(listOf(true, true, true, true, true, true), listOf(s.conductor, s.listenOnOpen, s.phoneTools, s.smartConversation, s.projectsMemory, s.laptopHandoff))
+        assertEquals(listOf(true, true, true, true, true), listOf(s.conductor, s.listenOnOpen, s.phoneTools, s.smartConversation, s.projectsMemory))
+        // Geegee stands on its own (cfg, Dec 18): the laptop hand-off is there but off until he switches it on.
+        assertEquals(false, s.laptopHandoff)
         // The N30's Geeg app stays the memory master: a second copy of the memory never syncs from Geegee.
         assertEquals(false, s.memorySync)
         // A switch cfg turns off stays off, whatever the build's starting point.

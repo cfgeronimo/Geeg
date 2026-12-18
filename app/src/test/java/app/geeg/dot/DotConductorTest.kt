@@ -292,14 +292,25 @@ class DotConductorTest {
     }
 
     @Test
-    fun withNoLinkOrNoAnswerNothingIsStartedAndGeegeeSaysSoBeforeAnsweringItself() = runTest {
+    fun onItsOwnGeegeeJustAnswersAndOnlyMentionsTheLaptopWhenCfgNamedIt() = runTest {
+        // Standalone: no laptop is linked. Work is not handed off and nothing is said about a laptop.
         val c = conductor(backgroundScope)
         linked = false
-        val unlinked = c.delegate("research the best e-bikes under 2000 dollars")
-        assertTrue(unlinked.toString(), unlinked is Turn.Lead && "laptop" in unlinked.text)
-        assertTrue(posts.isEmpty())
+        assertEquals(Turn.Pass, c.delegate("research the best e-bikes under 2000 dollars"))
 
-        linked = true
+        val named = c.delegate("have the laptop research the best e-bikes under 2000 dollars")
+        assertTrue(named.toString(), named is Turn.Lead && "laptop isn't linked" in named.text)
+
+        val redo = c.command("do that on the laptop", previous = "explain how tides work")
+        assertTrue(redo.toString(), redo is Turn.Said && "laptop isn't linked" in redo.text)
+        // Nothing is learned from a correction that could not be carried out.
+        assertNull(memory.prefers("explain how black holes form"))
+        assertTrue(posts.isEmpty() && store.jobs.value.isEmpty())
+    }
+
+    @Test
+    fun aLinkedLaptopThatDoesNotAnswerIsSaidOnceAndGeegeeAnswersItself() = runTest {
+        val c = conductor(backgroundScope)
         postReplies += null as Pair<Int, String>?
         val silent = c.delegate("research the best e-bikes under 2000 dollars")
         assertTrue(silent.toString(), silent is Turn.Lead && "laptop" in silent.text)

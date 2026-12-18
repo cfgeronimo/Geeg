@@ -148,6 +148,33 @@ class DotScreenTest {
     }
 
     @Test
+    fun theMenuLeadsToTheRestAndHasTheVoiceAndHearingSwitches() {
+        val did = mutableListOf<String>()
+        compose.setContent {
+            DotTheme(accent) {
+                DotMenu(
+                    accentIndex = 0, onBack = { did += "back" }, onActivity = { did += "activity" }, onMemory = { did += "memory" }, onProjects = null,
+                    onSettings = { did += "settings" }, onNewConversation = { did += "new" }, onAccent = { did += "accent$it" },
+                    kokoroAvailable = true, kokoro = true, onKokoro = { did += "kokoro=$it" }, soniqo = false, onSoniqo = { did += "soniqo=$it" },
+                )
+            }
+        }
+        compose.onNodeWithText("Projects").assertDoesNotExist()
+        compose.onNodeWithText("Activity").performClick()
+        compose.onNodeWithText("Memory").performClick()
+        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Nicer voice").performScrollTo().performClick()
+        compose.onNodeWithText("Newer hearing").performScrollTo().performClick()
+        assertEquals(listOf("activity", "memory", "settings", "kokoro=false", "soniqo=true"), did)
+    }
+
+    @Test
+    fun onItsOwnTheEmptyWorkListSaysTheLaptopCanBeLinkedLater() {
+        compose.setContent { DotTheme(accent) { DotActivityList(emptyList(), accent, DotThread.Mood.IDLE, "Geegee", now = 0, onBack = {}, onOpen = {}, laptop = false) } }
+        assertTrue(compose.onAllNodesWithText("answers everything right on the phone", substring = true).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
     fun anEmptyWorkListSaysWhatWillShowUpThere() {
         compose.setContent { DotTheme(accent) { DotActivityList(emptyList(), accent, DotThread.Mood.IDLE, "Geegee", now = 0, onBack = {}, onOpen = {}) } }
         assertTrue(compose.onAllNodesWithText("Nothing yet", substring = true).fetchSemanticsNodes().isNotEmpty())

@@ -58,12 +58,12 @@ class ConductorTest {
 
     @Test
     fun workNamedForTheLaptopIsHandedOffWithoutTheNaming() {
-        assertEquals(Intent.Delegate("research the best e-bikes under 2000 dollars"), Conductor.intent("have the laptop research the best e-bikes under 2000 dollars"))
-        assertEquals(Intent.Delegate("find flights to Denver in March"), Conductor.intent("Ask the laptop to find flights to Denver in March."))
-        assertEquals(Intent.Delegate("compare the Pixel 9 and the iPhone 16"), Conductor.intent("compare the Pixel 9 and the iPhone 16 on the laptop"))
-        assertEquals(Intent.Delegate("summarize the history of Rome"), Conductor.intent("in the background, summarize the history of Rome"))
+        assertEquals(Intent.Delegate("research the best e-bikes under 2000 dollars", named = true), Conductor.intent("have the laptop research the best e-bikes under 2000 dollars"))
+        assertEquals(Intent.Delegate("find flights to Denver in March", named = true), Conductor.intent("Ask the laptop to find flights to Denver in March."))
+        assertEquals(Intent.Delegate("compare the Pixel 9 and the iPhone 16", named = true), Conductor.intent("compare the Pixel 9 and the iPhone 16 on the laptop"))
+        assertEquals(Intent.Delegate("summarize the history of Rome", named = true), Conductor.intent("in the background, summarize the history of Rome"))
         // Named for the laptop, even a question goes.
-        assertEquals(Intent.Delegate("what are the best budget laptops this year"), Conductor.intent("ask the laptop what are the best budget laptops this year"))
+        assertEquals(Intent.Delegate("what are the best budget laptops this year", named = true), Conductor.intent("ask the laptop what are the best budget laptops this year"))
     }
 
     @Test
@@ -139,7 +139,7 @@ class ConductorTest {
         assertEquals(Intent.Chat, Conductor.intent("explain how tides work"))
         val toPhone: (String) -> Boolean? = { if (Conductor.key(it) == "plan") false else null }
         assertEquals(Intent.Chat, Conductor.intent("plan my Saturday in Portland", learned = toPhone))
-        assertEquals(Intent.Delegate("plan my Saturday in Portland"), Conductor.intent("have the laptop plan my Saturday in Portland", learned = toPhone))
+        assertEquals(Intent.Delegate("plan my Saturday in Portland", named = true), Conductor.intent("have the laptop plan my Saturday in Portland", learned = toPhone))
     }
 
     @Test

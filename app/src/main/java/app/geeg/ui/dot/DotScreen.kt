@@ -185,7 +185,7 @@ fun DotRoute(
                 status = DotThread.status(callState, chatState, jobs),
                 accent = accent,
                 name = Geegee.NAME,
-                inCall = callState.active,
+                inCall = callState.active || callState.starting,
                 muted = callState.call.paused,
                 callClock = if (callState.active) DotThread.clock(now - callStarted) else "",
                 workingJobs = jobs.count { it.state == DotJob.State.WORKING },
@@ -214,6 +214,11 @@ fun DotRoute(
                 onSettings = onOpenSettings,
                 onNewConversation = { chat.newChat(); page = Page.THREAD },
                 onAccent = dot::pickAccent,
+                kokoroAvailable = callState.kokoroAvailable,
+                kokoro = callState.kokoro,
+                onKokoro = call::useKokoro,
+                soniqo = callState.soniqo,
+                onSoniqo = call::useSoniqo,
             )
             Page.ACTIVITY -> DotActivityList(
                 jobs = jobs,
@@ -223,6 +228,7 @@ fun DotRoute(
                 now = now,
                 onBack = { page = Page.THREAD },
                 onOpen = { id -> jobId = id; dot.opened(id); page = Page.JOB },
+                laptop = remember(tick / 5) { runCatching { dot.laptop() }.getOrDefault(false) },
             )
             Page.JOB -> {
                 val job = jobs.firstOrNull { it.id == jobId }

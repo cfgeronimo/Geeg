@@ -48,8 +48,8 @@ object Conductor {
         data object Yes : Intent
         data object No : Intent
 
-        /** Work for the laptop; [task] is cfg's request without the lead-in. */
-        data class Delegate(val task: String) : Intent
+        /** Work for the laptop; [task] is cfg's request without the lead-in. [named]: cfg said "the laptop" himself. */
+        data class Delegate(val task: String, val named: Boolean = false) : Intent
 
         /** Everything else: the tools and the model carry on. */
         data object Chat : Intent
@@ -211,7 +211,7 @@ object Conductor {
         }
         if (REDO.match(request)) return Intent.Redo
         named(request)?.let { task ->
-            return if (words(task) >= 2 && !NOT_A_JOB.containsMatchIn(task)) Intent.Delegate(task) else Intent.Chat
+            return if (words(task) >= 2 && !NOT_A_JOB.containsMatchIn(task)) Intent.Delegate(task, named = true) else Intent.Chat
         }
         if (STATUS.match(request)) return Intent.Status
         if ((scene.open || scene.recent) && STATUS_WITH_WORK.match(request)) return Intent.Status

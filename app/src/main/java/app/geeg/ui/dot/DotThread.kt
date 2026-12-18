@@ -127,6 +127,7 @@ object DotThread {
 
     fun mood(call: CallUiState, chat: ChatUiState, jobs: List<DotJob>): Mood = when {
         call.problem != null -> Mood.TROUBLE
+        call.starting -> Mood.THINKING
         call.active && call.call.paused -> Mood.IDLE
         call.active -> when (call.call.phase) {
             CallPhase.LISTENING -> Mood.LISTENING
@@ -144,6 +145,7 @@ object DotThread {
         val working = jobs.filter { it.state == DotJob.State.WORKING }
         return when {
             call.problem != null -> "Couldn't start the call"
+            call.starting -> "Getting ready to listen…"
             call.active && call.call.paused -> "Muted · Tap the mic to carry on"
             call.active -> when (mood(call, chat, jobs)) {
                 Mood.LISTENING -> "Listening"

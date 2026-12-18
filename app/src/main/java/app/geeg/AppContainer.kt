@@ -72,7 +72,19 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     val commandRunner = app.geeg.commands.CommandRunner { command -> laptopCommands.named(command) ?: hubRunner.run(command) }
 
     private val phoneEngine = LlamaEngine()
-    private val onPhoneClient by lazy { OnPhoneClient(phoneEngine, phoneModels, system = { mindLayer.system(it) }, warmSystem = { mindLayer.system(it, takeDue = false) }) }
+    private val onPhoneClient by lazy {
+        OnPhoneClient(phoneEngine, phoneModels, system = { withoutLaptop(mindLayer.system(it)) }, warmSystem = { withoutLaptop(mindLayer.system(it, takeDue = false)) })
+    }
+
+    /** True while the conductor has a laptop to hand work to: hand-off is on and a link is saved. */
+    val laptopLinked: Boolean get() = handoffOn && laptopLinks.get() != null
+
+    /**
+     * With the conductor on and no laptop linked, the model must not promise one: the persona's line
+     * about laptop jobs is taken out of its first system message (app.geeg.dot.DotPrompt.alone).
+     */
+    private fun withoutLaptop(system: List<String>): List<String> =
+        if (!conductorOn || laptopLinked || system.isEmpty()) system else listOf(app.geeg.dot.DotPrompt.alone(system.first())) + system.drop(1)
 
     /** The Geeg Laptop app's URL and phone token (encrypted). Read from files/laptop_link.json once. */
     val laptopLinks = app.geeg.laptop.LaptopLinkStore(
@@ -424,7 +436,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         ),
         store = dotJobs,
         scope = dotScope,
-        linked = { handoffOn && laptopLinks.get() != null },
+        linked = { laptopLinked },
         learned = dotLearned,
     )
 
@@ -473,7 +485,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
 
     private val phoneCallBrain = PhoneCallBrain(
         phoneEngine, phoneModels, settingsStore, router,
-        system = { mindLayer.system(it, if (conductorOn) app.geeg.dot.DotPrompt.CALL else app.geeg.call.CALL_RULES) },
+        system = { withoutLaptop(mindLayer.system(it, if (conductorOn) app.geeg.dot.DotPrompt.call(laptopLinked) else app.geeg.call.CALL_RULES)) },
         lookingFurther = { mindLayer.lookingFurther },
         direct = { history ->
             // With the conductor on, memory and the tools were already asked in dotTurn.

@@ -703,6 +703,12 @@ talks or types to, quick answers on the phone, real work handed to the laptop, a
 (`gradlew :app:assembleGeegee`, package `app.geegee`, beside `app.geeg` with its own data) with this switch on from the
 first start.
 
+**Geegee stands on its own** (cfg, Dec 18: "work on this application as a standalone"). "Laptop hand-off" is off
+when it starts: the phone answers everything, nothing is handed off, and the model is told there is no laptop and
+never to promise one (`DotPrompt.ALONE`; the persona's line about laptop jobs is taken out). Only when cfg names the
+laptop ("have the laptop …", "do that on the laptop") does Geegee say it isn't linked. Everything below about jobs
+applies once cfg switches Laptop hand-off on in Geegee's Settings.
+
 - **Reads:** every turn of a call or of the typed thread while the switch is on. Rules only, no model (`Conductor.intent`):
   - *Status:* "what are you working on", "any updates", "status", "what's on your plate", "what's the laptop doing".
     While something is open or just came back also "is it done yet", "how's the research going", "are you still
@@ -727,8 +733,12 @@ first start.
   a job or invent a result (`DotPrompt`); it starts nothing itself.
 - **Source:** the Geeg Laptop app's hand-off routes with the phone token (`LaptopJobs`): `POST /handoff {"text",
   "swarm": "auto"}`, `GET /handoff/<id>?since=&wait=25`, `…/cancel`, `…/feedback`. Jobs are kept on the phone in
-  `files/dot_jobs.json` (30 at most, open work never dropped) and watched again after a restart.
-- **Fallbacks:** hand-off off, no link, or no answer: nothing is started and Geegee says so, then answers itself
+  `files/dot_jobs.json` (30 at most, open work never dropped) and watched again after a restart. Each job goes with
+  its own plain brief as the system message (`DotPrompt.TASK_BRIEF`) and nothing about cfg. Without it the laptop
+  adds its persona, and on Dec 18 the laptop's last privacy check refused such a task (a lesson line in the persona
+  holds a name from its deny list); with the brief the same job came back from the laptop model in 10 s.
+- **Fallbacks:** hand-off off or no link: Geegee answers itself and says nothing about a laptop. Linked but no
+  answer: nothing is started and Geegee says so once, then answers itself
   ("I can't reach the laptop right now, so here's my own quick take."). A laptop that goes quiet during a job is
   asked again, less and less often; after six hours without a word the job is marked failed. A job the laptop no
   longer has is marked failed.
@@ -754,4 +764,6 @@ first start.
 - **Tests:** `ConductorTest`, `DotConductorTest`, `LaptopJobsTest`, `DotJobStoreTest`, `DelegationMemoryTest`,
   `DotCallBrainTest`, `DotThreadTest`, `DotScreenTest`; `CallSessionTest` (news in a call), `RootGrantsTest` (each
   build grants only itself), `AssistSettingsStoreTest` (Geegee's starting switches).
-- **Status:** built Dec 18 on branch `geegee/dot-conductor`. Off in Geeg; on in Geegee.
+- **Status:** built Dec 18 on branch `geegee/dot-conductor`. Off in Geeg; on in Geegee, where Laptop hand-off
+  starts off. On the N30 the screen, a call and the typed thread were checked; a hand-off from the phone itself
+  was not (the route was checked from the laptop with the phone's token).

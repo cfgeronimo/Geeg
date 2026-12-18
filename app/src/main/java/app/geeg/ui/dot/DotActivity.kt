@@ -87,6 +87,8 @@ fun DotActivityList(
     now: Long,
     onBack: () -> Unit,
     onOpen: (String) -> Unit,
+    /** A laptop is linked for hand-offs. Without one this list stays empty and says why. */
+    laptop: Boolean = true,
 ) {
     Column(Modifier.fillMaxSize().background(DotColors.Background).windowInsetsPadding(WindowInsets.safeDrawing)) {
         TopRow(onBack) {
@@ -97,7 +99,8 @@ fun DotActivityList(
         }
         if (jobs.isEmpty()) {
             Text(
-                "Nothing yet. Ask for research, a plan, a draft or some code, and it shows up here while the laptop works on it.",
+                if (laptop) "Nothing yet. Ask for research, a plan, a draft or some code, and it shows up here while the laptop works on it."
+                else "Nothing here yet. $name answers everything right on the phone for now. Once a laptop is linked (Settings, Laptop hand-off), the bigger jobs you hand over show up here while it works on them.",
                 color = DotColors.Muted,
                 fontSize = 15.sp,
                 textAlign = TextAlign.Center,
@@ -249,17 +252,42 @@ fun DotMenu(
     onSettings: () -> Unit,
     onNewConversation: () -> Unit,
     onAccent: (Int) -> Unit,
+    /** The nicer, slower voice: whether its files are on the phone, whether it is picked, and the switch. */
+    kokoroAvailable: Boolean = false,
+    kokoro: Boolean = false,
+    onKokoro: (Boolean) -> Unit = {},
+    /** The newer hearing (speech-android) instead of Geeg's own. */
+    soniqo: Boolean = false,
+    onSoniqo: (Boolean) -> Unit = {},
 ) {
-    Column(Modifier.fillMaxSize().background(DotColors.Background).windowInsetsPadding(WindowInsets.safeDrawing)) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(DotColors.Background)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .verticalScroll(rememberScrollState()),
+    ) {
         TopRow(onBack) {
             Text("Geegee", color = DotColors.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
         }
         Spacer(Modifier.height(8.dp))
-        MenuRow("Activity", "What the laptop is doing and has done", onActivity)
+        MenuRow("Activity", "Jobs handed to the laptop, once one is linked", onActivity)
         onMemory?.let { MenuRow("Memory", "What Geegee remembers about you", it) }
         onProjects?.let { MenuRow("Projects", "Projects, their tasks and decisions", it) }
-        MenuRow("Settings", "The laptop link, switches and the phone's model", onSettings)
+        MenuRow("Settings", "Switches, the phone's model and the laptop link", onSettings)
         MenuRow("New conversation", "Start fresh. The old one is kept.", onNewConversation)
+        if (kokoroAvailable) {
+            SwitchRow(
+                "Nicer voice",
+                "Kokoro sounds more natural but is slow to start each reply (about 3 seconds on this phone). Off: the quicker Piper voice. From the next call.",
+                kokoro, onKokoro,
+            )
+        }
+        SwitchRow(
+            "Newer hearing",
+            "Waits when you pause in the middle of a sentence. Off: Geeg's own hearing. From the next call.",
+            soniqo, onSoniqo,
+        )
         Spacer(Modifier.height(20.dp))
         Text("Colour", color = DotColors.Muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp))
         Spacer(Modifier.height(10.dp))
@@ -279,6 +307,22 @@ fun DotMenu(
             }
         }
     }
+}
+
+@Composable
+private fun SwitchRow(title: String, detail: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Switch) { onChange(!on) }.padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = DotColors.Text, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+            Text(detail, color = DotColors.Muted, fontSize = 14.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        androidx.compose.material3.Switch(checked = on, onCheckedChange = null)
+    }
+    HorizontalDivider(color = DotColors.Hairline, modifier = Modifier.padding(horizontal = 20.dp))
 }
 
 @Composable

@@ -120,11 +120,14 @@ Step 5 needs all four. Step 6 needs step 5 and cfg's yes.
      Activity with each job's progress and result, Allow and Deny for anything that wants a yes.
   3. A "geegee" build type: package `app.geegee`, name "Geegee", its own icon and data, the switch
      on from the first start. It installs beside `app.geeg`, never over it.
-  4. On the N30: install it, copy the speech files and the phone's model into its own folders,
-     link it to the laptop app with the phone token, and check a hand-off there and back.
+  4. On the N30: install it and copy the speech files and the phone's model into its own folders.
+     It stands on its own (cfg, Dec 18): Laptop hand-off starts off, and the laptop side of the
+     hand-off is the laptop thread's (cfg tells them). The link to the laptop app is saved, so
+     switching hand-off on in Geegee's Settings is all it takes later.
 - **Done when:** the unit tests, the build and lint pass; Geegee opens full screen on the N30, hears
-  and answers; "research …" starts a laptop job, "what are you working on" names it, and the result
-  comes back into the thread; `app.geeg` and its data are unchanged.
+  and answers on its own; `app.geeg` and its data are unchanged. With hand-off switched on later:
+  "research …" starts a laptop job, "what are you working on" names it, and the result comes back
+  into the thread.
 - **If it fails:** uninstall `app.geegee` (its data is its own). Nothing else has to be undone.
 - **Not part of it:** the 8-phone farm run and the install gate guard `app.geeg`; this step never
   installs that package. Before the conductor is switched on in Geeg itself it goes through both.

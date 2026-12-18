@@ -20,6 +20,8 @@ import kotlinx.coroutines.withContext
 /** What the call screen shows. [problem] is set when a call cannot start. */
 data class CallUiState(
     val active: Boolean = false,
+    /** A call was asked for and is getting ready (the voice and the hearing load); not listening yet. */
+    val starting: Boolean = false,
     val call: CallState = CallState(),
     val problem: String? = null,
     /** Kokoro's files are on the phone, so the voice switch is shown. */
@@ -96,6 +98,7 @@ class CallViewModel(
             update { copy(problem = "$problem Copy them to ${container.callModels.root.path}.") }
             return
         }
+        update { copy(starting = true, problem = null) }
         job = viewModelScope.launch {
             try {
                 val models = container.callModels
@@ -148,13 +151,13 @@ class CallViewModel(
                 container.callAnnouncer = ::announce
                 if (recorder != null) launch { session.state.collect { recorder.onState(it) } }
                 CallService.start(context)
-                update { copy(active = true, problem = null) }
+                update { copy(active = true, starting = false, problem = null) }
                 launch { session.state.collectLatest { call -> update { copy(active = true, call = call) } } }
                 session.start().join()
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 CallLog.problem("call failed", e)
-                update { copy(active = false, problem = "The call could not start: ${e.message}") }
+                update { copy(active = false, starting = false, problem = "The call could not start: ${e.message}") }
             } finally {
                 container.callAnnouncer = null
                 session = null

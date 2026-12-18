@@ -47,14 +47,14 @@ data class AssistSettings(
     companion object {
         /**
          * Where the Geegee build starts (app.geeg.Geegee): the conductor and what it leans on are on
-         * from the first start, so it works without a trip through Settings. Memory sync stays off:
+         * from the first start, so it works without a trip through Settings. It stands on its own
+         * (cfg, Dec 18): Laptop hand-off is off until cfg switches it on. Memory sync stays off too:
          * the Geeg app on the N30 is the memory master, and a second app must not sync a second copy.
          */
         val GEEGEE = AssistSettings(
             phoneTools = true,
             smartConversation = true,
             projectsMemory = true,
-            laptopHandoff = true,
             conductor = true,
             listenOnOpen = true,
         )
