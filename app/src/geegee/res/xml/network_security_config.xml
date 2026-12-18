@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Geegee: plain HTTP only to the laptop's Geeg app. On the home network the laptop has been at
+     192.168.1.7 and (since Dec 18) at 192.168.1.30; over the USB cable it is 127.0.0.1 (adb reverse).
+     Everything else stays HTTPS. If the router gives the laptop another address, add it here. -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.1.7</domain>
+        <domain includeSubdomains="false">192.168.1.30</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+</network-security-config>

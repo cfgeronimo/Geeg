@@ -71,7 +71,7 @@ class ChatViewModel(
                     shownLines += fresh.map { it.id }
                     if (!started) offerResume(lines)
                     // Lines this screen wrote itself are already on screen; the call's are added here.
-                    val fromCall = fresh.filter { it.channel == Channel.CALL || !started }.map(::itemOfLine)
+                    val fromCall = fresh.filter { it.channel != Channel.CHAT || !started }.map(::itemOfLine)
                     if (fromCall.isNotEmpty()) _state.update { it.copy(items = it.items.withoutProblem() + fromCall) }
                 }
             }
@@ -171,7 +171,13 @@ class ChatViewModel(
     private fun itemOfLine(line: Line): ChatItem = when (line.message.role) {
         ChatMessage.Role.USER -> ChatItem.User(newId(), line.message.text)
         ChatMessage.Role.ASSISTANT -> ChatItem.Answer(
-            newId(), line.message.text, Provider.ON_PHONE, if (line.channel == Channel.CALL) "voice call" else "", emptyList(),
+            newId(), line.message.text, Provider.ON_PHONE,
+            when (line.channel) {
+                Channel.CALL -> "voice call"
+                Channel.TASK -> "laptop job"
+                Channel.CHAT -> ""
+            },
+            emptyList(),
         )
     }
 
@@ -263,7 +269,8 @@ class ChatViewModel(
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ChatViewModel(
-                    router = { conversation, pick -> container.chatSend(conversation, pick) },
+                    // With the conductor on its rules come first; otherwise this is chatSend, as before.
+                    router = { conversation, pick -> container.dotSend(conversation, pick) },
                     spentTodayMicros = container.spendStore.today.map { it.values.sum() },
                     conversation = container.conversation,
                 )

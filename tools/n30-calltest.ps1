@@ -17,7 +17,10 @@
 param(
     [Parameter(Mandatory)][string]$Batch,
     [string]$Levels = "1-2",
-    [ValidateSet("ladder", "noise")][string]$Set = "ladder",
+    [ValidateSet("ladder", "noise", "conductor")][string]$Set = "ladder",
+    # The Geegee build of the same code keeps its own files; -Set conductor is its question list
+    # (status, a hand-off to the laptop, a check-in: COMMANDS.md section 21).
+    [ValidateSet("app.geeg", "app.geegee")][string]$Package = "app.geeg",
     [switch]$Push,
     [switch]$Pull,
     [string]$Serial = "de55e241",
@@ -34,9 +37,9 @@ $voice = Join-Path $piperDir "voices\en_US-kristin-medium.onnx"
 # The background talker: a different Piper voice, so the two are easy to tell apart.
 $talkVoice = Join-Path $piperDir "voices\en_US-ljspeech-medium.onnx"
 $talkLine = "The blue kettle by the window was finally fixed last Tuesday, so the neighbours can come round for tea again on Sunday afternoon."
-$list = Join-Path $PSScriptRoot ("calltest\" + $(if ($Set -eq "noise") { "noise.jsonl" } else { "ladder.jsonl" }))
+$list = Join-Path $PSScriptRoot "calltest\$Set.jsonl"
 $dir = Join-Path $Root $Batch
-$phoneDir = "/data/data/app.geeg/files/calltest"
+$phoneDir = "/data/data/$Package/files/calltest"
 $events = "C:\Geeg\crash_events.log"
 function Log-Event([string]$m) {
     try { $s = [IO.File]::AppendText($events); $s.WriteLine("$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) n30-calltest $m"); $s.Close() } catch { }
@@ -201,9 +204,9 @@ Write-Output "Batch $Batch : $($cases.Count) questions ($Set), levels $Levels, i
 
 if ($Push) {
     if ((& $adb -s $Serial get-state 2>$null) -ne "device") { throw "N30 $Serial is not on adb" }
-    if ((& $adb -s $Serial shell "dumpsys activity services app.geeg | grep -c CallService") -ne "0") { throw "a Geeg call is running: not pushing" }
-    $owner = (Su "stat -c %u /data/data/app.geeg/files").Trim()
-    if ($owner -notmatch '^\d+$') { throw "could not read Geeg's uid" }
+    if ((& $adb -s $Serial shell "dumpsys activity services $Package | grep -c CallService") -ne "0") { throw "a call is running in ${Package}: not pushing" }
+    $owner = (Su "stat -c %u /data/data/$Package/files").Trim()
+    if ($owner -notmatch '^\d+$') { throw "could not read the uid of $Package" }
     & $adb -s $Serial shell "rm -rf /data/local/tmp/calltest && mkdir -p /data/local/tmp/calltest" | Out-Null
     Get-ChildItem $dir -Filter *.wav | ForEach-Object { & $adb -s $Serial push $_.FullName /data/local/tmp/calltest/ 2>&1 | Out-Null }
     & $adb -s $Serial push (Join-Path $dir "run.json") /data/local/tmp/calltest/ 2>&1 | Out-Null

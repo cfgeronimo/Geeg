@@ -14,7 +14,17 @@ import app.geeg.ui.chat.ChatRoute
 import app.geeg.ui.settings.SettingsRoute
 import app.geeg.ui.theme.GeegTheme
 
-private enum class Screen { CHAT, SETTINGS, CALL, MEMORY, PROJECTS, TEST_AGENT }
+private enum class Screen { CHAT, SETTINGS, CALL, MEMORY, PROJECTS, TEST_AGENT, DOT }
+
+/**
+ * The conductor's screen as the app's home (the "Conductor" switch, on in the Geegee build): the
+ * thread with Geegee replaces the chat as the first screen, and calls run on it.
+ */
+data class DotHome(
+    val viewModelFactory: ViewModelProvider.Factory,
+    /** Start a call as soon as the app opens. */
+    val listenOnOpen: Boolean,
+)
 
 /** The whole app: the chat, and Settings on top of it. The chat keeps its conversation meanwhile. */
 @Composable
@@ -28,10 +38,16 @@ fun GeegApp(
     projectsViewModelFactory: ViewModelProvider.Factory? = null,
     projectFile: (Long, String) -> java.io.File = { _, n -> java.io.File(n) },
     testAgentViewModelFactory: ViewModelProvider.Factory? = null,
+    /** Set while the conductor is on; null keeps the chat as the home screen, as before. */
+    dotHome: DotHome? = null,
 ) {
-    var screen by rememberSaveable { mutableStateOf(Screen.CHAT) }
+    val conductor = dotHome != null && callViewModelFactory != null
+    val home = if (conductor) Screen.DOT else Screen.CHAT
+    var screen by rememberSaveable { mutableStateOf(home) }
+    // The switch was flipped in Settings: the home screen changes with it once Settings is left.
+    LaunchedEffect(home) { if (screen == Screen.CHAT || screen == Screen.DOT) screen = home }
     LaunchedEffect(assistPresses) {
-        if (assistPresses > 0 && callViewModelFactory != null) screen = Screen.CALL
+        if (assistPresses > 0 && callViewModelFactory != null) screen = if (conductor) Screen.DOT else Screen.CALL
     }
     var projectId by rememberSaveable { mutableStateOf<Long?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -58,11 +74,26 @@ fun GeegApp(
                 onStartCall = callViewModelFactory?.let { { screen = Screen.CALL } },
                 onOpenLink = openLink,
             )
+            Screen.DOT -> {
+                if (dotHome != null && callViewModelFactory != null) {
+                    app.geeg.ui.dot.DotRoute(
+                        chat = viewModel(factory = chatViewModelFactory),
+                        call = viewModel(factory = callViewModelFactory),
+                        dot = viewModel(factory = dotHome.viewModelFactory),
+                        listenOnOpen = dotHome.listenOnOpen,
+                        assistPresses = assistPresses,
+                        onOpenSettings = { screen = Screen.SETTINGS },
+                        onOpenMemory = memoryViewModelFactory?.let { { screen = Screen.MEMORY } },
+                        onOpenProjects = projectsViewModelFactory?.let { { projectId = null; screen = Screen.PROJECTS } },
+                        onOpenLink = openLink,
+                    )
+                }
+            }
             Screen.SETTINGS -> {
-                BackHandler { screen = Screen.CHAT }
+                BackHandler { screen = home }
                 SettingsRoute(
                     viewModel = viewModel(factory = settingsViewModelFactory),
-                    onBack = { screen = Screen.CHAT },
+                    onBack = { screen = home },
                     onOpenTestAgent = { if (testAgentViewModelFactory != null) screen = Screen.TEST_AGENT },
                 )
             }
@@ -73,21 +104,21 @@ fun GeegApp(
                 }
             }
             Screen.MEMORY -> {
-                BackHandler { screen = Screen.CHAT }
+                BackHandler { screen = home }
                 if (memoryViewModelFactory != null) {
-                    app.geeg.ui.mind.MemoryRoute(viewModel(factory = memoryViewModelFactory), onBack = { screen = Screen.CHAT })
+                    app.geeg.ui.mind.MemoryRoute(viewModel(factory = memoryViewModelFactory), onBack = { screen = home })
                 }
             }
             Screen.PROJECTS -> {
-                BackHandler { screen = Screen.CHAT }
+                BackHandler { screen = home }
                 if (projectsViewModelFactory != null) {
-                    app.geeg.ui.mind.ProjectsRoute(viewModel(factory = projectsViewModelFactory), projectId, onBack = { screen = Screen.CHAT })
+                    app.geeg.ui.mind.ProjectsRoute(viewModel(factory = projectsViewModelFactory), projectId, onBack = { screen = home })
                 }
             }
             Screen.CALL -> {
-                BackHandler { screen = Screen.CHAT }
+                BackHandler { screen = home }
                 if (callViewModelFactory != null) {
-                    CallRoute(viewModel = viewModel(factory = callViewModelFactory), onEnd = { screen = Screen.CHAT })
+                    CallRoute(viewModel = viewModel(factory = callViewModelFactory), onEnd = { screen = home })
                 }
             }
         }

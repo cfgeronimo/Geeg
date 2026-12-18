@@ -140,27 +140,28 @@ class CallSession(
         sayNews()
     }
 
-    /** News waiting to be said (see [announce]), oldest first. */
-    private val news = ArrayDeque<String>()
+    /** News waiting to be said (see [announce]), oldest first: what is spoken, and what is kept as the line. */
+    private val news = ArrayDeque<Pair<String, String>>()
 
     /**
      * Something cfg did not just ask for but should hear (a laptop job came back). It is said when
      * Geeg is free: not over cfg, not over its own answer, not while paused. It becomes a line of
      * the call like any other, so Geeg knows what cfg heard; talking over it stops it like any answer.
+     * [kept] is the line as it is remembered, when that differs from the spoken words (a link to the result).
      */
-    fun announce(text: String) {
+    fun announce(text: String, kept: String = text) {
         val line = text.trim()
         if (line.isEmpty()) return
-        synchronized(news) { news.addLast(line) }
+        synchronized(news) { news.addLast(line to kept.trim().ifEmpty { line }) }
         sayNews()
     }
 
     private fun sayNews() {
         val s = _state.value
         if (s.paused || s.phase != CallPhase.LISTENING || turn?.isActive == true) return
-        val line = synchronized(news) { news.removeFirstOrNull() } ?: return
+        val (line, kept) = synchronized(news) { news.removeFirstOrNull() } ?: return
         // In the history before it is spoken: if cfg talks over it, his line still comes after it.
-        remember(ChatMessage(ChatMessage.Role.ASSISTANT, line))
+        remember(ChatMessage(ChatMessage.Role.ASSISTANT, kept))
         synchronized(answer) { answer.setLength(0); answer.append(line) } // so its echo never counts as cfg
         // Words over the news start cfg's own turn; they are never joined to an older sentence.
         turnSpoke = true

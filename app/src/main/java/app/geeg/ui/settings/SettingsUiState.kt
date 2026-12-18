@@ -23,6 +23,10 @@ data class SettingsUiState(
     /** "Share memory with the laptop" (`app.geeg.mind.MemorySync`). Off by default. */
     val memorySync: Boolean = false,
     val testAgent: Boolean = false,
+    /** "Conductor" (`app.geeg.dot`): the thread with Geegee as the home screen. Off by default in Geeg. */
+    val conductor: Boolean = false,
+    /** With the conductor on: start a call as soon as the app opens. */
+    val listenOnOpen: Boolean = false,
     val laptopUrl: String? = null,
     /** How the phone reaches the laptop app now. */
     val laptopState: app.geeg.laptop.LinkState = app.geeg.laptop.LinkState.OFF,

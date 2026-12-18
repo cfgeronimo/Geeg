@@ -1,0 +1,291 @@
+package app.geeg.ui.dot
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.geeg.dot.Conductor
+import app.geeg.dot.DotJob
+import app.geeg.ui.chat.richText
+import java.time.ZoneId
+
+/** A small picture for a job's state, in a soft square at the right of its row. */
+private fun face(job: DotJob): String = when (job.state) {
+    DotJob.State.WORKING -> "⏳"
+    DotJob.State.WAITING_FOR_YES -> "✋"
+    DotJob.State.DONE -> "✅"
+    DotJob.State.FAILED -> "⚠️"
+    DotJob.State.CANCELLED -> "🚫"
+}
+
+/** Two lines about a job for the list: where it is, or how its result begins. */
+internal fun summary(job: DotJob, now: Long): String = when (job.state) {
+    DotJob.State.WORKING -> "Working on it" + (job.progress.takeIf { it.isNotBlank() && it.any(Char::isDigit) }?.let { ": $it" } ?: "") + ". Started ${DotThread.timeLabel(job.startedAt, now, ZoneId.systemDefault())}."
+    DotJob.State.WAITING_FOR_YES -> "Waiting for your yes before it starts."
+    DotJob.State.DONE -> Conductor.speakable(job.text.orEmpty()).ifBlank { "It came back empty." }
+    DotJob.State.FAILED -> "It didn't work." + (job.error?.let { " The laptop said: $it." } ?: "")
+    DotJob.State.CANCELLED -> "Stopped."
+}
+
+@Composable
+private fun TopRow(onBack: () -> Unit, centre: @Composable () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+        RoundButton("Back", onBack, Modifier.align(Alignment.TopStart)) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = Color.White)
+        }
+        Box(Modifier.align(Alignment.TopCenter)) { centre() }
+    }
+}
+
+/** What the laptop is doing and has done for cfg, newest first. A row opens the job. */
+@Composable
+fun DotActivityList(
+    jobs: List<DotJob>,
+    accent: Color,
+    mood: DotThread.Mood,
+    name: String,
+    now: Long,
+    onBack: () -> Unit,
+    onOpen: (String) -> Unit,
+) {
+    Column(Modifier.fillMaxSize().background(DotColors.Background).windowInsetsPadding(WindowInsets.safeDrawing)) {
+        TopRow(onBack) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                DotAvatar(mood, accent, 76.dp, jobs = jobs.count { it.state == DotJob.State.WORKING })
+                Text(name, color = DotColors.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (jobs.isEmpty()) {
+            Text(
+                "Nothing yet. Ask for research, a plan, a draft or some code, and it shows up here while the laptop works on it.",
+                color = DotColors.Muted,
+                fontSize = 15.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 36.dp, vertical = 48.dp),
+            )
+        } else LazyColumn(Modifier.fillMaxSize()) {
+            items(jobs.size) { i ->
+                val job = jobs[i]
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) { onOpen(job.id) }
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(job.title, color = DotColors.Text, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            if (!job.open && !job.told && job.state != DotJob.State.CANCELLED) {
+                                Spacer(Modifier.width(8.dp))
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(accent))
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(summary(job, now), color = DotColors.Muted, fontSize = 15.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(DotColors.Raised), contentAlignment = Alignment.Center) {
+                        Text(face(job), fontSize = 22.sp)
+                    }
+                }
+                HorizontalDivider(color = DotColors.Hairline, modifier = Modifier.padding(horizontal = 20.dp))
+            }
+        }
+    }
+}
+
+/** One job: what was asked, where it stands as a dated timeline, the whole result, and what cfg can do about it. */
+@Composable
+fun DotActivityJob(
+    job: DotJob,
+    now: Long,
+    onBack: () -> Unit,
+    onAllow: () -> Unit = {},
+    onDeny: () -> Unit = {},
+    onCancel: () -> Unit = {},
+    onRate: (Boolean) -> Unit = {},
+) {
+    val zone = ZoneId.systemDefault()
+    Column(Modifier.fillMaxSize().background(DotColors.Background).windowInsetsPadding(WindowInsets.safeDrawing)) {
+        TopRow(onBack) {
+            Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(DotColors.Raised), contentAlignment = Alignment.Center) {
+                Text(face(job), fontSize = 26.sp)
+            }
+        }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+            Text(job.title, color = DotColors.Text, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(10.dp))
+            Text(job.task, color = DotColors.Muted, fontSize = 16.sp, lineHeight = 22.sp)
+            Spacer(Modifier.height(16.dp))
+            HorizontalDivider(color = DotColors.Hairline)
+            Spacer(Modifier.height(16.dp))
+            Text("Progress", color = DotColors.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(12.dp))
+
+            val finished = !job.open
+            Step("Asked", DotThread.timeLabel(job.startedAt, now, zone), done = true, last = false)
+            when (job.state) {
+                DotJob.State.WAITING_FOR_YES -> Step("Waiting for your yes", "It would send, delete or change something.", done = false, last = true)
+                DotJob.State.WORKING -> Step(
+                    "The laptop is working on it",
+                    job.progress.takeIf { it.isNotBlank() && it.any(Char::isDigit) } ?: "Started ${DotThread.timeLabel(job.startedAt, now, zone)}",
+                    done = false, last = true,
+                )
+                DotJob.State.DONE -> Step("Done", DotThread.timeLabel(job.updatedAt, now, zone), done = true, last = true)
+                DotJob.State.FAILED -> Step("It didn't work", job.error ?: DotThread.timeLabel(job.updatedAt, now, zone), done = true, last = true)
+                DotJob.State.CANCELLED -> Step("Stopped", DotThread.timeLabel(job.updatedAt, now, zone), done = true, last = true)
+            }
+            Spacer(Modifier.height(8.dp))
+
+            when (job.state) {
+                DotJob.State.WAITING_FOR_YES -> {
+                    WideButton("Allow", Color.White, DotColors.Ink, onAllow)
+                    Spacer(Modifier.height(8.dp))
+                    WideButton("Deny", DotColors.Hairline, DotColors.Text, onDeny)
+                }
+                DotJob.State.WORKING -> WideButton("Stop this job", DotColors.Raised, DotColors.Danger, onCancel)
+                else -> Unit
+            }
+            if (finished && !job.text.isNullOrBlank()) {
+                Spacer(Modifier.height(8.dp))
+                val shape = RoundedCornerShape(20.dp)
+                SelectionContainer {
+                    Text(
+                        richText(job.text),
+                        color = DotColors.Text,
+                        fontSize = 16.sp,
+                        lineHeight = 23.sp,
+                        modifier = Modifier.fillMaxWidth().clip(shape).background(DotColors.Card).border(1.dp, DotColors.Hairline, shape).padding(16.dp),
+                    )
+                }
+                if (job.state == DotJob.State.DONE) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (job.rated == null) "How was it?" else "Thanks, the laptop learns from that.", color = DotColors.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                        Thumbs(job.rated, onRate)
+                    }
+                }
+            }
+            Spacer(Modifier.height(28.dp))
+        }
+    }
+}
+
+/** One step of the timeline: a filled check when done, a turning ring while it is the current one. */
+@Composable
+private fun Step(title: String, detail: String, done: Boolean, last: Boolean) {
+    Row {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (done) {
+                Box(Modifier.size(24.dp).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = DotColors.Ink, modifier = Modifier.size(16.dp))
+                }
+            } else {
+                CircularProgressIndicator(Modifier.size(24.dp), color = MaterialTheme.colorScheme.primary, strokeWidth = 2.5.dp)
+            }
+            if (!last) {
+                Canvas(Modifier.width(2.dp).height(34.dp)) {
+                    drawLine(DotColors.Hairline, Offset(size.width / 2, 4f), Offset(size.width / 2, size.height - 4f), size.width)
+                }
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.padding(bottom = if (last) 8.dp else 0.dp)) {
+            Text(title, color = DotColors.Text, fontSize = 16.sp)
+            Text(detail, color = DotColors.Muted, fontSize = 14.sp)
+        }
+    }
+}
+
+/** The menu behind the two-line button: the rest of the app, a fresh conversation, and Geegee's colour. */
+@Composable
+fun DotMenu(
+    accentIndex: Int,
+    onBack: () -> Unit,
+    onActivity: () -> Unit,
+    onMemory: (() -> Unit)?,
+    onProjects: (() -> Unit)?,
+    onSettings: () -> Unit,
+    onNewConversation: () -> Unit,
+    onAccent: (Int) -> Unit,
+) {
+    Column(Modifier.fillMaxSize().background(DotColors.Background).windowInsetsPadding(WindowInsets.safeDrawing)) {
+        TopRow(onBack) {
+            Text("Geegee", color = DotColors.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
+        }
+        Spacer(Modifier.height(8.dp))
+        MenuRow("Activity", "What the laptop is doing and has done", onActivity)
+        onMemory?.let { MenuRow("Memory", "What Geegee remembers about you", it) }
+        onProjects?.let { MenuRow("Projects", "Projects, their tasks and decisions", it) }
+        MenuRow("Settings", "The laptop link, switches and the phone's model", onSettings)
+        MenuRow("New conversation", "Start fresh. The old one is kept.", onNewConversation)
+        Spacer(Modifier.height(20.dp))
+        Text("Colour", color = DotColors.Muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp))
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            DotColors.Accents.forEachIndexed { i, colour ->
+                val chosen = i == accentIndex.mod(DotColors.Accents.size)
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(if (chosen) Color.White else Color.Transparent)
+                        .padding(3.dp)
+                        .clip(CircleShape)
+                        .background(colour)
+                        .clickable(onClickLabel = DotColors.AccentNames[i], role = Role.RadioButton) { onAccent(i) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuRow(title: String, detail: String, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp)) {
+        Text(title, color = DotColors.Text, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        Text(detail, color = DotColors.Muted, fontSize = 14.sp)
+    }
+    HorizontalDivider(color = DotColors.Hairline, modifier = Modifier.padding(horizontal = 20.dp))
+}

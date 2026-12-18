@@ -102,6 +102,21 @@ class PhoneTools(
         }
     }
 
+    /**
+     * For the conductor's typed thread: like [spoken], only the instant rule table, but with the
+     * answer as it is shown on screen. Null when it isn't a tool or the switch is off.
+     */
+    suspend fun shown(request: String): String? {
+        if (!switches.get().phoneTools) return null
+        saveRoutine(request)?.let { return it }
+        return when (val o = runner.handle(request, useModel = false)) {
+            is ToolRunner.Outcome.Ran -> o.result.screen.also { failed(request, o) }
+            is ToolRunner.Outcome.NeedsYes -> o.question
+            is ToolRunner.Outcome.Cancelled -> o.spoken
+            ToolRunner.Outcome.NotATool -> null
+        }
+    }
+
     /** "save that as a routine called X": the tools that just worked become routine X (base memory "D"). */
     private fun saveRoutine(request: String): String? {
         val m = SAVE_ROUTINE.find(request.trim().trimEnd('.', '!')) ?: return null

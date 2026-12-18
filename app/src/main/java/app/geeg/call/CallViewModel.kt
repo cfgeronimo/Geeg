@@ -50,6 +50,16 @@ class CallViewModel(
 
     /** Try again: asks the last thing cfg said once more, after a turn failed. */
     fun retry() { session?.retry() }
+
+    /**
+     * Says [spoken] in the running call when Geeg is free, and keeps [kept] as the line (the
+     * conductor's news that a laptop job came back). False when no call is running.
+     */
+    fun announce(spoken: String, kept: String = spoken): Boolean {
+        val running = session ?: return false
+        running.announce(spoken, kept)
+        return true
+    }
     private val audio = context.getSystemService(AudioManager::class.java)
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -135,6 +145,7 @@ class CallViewModel(
                 )
                 this@CallViewModel.session = session
                 sessionRef = session
+                container.callAnnouncer = ::announce
                 if (recorder != null) launch { session.state.collect { recorder.onState(it) } }
                 CallService.start(context)
                 update { copy(active = true, problem = null) }
@@ -145,6 +156,7 @@ class CallViewModel(
                 CallLog.problem("call failed", e)
                 update { copy(active = false, problem = "The call could not start: ${e.message}") }
             } finally {
+                container.callAnnouncer = null
                 session = null
                 testRecorder?.close()
                 testRecorder = null

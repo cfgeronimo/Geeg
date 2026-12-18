@@ -113,6 +113,19 @@ class CallSessionTest {
     }
 
     @Test
+    fun newsCanBeKeptWithMoreThanIsSaid() = runTest {
+        val call = session(backgroundScope) { _, _ -> "" }
+        call.start()
+        runCurrent()
+        call.announce("Done: the report.", kept = "Done: the report.\n[Open the result](geeg://job/t12)")
+        runCurrent()
+
+        assertEquals(listOf("Done: the report."), said)
+        assertEquals("Done: the report.", call.state.value.said)
+        assertEquals("Done: the report.\n[Open the result](geeg://job/t12)", call.history.single().text)
+    }
+
+    @Test
     fun newsWaitsUntilTheAnswerInProgressIsFinished() = runTest {
         holdSecondSentence = CompletableDeferred()
         val call = session(backgroundScope) { _, onText ->

@@ -84,6 +84,8 @@ fun SettingsRoute(viewModel: SettingsViewModel, onBack: () -> Unit, onOpenTestAg
         onMemorySync = viewModel::setMemorySync,
         onTestAgent = viewModel::setTestAgent,
         onOpenTestAgent = onOpenTestAgent,
+        onConductor = viewModel::setConductor,
+        onListenOnOpen = viewModel::setListenOnOpen,
         onSaveLaptopLink = viewModel::saveLaptopLink,
         onUnlinkLaptop = viewModel::unlinkLaptop,
     )
@@ -154,6 +156,8 @@ fun SettingsScreen(
     onMemorySync: (Boolean) -> Unit = {},
     onTestAgent: (Boolean) -> Unit = {},
     onOpenTestAgent: () -> Unit = {},
+    onConductor: (Boolean) -> Unit = {},
+    onListenOnOpen: (Boolean) -> Unit = {},
     onSaveLaptopLink: (String, String) -> Unit = { _, _ -> },
     onUnlinkLaptop: () -> Unit = {},
 ) {
@@ -185,6 +189,10 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            SwitchCard(R.string.conductor_title, R.string.conductor_detail, state.conductor, onConductor)
+            if (state.conductor) {
+                SwitchCard(R.string.listen_on_open_title, R.string.listen_on_open_detail, state.listenOnOpen, onListenOnOpen)
+            }
             PhoneModelCard(state.phone, onPickPhoneModel)
             PhoneToolsCard(state.phoneTools, onPhoneTools)
             SwitchCard(R.string.smart_conversation_title, R.string.smart_conversation_detail, state.smartConversation, onSmartConversation)

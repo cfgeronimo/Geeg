@@ -29,7 +29,7 @@ class CallService : Service() {
         }
         val note: Notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_phone_call)
-            .setContentTitle("On a call with Geeg")
+            .setContentTitle("On a call with ${applicationInfo.loadLabel(packageManager)}")
             .setContentText("Say \"bye\" to hang up.")
             .setOngoing(true)
             .setContentIntent(open)

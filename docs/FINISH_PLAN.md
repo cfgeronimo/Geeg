@@ -107,6 +107,30 @@ Step 5 needs all four. Step 6 needs step 5 and cfg's yes.
 - **Done when:** a test exists for each bug, and items 1–3 are checked live with a "no" at the
   confirm, so nothing is sent.
 
+## Step 1d: Geegee, the conductor app (cfg, Dec 18: "Push the update under a different application name Geegee")
+- **Owner:** the "Geegee" thread, on branch `geegee/dot-conductor` (worktree C:\Projects\Geeg-geegee),
+  made from the build on the N30 (500a040). It changes nothing in the Geeg app on the phone.
+- **Starts from:** Geeg already has the voice call, the phone tools, memory and the laptop hand-off, but
+  it opens on the chat, is not full screen, never hands work off inside a call and cannot be asked
+  what the laptop is doing.
+- **Do:**
+  1. The conductor's rules and the laptop jobs (`app.geeg.dot`), behind the switch "Conductor", off
+     in Geeg. Written up first in docs/COMMANDS.md section 21.
+  2. The conductor's screen (`app.geeg.ui.dot`): one thread, full screen, calls on the same screen,
+     Activity with each job's progress and result, Allow and Deny for anything that wants a yes.
+  3. A "geegee" build type: package `app.geegee`, name "Geegee", its own icon and data, the switch
+     on from the first start. It installs beside `app.geeg`, never over it.
+  4. On the N30: install it, copy the speech files and the phone's model into its own folders,
+     link it to the laptop app with the phone token, and check a hand-off there and back.
+- **Done when:** the unit tests, the build and lint pass; Geegee opens full screen on the N30, hears
+  and answers; "research …" starts a laptop job, "what are you working on" names it, and the result
+  comes back into the thread; `app.geeg` and its data are unchanged.
+- **If it fails:** uninstall `app.geegee` (its data is its own). Nothing else has to be undone.
+- **Not part of it:** the 8-phone farm run and the install gate guard `app.geeg`; this step never
+  installs that package. Before the conductor is switched on in Geeg itself it goes through both.
+- **Hands to:** cfg, who tells the main threads the new app's name. Folding the conductor into Geeg
+  is a later step for the N30 thread.
+
 ## Step 2: Phone fast on its own
 - **Owner:** N30 thread.
 - **Starts from:** when the laptop is away, the phone's first word takes about 55 s in a long chat,

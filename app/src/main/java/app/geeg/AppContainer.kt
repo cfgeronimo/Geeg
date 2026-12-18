@@ -128,10 +128,15 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     /** On/off switches for the assist helpers and the phone tools (all off by default). */
     val assistSettings = app.geeg.assist.AssistSettingsStore(
         PreferenceDataStoreFactory.create { appContext.preferencesDataStoreFile("geeg_assist") },
+        // The Geegee build starts with the conductor and what it leans on switched on.
+        if (Geegee.ON) app.geeg.assist.AssistSettings.GEEGEE else app.geeg.assist.AssistSettings(),
     )
 
     @Volatile private var memorySyncOn = false
     @Volatile private var smartConversationOn = false
+
+    /** Mirrors the "Conductor" switch (app.geeg.dot); on from the first start in the Geegee build. */
+    @Volatile private var conductorOn = Geegee.ON
 
     /** The phone side of the memory sync to the laptop app (switch "Share memory with the laptop"). */
     val memorySync by lazy {
@@ -300,12 +305,44 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
                 )
             }
             launch { warmPhoneModel() }
+            // Laptop jobs that were still out when the app last closed are watched again, and each
+            // job that comes back is told to cfg (in the call, or as a line and a notification).
+            launch { conductor.finished.collect { job -> runCatching { jobBack(job) } } }
+            conductor.resume()
             assistSettings.settings.collect {
                 handoffOn = it.laptopHandoff
-                memorySyncOn = it.memorySync
+                // Geegee never syncs memory: the Geeg app on this phone is the master, and a second
+                // app posting a second copy to the laptop would overwrite it.
+                memorySyncOn = it.memorySync && !Geegee.ON
                 smartConversationOn = it.smartConversation
+                conductorOn = it.conductor
             }
         }
+    }
+
+    /** GETs from the linked laptop app over the route that works (Wi-Fi address, then USB). Null when none answers. */
+    private fun getFromLaptop(path: String, readTimeoutMs: Int): app.geeg.mind.MemorySync.Reply? {
+        val link = handoff.active() ?: return null
+        for (url in handoff.routes(link)) {
+            if (url != app.geeg.laptop.Handoff.USB_URL && !homeNetwork.onWifi()) continue
+            try {
+                val c = java.net.URL(url + path).openConnection() as java.net.HttpURLConnection
+                try {
+                    c.requestMethod = "GET"
+                    c.connectTimeout = 3_000
+                    c.readTimeout = readTimeoutMs
+                    c.setRequestProperty("Authorization", "Bearer ${link.token.value}")
+                    val code = c.responseCode
+                    val text = (if (code in 200..299) c.inputStream else c.errorStream)?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+                    return app.geeg.mind.MemorySync.Reply(code, text)
+                } finally {
+                    c.disconnect()
+                }
+            } catch (e: java.io.IOException) {
+                continue
+            }
+        }
+        return null
     }
 
     /**
@@ -367,17 +404,91 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     /** The conversation the chat and the voice call share, on the phone only. */
     val conversation = app.geeg.conversation.ConversationStore(java.io.File(appContext.filesDir, "conversation.jsonl"))
 
-    val callBrain = PhoneCallBrain(
+    /** The laptop's jobs as the phone remembers them (the conductor, app.geeg.dot). */
+    val dotJobs = app.geeg.dot.DotJobStore(File(appContext.filesDir, "dot_jobs.json"))
+
+    /** What cfg taught about which requests go to the laptop. */
+    val dotLearned = app.geeg.dot.DelegationMemory(File(appContext.filesDir, "dot_delegation.tsv"))
+
+    private val dotScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+
+    /** Starts the laptop on work, watches it and reports back. Does nothing until the conductor is asked. */
+    val conductor = app.geeg.dot.DotConductor(
+        laptop = app.geeg.dot.LaptopJobs(
+            post = { path, body ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { postToLaptop(path, body)?.let { it.code to it.body } }
+            },
+            get = { path, timeoutMs ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { getFromLaptop(path, timeoutMs)?.let { it.code to it.body } }
+            },
+        ),
+        store = dotJobs,
+        scope = dotScope,
+        linked = { handoffOn && laptopLinks.get() != null },
+        learned = dotLearned,
+    )
+
+    /** True while the conductor switch is on: the app opens on the conductor's screen. */
+    val conductorIsOn: Boolean get() = conductorOn
+
+    /** Set by a running call: says the first text in it and keeps the second as the line. False when it could not. */
+    @Volatile var callAnnouncer: ((spoken: String, kept: String) -> Boolean)? = null
+
+    /** True while the app's screen is in front (MainActivity keeps it), so a result that arrives is seen. */
+    @Volatile var inFront = false
+
+    /**
+     * A laptop job came back. In a call it is said, short; otherwise it becomes Geegee's own line in
+     * the conversation and, when the app is not in front, a notification. The line links to the job
+     * (geeg://job/<id>), so the screen can put the whole result under it.
+     */
+    private fun jobBack(job: app.geeg.dot.DotJob) {
+        val spoken = app.geeg.dot.Conductor.done(job)
+        val kept = "$spoken\n[Open the result](geeg://job/${job.id})"
+        if (callAnnouncer?.invoke(spoken, kept) == true) {
+            conductor.told(job.id)
+            return
+        }
+        conversation.add(app.geeg.providers.ChatMessage(app.geeg.providers.ChatMessage.Role.ASSISTANT, kept), app.geeg.conversation.Channel.TASK)
+        if (inFront) conductor.told(job.id) else app.geeg.dot.DotNotice.post(appContext, job, spoken)
+    }
+
+    /**
+     * What the conductor makes of a turn before any model is asked: its own answers (status, cancel,
+     * results, a yes or no), then memory and projects, then the phone's instant tools, then a hand-off
+     * to the laptop. [onScreen] picks the tools' written answer over the spoken one.
+     */
+    suspend fun dotTurn(history: List<app.geeg.providers.ChatMessage>, onScreen: Boolean): app.geeg.dot.Turn {
+        val said = history.lastOrNull()?.takeIf { it.role == app.geeg.providers.ChatMessage.Role.USER }?.text ?: return app.geeg.dot.Turn.Pass
+        // A tool that asked "shall I?" gets the next yes or no, not the conductor.
+        if (!phoneTools.runner.waitingForYes) {
+            val previous = history.dropLast(1).lastOrNull { it.role == app.geeg.providers.ChatMessage.Role.USER }?.text
+            val own = conductor.command(said, previous)
+            if (own !is app.geeg.dot.Turn.Pass) return own
+        }
+        mindLayer.answer(history)?.let { return app.geeg.dot.Turn.Said(it) }
+        (if (onScreen) phoneTools.shown(said) else phoneTools.spoken(said))?.let { return app.geeg.dot.Turn.Said(mindLayer.withDue(it)) }
+        return conductor.delegate(said)
+    }
+
+    private val phoneCallBrain = PhoneCallBrain(
         phoneEngine, phoneModels, settingsStore, router,
-        system = { mindLayer.system(it, app.geeg.call.CALL_RULES) },
+        system = { mindLayer.system(it, if (conductorOn) app.geeg.dot.DotPrompt.CALL else app.geeg.call.CALL_RULES) },
         lookingFurther = { mindLayer.lookingFurther },
         direct = { history ->
-            mindLayer.answer(history)
+            // With the conductor on, memory and the tools were already asked in dotTurn.
+            if (conductorOn) null
+            else mindLayer.answer(history)
                 ?: history.lastOrNull()?.takeIf { it.role == app.geeg.providers.ChatMessage.Role.USER }
                     ?.let { phoneTools.spoken(it.text) }
                     ?.let { mindLayer.withDue(it) }
         },
     )
+
+    /** The call's brain. With the conductor off every turn passes straight to the phone's model, as before. */
+    val callBrain: app.geeg.call.CallBrain = app.geeg.dot.DotCallBrain(phoneCallBrain) { history ->
+        if (conductorOn) dotTurn(history, onScreen = false) else app.geeg.dot.Turn.Pass
+    }
 
     /** Projects, their tasks and decisions (SQLite on the phone). */
     val projects by lazy { app.geeg.mind.SqliteProjects(appContext) }
@@ -401,9 +512,32 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         )
     }
 
-    /** The chat's way in: project requests first (when switched on), then the tools, then the router. */
-    suspend fun chatSend(conversation: List<app.geeg.providers.ChatMessage>, pick: Provider?): app.geeg.router.RouteResult {
-        if (pick == null || pick == Provider.ON_PHONE) {
+    /**
+     * The typed thread's way in while the conductor is on: the conductor first ([dotTurn]); a turn
+     * it passes goes on to the tools' model pick and the router like any chat message.
+     */
+    suspend fun dotSend(conversation: List<app.geeg.providers.ChatMessage>, pick: Provider?): app.geeg.router.RouteResult {
+        if (!conductorOn || pick != null && pick != Provider.ON_PHONE) return chatSend(conversation, pick)
+        fun own(text: String) = app.geeg.router.RouteResult.Answered(text, Provider.ON_PHONE, "Geegee (on phone)", emptyList())
+        return when (val turn = runCatching { dotTurn(conversation, onScreen = true) }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else app.geeg.dot.Turn.Pass }) {
+            is app.geeg.dot.Turn.Said -> own(turn.text)
+            is app.geeg.dot.Turn.Lead -> {
+                kotlin.coroutines.coroutineContext[app.geeg.providers.AnswerStream]?.onText(turn.text + "\n\n")
+                when (val result = chatSend(conversation, pick, memoryAsked = true)) {
+                    is app.geeg.router.RouteResult.Answered -> result.copy(text = turn.text + "\n\n" + result.text)
+                    else -> own(turn.text)
+                }
+            }
+            app.geeg.dot.Turn.Pass -> chatSend(conversation, pick, memoryAsked = true)
+        }
+    }
+
+    /**
+     * The chat's way in: project requests first (when switched on), then the tools, then the router.
+     * [memoryAsked]: the conductor already put the turn to memory and projects, so they are not asked twice.
+     */
+    suspend fun chatSend(conversation: List<app.geeg.providers.ChatMessage>, pick: Provider?, memoryAsked: Boolean = false): app.geeg.router.RouteResult {
+        if (!memoryAsked && (pick == null || pick == Provider.ON_PHONE)) {
             app.geeg.providers.step(app.geeg.providers.Steps.MEMORY)
             mindLayer.answer(conversation)?.let {
                 app.geeg.router.AnswerPath.record(retried = false, handedOff = false, selfFixed = false)

@@ -68,7 +68,7 @@ class SettingsViewModel(
         }
         assist?.let { store ->
             viewModelScope.launch {
-                store.settings.collect { a -> _state.update { it.copy(phoneTools = a.phoneTools, smartConversation = a.smartConversation, projectsMemory = a.projectsMemory, laptopHandoff = a.laptopHandoff, memorySync = a.memorySync, testAgent = a.testAgent) } }
+                store.settings.collect { a -> _state.update { it.copy(phoneTools = a.phoneTools, smartConversation = a.smartConversation, projectsMemory = a.projectsMemory, laptopHandoff = a.laptopHandoff, memorySync = a.memorySync, testAgent = a.testAgent, conductor = a.conductor, listenOnOpen = a.listenOnOpen) } }
             }
         }
         laptopState?.let { flow ->
@@ -167,6 +167,18 @@ class SettingsViewModel(
     fun setTestAgent(on: Boolean) {
         val store = assist ?: return
         viewModelScope.launch { store.set(store.get().copy(testAgent = on)) }
+    }
+
+    /** Turns the conductor (the thread with Geegee as the home screen) on or off. */
+    fun setConductor(on: Boolean) {
+        val store = assist ?: return
+        viewModelScope.launch { store.set(store.get().copy(conductor = on)) }
+    }
+
+    /** With the conductor on: whether a call starts as soon as the app opens. */
+    fun setListenOnOpen(on: Boolean) {
+        val store = assist ?: return
+        viewModelScope.launch { store.set(store.get().copy(listenOnOpen = on)) }
     }
 
     /** Turns the memory copy on the laptop on or off. */

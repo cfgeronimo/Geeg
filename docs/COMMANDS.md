@@ -694,3 +694,64 @@ its own hidden process on 127.0.0.1:8772 (`pythonw webgate.py serve`); a phone r
 - **Tests:** `test_webgate.py` (no network: URL and address rules, redirects, cleaning, ids bound to phone and job,
   evidence size and numbering, the HTTP refusals).
 - **Status:** built Dec 16, off. Not yet wired into the phone agent or the hub (swarm thread), not yet installed.
+
+## 21. The conductor and Geegee — "what are you working on", "research …", "cancel that" (`conductor`, off by default in Geeg)
+
+cfg, Dec 18: a phone screen that works like the personal agents he compared Geeg with (OpenAI's dots): one thread he
+talks or types to, quick answers on the phone, real work handed to the laptop, and the result brought back. Code:
+`app.geeg.dot` (rules and jobs) and `app.geeg.ui.dot` (the screen). **Geegee** is the same code built as its own app
+(`gradlew :app:assembleGeegee`, package `app.geegee`, beside `app.geeg` with its own data) with this switch on from the
+first start.
+
+- **Reads:** every turn of a call or of the typed thread while the switch is on. Rules only, no model (`Conductor.intent`):
+  - *Status:* "what are you working on", "any updates", "status", "what's on your plate", "what's the laptop doing".
+    While something is open or just came back also "is it done yet", "how's the research going", "are you still
+    working on that". "How's it going" alone stays small talk.
+  - *Cancel* (only while something is open): "cancel that", "never mind the research", "stop working on that",
+    "cancel everything".
+  - *Result:* "what did you find", "read me the result", "give me the rest", "let's hear it".
+  - *Hand off, named:* "have the laptop …", "ask the laptop to …", "… on the laptop", "in the background, …".
+    Even a question goes when cfg names the laptop for it.
+  - *Hand off, by its verb:* a request that starts (after "can you", "please", "hey Geegee", "I need you to") with
+    research, look into, dig into, investigate, put together, draft, write up, build, code, refactor, debug, analyse,
+    compare, summarise, plan, design, outline, work on, figure out, come up with, brainstorm; or with make / write /
+    create / generate plus a thing to deliver (report, plan, spreadsheet, script, app, list of …). At least three words.
+  - *Never handed off:* questions (what, how, why, should, is …), small talk, and what the phone's tools do (a note,
+    a timer, an alarm, a text, a call, a playlist, opening an app).
+  - *Corrections:* "do that on the laptop" sends the request before it; "no, just answer it" within a minute of a
+    hand-off takes it back.
+  - *Feedback:* "that was great", "good job", "that's not what I asked for", within two minutes of a result.
+- **Decides:** a tool that asked "shall I?" gets the next yes or no first. Then the conductor's own answers, then
+  memory and projects, then the phone's instant tools, then the hand-off; everything else goes to the phone's model
+  (`AppContainer.dotTurn`, `DotCallBrain`). The model is told a laptop does the long work and that it must never claim
+  a job or invent a result (`DotPrompt`); it starts nothing itself.
+- **Source:** the Geeg Laptop app's hand-off routes with the phone token (`LaptopJobs`): `POST /handoff {"text",
+  "swarm": "auto"}`, `GET /handoff/<id>?since=&wait=25`, `…/cancel`, `…/feedback`. Jobs are kept on the phone in
+  `files/dot_jobs.json` (30 at most, open work never dropped) and watched again after a restart.
+- **Fallbacks:** hand-off off, no link, or no answer: nothing is started and Geegee says so, then answers itself
+  ("I can't reach the laptop right now, so here's my own quick take."). A laptop that goes quiet during a job is
+  asked again, less and less often; after six hours without a word the job is marked failed. A job the laptop no
+  longer has is marked failed.
+- **Needs yes:** the laptop only writes text, so starting a job needs none. A job the laptop holds because it
+  would send, delete, pay or install something is asked about on the phone ("… Should I go ahead?"): a spoken yes
+  within a minute, or the Allow button at any time, sends it again unheld; no, Deny, silence or a mishearing leaves
+  it unsent. The phone's own tiers are unchanged (calls, texts, deletes and payments still read back and wait).
+- **Learns:** "do that on the laptop" and "no, just answer it" count double for the request's first word
+  (`DelegationMemory`, `files/dot_delegation.tsv`); from then on that kind of request goes there by itself, and the
+  opposite correction takes it back. Questions teach nothing. A thumbs up or down on a result goes to the laptop's
+  learner (`/handoff/<id>/feedback`, counted double for the worker and model that answered).
+- **Results:** a job that comes back is said in the call when Geegee is free ("Done: …", the first sentences, "The
+  rest is on screen."), never over cfg or its own answer. Outside a call it becomes Geegee's own line in the thread
+  and, when the app is not in front, a notification. The whole result sits in a card under the line, with thumbs.
+  The name at the top opens Activity: every job, and for each a dated progress line and the full text.
+- **Screen:** full screen, black, one accent colour. Menu and phone buttons at the top, Geegee's face between them
+  (it leans in when listening, looks about when thinking, bounces when speaking, carries a moon per open job), the
+  thread underneath, a composer at the bottom. A call runs on this same screen; cfg can type during it; ending the
+  call does not stop the laptop's work. **Listen when the app opens** (`listenOnOpen`) starts a call at once.
+- **Not built:** work that starts or repeats by itself (the plan pauses scheduled tasks), a computer of its own
+  beyond the laptop app, more than one agent, away from home. Geegee has its own memory and never syncs it: the Geeg
+  app stays the memory master (rule 4).
+- **Tests:** `ConductorTest`, `DotConductorTest`, `LaptopJobsTest`, `DotJobStoreTest`, `DelegationMemoryTest`,
+  `DotCallBrainTest`, `DotThreadTest`, `DotScreenTest`; `CallSessionTest` (news in a call), `RootGrantsTest` (each
+  build grants only itself), `AssistSettingsStoreTest` (Geegee's starting switches).
+- **Status:** built Dec 18 on branch `geegee/dot-conductor`. Off in Geeg; on in Geegee.

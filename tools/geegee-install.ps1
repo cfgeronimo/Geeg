@@ -1,0 +1,128 @@
+# Puts the Geegee build (package app.geegee) on the N30 beside Geeg and makes it ready to use:
+#   1. installs the APK (it has its own package, so app.geeg and its data are not touched);
+#   2. copies the speech files and the phone's model from Geeg's folders into Geegee's own (on the
+#      phone, with root; Geeg's files are only read);
+#   3. gives it the same voice and hearing choice as Geeg (shared_prefs/geeg_call.xml);
+#   4. links it to the Geeg Laptop app with the phone token from C:\Geeg\laptop.json. The token goes
+#      straight from that file to the phone and is never printed.
+# Build first: gradlew :app:assembleGeegee.
+#   powershell -NoProfile -File tools\geegee-install.ps1 [-Serial de55e241] [-LaptopUrl http://192.168.1.30:8770]
+#       [-SkipFiles] [-SkipLink] [-NoGrant] [-NoStart]
+param(
+    [string]$Serial = "de55e241",
+    [string]$Apk = "app\build\outputs\apk\geegee\app-geegee.apk",
+    [string]$LaptopUrl = "",
+    [string]$LaptopConf = "C:\Geeg\laptop.json",
+    [string]$PhoneModelFile = "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0.gguf",
+    [switch]$SkipFiles,
+    [switch]$SkipLink,
+    # Without -NoGrant the runtime permissions (microphone, notifications and the rest) are granted at install.
+    [switch]$NoGrant,
+    [switch]$NoStart
+)
+# Continue, not Stop: Windows PowerShell 5.1 can turn a stderr line of adb into a fatal error under Stop.
+# Each step's result is checked below instead.
+$ErrorActionPreference = "Continue"
+$adb = "C:\Android\sdk\platform-tools\adb.exe"
+$pkg = "app.geegee"
+$main = "$pkg/app.geeg.MainActivity"
+
+function Adb { & $adb -s $Serial @args }
+function Step([string]$text) { Write-Output ("[geegee {0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $text) }
+
+if (-not (Test-Path $Apk)) { Write-Output "No APK at $Apk. Build it first: gradlew :app:assembleGeegee"; exit 1 }
+$model = (Adb shell getprop ro.product.model | Out-String).Trim()
+if ($model -ne "CPH2513") { Write-Output "Device $Serial is '$model', not the N30 (CPH2513). Nothing installed."; exit 1 }
+
+Step "installing $Apk"
+$installArgs = @("install", "-r")
+if (-not $NoGrant) { $installArgs += "-g" }
+$installArgs += $Apk
+$out = (Adb @installArgs | Out-String).Trim()
+Write-Output $out
+if ($out -notmatch "Success") { exit 1 }
+
+$uid = ((Adb shell "dumpsys package $pkg" | Select-String -Pattern 'userId=(\d+)' | Select-Object -First 1).Matches.Groups[1].Value)
+if (-not $uid) { Write-Output "Could not read $pkg's uid."; exit 1 }
+Step "$pkg is uid $uid"
+
+# One start so the app makes its own folders with the right owner; then it is stopped for the copies.
+Adb shell "am start -n $main" | Out-Null
+Start-Sleep -Seconds 4
+Adb shell "am force-stop $pkg" | Out-Null
+
+if (-not $SkipFiles) {
+    Step "copying the speech files and the phone's model on the phone (about 4.3 GB, a minute or two)"
+    $script = @'
+set -e
+ID="$1"; MODEL="$2"
+SRC=/data/media/0/Android/data/app.geeg/files
+DST=/data/media/0/Android/data/app.geegee/files
+[ -d "$SRC/call" ] || { echo "Geeg has no speech files to copy"; exit 2; }
+mkdir -p "$DST/call" "$DST/models"
+cp -a "$SRC/call/." "$DST/call/"
+if [ -f "$SRC/models/$MODEL" ]; then
+  if [ "$(stat -c %s "$SRC/models/$MODEL")" != "$(stat -c %s "$DST/models/$MODEL" 2>/dev/null)" ]; then cp -a "$SRC/models/$MODEL" "$DST/models/"; fi
+else
+  echo "phone model $MODEL not found in Geeg's folder; skipped"
+fi
+chown -R "$ID":ext_data_rw "$DST"
+# speech-android's own files (the hearing cfg picked) live in the app's private storage.
+IN=/data/data/app.geeg/files/models
+OUT=/data/data/app.geegee/files/models
+if [ -d "$IN" ]; then
+  mkdir -p "$OUT"
+  cp -a "$IN/." "$OUT/"
+  chown -R "$ID":"$ID" "$OUT"
+  restorecon -RF "$OUT" >/dev/null 2>&1 || true
+fi
+# The same voice and hearing choice as Geeg.
+P=/data/data/app.geeg/shared_prefs/geeg_call.xml
+if [ -f "$P" ]; then
+  mkdir -p /data/data/app.geegee/shared_prefs
+  cp "$P" /data/data/app.geegee/shared_prefs/geeg_call.xml
+  chown "$ID":"$ID" /data/data/app.geegee/shared_prefs /data/data/app.geegee/shared_prefs/geeg_call.xml
+  chmod 771 /data/data/app.geegee/shared_prefs
+  chmod 660 /data/data/app.geegee/shared_prefs/geeg_call.xml
+  restorecon -RF /data/data/app.geegee/shared_prefs >/dev/null 2>&1 || true
+fi
+du -sh "$DST/call" "$DST/models" "$OUT" 2>/dev/null
+echo COPIED
+'@
+    $local = Join-Path $env:TEMP "geegee-setup.sh"
+    [IO.File]::WriteAllText($local, ($script -replace "`r`n", "`n"), (New-Object System.Text.UTF8Encoding($false)))
+    Adb push $local /data/local/tmp/geegee-setup.sh | Out-Null
+    $copied = (Adb shell "su -c 'sh /data/local/tmp/geegee-setup.sh $uid $PhoneModelFile'" | Out-String).Trim()
+    Adb shell "rm -f /data/local/tmp/geegee-setup.sh" | Out-Null
+    Remove-Item $local -Force
+    Write-Output $copied
+    if ($copied -notmatch "COPIED") { Write-Output "The copy did not finish."; exit 1 }
+}
+
+if (-not $SkipLink) {
+    if (-not $LaptopUrl) {
+        $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -like '192.168.*' } | Select-Object -First 1).IPAddress
+        $LaptopUrl = if ($ip) { "http://${ip}:8770" } else { "http://192.168.1.7:8770" }
+    }
+    if (-not (Test-Path $LaptopConf)) { Write-Output "No $LaptopConf, so the laptop link was not set. Paste the phone token in Geegee's Settings."; }
+    else {
+        Step "linking to the laptop app at $LaptopUrl (the token is not shown)"
+        $token = (Get-Content $LaptopConf -Raw | ConvertFrom-Json).phone_token
+        if (-not $token) { Write-Output "No phone_token in $LaptopConf; link not set." }
+        else {
+            # Written by the app's own user into its private files; the app reads it once at start and deletes it.
+            $link = (@{ url = $LaptopUrl; token = $token } | ConvertTo-Json -Compress)
+            $link | & $adb -s $Serial shell "run-as $pkg sh -c 'mkdir -p files && cat > files/laptop_link.json'"
+            $size = (Adb shell "run-as $pkg sh -c 'wc -c < files/laptop_link.json'" | Out-String).Trim()
+            Step "link file written ($size bytes)"
+            $token = $null; $link = $null
+        }
+    }
+}
+
+if (-not $NoStart) {
+    Step "starting Geegee"
+    Adb shell "am start -n $main" | Out-Null
+}
+Step "done"
+exit 0

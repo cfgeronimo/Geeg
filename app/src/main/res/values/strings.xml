@@ -74,6 +74,10 @@
     <string name="test_agent_title">Test agent</string>
     <string name="test_agent_detail">The laptop\'s testing agent on the phone: the same agent, key and guide, which all stay on the laptop. Needs Laptop hand-off. It asks before anything that needs your yes.</string>
     <string name="test_agent_open">Open the test agent</string>
+    <string name="conductor_title">Conductor</string>
+    <string name="conductor_detail">Opens on one thread you talk or type to, full screen. Quick things are answered on the phone; research, plans, drafts and code are handed to the laptop, and you are told when they are back. Ask \"what are you working on\" at any time. Needs Laptop hand-off for the hand-offs.</string>
+    <string name="listen_on_open_title">Listen when the app opens</string>
+    <string name="listen_on_open_detail">Starts a voice call as soon as the app opens, so you can just talk. The phone button ends it.</string>
     <string name="laptop_link_title">Geeg Laptop link</string>
     <string name="laptop_link_linked">Linked to %1$s</string>
     <string name="laptop_link_none">Not linked. Paste the phone token from the laptop\'s C:\\Geeg\\laptop.json.</string>

@@ -7,8 +7,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 
-/** Where a line of the conversation was said. */
-enum class Channel { CHAT, CALL }
+/** Where a line of the conversation was said. TASK: the conductor's own line when a laptop job comes back. */
+enum class Channel { CHAT, CALL, TASK }
 
 /** One line of the shared conversation. [conversation] numbers the chats; "New chat" starts the next. */
 data class Line(
