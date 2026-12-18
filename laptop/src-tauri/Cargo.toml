@@ -22,8 +22,13 @@ tauri = { version = "=2.12.7", features = [] }
 tauri-plugin-dialog = "=2.8.4"
 tauri-plugin-notification = "=2.8.1"
 tauri-plugin-global-shortcut = "=2.4.1"
+geeg-core = { path = "../crates/core" }
+geeg-orchestrator = { path = "../crates/orchestrator" }
+geeg-protocol = { path = "../crates/protocol" }
+geeg-secrets = { path = "../crates/secrets" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+uuid = { workspace = true }
 
 [features]
 # With `custom-protocol` the program carries its own UI files from laptop/dist. It is on by

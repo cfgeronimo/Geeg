@@ -1404,6 +1404,10 @@ version = "0.1.0"
 name = "geeg-harness"
 version = "0.1.0"
 dependencies = [
+ "geeg-core",
+ "geeg-orchestrator",
+ "geeg-protocol",
+ "geeg-secrets",
  "serde",
  "serde_json",
  "tauri",
@@ -1411,6 +1415,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-global-shortcut",
  "tauri-plugin-notification",
+ "uuid",
 ]
 
 [[package]]

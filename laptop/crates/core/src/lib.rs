@@ -3,11 +3,14 @@
 //! orchestrator answers.
 //!
 //! [`Engine`] is the loop itself, with the clock passed in, so tests drive it with a virtual
-//! clock.
+//! clock. [`Runtime`] puts an engine behind a lock and on a one-second tick, and hands new log
+//! entries to whoever follows.
 
 mod engine;
 mod fake;
+mod runtime;
 mod view;
 
 pub use engine::{Created, Engine, Options, Paths};
+pub use runtime::{Runtime, Sink};
 pub use view::{CoreError, ErrorView, LogEntry, NewTask, TaskView};
