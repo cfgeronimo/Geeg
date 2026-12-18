@@ -17,7 +17,10 @@
   scripts\prune-target.ps1
 #>
 [CmdletBinding()]
-param()
+param(
+    # The Cargo program to run. The tests pass a stand-in.
+    [string]$Cargo = 'cargo'
+)
 
 $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
@@ -25,12 +28,18 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 
 Push-Location $RepoRoot
 try {
-    $metadata = & cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
+    $metadata = & $Cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
     $names = @($metadata.packages | ForEach-Object { $_.name })
     if ($names.Count -eq 0) { throw 'cargo metadata named no package of this workspace' }
     $arguments = @('clean') + ($names | ForEach-Object { '-p'; $_ })
     $before = (Get-PSDrive C).Free
-    & cargo @arguments 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match 'Removed' }
+    # Cargo writes its summary ("Removed 1084 files") to the error stream. Under 'Stop', Windows
+    # PowerShell turns such a line into an error that ends the script, so a clean that worked
+    # looked like a failure. This one call runs under 'Continue'; the exit code says how it went.
+    $lines = @(& { $ErrorActionPreference = 'Continue'; & $Cargo @arguments 2>&1 | ForEach-Object { "$_".Trim() } })
+    $code = $LASTEXITCODE
+    $lines | Where-Object { $_ -match 'Removed' }
+    if ($code -ne 0) { throw "cargo clean ended with exit code ${code}: $($lines -join ' / ')" }
     $freed = [math]::Round(((Get-PSDrive C).Free - $before) / 1GB, 1)
     "Freed $freed GB. C: has $([math]::Round((Get-PSDrive C).Free / 1GB, 1)) GB free."
 }

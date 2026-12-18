@@ -153,6 +153,13 @@ starts with a step that runs it when under 8 GB are free and stops when under 4 
 The drive was full for some minutes. Whether another program on the laptop failed in that time
 was not checked.
 
+Corrected after this report, on the same day: `scripts\prune-target.ps1` had a fault that the
+gate's last check could not show, because the drive had room and the step did not run it. The
+script removed the output and then ended as a failure, since Cargo writes its summary to the
+error stream; the check's first step would have failed each time it had to make room. It now
+goes by Cargo's exit code, and `scripts\tests\prune-target.tests.ps1` holds it to that with a
+stand-in for Cargo.
+
 Other slips, for the record:
 
 - Three edits made through a script put control characters into files. All were found, two by
