@@ -12,7 +12,9 @@ use geeg_protocol::types::{
 };
 use geeg_secrets::{Protector, load_or_create_key};
 use geeg_storage::{Database, EventRow, TaskRow, Writer};
+use geeg_telemetry::{EventFile, Redactor};
 use serde::Serialize;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::fake::FakeDevice;
@@ -31,6 +33,8 @@ pub struct Paths {
     pub database: PathBuf,
     /// The database key, wrapped by DPAPI, beside the database.
     pub key_file: PathBuf,
+    /// The local event file, as JSON Lines.
+    pub event_file: PathBuf,
 }
 
 impl Paths {
@@ -38,6 +42,7 @@ impl Paths {
         Paths {
             database: dir.join("geeg-harness.db"),
             key_file: dir.join("geeg-harness.key"),
+            event_file: dir.join("logs").join("events.jsonl"),
         }
     }
 }
@@ -68,6 +73,29 @@ pub struct Engine {
     /// Log entries made since they were last taken.
     fresh: Vec<LogEntry>,
     stopped: Option<String>,
+    /// Removes anything shaped like a key from what is stored and written.
+    redactor: Redactor,
+    /// The local event file. `None` when it could not be opened or written: telemetry never
+    /// stops the core.
+    events: Option<EventFile>,
+}
+
+/// Who an event came from, for the audit log.
+fn actor_of(event: &Event) -> String {
+    match event {
+        Event::Submit { .. } | Event::Cancel { .. } | Event::Decide { .. } => "owner".to_string(),
+        Event::DeviceSeen { device } => format!("device:{}", device.id),
+        Event::DeviceGone { device_id }
+        | Event::DeviceRemoved { device_id }
+        | Event::Heartbeat { device_id, .. }
+        | Event::Claim { device_id, .. }
+        | Event::Decline { device_id, .. }
+        | Event::Result { device_id, .. } => format!("device:{device_id}"),
+        Event::ApprovalNeeded { .. }
+        | Event::ApprovalResolved { .. }
+        | Event::Tick
+        | Event::Restarted => "system".to_string(),
+    }
 }
 
 fn name_of<T: Serialize>(value: &T) -> String {
@@ -167,6 +195,8 @@ impl Engine {
             .then(|| FakeDevice::new(options.config.heartbeat_ms));
         let known = fake.iter().map(|device| device.info().clone()).collect();
         let orchestrator = Orchestrator::restore(options.config.clone(), tasks, known);
+        let redactor = Redactor::new();
+        let events = EventFile::open(&paths.event_file, redactor.clone()).ok();
         let mut engine = Engine {
             db,
             orchestrator,
@@ -175,7 +205,15 @@ impl Engine {
             written,
             fresh: Vec::new(),
             stopped: None,
+            redactor,
+            events,
         };
+        let task_count = engine.written.len();
+        engine.emit(
+            now,
+            "core.started",
+            json!({ "tasks": task_count, "fake_device": engine.fake.is_some() }),
+        );
 
         engine.apply(now, Event::Restarted)?;
         if let Some(device) = engine.fake.as_ref().map(|fake| fake.info().clone()) {
@@ -186,9 +224,15 @@ impl Engine {
 
     /// Creates a task from the laptop. The same idempotency key again gives the same task.
     pub fn create_task(&mut self, now: Millis, request: NewTask) -> Result<Created, CoreError> {
-        let goal = request.goal.trim().to_string();
+        // A key pasted into a task is taken out here, before anything is stored or sent.
+        let goal = self.redactor.redact(request.goal.trim());
         if goal.is_empty() {
             return Err(CoreError::BadRequest("A task needs a goal.".to_string()));
+        }
+        if !self.redactor.is_clean(&request.idempotency_key) {
+            return Err(CoreError::BadRequest(
+                "The idempotency key looks like a secret. Use a plain id.".to_string(),
+            ));
         }
         let envelope = Envelope {
             task_id: TaskId(Uuid::new_v4()),
@@ -355,6 +399,15 @@ impl Engine {
         Ok(replayed)
     }
 
+    /// Writes one line to the event file. A failure switches the file off and nothing else.
+    fn emit(&mut self, now: Millis, name: &str, fields: Value) {
+        if let Some(file) = self.events.as_mut()
+            && file.write(now, name, fields).is_err()
+        {
+            self.events = None;
+        }
+    }
+
     /// Stores the event, lets the orchestrator answer it, and stores what the answer changed,
     /// all as one write. Only then is anything sent to a device.
     fn apply(&mut self, now: Millis, event: Event) -> Result<Vec<Effect>, CoreError> {
@@ -366,6 +419,15 @@ impl Engine {
         let about = task_of_event(&event).map(|id| id.to_string());
         let report = match &event {
             Event::Result { report, .. } => Some(report.clone()),
+            _ => None,
+        };
+        let actor = actor_of(&event);
+        // What the owner asked for, beyond what the effects already say.
+        let asked = match &event {
+            Event::Cancel { .. } => Some(("task.cancel", json!({}))),
+            Event::Decide { decision, .. } => {
+                Some(("task.decide", json!({ "decision": decision })))
+            }
             _ => None,
         };
         let effects = self.orchestrator.handle(now, event);
@@ -391,6 +453,7 @@ impl Engine {
             }
         }
 
+        let redactor = self.redactor.clone();
         let written = self.db.write(|w| {
             w.append_event(now, INPUT, about.as_deref(), &body)?;
             // Tasks first: an attempt row refers to its task.
@@ -398,8 +461,17 @@ impl Engine {
                 w.put_task(row)?;
             }
             let mut entries = Vec::new();
+            if let Some((action, detail)) = &asked {
+                w.append_audit(now, &actor, action, about.as_deref(), &detail.to_string())?;
+            }
             for effect in &effects {
                 store_effect(w, now, effect, report.as_ref(), &mut entries)?;
+                if let Some((who, action, subject, mut detail)) =
+                    audit_of(effect, &actor, about.as_deref(), report.as_ref())
+                {
+                    redactor.redact_json(&mut detail);
+                    w.append_audit(now, &who, action, subject.as_deref(), &detail.to_string())?;
+                }
             }
             Ok(entries)
         });
@@ -416,6 +488,11 @@ impl Engine {
             self.written.insert(id, (row.runtime, final_state));
         }
         self.fresh.extend(entries);
+        for effect in &effects {
+            if let Some((name, fields)) = event_line_of(effect) {
+                self.emit(now, name, fields);
+            }
+        }
         if let Some(fake) = self.fake.as_mut() {
             for effect in &effects {
                 fake.receive(effect);
@@ -537,4 +614,101 @@ fn store_effect(
         Effect::Accepted { .. } | Effect::Refused { .. } | Effect::HeartbeatAck { .. } => {}
     }
     Ok(())
+}
+
+/// The audit row an effect calls for: who, what, about which task, and the detail.
+fn audit_of(
+    effect: &Effect,
+    actor: &str,
+    about: Option<&str>,
+    report: Option<&ResultReport>,
+) -> Option<(String, &'static str, Option<String>, Value)> {
+    match effect {
+        Effect::Accepted {
+            task_id, duplicate, ..
+        } => Some((
+            actor.to_string(),
+            "task.create",
+            Some(task_id.to_string()),
+            json!({ "duplicate": duplicate }),
+        )),
+        Effect::Refused { error } => Some((
+            actor.to_string(),
+            "request.refused",
+            about.map(str::to_string),
+            json!({ "code": error.code, "message": error.message }),
+        )),
+        Effect::StateChanged {
+            task_id,
+            from,
+            to,
+            attempt,
+            cause,
+            error,
+        } => Some((
+            actor.to_string(),
+            "task.state",
+            Some(task_id.to_string()),
+            json!({ "from": from, "to": to, "cause": cause, "attempt": attempt, "error_code": error.as_ref().map(|e| e.code) }),
+        )),
+        Effect::ResultRecorded {
+            task_id,
+            attempt,
+            device_id,
+            disposition,
+            ..
+        } => Some((
+            format!("device:{device_id}"),
+            "task.result",
+            Some(task_id.to_string()),
+            json!({ "attempt": attempt, "disposition": disposition, "outcome": report.map(|r| r.outcome) }),
+        )),
+        _ => None,
+    }
+}
+
+/// The line an effect writes to the event file.
+fn event_line_of(effect: &Effect) -> Option<(&'static str, Value)> {
+    match effect {
+        Effect::StateChanged {
+            task_id,
+            from,
+            to,
+            attempt,
+            cause,
+            error,
+        } => Some((
+            "task.state_changed",
+            json!({ "task.id": task_id, "from": from, "to": to, "cause": cause, "attempt": attempt, "error.code": error.as_ref().map(|e| e.code) }),
+        )),
+        Effect::Offer {
+            device_id,
+            task_id,
+            attempt,
+            lease_ms,
+            ..
+        } => Some((
+            "task.offered",
+            json!({ "task.id": task_id, "device.id": device_id, "attempt": attempt, "lease_ms": lease_ms }),
+        )),
+        Effect::ResultRecorded {
+            task_id,
+            attempt,
+            device_id,
+            disposition,
+            ..
+        } => Some((
+            "task.result_recorded",
+            json!({ "task.id": task_id, "device.id": device_id, "attempt": attempt, "disposition": disposition }),
+        )),
+        Effect::CancelSent { device_id, task_id } => Some((
+            "task.cancel_sent",
+            json!({ "task.id": task_id, "device.id": device_id }),
+        )),
+        Effect::DeviceChanged { device_id, online } => Some((
+            "device.changed",
+            json!({ "device.id": device_id, "online": online }),
+        )),
+        _ => None,
+    }
 }
