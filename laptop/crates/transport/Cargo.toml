@@ -18,12 +18,13 @@ hyper = { workspace = true }
 hyper-util = { workspace = true }
 tower-service = { workspace = true }
 rcgen = { workspace = true }
+# For the probe the bridge's end-to-end test talks to (src/bin/geeg-listener-probe.rs).
+serde_json = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 geeg-device-registry = { path = "../device_registry" }
 geeg-orchestrator = { path = "../orchestrator" }
-serde_json = { workspace = true }
-uuid = { workspace = true }
 tokio-tungstenite = { workspace = true }
 futures-util = { workspace = true }
 p256 = { workspace = true }

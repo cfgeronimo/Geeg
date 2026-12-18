@@ -13,6 +13,8 @@
     fmt      cargo fmt --check
     clippy   cargo clippy, warnings as errors
     rust     cargo test for the whole workspace
+    bridge   the device bridge's own tests (Kotlin, on the JVM), and the bridge against the
+             laptop's real listener on the loopback address
     e2e      the built app, driven by keyboard: the five steps of the first slice, and then
              a stand-in phone that pairs, sends tasks and is unpaired.
              It opens the app's window for about two minutes, so it runs only when asked
@@ -164,6 +166,30 @@ function Step-Rust {
     return $null
 }
 
+# The device bridge: its own tests on the JVM, and then the bridge itself against the laptop's
+# real listener over TLS on the loopback address (docs/TEST_PLAN.md, section 5, Gate 3). The
+# laptop is geeg-listener-probe: the real core and listener in a throwaway folder.
+function Step-Bridge {
+    $r = Invoke-HeavyStep -What 'listener probe build' -Command 'cargo build -p geeg-transport --bin geeg-listener-probe --locked' -Minutes 10 -Resumes 4 -LogName 'probe-build'
+    if ($r.Code -ne 0) { Get-Tail $r.Log 40 | Write-Host; return "cargo build exited with $($r.Code)" }
+    $probe = Join-Path $RepoRoot 'target\debug\geeg-listener-probe.exe'
+    $cmd = '.\gradlew.bat :mobile:devicebridge:test --rerun --console=plain --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process "-Pgeeg.probe=' + $probe + '"'
+    $r = Invoke-HeavyStep -What 'bridge tests' -Command $cmd -Gradle -Minutes 12 -LogName 'bridge'
+    $tests = 0; $failed = 0; $errors = 0; $skipped = 0; $endToEnd = 0
+    $xmlFiles = @(Get-ChildItem (Join-Path $RepoRoot 'mobile\devicebridge\build\test-results\test') -Filter '*.xml' -ErrorAction SilentlyContinue)
+    foreach ($f in $xmlFiles) {
+        $suite = ([xml](Get-Content -LiteralPath $f.FullName -Raw)).testsuite
+        $tests += [int]$suite.tests; $failed += [int]$suite.failures; $errors += [int]$suite.errors; $skipped += [int]$suite.skipped
+        if ($suite.name -like '*LaptopEndToEndTest') { $endToEnd = [int]$suite.tests - [int]$suite.skipped }
+    }
+    Write-Host "  bridge: $tests run, $failed failed, $errors errors, $skipped skipped; end to end against the listener: $endToEnd"
+    if ($r.Code -ne 0) { Get-Tail $r.Log 60 | Write-Host; return "gradlew exited with $($r.Code)" }
+    if ($failed -ne 0 -or $errors -ne 0) { return "$failed failed, $errors errors" }
+    # A test that was skipped proves nothing, and the end-to-end test skips itself without a laptop.
+    if ($skipped -ne 0 -or $endToEnd -lt 1) { return "the end-to-end test against the listener did not run" }
+    return $null
+}
+
 # The app itself, by keyboard. Each run uses a throwaway data folder and holds the listener for
 # phones on the loopback address.
 #   slice.mjs   the five steps of the first slice (Gate 2)
@@ -193,6 +219,7 @@ $steps = [ordered]@{
     fmt     = ${function:Step-Fmt}
     clippy  = ${function:Step-Clippy}
     rust    = ${function:Step-Rust}
+    bridge  = ${function:Step-Bridge}
     e2e     = ${function:Step-E2e}
 }
 
