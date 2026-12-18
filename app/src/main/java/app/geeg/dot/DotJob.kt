@@ -26,6 +26,12 @@ data class DotJob(
     val kind: String? = null,
     /** cfg's thumbs up or down, once given. */
     val rated: Boolean? = null,
+    /** The short version of the result, said aloud; the first lines of [text] when there is none. */
+    val spoken: String? = null,
+    /** The page the result points to (the thing that was picked), to open or to buy from. */
+    val link: String? = null,
+    /** The model that wrote the result, when it was done on the phone. */
+    val by: String? = null,
 ) {
     enum class State { WAITING_FOR_YES, WORKING, DONE, FAILED, CANCELLED }
 
@@ -33,6 +39,9 @@ data class DotJob(
     val open: Boolean get() = state == State.WORKING || state == State.WAITING_FOR_YES
 
     val title: String get() = Conductor.title(task)
+
+    /** Done by the phone itself ([PhoneWork]), not by the laptop: its ids start with "p", the laptop's with "t" or "j". */
+    val onPhone: Boolean get() = id.startsWith("p")
 }
 
 /** What the conductor makes of one turn. */

@@ -25,6 +25,8 @@ class DotCallBrain(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            // The model answers instead; the log says why, so a rule that breaks is not mistaken for one that did not match.
+            app.geeg.call.CallLog.problem("the conductor failed on this turn", e)
             Turn.Pass
         }
         return when (turn) {

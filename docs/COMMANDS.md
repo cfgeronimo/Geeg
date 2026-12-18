@@ -791,3 +791,80 @@ applies once cfg switches Laptop hand-off on in Geegee's Settings.
 - **Status:** built Dec 18 on branch `geegee/dot-conductor`. Off in Geeg; on in Geegee, where Laptop hand-off
   starts off. On the N30 the screen, a call and the typed thread were checked; a hand-off from the phone itself
   was not (the route was checked from the laptop with the phone's token).
+
+## 22. The phone agent — "pull up YouTube", "play some music", "find me the best …", "open it", "buy it" (`agent`, off by default in Geeg; `freeBrain`, off everywhere)
+
+cfg, Dec 18: "open any app from what I say not from a sent command", "play music: there is an app called music that
+I use… I no longer use Spotify", "look up this video on YouTube: find the best one and play it", "find me the best
+budget phone for my phone swarm: reference the swarm, do the research, explain why, open the link, purchase it with
+confirmation", "coding tasks should swap its built in model", and "a free alternative that works as well if not
+better than GPTs". Two switches: `agent` (the tools and the worker; on in Geegee) and `freeBrain` (free model
+services on the internet; off until cfg switches it on in Geegee's menu, Brain).
+
+- **Reads, by rules (no model, instant in a call; `app.geeg.agent`):**
+  - *An app, in ordinary words* (`AppAsk`): "pull up YouTube", "can you bring up Discord", "let me see my photos",
+    "take me to settings", "I want to check Discord", and an app's name alone ("YouTube", "music"). After a word that
+    can only mean opening (open, launch, pull up, bring up, fire up, switch to, hop on, get into, take me to) a near
+    miss counts ("open discor"). After a word said about many things (show me, check, go to, use, run, start) and with
+    no such word at all, only an app's name or a kind of app counts: "show me the weather" opens nothing.
+  - *An app by what it is for* (`AppKind`): "my email", "the browser", "my texts", "music", "my pictures", "files",
+    "the play store". Android knows which app that is (its mail app, its browser, its SMS app, its dialer).
+  - *An app by its real name when the phone shows another* (`PackageNames`): cfg's N30 lists YouTube as "yt",
+    Discord as "disc", Bitwarden as "encryption" and his music app as "music". The name the phone shows always
+    works; so does the real one, read from the package ("youtube" is com.google.android.youtube, "pokemon go" is
+    com.nianticlabs.pokemongo). A word in several packages ("music", "chat") names none.
+  - *Music* (`MusicAsk`, `MusicPick`): "play music", "put on some tunes", "play Hey Jude by the Beatles", "I wanna
+    listen to …", "play … on Spotify", "use Auxio for music". It plays in the app cfg chose by name; before he has,
+    in an app the phone calls Music, then Metrolist, YouTube Music, Auxio, any other player, and Spotify last.
+  - *A YouTube video* (`YouTubeAsk`): "look up … on YouTube", "play … on YouTube", "YouTube …", "search YouTube
+    for …", "find me a video about …", "I want to watch a video on …". Films and shows stay with the media server.
+  - *A link:* `link.open` opens a web address (http or https only) in the browser.
+- **Does:**
+  - `app.open` launches the app. `music.play` sends Android's "play from search" to the music app (an empty search
+    means "play anything"); no screen is driven. `youtube.play` reads YouTube's own results page (no key), picks
+    a real video on the topic (not a Short, not a live stream unless asked; the better watched the better;
+    YouTube's order when little else tells them apart) and starts it in the YouTube app by its id. If the page
+    cannot be read, YouTube opens on the search itself.
+  - *Larger jobs on the phone* (`DotConductor` with `PhoneWork`, `Researcher`): with no laptop linked and a brain
+    ready, "research …", "find me the best …", "look for …", "recommend …" and "what's the best … right now" start
+    a job on the phone: Geegee says "On it", keeps talking, and tells cfg when it is back. The job works out up to
+    three searches, searches (DuckDuckGo's lite page), reads up to five pages (Jina's reader, else the page
+    itself), and writes the answer: the pick and why, with numbers and numbered sources, two other options, what
+    could not be confirmed, a two-sentence spoken version, and the one page to open. What Geegee's memory holds
+    about the thing ("my phone swarm") goes to the writer. A coding job ("write a script that …") skips the web
+    and goes to the coding model. Status, cancel, result and thumbs work as for a laptop job; its id starts "p".
+  - *After a result with a page:* "open it", "show me the page", "pull up that link", "take me there" open it.
+    "Buy it", "order it for me", "add it to my cart" ask first ("… nothing is paid until you confirm the order
+    there yourself. Go ahead?"); a yes within a minute opens the page and Geegee says to tell it what to tap. It
+    never pays: a tap on Buy, Pay, Order or Checkout is a tier C tap that is read back and waits for cfg's yes.
+- **The free brain** (`FreeBrain`, `FreeProvider`; researched Dec 18, 2026): free services that serve strong models
+  over the usual chat-completions interface. Hard thinking asks Google AI Studio first (Gemini Helium: the
+  closest free model to the newest GPT, closed, small daily quota), code asks NVIDIA first (Kimi K3.1 Pro: the
+  strongest open-weight model that is free to call), quick steps ask Groq first; OpenRouter is the next choice
+  for each, and Kilo's gateway (no account, a weaker model) is last and only when cfg allows it. A service
+  without a key is skipped; one that is out of quota or refuses its key rests ten minutes; a model that is gone
+  gives way to the service's next one. Keys are pasted once in Geegee's menu (Brain), kept encrypted like every
+  other key and never shown again. Nothing free equals the newest GPT: Gemini Helium is about one step behind
+  it, Kimi K3.1 Pro further (it matches it on agent work in a terminal, not on hard coding).
+- **Decides:** rules first, in this order: the conductor's own answers, memory and projects, the phone's tools
+  (where the app, music and video rules are), then a job. A model never decides whether something is sent.
+- **Source:** the phone itself, the web (search words and public page addresses only), and the free services
+  that are switched on.
+- **Fallbacks:** no brain ready (switch off, no key, all out of quota, or nothing reachable): the phone's model
+  answers in the same turn, as before. A job that cannot be done says so ("That didn't work …"). A phone job
+  left running when the app closes is marked failed at the next start.
+- **Needs yes:** opening an app, music, a video and a link are tier A. Buying opens a page only after a yes;
+  paying is always cfg's own tap or his yes to a tier C tap. The free brain is off until cfg switches it on.
+- **Privacy** (`Private`, house rule 3): everything a free service would be sent passes one screen first.
+  Text with a secret, an email address, a phone number, a street address, the name of someone in cfg's contacts
+  or in Geegee's memory, or his own life ("my wife", "my doctor", "my salary", "I feel …") is never sent: the
+  phone's model takes it. Memory lines given to a job pass the same screen. The spoken conversation itself
+  stays on the phone.
+- **Also fixed:** web search read DuckDuckGo's "html" page, which answers a program with a bot check since
+  December (every search came back empty); it now reads the "lite" page. The rule table heard nothing after
+  "hey Geegee" (it stripped "geeg" and left "ee, …").
+- **Remove:** switch `agent` off; delete `app.geeg.agent`, its rules in `ToolRules`, its lines in `PhoneTools`,
+  `AppContainer` and `DotConductor`, and the Brain page.
+- **Tests:** `AppAskTest`, `AgentRulesTest`, `AgentToolsTest`, `MusicPickTest`, `YouTubeTest`, `WebSearchLiteTest`,
+  `PrivateTest`, `FreeBrainTest`, `ResearcherTest`, `PagesTest`, `PhoneJobsTest`, and the new cases in
+  `ConductorTest`. Spoken on the N30: `tools\n30-calltest.ps1 -Set agent -Package app.geegee`.

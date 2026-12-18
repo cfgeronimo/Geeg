@@ -44,10 +44,21 @@ if ($out -notmatch "Success") { exit 1 }
 if (-not $NoGrant) {
     # The N30 does not let adb grant permissions; root does. Only the two Geegee needs to talk and to tell
     # cfg about a finished job. The rest it asks root for itself, once cfg allows it root in Magisk.
-    foreach ($p in "android.permission.RECORD_AUDIO", "android.permission.POST_NOTIFICATIONS") {
+    # Contacts: so "call Alex" works and so nothing that names someone cfg knows goes to a free model service.
+    foreach ($p in "android.permission.RECORD_AUDIO", "android.permission.POST_NOTIFICATIONS", "android.permission.READ_CONTACTS") {
         Adb shell "su -c 'pm grant $pkg $p'" | Out-Null
     }
-    Step "microphone and notifications granted"
+    Step "microphone, notifications and contacts granted"
+    # Geegee's accessibility service: with it Android lets Geegee open another app while it is not on screen
+    # itself (a call goes on behind YouTube), and it is how the screen tools tap and type. The N30 does not let
+    # adb change this setting, root does. Geeg's own service stays in the list.
+    $service = "$pkg/app.geeg.tools.GeegAccessibility"
+    $now = (Adb shell "settings get secure enabled_accessibility_services" | Out-String).Trim()
+    if ($now -notmatch [regex]::Escape($service)) {
+        $list = if ($now -and $now -ne "null") { "${now}:$service" } else { $service }
+        Adb shell "su -c 'settings put secure enabled_accessibility_services $list; settings put secure accessibility_enabled 1'" | Out-Null
+        Step "screen access switched on for Geegee (Settings > Accessibility shows it)"
+    }
 }
 
 $uid = ""

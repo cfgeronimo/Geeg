@@ -23,6 +23,10 @@ class DotConductor(
     private val linked: () -> Boolean = { true },
     private val learned: DelegationMemory = DelegationMemory(),
     private val now: () -> Long = System::currentTimeMillis,
+    /** Does larger jobs on the phone itself while no laptop is linked; null = the phone's model answers in the turn, as before. */
+    private val phone: PhoneWork? = null,
+    /** Opens a web page on the phone; false when it could not. */
+    private val open: (String) -> Boolean = { false },
 ) {
     private val _finished = MutableSharedFlow<DotJob>(extraBufferCapacity = 16)
 
@@ -32,7 +36,13 @@ class DotConductor(
     private val watching = java.util.Collections.synchronizedSet(HashSet<String>())
     private var acks = 0
 
-    private fun scene(): Conductor.Scene {
+    /** The jobs the phone is doing itself, so a cancel can stop them. */
+    private val onPhone = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Job>()
+
+    /** The page cfg was asked about buying from, and when: a yes within a minute opens it. */
+    @Volatile private var buying: Pair<String, Long>? = null
+
+    private suspend fun scene(): Conductor.Scene {
         val jobs = store.jobs.value
         val t = now()
         return Conductor.Scene(
@@ -41,8 +51,18 @@ class DotConductor(
             justStarted = jobs.any { it.state == DotJob.State.WORKING && t - it.startedAt < JUST_STARTED_MS },
             justTold = lastTold() != null,
             waiting = waitingJob() != null,
+            worker = !linked() && phone?.let { runCatching { it.ready() }.getOrDefault(false) } == true,
+            link = linkJob() != null,
+            buying = askedToBuy() != null,
         )
     }
+
+    /** The newest result of the last hour that points to a page. */
+    private fun linkJob(): DotJob? =
+        store.jobs.value.firstOrNull { it.state == DotJob.State.DONE && !it.link.isNullOrBlank() && now() - it.updatedAt < RECENT_MS }
+
+    /** The page Geegee asked "go ahead?" about, while that question is still open. */
+    private fun askedToBuy(): String? = buying?.takeIf { now() - it.second < CONFIRM_MS }?.first
 
     /** The job still inside its window for a spoken yes or no. After that only the card answers it. */
     private fun waitingJob(): DotJob? =
@@ -61,8 +81,14 @@ class DotConductor(
         Conductor.Intent.Status -> Turn.Said(Conductor.status(store.jobs.value, now()))
         is Conductor.Intent.Cancel -> cancelSpoken(intent.all)
         Conductor.Intent.Result -> result()
-        Conductor.Intent.Yes -> waitingJob()?.let { Turn.Said(approve(it.id)) } ?: Turn.Pass
-        Conductor.Intent.No -> waitingJob()?.let { Turn.Said(deny(it.id)) } ?: Turn.Pass
+        Conductor.Intent.Yes -> askedToBuy()?.let { Turn.Said(buy(it)) } ?: waitingJob()?.let { Turn.Said(approve(it.id)) } ?: Turn.Pass
+        Conductor.Intent.No -> askedToBuy()?.let { buying = null; Turn.Said("Okay, I won't.") } ?: waitingJob()?.let { Turn.Said(deny(it.id)) } ?: Turn.Pass
+        Conductor.Intent.OpenLink -> linkJob()?.link?.let { Turn.Said(if (open(it)) "Opening it." else "I couldn't open that page.") } ?: Turn.Pass
+        Conductor.Intent.Buy -> linkJob()?.link?.let { link ->
+            // A purchase is cfg's own to confirm (house rule 5): Geegee only ever takes him to the page.
+            buying = link to now()
+            Turn.Said("That takes you to ${host(link)} to buy it. I'll open the page; nothing is paid until you confirm the order there yourself. Go ahead?")
+        } ?: Turn.Pass
         is Conductor.Intent.Feedback -> lastTold()?.let { Turn.Said(rate(it.id, intent.good)) } ?: Turn.Pass
         Conductor.Intent.Redo -> when {
             !linked() -> Turn.Said("The laptop isn't linked yet. Switch on Laptop hand-off in Settings and I can hand things over.")
@@ -76,16 +102,60 @@ class DotConductor(
         is Conductor.Intent.Delegate, Conductor.Intent.Chat -> Turn.Pass
     }
 
-    /** Hands [said] to the laptop when it is work for it. [Turn.Pass] when it is not. */
+    /** Hands [said] to the laptop (or, on its own, to the phone's worker) when it is work for it. [Turn.Pass] when it is not. */
     suspend fun delegate(said: String): Turn {
-        val intent = Conductor.intent(said, learned = learned::prefers)
+        val worker = !linked() && phone?.let { runCatching { it.ready() }.getOrDefault(false) } == true
+        val intent = Conductor.intent(said, Conductor.Scene(worker = worker), learned = learned::prefers)
         return if (intent is Conductor.Intent.Delegate) start(intent.task, intent.named) else Turn.Pass
+    }
+
+    /** cfg's yes to buying: the page is opened, and that is all. */
+    private fun buy(link: String): String {
+        buying = null
+        return if (open(link)) "It's open. Tell me what to tap, and I'll ask before anything that pays." else "I couldn't open that page."
+    }
+
+    private fun host(url: String): String = runCatching { java.net.URI(url).host.orEmpty().removePrefix("www.") }.getOrDefault("").ifEmpty { "the shop" }
+
+    /**
+     * No laptop: the phone does the job itself, in the background, when it has a worker for it.
+     * It is kept and talked about like a laptop job; its id starts with "p".
+     */
+    private fun startOnPhone(worker: PhoneWork, task: String, lead: String?): Turn {
+        val t = now()
+        val id = "p$t"
+        store.put(DotJob(id = id, task = task, state = DotJob.State.WORKING, progress = "Starting", startedAt = t))
+        onPhone[id] = scope.launch {
+            val result = try {
+                worker.run(task) { step -> store.update(id) { if (it.state == DotJob.State.WORKING) it.copy(progress = step, updatedAt = now()) else it } }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            finish(id) { job ->
+                when {
+                    job.state != DotJob.State.WORKING -> job
+                    result == null -> job.copy(state = DotJob.State.FAILED, error = "I couldn't finish it", updatedAt = now())
+                    else -> job.copy(
+                        state = DotJob.State.DONE, progress = "Done", text = result.text, spoken = result.spoken, link = result.link, by = result.by, updatedAt = now(),
+                    )
+                }
+            }
+        }.also { job -> job.invokeOnCompletion { onPhone.remove(id) } }
+        val ack = Conductor.ACKS[acks++ % Conductor.ACKS.size]
+        return Turn.Said(if (lead == null) ack else "$lead $ack")
     }
 
     /** [named]: cfg said "the laptop" himself, so he hears it when there is none. */
     private suspend fun start(task: String, named: Boolean): Turn {
-        // On its own Geegee simply answers: no laptop is mentioned unless cfg asked for it.
-        if (!linked()) return if (named) Turn.Lead("The laptop isn't linked yet, so I'll take this one myself.", doNow = task) else Turn.Own(task)
+        if (!linked()) {
+            phone?.takeIf { runCatching { it.ready() }.getOrDefault(false) }?.let { worker ->
+                return startOnPhone(worker, task, lead = if (named) "The laptop isn't linked yet, so I'm doing this one myself." else null)
+            }
+            // On its own Geegee simply answers: no laptop is mentioned unless cfg asked for it.
+            return if (named) Turn.Lead("The laptop isn't linked yet, so I'll take this one myself.", doNow = task) else Turn.Own(task)
+        }
         val view = when (val started = laptop.start(task)) {
             is LaptopJobs.Started.Failed ->
                 return Turn.Lead(
@@ -149,7 +219,7 @@ class DotConductor(
     /** Stops one job from the screen. */
     suspend fun cancel(id: String): String {
         val job = store.get(id)?.takeIf { it.open } ?: return "That one isn't running."
-        val reached = laptop.cancel(id)
+        val reached = if (job.onPhone) true.also { onPhone[id]?.cancel() } else laptop.cancel(id)
         store.update(id) { it.copy(state = DotJob.State.CANCELLED, updatedAt = now(), told = true) }
         return if (reached) "Okay, I stopped ${Conductor.phrase(job.task)}." else "I dropped ${Conductor.phrase(job.task)} here, but I couldn't reach the laptop to stop it there."
     }
@@ -180,7 +250,7 @@ class DotConductor(
     /** "No, just answer it": the job just started is stopped, and that kind of request stays on the phone from now on. */
     private suspend fun takeBack(): Turn {
         val job = store.jobs.value.firstOrNull { it.state == DotJob.State.WORKING && now() - it.startedAt < JUST_STARTED_MS } ?: return Turn.Pass
-        laptop.cancel(job.id)
+        if (job.onPhone) onPhone[job.id]?.cancel() else laptop.cancel(job.id)
         store.update(job.id) { it.copy(state = DotJob.State.CANCELLED, updatedAt = now(), told = true) }
         learned.corrected(job.task, toLaptop = false)
         return Turn.Lead("Okay, I took that back from the laptop.", doNow = job.task)
@@ -189,6 +259,10 @@ class DotConductor(
     /** cfg's verdict on a result: kept with the job and sent to the laptop, which learns from it. */
     suspend fun rate(id: String, good: Boolean): String {
         val job = store.get(id)?.takeIf { !it.open } ?: return "There's no result to rate."
+        if (job.onPhone) {
+            store.update(id) { it.copy(rated = good) }
+            return if (good) "Thanks, noted." else "Got it, noted."
+        }
         val reached = laptop.feedback(job.id, good)
         store.update(id) { it.copy(rated = good) }
         return when {
@@ -205,7 +279,14 @@ class DotConductor(
 
     /** Watches every job that is still out. Called when the app starts. */
     fun resume() {
-        store.jobs.value.filter { it.state == DotJob.State.WORKING }.forEach { watch(it.id) }
+        store.jobs.value.filter { it.state == DotJob.State.WORKING }.forEach { job ->
+            if (!job.onPhone) {
+                watch(job.id)
+            } else if (!onPhone.containsKey(job.id)) {
+                // The phone's own work does not outlive the app: said plainly instead of "working" for ever.
+                finish(job.id) { it.copy(state = DotJob.State.FAILED, error = "the app was closed before I finished", updatedAt = now()) }
+            }
+        }
     }
 
     private fun ended(job: DotJob, view: LaptopJobs.View): DotJob {

@@ -134,6 +134,27 @@ Step 5 needs all four. Step 6 needs step 5 and cfg's yes.
 - **Hands to:** cfg, who tells the main threads the new app's name. Folding the conductor into Geeg
   is a later step for the N30 thread.
 
+## Step 1e: Geegee does things: tools, a worker and a free brain (cfg, Dec 18: "a fully capable assistant")
+
+- **What cfg asked:** open any app from ordinary speech; "play music" in the app he uses (not Spotify);
+  find the best YouTube video and play it; "find me the best budget phone for my phone swarm" researched,
+  explained, the page opened and bought only with his yes; the right model for code; a free alternative
+  to GPT. Written up first in docs/COMMANDS.md section 22.
+- **Built** (branch `geegee/dot-conductor`, switch `agent`, on in Geegee):
+  1. App, music and YouTube from ordinary speech, by rules, with apps found by their real names where
+     the phone shows them under other ones (`app.geeg.agent`).
+  2. Larger jobs on the phone itself when no laptop is linked: search, read, write up with sources and
+     a page to open; "open it" and "buy it" (a yes first; Geegee never pays).
+  3. The free brain (switch `freeBrain`, off): free model services by kind of work, keys in Geegee's
+     menu, one screen that keeps anything personal on the phone.
+- **Done when:** the unit tests, the build and lint pass; on the N30 a spoken "pull up YouTube",
+  "play … ", "look up … on YouTube" and "open my email" do it; with the free brain on, "find me the
+  best …" comes back with a sourced answer and "open it" opens the page.
+- **Needs cfg:** switching the free brain on (house rule 6) and a free key from at least one service,
+  or his yes to the no-account one.
+- **If it fails:** switch `agent` off in Geegee's Settings; everything is as in step 1d.
+- **Not part of it:** driving other apps' screens step by step for a whole task; paying; the farm run.
+
 ## Step 2: Phone fast on its own
 - **Owner:** N30 thread.
 - **Starts from:** when the laptop is away, the phone's first word takes about 55 s in a long chat,

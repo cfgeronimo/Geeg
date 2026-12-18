@@ -34,17 +34,37 @@ class PhoneTools(
 
     private val clock = Clock.systemDefaultZone()
 
+    /** The agent switch as it was at the last request (read from [switches] before each one). */
+    @Volatile private var agentOn = false
+    private val mediaApps = app.geeg.agent.AndroidMediaApps(context)
+    private val musicChoice = app.geeg.agent.PrefsMusicChoice(context)
+    private val apps = AndroidApps(context) { app.geeg.agent.MusicPick.pick(mediaApps.players(), musicChoice.get()) }
+
+    /** The apps on the phone, asked for at most twice a minute (the rule table reads them on every request). */
+    private var appsAt = 0L
+    private var appsList: List<InstalledApp> = emptyList()
+    @Synchronized
+    private fun installedApps(): List<InstalledApp> {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (appsList.isEmpty() || now - appsAt > 30_000) {
+            appsList = runCatching { apps.installed() }.getOrDefault(appsList)
+            appsAt = now
+        }
+        return appsList
+    }
+
     val registry = ToolRegistry(
         Wave1.tools(
             clock = clock,
             // The farm build (worker phones) never sets a real alarm or timer, so nothing rings on a test phone.
             alarms = if (app.geeg.Farm.ON) NoAlarms else AndroidAlarms(context),
-            apps = AndroidApps(context),
+            apps = apps,
             device = AndroidDevice(context),
             media = AndroidMedia(context),
             clipboard = AndroidClipboard(context),
             status = AndroidStatus(context),
             routines = routines,
+            otherAppNames = { name, installed -> if (agentOn) app.geeg.agent.AppNames.resolve(name, installed, apps::defaultFor) else null },
         ) + Wave2.tools(
             clock = clock,
             music = AndroidMusic(context),
@@ -62,20 +82,30 @@ class PhoneTools(
             location = AndroidLocation(context),
             termux = AndroidTermux(context),
             translator = { text, language -> askPlain("Translate into $language. Reply with the translation only.\n\n$text", 160) },
-        ) + Wave4.tools(AndroidScreenControl()),
+        ) + Wave4.tools(AndroidScreenControl()) + listOf(
+            // The agent switch (app.geeg.agent): music in the app cfg uses, YouTube, links.
+            app.geeg.agent.MusicPlay(mediaApps, musicChoice),
+            app.geeg.agent.MusicUse(mediaApps, musicChoice),
+            app.geeg.agent.YouTubePlay(app.geeg.agent.OkPageHttp(), mediaApps),
+            app.geeg.agent.LinkOpen(mediaApps),
+        ),
+        // With the agent on, music goes to the music app and Spotify's own tool steps aside; with it off the agent's tools do not exist.
+        off = { if (agentOn) AGENT_REPLACES else AGENT_TOOLS },
     )
 
     /** The tool log (files/tool_log.tsv). */
     val log = ToolLog(java.io.File(context.filesDir, "tool_log.tsv"))
 
-    val runner = ToolRunner(registry, ToolRules(), ::askModel).also {
+    val runner = ToolRunner(registry, ToolRules(agent = { agentOn }, apps = ::installedApps), ::askModel).also {
         routines.runner = it
         it.onRan = log::add
     }
 
     suspend fun send(conversation: List<ChatMessage>, pick: Provider?): RouteResult {
         val latest = conversation.lastOrNull()?.takeIf { it.role == ChatMessage.Role.USER }?.text
-        if (latest == null || pick != null && pick != Provider.ON_PHONE || !switches.get().phoneTools) {
+        val on = switches.get()
+        agentOn = on.agent
+        if (latest == null || pick != null && pick != Provider.ON_PHONE || !on.phoneTools) {
             return fallback(conversation, pick)
         }
         saveRoutine(latest)?.let { return answer(it) }
@@ -92,9 +122,11 @@ class PhoneTools(
      * off. Only the instant rule table is used, so a call turn never waits on a model-picked tool.
      */
     suspend fun spoken(request: String): String? {
-        if (!switches.get().phoneTools) return null
+        val on = switches.get()
+        agentOn = on.agent
+        if (!on.phoneTools) return null
         saveRoutine(request)?.let { return it }
-        return when (val o = runner.handle(request, useModel = false)) {
+        return when (val o = runner.handle(request, useModel = false).also(::note)) {
             is ToolRunner.Outcome.Ran -> o.result.spoken.also { failed(request, o) }
             is ToolRunner.Outcome.NeedsYes -> o.question
             is ToolRunner.Outcome.Cancelled -> o.spoken
@@ -102,12 +134,25 @@ class PhoneTools(
         }
     }
 
+    /** One line in logcat per spoken request the tools took (tag GeegCall): which tool, and whether it worked. */
+    private fun note(o: ToolRunner.Outcome) {
+        val line = when (o) {
+            is ToolRunner.Outcome.Ran -> "tools: ${o.call.tool} ${if (o.result.ok) "ok" else "failed"}"
+            is ToolRunner.Outcome.NeedsYes -> "tools: ${o.call.tool} asks first"
+            is ToolRunner.Outcome.Cancelled -> "tools: answered without a tool"
+            ToolRunner.Outcome.NotATool -> return
+        }
+        runCatching { android.util.Log.i("GeegCall", line) }
+    }
+
     /**
      * For the conductor's typed thread: like [spoken], only the instant rule table, but with the
      * answer as it is shown on screen. Null when it isn't a tool or the switch is off.
      */
     suspend fun shown(request: String): String? {
-        if (!switches.get().phoneTools) return null
+        val on = switches.get()
+        agentOn = on.agent
+        if (!on.phoneTools) return null
         saveRoutine(request)?.let { return it }
         return when (val o = runner.handle(request, useModel = false)) {
             is ToolRunner.Outcome.Ran -> o.result.screen.also { failed(request, o) }
@@ -158,6 +203,11 @@ class PhoneTools(
             """^(?:save|remember) (?:that|this|these steps|those steps|what you just did) as (?:a |my )?routine (?:called |named )?(.+)$""",
             RegexOption.IGNORE_CASE,
         )
+        /** The agent's own tools; they do not exist while its switch is off. */
+        val AGENT_TOOLS = setOf("music.play", "music.use", "youtube.play", "link.open")
+
+        /** What the agent's tools replace while its switch is on. */
+        val AGENT_REPLACES = setOf("spotify.play")
         const val MODEL_LABEL = "phone tools"
         const val MAX_CALL_TOKENS = 96
         const val PLAIN = "You are a precise helper. Answer briefly. Do not think out loud."

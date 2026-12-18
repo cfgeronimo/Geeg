@@ -16,14 +16,9 @@ class ApiKeyStore(context: Context, private val cipher: SecretCipher = KeystoreC
         context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
 
     @Throws(GeneralSecurityException::class)
-    fun set(provider: Provider, key: ApiKey) {
-        val blob = cipher.encrypt(key.value.toByteArray(Charsets.UTF_8))
-        prefs.edit().putString(provider.name, Base64.getEncoder().encodeToString(blob)).commit()
-    }
+    fun set(provider: Provider, key: ApiKey) = set(provider.name, key)
 
-    fun clear(provider: Provider) {
-        prefs.edit().remove(provider.name).commit()
-    }
+    fun clear(provider: Provider) = clear(provider.name)
 
     fun has(provider: Provider): Boolean = get(provider) != null
 
@@ -31,20 +26,33 @@ class ApiKeyStore(context: Context, private val cipher: SecretCipher = KeystoreC
      * Returns the saved key, or null when there is none. An entry that can no longer be decrypted
      * (damaged, or the Keystore key was lost) is removed and counts as no key.
      */
-    fun get(provider: Provider): ApiKey? {
-        val stored = prefs.getString(provider.name, null) ?: return null
+    fun get(provider: Provider): ApiKey? = get(provider.name)
+
+    /** The same store under a name of the caller's own (the agent's free model services: "FREE_GOOGLE"…). */
+    @Throws(GeneralSecurityException::class)
+    fun set(name: String, key: ApiKey) {
+        val blob = cipher.encrypt(key.value.toByteArray(Charsets.UTF_8))
+        prefs.edit().putString(name, Base64.getEncoder().encodeToString(blob)).commit()
+    }
+
+    fun clear(name: String) {
+        prefs.edit().remove(name).commit()
+    }
+
+    fun get(name: String): ApiKey? {
+        val stored = prefs.getString(name, null) ?: return null
         return try {
             val plaintext = cipher.decrypt(Base64.getDecoder().decode(stored))
             ApiKey(String(plaintext, Charsets.UTF_8))
         } catch (e: GeneralSecurityException) {
-            discard(provider)
+            discard(name)
         } catch (e: IllegalArgumentException) {
-            discard(provider)
+            discard(name)
         }
     }
 
-    private fun discard(provider: Provider): ApiKey? {
-        clear(provider)
+    private fun discard(name: String): ApiKey? {
+        clear(name)
         return null
     }
 

@@ -43,6 +43,16 @@ data class AssistSettings(
     val conductor: Boolean = false,
     /** With the conductor on: start listening as soon as the app opens. */
     val listenOnOpen: Boolean = false,
+    /**
+     * The phone agent (app.geeg.agent): apps, music and videos from ordinary speech, and larger jobs
+     * (research, a task across apps) run on the phone itself with its tools.
+     */
+    val agent: Boolean = false,
+    /**
+     * The agent's larger jobs may ask free model services on the internet (app.geeg.agent.FreeBrain).
+     * Off unless cfg switches it on (house rule 6); nothing personal is sent (house rule 3).
+     */
+    val freeBrain: Boolean = false,
 ) {
     companion object {
         /**
@@ -57,6 +67,7 @@ data class AssistSettings(
             projectsMemory = true,
             conductor = true,
             listenOnOpen = true,
+            agent = true,
         )
     }
 }
@@ -84,6 +95,8 @@ class AssistSettingsStore(
             testAgent = prefs[TEST_AGENT] ?: defaults.testAgent,
             conductor = prefs[CONDUCTOR] ?: defaults.conductor,
             listenOnOpen = prefs[LISTEN_ON_OPEN] ?: defaults.listenOnOpen,
+            agent = prefs[AGENT] ?: defaults.agent,
+            freeBrain = prefs[FREE_BRAIN] ?: defaults.freeBrain,
         )
     }
 
@@ -106,6 +119,8 @@ class AssistSettingsStore(
             it[TEST_AGENT] = value.testAgent
             it[CONDUCTOR] = value.conductor
             it[LISTEN_ON_OPEN] = value.listenOnOpen
+            it[AGENT] = value.agent
+            it[FREE_BRAIN] = value.freeBrain
         }
     }
 
@@ -125,5 +140,7 @@ class AssistSettingsStore(
         val TEST_AGENT = booleanPreferencesKey("assist_test_agent")
         val CONDUCTOR = booleanPreferencesKey("assist_conductor")
         val LISTEN_ON_OPEN = booleanPreferencesKey("assist_listen_on_open")
+        val AGENT = booleanPreferencesKey("assist_agent")
+        val FREE_BRAIN = booleanPreferencesKey("assist_free_brain")
     }
 }

@@ -108,7 +108,47 @@ class AndroidAlarms(private val context: Context) : Alarms {
     }
 }
 
-class AndroidApps(private val context: Context) : Apps {
+class AndroidApps(
+    private val context: Context,
+    /** The app that plays music (the agent's choice), for "open music". */
+    private val music: () -> InstalledApp? = { null },
+) : Apps {
+    /**
+     * The phone's own app for a kind of thing. Android knows its mail app, browser, gallery and so on
+     * by category; the SMS app and the dialer have their own settings.
+     */
+    override fun defaultFor(kind: String): InstalledApp? {
+        val pm = context.packageManager
+        fun of(intent: Intent): String? =
+            // With several apps and no default Android answers with its own chooser: then the first real one.
+            pm.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+                ?.takeIf { it != "android" && !it.contains("resolver", ignoreCase = true) }
+                ?: pm.queryIntentActivities(intent, 0).firstOrNull()?.activityInfo?.packageName
+        fun category(c: String) = of(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, c))
+        val pkg = runCatching {
+            when (kind) {
+                "EMAIL" -> category(Intent.CATEGORY_APP_EMAIL)
+                "BROWSER" -> of(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE))
+                "MUSIC" -> music()?.packageName ?: category(Intent.CATEGORY_APP_MUSIC)
+                "MESSAGES" -> android.provider.Telephony.Sms.getDefaultSmsPackage(context) ?: category(Intent.CATEGORY_APP_MESSAGING)
+                "PHOTOS" -> category(Intent.CATEGORY_APP_GALLERY)
+                "CAMERA" -> of(Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
+                "MAPS" -> category(Intent.CATEGORY_APP_MAPS)
+                "CALCULATOR" -> category(Intent.CATEGORY_APP_CALCULATOR)
+                "CALENDAR" -> category(Intent.CATEGORY_APP_CALENDAR)
+                "CONTACTS" -> category(Intent.CATEGORY_APP_CONTACTS)
+                "FILES" -> category(Intent.CATEGORY_APP_FILES)
+                "CLOCK" -> of(Intent(AlarmClock.ACTION_SHOW_ALARMS))
+                "PHONE" -> context.getSystemService(android.telecom.TelecomManager::class.java)?.defaultDialerPackage
+                "SETTINGS" -> of(Intent(Settings.ACTION_SETTINGS))
+                "APP_STORE" -> of(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=${context.packageName}")))
+                else -> null
+            }
+        }.getOrNull() ?: return null
+        return installed().firstOrNull { it.packageName == pkg }
+            ?: runCatching { InstalledApp(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString(), pkg) }.getOrNull()
+    }
+
     override fun installed(): List<InstalledApp> {
         val pm = context.packageManager
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)

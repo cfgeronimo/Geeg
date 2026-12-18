@@ -20,10 +20,12 @@ object Wave1 {
         clipboard: Clipboard,
         status: PhoneStatus,
         routines: Routines,
+        /** Other names an app may be asked for by (the agent switch); see [AppOpen]. */
+        otherAppNames: ((String, List<InstalledApp>) -> NamedApp?)? = null,
     ): List<Tool> = listOf(
         TimeNow(clock), DaysUntil(clock), DateMath(clock), TextCount, CalcEval, CalcConvert,
         TimerSet(alarms), AlarmSet(alarms), AlarmShow(alarms),
-        AppOpen(apps), AppClose(apps),
+        AppOpen(apps, otherAppNames), AppClose(apps),
         DeviceToggle(device), DeviceLevel(device),
         MediaKey(media), MediaNowPlaying(media),
         ClipboardRead(clipboard), ClipboardWrite(clipboard),
@@ -246,7 +248,14 @@ object AppMatcher {
     }
 }
 
-class AppOpen(private val apps: Apps) : Tool {
+class AppOpen(
+    private val apps: Apps,
+    /**
+     * Other names an app may be asked for by, tried when no app is shown under exactly that name:
+     * what it is for ("email") and its real name where the phone shows another ("youtube" for "yt").
+     */
+    private val otherNames: ((String, List<InstalledApp>) -> NamedApp?)? = null,
+) : Tool {
     override val name = "app.open"
     override val group = ToolGroup.PHONE
     override val description = "Opens an app on the phone by its name."
@@ -254,7 +263,13 @@ class AppOpen(private val apps: Apps) : Tool {
 
     override suspend fun run(args: Map<String, String>): ToolResult {
         val name = args.getValue("name")
-        val found = AppMatcher.find(name, apps.installed())
+        val installed = apps.installed()
+        if (installed.none { AppMatcher.norm(it.label) == AppMatcher.norm(name) }) {
+            otherNames?.invoke(name, installed)?.let { found ->
+                return if (apps.launch(found.app.packageName)) ToolResult.done("Opening ${found.say}.") else ToolResult.failed("${found.say} wouldn't open.")
+            }
+        }
+        val found = AppMatcher.find(name, installed)
         return when {
             found.isEmpty() -> ToolResult.failed("I can't find an app called $name.")
             found.size > 1 && found.map { it.label.lowercase() }.distinct().size > 1 ->

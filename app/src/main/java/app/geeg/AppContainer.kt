@@ -419,6 +419,53 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     /** The conversation the chat and the voice call share, on the phone only. */
     val conversation = app.geeg.conversation.ConversationStore(java.io.File(appContext.filesDir, "conversation.jsonl"))
 
+    // ---------- the agent (app.geeg.agent): a free brain, the web, and larger jobs done on the phone ----------
+
+    /** The free brain's switch and keys, for its page in Geegee's menu. */
+    val brainSetup by lazy { app.geeg.agent.BrainSetup(apiKeyStore, assistSettings, appContext) }
+
+    private val agentMedia by lazy { app.geeg.agent.AndroidMediaApps(appContext) }
+
+    /** People cfg knows, for the screen that keeps personal things on the phone: his contacts and the people in memory. */
+    private var peopleAt = 0L
+    private var people: Set<String> = emptySet()
+    @Synchronized
+    private fun peopleNames(): Set<String> {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (peopleAt == 0L || now - peopleAt > 5 * 60_000) {
+            val contacts = runCatching { app.geeg.tools.AndroidPhone(appContext).contacts().map { it.name } }.getOrDefault(emptyList())
+            val remembered = runCatching { memory.list(app.geeg.mind.MemoryCategory.PERSON, limit = 200).map { it.text.substringBefore(':').substringBefore(" is ").trim() } }.getOrDefault(emptyList())
+            people = (contacts + remembered).map { it.trim() }.filter { it.length in 3..40 }.toSet()
+            peopleAt = now
+        }
+        return people
+    }
+
+    private val privateScreen by lazy { app.geeg.agent.Private(names = ::peopleNames) }
+
+    /** Free model services, asked for larger jobs while "Free cloud brain" is on. */
+    val freeBrain by lazy {
+        app.geeg.agent.FreeBrain(
+            key = { brainSetup.key(it) },
+            http = app.geeg.agent.OkBrainHttp(),
+            on = { brainSetup.on() },
+            keyless = { brainSetup.keyless() },
+            private = privateScreen,
+        )
+    }
+
+    private val phoneWork by lazy {
+        app.geeg.agent.ResearchWork(
+            freeBrain,
+            app.geeg.agent.Researcher(
+                brain = freeBrain,
+                web = app.geeg.agent.AndroidWeb(app.geeg.agent.OkPageHttp()),
+                recall = { task -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { memory.search(task, limit = 4).map { it.text } } },
+                private = privateScreen,
+            ),
+        )
+    }
+
     /** The laptop's jobs as the phone remembers them (the conductor, app.geeg.dot). */
     val dotJobs = app.geeg.dot.DotJobStore(File(appContext.filesDir, "dot_jobs.json"))
 
@@ -441,6 +488,12 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         scope = dotScope,
         linked = { laptopLinked },
         learned = dotLearned,
+        // The agent switch: with no laptop linked, larger jobs are done on the phone itself (app.geeg.agent).
+        phone = object : app.geeg.dot.PhoneWork {
+            override suspend fun ready(): Boolean = assistSettings.get().agent && phoneWork.ready()
+            override suspend fun run(task: String, progress: (String) -> Unit) = phoneWork.run(task, progress)
+        },
+        open = { url -> agentMedia.view(url, null) },
     )
 
     /** True while the conductor switch is on: the app opens on the conductor's screen. */

@@ -4,7 +4,12 @@ package app.geeg.tools
  * The fast rule table: common requests become a tool call with no model run (instant, and right
  * every time). Anything it doesn't recognise goes to the model with one group's tools.
  */
-class ToolRules {
+class ToolRules(
+    /** True while the agent switch is on (ordinary speech for apps, music and videos; app.geeg.agent). */
+    private val agent: () -> Boolean = { false },
+    /** The apps on the phone, for a request that names one. */
+    private val apps: () -> List<InstalledApp> = { emptyList() },
+) {
 
     private data class Rule(val pattern: Regex, val build: (MatchResult) -> ToolCall?)
 
@@ -59,6 +64,15 @@ class ToolRules {
         },
         // Apps (a file named in the request is opened as a file, not an app)
         rule("""^open (the |my )?(file|document) (called |named )?(.+)$""") { ToolCall("file.open", mapOf("name" to it.groupValues[4])) },
+        // The agent switch: an app asked for in ordinary speech ("pull up YouTube", "let me see my photos", "music").
+        rule("""^.+$""") {
+            if (!agent()) return@rule null
+            when (val wanted = app.geeg.agent.AppAsk.find(it.value, apps())) {
+                is app.geeg.agent.Wanted.App -> ToolCall("app.open", mapOf("name" to wanted.name))
+                is app.geeg.agent.Wanted.Kind -> ToolCall("app.open", mapOf("name" to wanted.kind.words.first()))
+                null -> null
+            }
+        },
         rule("""^(open|launch|start) (the )?(.+?)( app)?$""") { ToolCall("app.open", mapOf("name" to it.groupValues[3])) },
         rule("""^(close|kill|force stop) (the )?(.+?)( app)?$""") { ToolCall("app.close", mapOf("name" to it.groupValues[3])) },
         // Device
@@ -105,9 +119,18 @@ class ToolRules {
         rule("""^(how much |what('?s| is) (my |the )?)?(storage|space)( left| free)?\??$""") { ToolCall("status.get", mapOf("what" to "storage")) },
         rule("""^(am i |is the phone )?(online|connected)\??$""") { ToolCall("status.get", mapOf("what" to "network")) },
         // Wave 2: music, info, people, memory
+        // The agent switch: a video goes to YouTube, music to the music app cfg uses (not Spotify).
+        rule("""^.+$""") {
+            if (!agent()) return@rule null
+            app.geeg.agent.YouTubeAsk.query(it.value)?.let { q -> return@rule ToolCall("youtube.play", mapOf("query" to q)) }
+            USE_FOR_MUSIC.matchEntire(it.value)?.let { m -> return@rule ToolCall("music.use", mapOf("player" to m.groupValues[1].trim())) }
+            app.geeg.agent.MusicAsk.parse(it.value)?.let { ask ->
+                ToolCall("music.play", listOfNotNull(ask.query?.let { q -> "query" to q }, ask.player?.let { p -> "player" to p }).toMap())
+            }
+        },
         // "play a movie" / "play the show X" is the media server's job, not Spotify's (unless cfg says "on spotify").
         rule("""^play (.+?)( on spotify)?$""") {
-            if (it.groupValues[2].isBlank() && VIDEO.containsMatchIn(it.groupValues[1])) null
+            if (agent() || it.groupValues[2].isBlank() && VIDEO.containsMatchIn(it.groupValues[1])) null
             else ToolCall("spotify.play", mapOf("query" to it.groupValues[1]))
         },
         rule("""^(search( the web)?( for)?|look up|google) (.+)$""") { ToolCall("web.search", mapOf("query" to it.groupValues[4])) },
@@ -193,8 +216,10 @@ class ToolRules {
 
     companion object {
         private val VIDEO = Regex("""^(?:a |an |the |some |my )?(?:random |next )?(?:movie|film|show|episode|tv show|series|video)\b|\bon (?:the )?(?:tv|apple tv|jellyfin)$""", RegexOption.IGNORE_CASE)
-        private val lead = Regex("""^(hey |ok |okay |yo )?(geeg[,.!]?\s*)?(please |can you |could you |would you )*""", RegexOption.IGNORE_CASE)
-        private val tail = Regex("""[\s,]*(geeg)?[\s,]*(please|pls|plz|for me|thanks|thank you|real quick|lol)?[\s,]*(geeg)?[\s.!]*$""", RegexOption.IGNORE_CASE)
+        // "geegee" before "geeg": the Geegee build is spoken to by that name (it used to leave "ee, what time is it").
+        private val lead = Regex("""^(hey |ok |okay |yo )?((?:geegee|geeg)[,.!]?\s*)?(please |can you |could you |would you )*""", RegexOption.IGNORE_CASE)
+        private val tail = Regex("""[\s,]*(geegee|geeg)?[\s,]*(please|pls|plz|for me|thanks|thank you|real quick|lol)?[\s,]*(geegee|geeg)?[\s.!]*$""", RegexOption.IGNORE_CASE)
+        private val USE_FOR_MUSIC = Regex("""^(?:use|set) (.+?) (?:for|as) (?:my |the )?music(?: app| player)?$""", RegexOption.IGNORE_CASE)
 
         private val politeTail = Regex("""[\s,]*(please|pls|plz|for me|thanks|thank you|real quick|lol)?[\s.!]*$""", RegexOption.IGNORE_CASE)
         private val spaces = Regex("""\s+""")

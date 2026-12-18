@@ -19,11 +19,17 @@ object NoAlarms : Alarms {
 
 data class InstalledApp(val label: String, val packageName: String)
 
+/** An app found by a name other than the one the phone shows; [say] is the name to say back. */
+data class NamedApp(val app: InstalledApp, val say: String)
+
 interface Apps {
     fun installed(): List<InstalledApp>
     fun launch(packageName: String): Boolean
     /** Force-stops an app (root). False when root isn't available. */
     fun forceStop(packageName: String): Boolean
+
+    /** The phone's app for a kind of thing ("EMAIL", "BROWSER", "MUSIC"…, see app.geeg.agent.AppKind), or null. */
+    fun defaultFor(kind: String): InstalledApp? = null
 }
 
 interface Device {

@@ -7,7 +7,11 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /** All tools, the prompt and grammar for one group, and the checks on a model's call. */
-class ToolRegistry(tools: List<Tool>) {
+class ToolRegistry(
+    tools: List<Tool>,
+    /** Names of tools that are switched off right now: never shown to the model, never run. */
+    private val off: () -> Set<String> = { emptySet() },
+) {
 
     val all: Map<String, Tool> = tools.associateBy { it.name }
 
@@ -15,9 +19,9 @@ class ToolRegistry(tools: List<Tool>) {
         require(all.size == tools.size) { "Two tools share a name" }
     }
 
-    operator fun get(name: String): Tool? = all[name]
+    operator fun get(name: String): Tool? = all[name]?.takeIf { name !in off() }
 
-    fun inGroup(group: ToolGroup): List<Tool> = all.values.filter { it.group == group }
+    fun inGroup(group: ToolGroup): List<Tool> = off().let { hidden -> all.values.filter { it.group == group && it.name !in hidden } }
 
     /** The tool list shown to the model for one group. */
     fun promptFor(group: ToolGroup): String = buildString {
@@ -72,7 +76,7 @@ class ToolRegistry(tools: List<Tool>) {
 
     /** Keeps only known params with acceptable values; null if the tool is unknown or a required one is missing. */
     fun check(call: ToolCall): ToolCall? {
-        val tool = all[call.tool] ?: return null
+        val tool = get(call.tool) ?: return null
         val clean = LinkedHashMap<String, String>()
         for (p in tool.params) {
             val v = p.accept(call.args[p.name])

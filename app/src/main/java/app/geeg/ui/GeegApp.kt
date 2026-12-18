@@ -54,7 +54,12 @@ fun GeegApp(
     /** Links Geeg puts in its answers: geeg://memory, geeg://projects, geeg://project/<id>, geeg://file/<id>/<name>. */
     val openLink: (String) -> Unit = { link ->
         val parts = link.removePrefix("geeg://").split('/')
-        when (parts.firstOrNull()) {
+        // A web page (a result's page, a key page): the phone's browser.
+        if (link.startsWith("https://") || link.startsWith("http://")) {
+            runCatching {
+                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        } else when (parts.firstOrNull()) {
             "memory" -> if (memoryViewModelFactory != null) screen = Screen.MEMORY
             "testagent" -> if (testAgentViewModelFactory != null) screen = Screen.TEST_AGENT
             "projects" -> if (projectsViewModelFactory != null) { projectId = null; screen = Screen.PROJECTS }

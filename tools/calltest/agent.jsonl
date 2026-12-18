@@ -1,0 +1,9 @@
+{"id":"A1-01","level":1,"text":"Pull up YouTube for me.","expect":["opening youtube"]}
+{"id":"A1-02","level":1,"text":"Take me to settings.","expect":["opening settings"]}
+{"id":"A1-03","level":1,"text":"Play Hey Jude by the Beatles.","expect":["playing","metrolist"]}
+{"id":"A1-04","level":1,"text":"Look up how to change a flat tire on YouTube.","expect":["playing","youtube"]}
+{"id":"A1-05","level":1,"text":"Open my email.","expect":["opening gmail"]}
+{"id":"A1-06","level":1,"text":"What is the capital of France?","expect":["paris"]}
+{"id":"A2-01","level":2,"text":"Take me to settings.","expect":["opening settings"]}
+{"id":"A2-02","level":2,"text":"Pull up YouTube for me.","expect":["opening youtube"]}
+{"id":"A2-03","level":2,"text":"Open YouTube.","expect":["opening youtube"]}

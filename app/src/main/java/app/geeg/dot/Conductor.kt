@@ -23,6 +23,12 @@ object Conductor {
         val justTold: Boolean = false,
         /** A job was held for cfg's yes in the last minute. */
         val waiting: Boolean = false,
+        /** The phone can do larger jobs itself right now ([PhoneWork]): finding and shopping are jobs too. */
+        val worker: Boolean = false,
+        /** A result from the last hour points to a page that can be opened or bought from. */
+        val link: Boolean = false,
+        /** Geegee asked "go ahead?" about buying in the last minute. */
+        val buying: Boolean = false,
     )
 
     sealed interface Intent {
@@ -47,6 +53,12 @@ object Conductor {
         /** A plain yes or no to the job that is waiting for one. */
         data object Yes : Intent
         data object No : Intent
+
+        /** "Open it", "show me the page": the page the last result points to. */
+        data object OpenLink : Intent
+
+        /** "Buy it", "order it for me": the same page, after a yes. */
+        data object Buy : Intent
 
         /** Work for the laptop; [task] is cfg's request without the lead-in. [named]: cfg said "the laptop" himself. */
         data class Delegate(val task: String, val named: Boolean = false) : Intent
@@ -184,6 +196,33 @@ object Conductor {
         """^(?:create|make|write|generate|compose|prepare|produce|give me|get me)\b(?: (?:me|us|up))?(?: (?:a|an|the|some|my|our))? (?:[\w'-]+ ){0,3}?(?:$DELIVERABLE)\b""",
     )
 
+    private const val IT = "(?:it|that|this|that one|this one|one|the (?:link|page|site|website|listing|product|store|phone|one)|that (?:link|page|site|website|listing|one))"
+    private val OPEN_LINK = listOf(
+        rx("""^(?:open|show|show me|pull up|bring up|go to|take me to|load|launch)(?: up)? $IT(?: up)?(?: for me)?$"""),
+        rx("""^(?:pull|bring|open) (?:it|that) up(?: for me)?$"""),
+        rx("""^(?:show me|take me there|let me see(?: it)?|let'?s see(?: it)?)$"""),
+        // "go to that link": the polite-words pass takes a leading "go" for "go ahead".
+        rx("""^(?:go )?to $IT(?: for me)?$"""),
+    )
+    private val BUY = listOf(
+        rx("""^(?:buy|order|purchase|get) $IT(?: for me| now| then)*$"""),
+        rx("""^add $IT to (?:my |the )?(?:cart|basket)$"""),
+    )
+
+    private const val QUALITY = "(?:best|top|cheapest|cheap|fastest|good|great|right|decent|affordable|budget|reliable|well[- ]reviewed|under \\$?\\d+)"
+    private val FIND = rx("""^(?:find|get|pick|choose)(?: me| us)? .*\b$QUALITY\b""")
+    private val LOOK_FOR = rx("""^(?:look for|search for|shop for|hunt for|track down|recommend|suggest)\b""")
+    private val BEST_QUESTION = rx("""^(?:what(?:'s| is| are)|which(?: is| are)?|who(?:'s| is)?) (?:the )?(?:best|top|cheapest|fastest|newest|latest|most \w+)\b""")
+    private const val FIND_WORDS = 4
+
+    /** "Find me the best …", "look for …", and "what's the best … right now": work for the web, not the model's memory. */
+    private fun asksToFind(request: String): Boolean = when {
+        words(request) < FIND_WORDS -> false
+        FIND.containsMatchIn(request) || LOOK_FOR.containsMatchIn(request) -> true
+        BEST_QUESTION.containsMatchIn(request) -> app.geeg.assist.SearchGate.decide(request).decision == app.geeg.assist.SearchGate.Decision.WEB
+        else -> false
+    }
+
     /** [said] without surrounding space, quotes and closing punctuation. */
     private fun normalize(said: String): String = said.trim().trim('"', '\'', '“', '”').trim().trimEnd('.', '!', '?', '…', ',', ' ')
 
@@ -209,7 +248,7 @@ object Conductor {
         if (request.isEmpty()) return Intent.Chat
 
         // A yes or no only counts as the whole answer; anything longer is talk.
-        if (scene.waiting) {
+        if (scene.waiting || scene.buying) {
             if (YES.matches(text)) return Intent.Yes
             if (NO.matches(text)) return Intent.No
         }
@@ -226,8 +265,14 @@ object Conductor {
             if (GOOD.match(request)) return Intent.Feedback(good = true)
             if (BAD.match(request)) return Intent.Feedback(good = false)
         }
+        if (scene.link) {
+            if (BUY.match(request)) return Intent.Buy
+            if (OPEN_LINK.match(request)) return Intent.OpenLink
+        }
 
         if (PHONE_THING.containsMatchIn(request)) return Intent.Chat
+        // With a worker on the phone, finding and shopping are jobs, and so is a question only today's web can answer.
+        if (scene.worker && asksToFind(request)) return if (learned(request) == false) Intent.Chat else Intent.Delegate(request)
         val first = request.substringBefore(' ').lowercase()
         if (first in QUESTION_WORDS) return Intent.Chat
         if (words(request) < 3) return Intent.Chat
@@ -332,14 +377,20 @@ object Conductor {
         DotJob.State.DONE -> {
             val head = "Done: ${phrase(job)}."
             val all = speakable(withoutHeading(job.text.orEmpty()))
+            val short = job.spoken?.let(::speakable).orEmpty()
             when {
+                // The worker's own short version, when it gave one.
+                short.isNotEmpty() -> "$head $short" + if (all.length > short.length) " The rest is on screen." else ""
                 all.isEmpty() -> "$head It came back empty."
                 all.length <= SAY_WHOLE_CHARS -> "$head $all"
                 else -> "$head ${firstSentences(all, SAY_FIRST_CHARS)} The rest is on screen."
             }
         }
         DotJob.State.FAILED ->
-            "That didn't work: ${phrase(job)}." + (job.error?.trim()?.trimEnd('.')?.takeIf { it.isNotEmpty() }?.let { " The laptop said: $it." } ?: "")
+            "That didn't work: ${phrase(job)}." + (
+                job.error?.trim()?.trimEnd('.')?.takeIf { it.isNotEmpty() }
+                    ?.let { if (job.onPhone) " ${it.replaceFirstChar(Char::uppercase)}." else " The laptop said: $it." } ?: ""
+                )
         DotJob.State.CANCELLED -> "I dropped ${phrase(job)}."
         DotJob.State.WORKING -> "It's not back yet: ${phrase(job)}."
         DotJob.State.WAITING_FOR_YES -> "It's waiting for your yes: ${phrase(job)}."

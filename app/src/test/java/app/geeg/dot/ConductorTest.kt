@@ -84,6 +84,37 @@ class ConductorTest {
     }
 
     @Test
+    fun withAWorkerOnThePhoneFindingAndShoppingAreJobsToo() {
+        val phone = Scene(worker = true)
+        assertEquals(Intent.Delegate("find me the best budget phone for my phone swarm"), Conductor.intent("find me the best budget phone for my phone swarm.", phone))
+        assertEquals(Intent.Delegate("look for a cheap standing desk under 300 dollars"), Conductor.intent("can you look for a cheap standing desk under 300 dollars", phone))
+        assertEquals(Intent.Delegate("recommend a good mechanical keyboard for coding"), Conductor.intent("recommend a good mechanical keyboard for coding", phone))
+        // A question that needs today's facts is looked up as well; one the model knows is not.
+        assertEquals(Intent.Delegate("what's the best budget phone right now"), Conductor.intent("what's the best budget phone right now", phone))
+        assertEquals(Intent.Chat, Conductor.intent("what's the best way to boil an egg", phone))
+        // Without the worker these stay with the model, as before.
+        assertEquals(Intent.Chat, Conductor.intent("Find me the best budget phone for my phone swarm"))
+        // Short finds and the phone's own things are not jobs.
+        assertEquals(Intent.Chat, Conductor.intent("find my keys", phone))
+        assertEquals(Intent.Chat, Conductor.intent("find me a video about cats", phone))
+    }
+
+    @Test
+    fun afterAResultWithALinkItCanBeOpenedOrBought() {
+        val linked = Scene(recent = true, link = true)
+        listOf("open it", "open the link", "open that page", "pull it up", "pull up that link for me", "show me", "show me the page", "take me there", "go to that link")
+            .forEach { assertEquals(it, Intent.OpenLink, Conductor.intent(it, linked)) }
+        listOf("buy it", "buy it for me", "order it", "purchase that one", "go ahead and buy it", "get it for me", "add it to my cart")
+            .forEach { assertEquals(it, Intent.Buy, Conductor.intent(it, linked)) }
+        // With nothing to point at, the same words are ordinary talk.
+        assertEquals(Intent.Chat, Conductor.intent("open it", Scene(recent = true)))
+        assertEquals(Intent.Chat, Conductor.intent("buy it"))
+        // A yes or no answers the question about buying.
+        assertEquals(Intent.Yes, Conductor.intent("yes", Scene(buying = true)))
+        assertEquals(Intent.No, Conductor.intent("no", Scene(buying = true)))
+    }
+
+    @Test
     fun aTaskVerbAtTheStartIsHandedOffAndPoliteWordsAreDropped() {
         assertEquals(Intent.Delegate("Research the best e-bikes under 2000 dollars"), Conductor.intent("Research the best e-bikes under 2000 dollars"))
         assertEquals(Intent.Delegate("look into why my Wi-Fi keeps dropping"), Conductor.intent("can you look into why my Wi-Fi keeps dropping?"))

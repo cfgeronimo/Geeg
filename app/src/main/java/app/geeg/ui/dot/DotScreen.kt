@@ -99,7 +99,7 @@ import kotlinx.coroutines.delay
 /** A question on the screen that wants a yes or no: a laptop job held for one ([jobId]), or one of the phone's tools. */
 data class DotAsk(val title: String, val detail: String, val jobId: String?)
 
-private enum class Page { THREAD, MENU, ACTIVITY, JOB }
+private enum class Page { THREAD, MENU, ACTIVITY, JOB, BRAIN }
 
 /**
  * The conductor's screen (docs/COMMANDS.md section 21): one thread with Geegee, which cfg talks or
@@ -175,7 +175,13 @@ fun DotRoute(
 
     var page by rememberSaveable { mutableStateOf(Page.THREAD) }
     var jobId by rememberSaveable { mutableStateOf<String?>(null) }
-    BackHandler(enabled = page != Page.THREAD) { page = if (page == Page.JOB) Page.ACTIVITY else Page.THREAD }
+    BackHandler(enabled = page != Page.THREAD) {
+        page = when (page) {
+            Page.JOB -> Page.ACTIVITY
+            Page.BRAIN -> Page.MENU
+            else -> Page.THREAD
+        }
+    }
 
     DotTheme(accent) {
         when (page) {
@@ -219,7 +225,19 @@ fun DotRoute(
                 onKokoro = call::useKokoro,
                 soniqo = callState.soniqo,
                 onSoniqo = call::useSoniqo,
+                onBrain = { dot.loadBrain(); page = Page.BRAIN },
             )
+            Page.BRAIN -> {
+                val brain by dot.brain.collectAsStateWithLifecycle()
+                DotBrain(
+                    state = brain,
+                    onBack = { page = Page.MENU },
+                    onSwitch = dot::brainOn,
+                    onKeyless = dot::brainKeyless,
+                    onKey = dot::brainKey,
+                    onOpenLink = onOpenLink,
+                )
+            }
             Page.ACTIVITY -> DotActivityList(
                 jobs = jobs,
                 accent = accent,
@@ -549,14 +567,14 @@ private fun TheirsRow(
         TheirsBubble(row.text, onOpenLink)
         row.job?.let { job ->
             LaunchedEffect(job.id) { if (!job.told) onSeen(job.id) }
-            ResultCard(job, accent, onRate = { good -> onRate(job.id, good) }, onOpen = { onOpenJob(job.id) })
+            ResultCard(job, accent, onRate = { good -> onRate(job.id, good) }, onOpen = { onOpenJob(job.id) }, onOpenLink = onOpenLink)
         }
     }
 }
 
 /** The whole result of a laptop job, under the line that announced it: eight lines, and the rest on a tap. */
 @Composable
-private fun ResultCard(job: DotJob, accent: Color, onRate: (Boolean) -> Unit, onOpen: () -> Unit) {
+private fun ResultCard(job: DotJob, accent: Color, onRate: (Boolean) -> Unit, onOpen: () -> Unit, onOpenLink: (String) -> Unit = {}) {
     val shape = RoundedCornerShape(20.dp)
     Column(
         Modifier
@@ -569,11 +587,20 @@ private fun ResultCard(job: DotJob, accent: Color, onRate: (Boolean) -> Unit, on
     ) {
         Text(job.title, color = DotColors.Text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
         Spacer(Modifier.height(6.dp))
-        val body = job.text ?: job.error?.let { "The laptop said: $it" } ?: "Nothing came back."
+        val body = job.text ?: job.error?.let { if (job.onPhone) it.replaceFirstChar(Char::uppercase) else "The laptop said: $it" } ?: "Nothing came back."
         Text(richText(body), color = DotColors.Muted, style = BubbleText.copy(fontSize = 15.sp), maxLines = 8, overflow = TextOverflow.Ellipsis)
+        job.by?.takeIf { it.isNotBlank() }?.let {
+            Spacer(Modifier.height(6.dp))
+            Text("Written by $it", color = DotColors.Muted, fontSize = 12.sp)
+        }
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Chip("Open", accent, onOpen)
+            // The page the result points to (the thing it picked): one tap, the same as saying "open it".
+            job.link?.takeIf { it.startsWith("http") }?.let { link ->
+                Spacer(Modifier.width(8.dp))
+                Chip("Go to the page", accent, { onOpenLink(link) })
+            }
             Spacer(Modifier.weight(1f))
             if (job.state == DotJob.State.DONE) Thumbs(job.rated, onRate)
         }

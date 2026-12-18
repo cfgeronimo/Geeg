@@ -34,7 +34,27 @@ class DotViewModel(
     private val prefs: SharedPreferences? = null,
     /** True while a laptop is linked for hand-offs; on its own Geegee says nothing about one. */
     val laptop: () -> Boolean = { false },
+    /** The free brain's switch and keys (its page in the menu); null where there is none. */
+    private val brainSetup: app.geeg.agent.BrainSetup? = null,
 ) : ViewModel() {
+
+    private val _brain = MutableStateFlow(app.geeg.agent.BrainSetup.State())
+
+    /** The free brain's switch, and which services have a key. The keys themselves are never shown. */
+    val brain: StateFlow<app.geeg.agent.BrainSetup.State> = _brain.asStateFlow()
+
+    fun loadBrain() = brainChange { }
+    fun brainOn(on: Boolean) = brainChange { it.setOn(on) }
+    fun brainKeyless(on: Boolean) = brainChange { it.setKeyless(on) }
+    fun brainKey(provider: app.geeg.agent.FreeProvider, key: String) = brainChange { it.saveKey(provider, key) }
+
+    private fun brainChange(change: suspend (app.geeg.agent.BrainSetup) -> Unit) {
+        val setup = brainSetup ?: return
+        viewModelScope.launch {
+            runCatching { change(setup) }
+            runCatching { _brain.value = setup.state() }
+        }
+    }
 
     private val _accent = MutableStateFlow(prefs?.getInt(ACCENT, 0) ?: 0)
 
@@ -87,6 +107,7 @@ class DotViewModel(
                     toolAsks = { container.phoneTools.runner.waitingForYes },
                     prefs = container.appContext.getSharedPreferences("geegee_dot", Context.MODE_PRIVATE),
                     laptop = { container.laptopLinked },
+                    brainSetup = container.brainSetup,
                 )
             }
         }

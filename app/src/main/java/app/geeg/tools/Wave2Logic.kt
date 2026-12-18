@@ -15,12 +15,24 @@ import java.net.URLEncoder
 object WebSearch {
     data class Hit(val title: String, val url: String, val snippet: String)
 
-    fun url(query: String) = "https://html.duckduckgo.com/html/?q=" + URLEncoder.encode(query, "UTF-8")
+    /**
+     * DuckDuckGo's "lite" page. Its "html" page answers a program with a bot check since Dec 2026
+     * (HTTP 202 and no results), which left every search empty.
+     */
+    fun url(query: String) = "https://lite.duckduckgo.com/lite/?q=" + URLEncoder.encode(query, "UTF-8")
 
+    // The "html" page's layout, still read in case it is what comes back.
     private val link = Regex("""<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>""", RegexOption.DOT_MATCHES_ALL)
     private val snippet = Regex("""class="result__snippet"[^>]*>(.*?)</a>""", RegexOption.DOT_MATCHES_ALL)
 
-    fun parse(html: String, limit: Int = 3): List<Hit> {
+    // The "lite" page: <a href="…" class='result-link'>title</a>, then <td class='result-snippet'>…</td>.
+    private val liteLink = Regex("""<a[^>]+href="([^"]+)"[^>]*class=['"]result-link['"][^>]*>(.*?)</a>""", RegexOption.DOT_MATCHES_ALL)
+    private val liteSnippet = Regex("""class=['"]result-snippet['"][^>]*>(.*?)</td>""", RegexOption.DOT_MATCHES_ALL)
+
+    fun parse(html: String, limit: Int = 3): List<Hit> =
+        hits(html, link, snippet, limit).ifEmpty { hits(html, liteLink, liteSnippet, limit) }
+
+    private fun hits(html: String, link: Regex, snippet: Regex, limit: Int): List<Hit> {
         val links = link.findAll(html).toList()
         return links.mapIndexedNotNull { i, m ->
             val url = realUrl(unescape(m.groupValues[1])) ?: return@mapIndexedNotNull null
@@ -33,7 +45,8 @@ object WebSearch {
 
     /** DuckDuckGo wraps links as //duckduckgo.com/l/?uddg=<real url>. */
     private fun realUrl(href: String): String? {
-        val u = Regex("""[?&]uddg=([^&]+)""").find(href)?.groupValues?.get(1)?.let { URLDecoder.decode(it, "UTF-8") } ?: href
+        val u = Regex("""[?&]uddg=([^&]+)""").find(href)?.groupValues?.get(1)?.let { URLDecoder.decode(it, "UTF-8") }
+            ?: href.let { if (it.startsWith("//")) "https:$it" else it }
         return u.takeIf { it.startsWith("https://") || it.startsWith("http://") }
     }
 
