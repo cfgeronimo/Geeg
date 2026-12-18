@@ -6,5 +6,15 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[dependencies]
+geeg-protocol = { path = "../protocol" }
+geeg-orchestrator = { path = "../orchestrator" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+getrandom = { workspace = true }
+p256 = { workspace = true }
+uuid = { workspace = true }
+
 [lints]
 workspace = true

@@ -6,5 +6,29 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[dependencies]
+geeg-protocol = { path = "../protocol" }
+geeg-orchestrator = { path = "../orchestrator" }
+geeg-core = { path = "../core" }
+geeg-device-registry = { path = "../device_registry" }
+geeg-secrets = { path = "../secrets" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+sha2 = { workspace = true }
+base64 = { workspace = true }
+getrandom = { workspace = true }
+tokio = { workspace = true }
+rustls = { workspace = true }
+tokio-rustls = { workspace = true }
+axum = { workspace = true }
+hyper-util = { workspace = true }
+rcgen = { workspace = true }
+futures-util = { workspace = true }
+
+[dev-dependencies]
+tokio-tungstenite = { workspace = true }
+p256 = { workspace = true }
+
 [lints]
 workspace = true
