@@ -1591,11 +1591,14 @@ version = "0.1.0"
 name = "geeg-core"
 version = "0.1.0"
 dependencies = [
+ "geeg-device-registry",
  "geeg-orchestrator",
  "geeg-protocol",
  "geeg-secrets",
  "geeg-storage",
  "geeg-telemetry",
+ "getrandom 0.4.4",
+ "p256",
  "rusqlite",
  "serde",
  "serde_json",

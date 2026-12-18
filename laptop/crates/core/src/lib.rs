@@ -8,9 +8,14 @@
 
 mod engine;
 mod fake;
+mod links;
 mod runtime;
 mod view;
 
 pub use engine::{Created, Engine, Options, Paths};
-pub use runtime::{Runtime, Sink};
-pub use view::{CoreError, ErrorView, LateResultView, LogEntry, NewTask, TaskView};
+pub use links::{LinkId, Opened, Outgoing, Push, Reply};
+pub use runtime::{LinkSink, Runtime, Sink};
+pub use view::{
+    CoreError, DeviceView, ErrorView, LateResultView, LogEntry, NewTask, PairingStage, PairingView,
+    TaskView,
+};

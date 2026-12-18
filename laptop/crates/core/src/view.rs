@@ -2,9 +2,10 @@
 
 use std::fmt;
 
-use geeg_orchestrator::{Outcome, Task};
+use geeg_orchestrator::{Outcome, Task, Tier};
+use geeg_protocol::messages::WireTier;
 use geeg_protocol::types::{
-    DeviceId, ErrorCode, Millis, ProtocolError, Sensitivity, State, TaskId, TaskKind,
+    DeviceId, ErrorCode, Millis, Origin, ProtocolError, Sensitivity, State, TaskId, TaskKind,
 };
 use geeg_secrets::SecretsError;
 use geeg_storage::StorageError;
@@ -52,6 +53,10 @@ pub struct TaskView {
     pub kind: TaskKind,
     pub task_class: String,
     pub sensitivity: Sensitivity,
+    /// Where the task came from: typed on the laptop, or sent from the owner's phone.
+    pub origin: Origin,
+    /// The phone that sent it.
+    pub origin_device_id: Option<DeviceId>,
     pub idempotent: bool,
     /// How many times the task was offered to a device.
     pub attempt: u32,
@@ -86,6 +91,8 @@ impl TaskView {
             kind: envelope.kind,
             task_class: envelope.task_class.clone(),
             sensitivity: envelope.sensitivity,
+            origin: envelope.origin,
+            origin_device_id: envelope.origin_device_id.clone(),
             idempotent: envelope.idempotent,
             attempt: task.attempt,
             tries: task.tries,
@@ -118,6 +125,58 @@ impl TaskView {
     }
 }
 
+/// A phone that is or was paired, as the screen shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceView {
+    pub id: DeviceId,
+    pub name: String,
+    /// `personal` or `worker`, as the owner chose. `untrusted` once the device is unpaired.
+    pub tier: Tier,
+    /// `bridge` or `worker`.
+    pub program: String,
+    pub model: String,
+    pub android_version: String,
+    pub app_version: String,
+    /// `keystore` or `file`: where the device says it keeps its key.
+    pub key_storage: String,
+    /// It has a session open now.
+    pub online: bool,
+    pub unpaired: bool,
+    pub paired_at: Millis,
+    /// When a session of the device last opened or closed.
+    pub last_seen_at: Option<Millis>,
+    /// From the last heartbeat of the open session.
+    pub battery_pct: Option<u8>,
+    pub charging: Option<bool>,
+    pub network: Option<String>,
+}
+
+/// How far the open pairing has come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PairingStage {
+    /// The code is shown. No phone has answered yet.
+    Waiting,
+    /// A phone answered. Both screens show the check string.
+    Compare,
+    /// The owner confirmed here. The phone's confirmation is awaited.
+    Confirmed,
+}
+
+/// The open pairing, as the screen shows it. The code is on this screen and nowhere else.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairingView {
+    pub code: String,
+    pub tier: WireTier,
+    pub stage: PairingStage,
+    pub expires_at: Millis,
+    /// The six digits to compare with the phone's.
+    pub check_string: Option<String>,
+    pub device_id: Option<DeviceId>,
+    pub device_name: Option<String>,
+    pub device_model: Option<String>,
+}
+
 /// One line of the session log, as the screen follows it. Raw inputs are not among them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LogEntry {
@@ -137,6 +196,8 @@ pub enum CoreError {
     /// The orchestrator refused the request. Nothing changed.
     Refused(ProtocolError),
     NotFound,
+    /// There is no paired device with this id.
+    NoSuchDevice,
     /// Another Geeg Harness already runs on this data folder.
     AlreadyRunning,
     Storage(StorageError),
@@ -153,6 +214,7 @@ impl fmt::Display for CoreError {
             CoreError::BadRequest(message) => f.write_str(message),
             CoreError::Refused(error) => f.write_str(&error.message),
             CoreError::NotFound => f.write_str("There is no such task."),
+            CoreError::NoSuchDevice => f.write_str("There is no such paired device."),
             CoreError::AlreadyRunning => {
                 f.write_str("Geeg Harness is already running. Use the window that is open.")
             }

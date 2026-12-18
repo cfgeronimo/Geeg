@@ -9,15 +9,18 @@ publish.workspace = true
 [dependencies]
 geeg-protocol = { path = "../protocol" }
 geeg-orchestrator = { path = "../orchestrator" }
+geeg-device-registry = { path = "../device_registry" }
 geeg-storage = { path = "../storage" }
 geeg-secrets = { path = "../secrets" }
 geeg-telemetry = { path = "../telemetry" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
+getrandom = { workspace = true }
 
 [dev-dependencies]
 rusqlite = { workspace = true }
+p256 = { workspace = true }
 
 [lints]
 workspace = true

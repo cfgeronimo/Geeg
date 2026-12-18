@@ -627,6 +627,9 @@ pub struct TaskStateBody {
     pub attempt: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<ProtocolError>,
+    /// The summary of the result that settled the task. Sent with `succeeded`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
     pub updated_at: Millis,
 }
 
@@ -786,6 +789,9 @@ pub struct SnapshotTask {
     pub goal: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<ProtocolError>,
+    /// The summary of the result that settled the task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
     pub updated_at: Millis,
 }
 

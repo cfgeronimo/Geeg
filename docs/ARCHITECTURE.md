@@ -89,13 +89,13 @@ One library crate per component (ADR 0003).
 | `orchestrator` | Task lifecycle, queue, routing, leases, retries, duplicates, dependencies, deadlines, cancellation | None: events in, effects out, clock passed in |
 | `agent_runtime` | The agent loop, context building, streaming, checkpoints, compaction, the todo list, run history | Model calls, through one model interface |
 | `tool_registry` | MCP clients, built-in tools, tool classes, grants, switching tools on and off | Child processes, local connections |
-| `device_registry` | Pairing, device keys, manifests, tiers, online state | None; `transport` drives it |
-| `transport` | The TLS listener, WebSocket sessions, artifact transfer, discovery | Network |
+| `device_registry` | The rules of pairing, the check of a session proof, and what a manifest means for routing | None; `core` calls it |
+| `transport` | The TLS listener and its certificate, WebSocket connections, artifact transfer, discovery. It carries frames and decides nothing | Network |
 | `storage` | The database, migrations, the artifact store, backup and export | Disk |
 | `secrets` | DPAPI | Windows |
 | `eval_bridge` | Starting the tester, and the tester's budget ledger | A child process |
 | `telemetry` | Structured events, redaction, the optional exporter | Disk; network only if the owner turns the exporter on |
-| `core` | The main loop below: it stores each event before anything is done about it, and reads every task back on start | Through `storage`, `secrets` and `telemetry` |
+| `core` | The main loop below: it stores each event before anything is done about it, and reads every task back on start. It also holds everything about phones: the open pairing, the paired devices, their sessions and the outbox. Who is let in is decided here and nowhere else | Through `storage`, `secrets` and `telemetry` |
 
 The core's main loop takes events (a message from a device, a tool result, a timer tick, a command
 from the UI), passes them to the orchestrator, and carries out the effects it returns: write to
@@ -337,6 +337,11 @@ provider has a daily cap, 1.00 USD by default. Going past either needs an approv
   and last heartbeat. The owner sets the tier at pairing; a device cannot claim one.
 - A device is offline when its connection closes or three heartbeats are missed.
 - Unpairing deletes the device's public key, closes its connection and is audited.
+- The orchestrator learns of a device when it first signs in, through a stored event, so
+  replaying the log still gives the same state. A device that takes no tasks, such as the N30's
+  bridge, does not count as able to run one.
+- Gate 3 sends no offers to phones: every phone is registered as taking no tasks. Gate 4 changes
+  that, with the worker's own messages.
 
 ## 12. The device bridge on the N30
 

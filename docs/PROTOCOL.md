@@ -23,8 +23,8 @@ This protocol is sized for one owner on a home network. It has not been formally
 
 ## 2. Frames and versions
 
-Each WebSocket message is one JSON object, at most 1 MiB by default. Anything larger travels as an
-artifact.
+A device opens the WebSocket with `GET /v1/session` on the laptop's port. Each WebSocket message
+is one JSON object, at most 1 MiB by default. Anything larger travels as an artifact.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -50,7 +50,10 @@ unit in the field name.
 Two message types belong to the frame itself:
 
 - `ack` says that the message named by `re` arrived and is stored. Its body is empty.
-- `error` carries the error object of section 13 as its body.
+- `error` carries the error object of section 13 as its body. An `error` that names a message in
+  `re` and is not retryable is the last word on that message: the sender takes it out of its
+  outbox, as it does after an `ack`. After a retryable one it keeps the message and sends it again
+  later.
 
 There are thirty message types in version 1: the two above and the twenty-eight in the sections
 below. A message with any other type fails with `bad_message`.
@@ -78,8 +81,24 @@ Pairing happens once per device (ADR 0008).
    The phone stores the laptop certificate's fingerprint. The laptop stores the phone's public
    key, id, tier and manifest.
 
-Any failure ends the pairing and uses up the code: a wrong keyed hash, a "no" on either screen, or
-the five minutes running out. Pairing again needs a new code.
+Any failure of the exchange ends the pairing and uses up the code: a wrong keyed hash, a
+`pair.confirm` that comes before the laptop confirmed or names another pairing, a "no" on either
+screen, the connection closing after `pair.start`, or the five minutes running out. Pairing again
+needs a new code. The five minutes cover the whole exchange, up to `pair.done`.
+
+More rules of the exchange:
+
+- The pairing belongs to the connection that sent `pair.start`. Only that connection may send
+  `pair.confirm`, and a second phone that sends `pair.start` meanwhile is refused.
+- A `pair.start` that cannot be used does not end the pairing: a key that is not P-256 in its
+  standard form, or a manifest that is not valid or names another device than the key. Otherwise a
+  stranger on the network could close a pairing with nonsense.
+- The laptop refuses every step with the same answer, `not_paired`, and closes the connection. It
+  does not say why.
+- The phone says "no" by sending `error` with the code `canceled`, or by closing the connection.
+  The laptop says "no" the same way.
+- After `pair.done` the laptop closes the connection. The phone then opens a session as in
+  section 4, which also proves that its pin works.
 
 How the values are made:
 
@@ -123,6 +142,11 @@ Every later connection:
 
 The session token is 32 random bytes. It authorises artifact requests (section 11) and stops
 working when the WebSocket closes. It is an auth header, so it is never logged.
+
+A connection that has not signed in within 10 seconds is closed. Before `welcome` the laptop takes
+nothing but `hello`, `proof` and the pairing messages: anything else is answered with
+`bad_message` and the connection is closed. A new session of a device replaces its older one, and
+the laptop closes the older connection.
 
 The bytes the phone signs, in this order:
 
@@ -195,7 +219,9 @@ A device sends `heartbeat` on an interval the laptop sets, 10 seconds by default
 | `leases` | The `lease_id` of every task it is running |
 
 The laptop answers `heartbeat.ack` with the leases it renewed and the leases the device must
-abandon. A device is offline when its connection closes or three heartbeats are missed.
+abandon. A device is offline when its connection closes or three heartbeats are missed. After
+three missed heartbeats the laptop closes the connection, and the device opens a new one when it
+can.
 
 ## 7. Tasks
 
@@ -210,7 +236,12 @@ A submission carries the envelope's fields that the origin chooses: the key, `ki
 `sensitivity` and `goal`, and optionally the rest of the table below. The laptop adds `task_id`,
 `origin`, `origin_device_id` and `created_at`, and fills in the defaults.
 
-In version 1 a worker cannot submit a task. The origin value `worker` is reserved.
+The laptop answers a submission with `task.accepted` and then `ack`, in that order, so the N30
+knows the task's id before it takes the submission out of its outbox. A submission the laptop
+cannot accept is answered with `error` instead, and creates nothing.
+
+In version 1 a worker cannot submit a task. The origin value `worker` is reserved. A submission
+from a `worker` device is answered with `policy_blocked` and audited.
 
 ### The envelope
 
@@ -262,7 +293,7 @@ is always `work`.
 | `task.progress` | Device | A short note, and output so far. Optional |
 | `task.result` | Device | The outcome, under a `lease_id` |
 | `task.cancel` | Laptop | Stop this task |
-| `task.state` | Laptop | Sent to the N30 when one of its tasks changes state |
+| `task.state` | Laptop | Sent to the N30 when one of its tasks changes state. With `succeeded` it carries the result's summary |
 
 A result carries: the `lease_id`, `succeeded` or `failed`, an exit code where there is one, a
 bounded summary, the artifacts it made (name, SHA-256, size), run time, and on failure an error
@@ -299,12 +330,21 @@ at Gate 4.
 - Every device keeps an outbox on disk. A message that must arrive stays there until the laptop
   sends `ack` for its `msg_id`. This covers task submissions, approval answers, results and ledger
   entries.
-- The laptop does the same for what it sends to the N30.
+- The laptop does the same for what it sends to the N30: `task.state`, `approval.request` and
+  `approval.resolved`. A newer `task.state` replaces an older one for the same task that still
+  waits, so only a task's newest state is kept for a phone that is away. A message that waited
+  carries `age_ms`.
+- A message is sent once on a connection. What was not acknowledged is sent again on the next
+  connection, with the same `msg_id`.
 - Offers are not queued for an offline device. An offer goes only to a device that is connected.
 - Receivers remember recent `msg_id` values and drop repeats. Tasks are also protected by
-  `idempotency_key`, and attempts by task id and attempt number.
+  `idempotency_key`, and attempts by task id and attempt number. The laptop remembers a device's
+  `msg_id` values for seven days. It answers a repeat from what it stored, and does not act on it
+  a second time.
 - After a reconnect a screen does not replay what it missed. The bridge sends `sync.request` and
-  gets `sync.snapshot`: the current state of its tasks and of the approvals that are waiting.
+  gets `sync.snapshot`: the current state of its tasks and of the approvals that are waiting. The
+  snapshot lists the device's own tasks only, the ones that changed last first, at most 200 and
+  only as many as fit in one frame.
 
 ## 10. Approvals
 
@@ -381,10 +421,15 @@ a path outside the workspace), `retryable`, and `diagnostics_ref`, which points 
 
 ## 14. Unpairing
 
-Either side may send `unpair`, with an optional reason. On the laptop it deletes the device's public key, closes its
-connection and is audited. The device's leases run out and its tasks return to the queue. On the
-phone it deletes the stored fingerprint, and the phone tells the laptop when it can next reach it.
-Pairing again starts with a new code.
+Either side may send `unpair`, with an optional reason. On the laptop it deletes the device's
+public key, closes its connection and is audited. The device's leases run out and its tasks return
+to the queue. On the phone it deletes the stored fingerprint, and the phone tells the laptop when
+it can next reach it. Pairing again starts with a new code.
+
+When the owner unpairs on the laptop, the laptop sends `unpair` and closes the connection. When
+the phone sends `unpair`, the laptop answers `ack` and closes it. After that the device gets
+`not_paired`, and nothing waits for it any more: what was in the laptop's outbox for it is
+dropped. The laptop keeps the device's name, for the audit trail, and marks it `untrusted`.
 
 ## 15. Finding the laptop
 

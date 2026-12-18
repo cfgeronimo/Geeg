@@ -4,30 +4,49 @@
 //! hands the log entries that work made to the followers before it lets go. So followers get
 //! every entry once, in order, whichever thread caused it.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use geeg_protocol::messages::Frame;
 use geeg_protocol::types::Millis;
 
 use crate::engine::Engine;
+use crate::links::{LinkId, Push, Reply};
 use crate::view::{CoreError, LogEntry};
 
 /// Called with each log entry, in order. It answers false to stop being called.
 pub type Sink = Box<dyn FnMut(&LogEntry) -> bool + Send>;
 
+/// Called with each thing to do on one phone's connection, in order. It must not block: the
+/// transport puts the push in a queue. It answers false when the connection is gone.
+pub type LinkSink = Box<dyn FnMut(Push) -> bool + Send>;
+
 struct Inner {
     engine: Engine,
     followers: Vec<(u64, Sink)>,
     next_follower: u64,
+    /// The connections of phones, by the number the engine gave each.
+    links: BTreeMap<LinkId, LinkSink>,
 }
 
 impl Inner {
-    /// Hands the entries made since the last time to every follower.
+    /// Hands the entries made since the last time to every follower, and what the engine wants
+    /// done on connections to those connections.
     fn publish(&mut self) {
         for entry in self.engine.take_new_entries() {
             self.followers.retain_mut(|(_, sink)| sink(&entry));
+        }
+        for out in self.engine.take_outgoing() {
+            let gone = self
+                .links
+                .get_mut(&out.link)
+                .is_some_and(|sink| !sink(out.push));
+            if gone {
+                self.links.remove(&out.link);
+            }
         }
     }
 }
@@ -69,6 +88,7 @@ impl Runtime {
             engine,
             followers: Vec::new(),
             next_follower: 1,
+            links: BTreeMap::new(),
         };
         let shared = Shared {
             inner: Mutex::new(inner),
@@ -124,6 +144,33 @@ impl Runtime {
             .lock()
             .followers
             .retain(|(follower, _)| *follower != id);
+    }
+
+    /// A phone connected. Everything the engine later wants done on this connection goes to
+    /// `sink`, in order.
+    pub fn link_open(&self, sink: LinkSink) -> LinkId {
+        let mut inner = self.shared.lock();
+        let link = inner.engine.link_open((self.shared.clock)());
+        inner.links.insert(link, sink);
+        link
+    }
+
+    /// Takes one message from a phone's connection and says what to send back.
+    pub fn link_frame(&self, link: LinkId, text: &str) -> Reply {
+        self.call(|engine, now| engine.link_frame(now, link, text))
+    }
+
+    /// The messages waiting for the phone on this connection, after the number given.
+    pub fn link_outbox(&self, link: LinkId, after_seq: i64) -> Vec<(i64, Frame)> {
+        self.call(|engine, now| engine.link_outbox(now, link, after_seq))
+    }
+
+    /// A phone's connection closed. Its sink is dropped.
+    pub fn link_closed(&self, link: LinkId) {
+        let mut inner = self.shared.lock();
+        inner.links.remove(&link);
+        inner.engine.link_closed((self.shared.clock)(), link);
+        inner.publish();
     }
 
     /// Starts the thread that ticks the engine. Calling it again does nothing.

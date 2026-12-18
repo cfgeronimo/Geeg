@@ -111,6 +111,8 @@ fn every_gate_3_example_reads_into_its_type_and_writes_valid_json() {
     assert!(work.inputs.is_some());
     round_trip::<TaskAccepted>("task-submission.accepted.json", Kind::TaskAccepted);
     round_trip::<TaskStateBody>("task-messages.state.json", Kind::TaskState);
+    let done: TaskStateBody = round_trip("task-messages.state-succeeded.json", Kind::TaskState);
+    assert!(done.summary.is_some());
 
     round_trip::<ApprovalRequest>("approval.request.json", Kind::ApprovalRequest);
     round_trip::<ApprovalAnswer>("approval.answer.json", Kind::ApprovalAnswer);
@@ -219,6 +221,7 @@ fn a_frame_the_laptop_builds_passes_the_frame_schema() {
                 state: State::Failed,
                 attempt: Some(2),
                 error: Some(ProtocolError::new(ErrorCode::NoCapableDevice, "Nobody.")),
+                summary: None,
                 updated_at: 5,
             },
         ),
@@ -262,6 +265,7 @@ fn a_frame_the_laptop_builds_passes_the_frame_schema() {
                     state: State::Running,
                     goal: Some("say hello".to_string()),
                     error: None,
+                    summary: Some("Said hello.".to_string()),
                     updated_at: 5,
                 }],
                 approvals: vec![],

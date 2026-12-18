@@ -165,10 +165,10 @@ fn unpairing_deletes_the_key_and_keeps_the_name_for_the_record() {
     assert_eq!(row.unpaired_at, Some(NOW + 9));
     assert_eq!(row.name, "N30");
     assert!(
-        db.outbox_for(N30, 10).unwrap().is_empty(),
+        db.outbox_for(N30, 0, 10).unwrap().is_empty(),
         "nothing waits for a device that is no longer paired"
     );
-    assert_eq!(db.outbox_for(P3, 10).unwrap().len(), 1);
+    assert_eq!(db.outbox_for(P3, 0, 10).unwrap().len(), 1);
     assert_eq!(
         db.device(P3).unwrap().unwrap().public_key,
         device(P3, "P3").public_key
@@ -301,7 +301,7 @@ fn the_outbox_keeps_messages_in_order_until_they_are_acknowledged() {
         Ok(())
     })
     .unwrap();
-    let waiting = db.outbox_for(N30, 10).unwrap();
+    let waiting = db.outbox_for(N30, 0, 10).unwrap();
     let ids: Vec<&str> = waiting.iter().map(|m| m.msg_id.as_str()).collect();
     assert_eq!(ids, ["m-1", "m-2", "m-3"]);
     assert_eq!(waiting[1].kind, "approval.request");
@@ -309,7 +309,14 @@ fn the_outbox_keeps_messages_in_order_until_they_are_acknowledged() {
     assert_eq!(waiting[1].body, r#"{"n":2}"#);
     assert_eq!(waiting[1].created_at, NOW + 1);
     assert!(waiting[0].seq < waiting[1].seq && waiting[1].seq < waiting[2].seq);
-    assert_eq!(db.outbox_for(N30, 2).unwrap().len(), 2);
+    assert_eq!(db.outbox_for(N30, 0, 2).unwrap().len(), 2);
+    let later: Vec<String> = db
+        .outbox_for(N30, waiting[0].seq, 10)
+        .unwrap()
+        .into_iter()
+        .map(|m| m.msg_id)
+        .collect();
+    assert_eq!(later, ["m-2", "m-3"], "only those after the given number");
 
     assert!(db.write(|w| w.ack_outbox(N30, "m-2")).unwrap());
     assert!(
@@ -321,13 +328,13 @@ fn the_outbox_keeps_messages_in_order_until_they_are_acknowledged() {
         "one device cannot acknowledge another's message"
     );
     let ids: Vec<String> = db
-        .outbox_for(N30, 10)
+        .outbox_for(N30, 0, 10)
         .unwrap()
         .into_iter()
         .map(|m| m.msg_id)
         .collect();
     assert_eq!(ids, ["m-1", "m-3"]);
-    assert_eq!(db.outbox_for(P3, 10).unwrap().len(), 1);
+    assert_eq!(db.outbox_for(P3, 0, 10).unwrap().len(), 1);
 }
 
 #[test]
@@ -360,14 +367,14 @@ fn a_newer_state_of_the_same_task_replaces_the_one_still_waiting() {
         Ok(())
     })
     .unwrap();
-    let waiting = db.outbox_for(N30, 10).unwrap();
+    let waiting = db.outbox_for(N30, 0, 10).unwrap();
     let ids: Vec<&str> = waiting.iter().map(|m| m.msg_id.as_str()).collect();
     assert_eq!(
         ids,
         ["m-2", "m-3", "m-5"],
         "only the older state of the same task, for the same device, is replaced"
     );
-    assert_eq!(db.outbox_for(P3, 10).unwrap().len(), 1);
+    assert_eq!(db.outbox_for(P3, 0, 10).unwrap().len(), 1);
 }
 
 #[test]
@@ -380,7 +387,7 @@ fn a_message_id_is_stored_once_in_the_outbox() {
     });
     assert!(matches!(twice, Err(StorageError::Sqlite { .. })));
     assert!(
-        db.outbox_for(N30, 10).unwrap().is_empty(),
+        db.outbox_for(N30, 0, 10).unwrap().is_empty(),
         "the write was one"
     );
     let stranger =

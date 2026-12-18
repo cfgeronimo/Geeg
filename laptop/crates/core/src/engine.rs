@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::fake::FakeDevice;
+use crate::links::{Devices, state_message};
 use crate::view::{CoreError, LogEntry, NewTask, TaskView};
 
 /// The kind of a log row that holds an event as it came in. These rows are what a replay reads.
@@ -67,18 +68,20 @@ pub struct Created {
 }
 
 pub struct Engine {
-    db: Database,
-    orchestrator: Orchestrator,
-    config: Config,
+    pub(crate) db: Database,
+    pub(crate) orchestrator: Orchestrator,
+    pub(crate) config: Config,
     fake: Option<FakeDevice>,
+    /// Phones: the open pairing, the paired devices and their connections.
+    pub(crate) devices: Devices,
     /// What was last written for each task, and whether that was a final state. A task is
     /// written again only when it differs from this.
     written: BTreeMap<TaskId, (String, bool)>,
     /// Log entries made since they were last taken.
     fresh: Vec<LogEntry>,
-    stopped: Option<String>,
+    pub(crate) stopped: Option<String>,
     /// Removes anything shaped like a key from what is stored and written.
-    redactor: Redactor,
+    pub(crate) redactor: Redactor,
     /// The local event file. `None` when it could not be opened or written: telemetry never
     /// stops the core.
     events: Option<EventFile>,
@@ -120,7 +123,12 @@ fn lock_folder(path: &Path) -> Result<File, CoreError> {
 /// Who an event came from, for the audit log.
 fn actor_of(event: &Event) -> String {
     match event {
-        Event::Submit { .. } | Event::Cancel { .. } | Event::Decide { .. } => "owner".to_string(),
+        // A task the owner sent from a phone is recorded as coming from that phone.
+        Event::Submit { tasks } => tasks
+            .first()
+            .and_then(|task| task.origin_device_id.as_ref())
+            .map_or_else(|| "owner".to_string(), |id| format!("device:{id}")),
+        Event::Cancel { .. } | Event::Decide { .. } => "owner".to_string(),
         Event::DeviceSeen { device } => format!("device:{}", device.id),
         Event::DeviceGone { device_id }
         | Event::DeviceRemoved { device_id }
@@ -214,8 +222,9 @@ impl Engine {
     ) -> Result<Engine, CoreError> {
         let lock = lock_folder(&paths.lock_file)?;
         let key = load_or_create_key(&paths.key_file, protector)?;
-        let db = Database::open(&paths.database, key.expose(), now)?;
+        let mut db = Database::open(&paths.database, key.expose(), now)?;
         drop(key);
+        let devices = Devices::load(&mut db, now)?;
 
         let mut tasks = Vec::new();
         let mut written = BTreeMap::new();
@@ -231,7 +240,11 @@ impl Engine {
         let fake = options
             .fake_device
             .then(|| FakeDevice::new(options.config.heartbeat_ms));
-        let known = fake.iter().map(|device| device.info().clone()).collect();
+        let known = fake
+            .iter()
+            .map(|device| device.info().clone())
+            .chain(devices.seen_before())
+            .collect();
         let orchestrator = Orchestrator::restore(options.config.clone(), tasks, known);
         let redactor = Redactor::new();
         let events = EventFile::open(&paths.event_file, redactor.clone()).ok();
@@ -240,6 +253,7 @@ impl Engine {
             orchestrator,
             config: options.config,
             fake,
+            devices,
             written,
             fresh: Vec::new(),
             stopped: None,
@@ -381,6 +395,7 @@ impl Engine {
         // to a device, so a long gap counts as a restart: each live lease gets a fresh term.
         let slept = now.saturating_sub(self.last_seen_at) > SLEEP_GAP_MS;
         self.last_seen_at = now;
+        self.sweep(now);
         if slept {
             self.apply(now, Event::Restarted)?;
             if let Some(device) = self.fake.as_ref().map(|fake| fake.info().clone()) {
@@ -461,7 +476,7 @@ impl Engine {
     }
 
     /// Writes one line to the event file. A failure switches the file off and nothing else.
-    fn emit(&mut self, now: Millis, name: &str, fields: Value) {
+    pub(crate) fn emit(&mut self, now: Millis, name: &str, fields: Value) {
         if let Some(file) = self.events.as_mut()
             && file.write(now, name, fields).is_err()
         {
@@ -471,7 +486,18 @@ impl Engine {
 
     /// Stores the event, lets the orchestrator answer it, and stores what the answer changed,
     /// all as one write. Only then is anything sent to a device.
-    fn apply(&mut self, now: Millis, event: Event) -> Result<Vec<Effect>, CoreError> {
+    pub(crate) fn apply(&mut self, now: Millis, event: Event) -> Result<Vec<Effect>, CoreError> {
+        self.apply_with(now, event, |_| Ok(()))
+    }
+
+    /// As [`Engine::apply`], with more to store in the same write: what belongs to the event
+    /// but is not the orchestrator's, such as a device's row or an audit row.
+    pub(crate) fn apply_with(
+        &mut self,
+        now: Millis,
+        event: Event,
+        extra: impl FnOnce(&Writer<'_>) -> Result<(), StorageError>,
+    ) -> Result<Vec<Effect>, CoreError> {
         if let Some(why) = &self.stopped {
             return Err(CoreError::Stopped(why.clone()));
         }
@@ -519,6 +545,20 @@ impl Engine {
             }
         }
 
+        // What the phone that sent a task is told about it. It waits in the outbox until the
+        // phone acknowledges it, so it is stored in the same write as the change itself.
+        let mut notes = Vec::new();
+        for effect in &effects {
+            if let Effect::StateChanged { task_id, .. } = effect
+                && let Some(task) = self.orchestrator.task(*task_id)
+                && let Some(device_id) = self.devices.origin_of(task)
+                && let Some(message) = state_message(task, effect, now)
+                && let Ok(body) = serde_json::to_string(&message)
+            {
+                notes.push((device_id, Uuid::new_v4().to_string(), *task_id, body));
+            }
+        }
+
         let redactor = self.redactor.clone();
         let written = self.db.write(|w| {
             w.append_event(now, INPUT, about.as_deref(), &body)?;
@@ -539,6 +579,19 @@ impl Engine {
                     w.append_audit(now, &who, action, subject.as_deref(), &detail.to_string())?;
                 }
             }
+            for (device_id, msg_id, task_id, body) in &notes {
+                // A newer state of the same task replaces one that still waits.
+                w.push_outbox(
+                    device_id.as_str(),
+                    msg_id,
+                    "task.state",
+                    Some(&task_id.to_string()),
+                    body,
+                    now,
+                    true,
+                )?;
+            }
+            extra(w)?;
             Ok(entries)
         });
         let entries = match written {
@@ -562,6 +615,20 @@ impl Engine {
         if let Some(fake) = self.fake.as_mut() {
             for effect in &effects {
                 fake.receive(effect);
+            }
+        }
+        for (device_id, ..) in &notes {
+            self.devices.outbox_changed(device_id);
+        }
+        for effect in &effects {
+            // Three heartbeats were missed: the connection is finished, and the phone opens a
+            // new one when it can.
+            if let Effect::DeviceChanged {
+                device_id,
+                online: false,
+            } = effect
+            {
+                self.devices.went_silent(device_id);
             }
         }
         Ok(effects)

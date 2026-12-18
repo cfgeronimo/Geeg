@@ -1133,6 +1133,11 @@ fn failure_of(report: &ResultReport) -> Option<ProtocolError> {
 /// Whether a device may see the task and has what it needs. Load and connection are not part
 /// of this.
 fn may_run(device: &DeviceInfo, envelope: &Envelope) -> bool {
+    // A device that takes no tasks at all, such as the N30's bridge, can run none. Without
+    // this a task would wait for ever for a device that will never take it.
+    if device.slots == 0 {
+        return false;
+    }
     let tier_allows = match device.tier {
         Tier::Untrusted => false,
         Tier::Local => true,

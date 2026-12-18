@@ -242,6 +242,11 @@
         "error": {
           "$ref": "error.schema.json"
         },
+        "summary": {
+          "type": "string",
+          "maxLength": 4000,
+          "description": "The summary of the result that settled the task. Sent with the state `succeeded`."
+        },
         "updated_at": {
           "$ref": "frame.schema.json#/$defs/millis"
         }

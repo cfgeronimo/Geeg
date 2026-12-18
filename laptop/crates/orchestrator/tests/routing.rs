@@ -158,3 +158,19 @@ fn an_unpaired_device_no_longer_counts_as_capable() {
     sim.submit(work(1));
     assert_eq!(error_code(sim.task(1)), Some(ErrorCode::NoCapableDevice));
 }
+
+#[test]
+fn a_device_that_runs_no_tasks_does_not_count_as_capable() {
+    // The N30's bridge sends tasks and answers approvals. It takes none.
+    let mut sim = Sim::with(vec![with_slots(worker(1), 0)]);
+    let effects = sim.submit(work(1));
+    assert!(offers(&effects).is_empty());
+    assert_eq!(
+        error_code(sim.task(1)),
+        Some(ErrorCode::NoCapableDevice),
+        "a task must not wait for ever for a device that will never take it"
+    );
+
+    let mut sim = Sim::with(vec![with_slots(worker(1), 0), worker(2)]);
+    assert_eq!(offers(&sim.submit(work(1))), [(device_id(2), task_id(1))]);
+}

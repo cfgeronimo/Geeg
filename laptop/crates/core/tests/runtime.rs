@@ -265,3 +265,105 @@ fn after_shutdown_the_ticker_no_longer_runs() {
         "something still ticked after shutdown"
     );
 }
+
+// ---- connections of phones ----
+
+/// A connection that keeps what it is told to do.
+fn link_collector() -> (Arc<Mutex<Vec<geeg_core::Push>>>, geeg_core::LinkSink) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    (
+        seen,
+        Box::new(move |push: geeg_core::Push| {
+            sink.lock().unwrap().push(push);
+            true
+        }),
+    )
+}
+
+fn pair_start_text() -> String {
+    // The P-256 test key of RFC 6979, as in the protocol's examples.
+    let public_key = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEYP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Z5A/4QCLi8maQa6elWKLxk8vGyDC1+n1F3o8KU1EYimQ==";
+    serde_json::json!({
+        "v": 1,
+        "type": "pair.start",
+        "msg_id": "5f0c7a52-9f1e-4d53-8a35-0c2c1c9b7a11",
+        "body": {
+            "public_key": public_key,
+            "manifest": {
+                "device_id": "5a7a78cca4a0f420d9bc62bb669c3c27",
+                "display_name": "N30", "model": "CPH2513", "android_version": "14", "sdk_int": 34,
+                "program": "bridge", "app_version": "0.1.0", "key_storage": "keystore",
+                "capabilities": { "shell": false },
+                "limits": { "concurrent_tasks": 0, "max_artifact_bytes": 0 }
+            }
+        }
+    })
+    .to_string()
+}
+
+#[test]
+fn what_the_engine_wants_done_on_a_connection_reaches_that_connection_only() {
+    use geeg_protocol::messages::{Kind, WireTier};
+    let (runtime, _) = runtime();
+    runtime.call(|engine, _| engine.set_fingerprint([0x5a; 32]));
+    let (pairing_seen, pairing_sink) = link_collector();
+    let (other_seen, other_sink) = link_collector();
+    let pairing_link = runtime.link_open(pairing_sink);
+    let other_link = runtime.link_open(other_sink);
+    assert_ne!(pairing_link, other_link);
+
+    runtime
+        .call(|engine, now| engine.open_pairing(now, WireTier::Personal))
+        .unwrap();
+    let reply = runtime.link_frame(pairing_link, &pair_start_text());
+    assert_eq!(reply.frames[0].kind(), Some(Kind::PairReady));
+    assert!(pairing_seen.lock().unwrap().is_empty());
+
+    // The owner confirms on the laptop, from the screen's thread.
+    runtime
+        .call(|engine, now| engine.confirm_pairing(now))
+        .unwrap();
+    let pushed = pairing_seen.lock().unwrap().clone();
+    assert!(
+        matches!(pushed.as_slice(), [geeg_core::Push::Frame(frame)] if frame.kind() == Some(Kind::PairLaptopConfirmed)),
+        "{pushed:?}"
+    );
+    assert!(other_seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_closed_connection_is_told_nothing_more() {
+    use geeg_protocol::messages::WireTier;
+    let (runtime, clock) = runtime();
+    runtime.call(|engine, _| engine.set_fingerprint([0x5a; 32]));
+    let (seen, sink) = link_collector();
+    let link = runtime.link_open(sink);
+    runtime
+        .call(|engine, now| engine.open_pairing(now, WireTier::Personal))
+        .unwrap();
+    runtime.link_frame(link, &pair_start_text());
+    runtime.link_closed(link);
+    assert!(
+        runtime.call(|engine, now| engine.pairing(now)).is_none(),
+        "a pairing ends with its connection"
+    );
+    clock.fetch_add(1_000, Ordering::SeqCst);
+    runtime.tick().unwrap();
+    assert!(runtime.link_outbox(link, 0).is_empty());
+    assert!(runtime.link_frame(link, &pair_start_text()).close);
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_connection_that_never_signs_in_is_told_to_close_by_the_tick() {
+    let (runtime, clock) = runtime();
+    let (seen, sink) = link_collector();
+    runtime.link_open(sink);
+    clock.fetch_add(9_000, Ordering::SeqCst);
+    runtime.tick().unwrap();
+    assert!(seen.lock().unwrap().is_empty());
+    clock.fetch_add(1_000, Ordering::SeqCst);
+    runtime.tick().unwrap();
+    assert_eq!(*seen.lock().unwrap(), [geeg_core::Push::Close]);
+}

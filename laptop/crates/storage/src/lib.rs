@@ -621,18 +621,24 @@ impl Database {
         rows.collect::<Result<_, _>>().map_err(sqlite(what))
     }
 
-    /// The messages a device has not acknowledged, oldest first.
-    pub fn outbox_for(&self, device_id: &str, limit: u32) -> Result<Vec<OutboxRow>, StorageError> {
+    /// The messages a device has not acknowledged and that have a number above `after_seq`,
+    /// oldest first.
+    pub fn outbox_for(
+        &self,
+        device_id: &str,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<OutboxRow>, StorageError> {
         let what = "read the outbox";
         let mut statement = self
             .conn
             .prepare(
                 "SELECT seq, device_id, msg_id, type, subject, body, created_at FROM outbox \
-                 WHERE device_id = ?1 ORDER BY seq LIMIT ?2",
+                 WHERE device_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3",
             )
             .map_err(sqlite(what))?;
         let rows = statement
-            .query_map(params![device_id, limit], |row| {
+            .query_map(params![device_id, after_seq, limit], |row| {
                 Ok(OutboxRow {
                     seq: row.get(0)?,
                     device_id: row.get(1)?,
