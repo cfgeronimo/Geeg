@@ -5,8 +5,8 @@ a task moves through the system. It follows the handoff (`docs/ARCHITECT_HANDOFF
 5, 6, 8, 9 and 12). Where a choice has an ADR, this document states the choice and points to the
 ADR for the reasons. The message formats are in `docs/PROTOCOL.md`.
 
-Nothing here is built yet. Numbers given as defaults are settings. Numbers given as budgets are
-targets that have not been measured, and section 18 says when each is measured.
+Gate 2 is built (`docs/GATE2_REPORT.md`); the rest is a plan. Numbers given as defaults are
+settings. Numbers given as budgets are targets, and section 18 says when each is measured.
 
 ## 1. Roles
 
@@ -95,6 +95,7 @@ One library crate per component (ADR 0003).
 | `secrets` | DPAPI | Windows |
 | `eval_bridge` | Starting the tester, and the tester's budget ledger | A child process |
 | `telemetry` | Structured events, redaction, the optional exporter | Disk; network only if the owner turns the exporter on |
+| `core` | The main loop below: it stores each event before anything is done about it, and reads every task back on start | Through `storage`, `secrets` and `telemetry` |
 
 The core's main loop takes events (a message from a device, a tool result, a timer tick, a command
 from the UI), passes them to the orchestrator, and carries out the effects it returns: write to
@@ -428,12 +429,12 @@ The accent is the phone app's clay colour, `#D97757`. The owner may choose anoth
 ## 18. Resource budget
 
 The laptop has 16 GB of memory and also runs the 0.5 system. With that system up, 4.7 GB was free
-on 2026-12-18. The figures below are limits the design sets for itself. None has been measured,
-because nothing is built. Each is measured at the gate named, and going over it is a defect.
+on 2026-12-18. The figures below are limits the design sets for itself. Each is measured at the
+gate named, and going over it is a defect.
 
 | Part | Budget | Measured at |
 |---|---|---|
-| The app with one window, idle | 600 MB | Gate 2 |
+| The app with one window, idle | 600 MB | Gate 2: 407 MB, debug build (`docs/GATE2_REPORT.md`) |
 | Each active agent run | 150 MB more | Gate 5 |
 | The tester, during a run only | 1 GB | Gate 6 |
 | Agent runs at once | 2 | A setting |

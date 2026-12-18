@@ -4,9 +4,9 @@ This document says how Phase 2 is tested: the commands for each module, the rule
 follows, the tests each gate must add, and how heavy jobs are run on this laptop. It follows the
 handoff (`docs/ARCHITECT_HANDOFF.md`, sections 14 and 15).
 
-No test has been run for this plan. The plan commit contains documents only. The Phase 1 tests
-were counted, 142 of them, and not run (`PROJECT_INVENTORY.md`). Running them is the first task of
-the first slice (`docs/FIRST_SLICE.md`).
+The plan commit contained documents only. Since then the Phase 1 tests were run for the baseline
+(`docs/TEST_BASELINE.md`: 174 run, all passed), and Gate 2's tests were written and run
+(`docs/GATE2_REPORT.md`).
 
 ## 1. Rules for every test
 
@@ -29,7 +29,8 @@ the first slice (`docs/FIRST_SLICE.md`).
 | The same | `cargo fmt --check` and `cargo clippy --workspace` with warnings as errors | Format and lint |
 | `laptop/` UI | `npm test` | Component tests |
 | `tester/` | `pytest` | The simulator, the graders, the ledger client |
-| Everything | `scripts/check.ps1` | All of the above, in order, through the heavy-job wrapper |
+| The built app | `scripts/check.ps1 -E2e` | The five steps of the first slice, by keyboard, on the real window |
+| Everything | `scripts/check.ps1` | All of the above but the last, in order, through the heavy-job wrapper |
 
 The UI tests use Vitest and React Testing Library. Their versions are pinned at Gate 2, with the
 rest of the Node packages.
@@ -69,13 +70,14 @@ Two more parts of the rule apply. A hold is kept to about ten minutes. And no re
 laptop's own model while a build or test run is going.
 
 Following the rule writes two files in `C:\Geeg`: the lock, and the wait marker while a job
-queues. This work was told not to change that folder, so the owner is asked at the plan gate. The
-proposed answer is yes: follow the house rule exactly, and write nothing else there. It is the
-only way the farm's own jobs can see a Phase 2 job. Until the owner answers, no heavy job is run.
+queues. This work was told not to change that folder, so the owner was asked at the plan gate, and
+said to go ahead on 2026-12-18. Phase 2 follows the house rule exactly and writes nothing else
+there. It is the only way the farm's own jobs can see a Phase 2 job.
 
-One Phase 2 job may not fit in ten minutes: the first build of the Rust app, which compiles every
-dependency. How long it takes on this laptop was not measured. The default is to run it once, at a
-time the owner names, with the farm idle.
+A Cargo job that passes its ten-minute hold is stopped and started again after a short rest: Cargo
+keeps what it has compiled. The first build of the whole Rust workspace took 146 seconds here. One
+job cannot be split: the first build of SQLCipher's OpenSSL, which took 10 minutes 21 seconds in
+one hold. It is not repeated while the `target` folder stays.
 
 ## 4. The Phase 1 baseline
 

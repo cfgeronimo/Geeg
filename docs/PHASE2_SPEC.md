@@ -6,7 +6,7 @@ swarm of phones. Phase 1 (`docs/SPEC.md`) stays as it is; this document sits bes
 The source is `docs/ARCHITECT_HANDOFF.md`. Where this spec differs from the handoff, or from what
 already exists, the difference is a row in `CONFLICT_MAP.md` and an ADR in `docs/adr/`.
 
-Status: a plan. Nothing described here is built yet.
+Status: Gate 2 is built (`docs/GATE2_REPORT.md`). Gates 3 to 7 are a plan.
 
 ## Roles
 

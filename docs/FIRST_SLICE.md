@@ -4,8 +4,8 @@ This is the task breakdown for the first vertical slice of Phase 2, for the proj
 slice is Gate 2 of the handoff (`docs/ARCHITECT_HANDOFF.md`, section 14): the laptop brain
 skeleton.
 
-Nothing in this document has been built. RUN MODE is PLAN_ONLY, and work starts only after the
-owner approves the plan gate.
+The owner approved the plan gate on 2026-12-18, and this slice was built that day.
+`docs/GATE2_REPORT.md` has the result. The text below is the plan as it was approved.
 
 ## 1. What the slice shows when it is done
 
