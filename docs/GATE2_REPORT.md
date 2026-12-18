@@ -8,33 +8,38 @@ the decision, the evidence and the next step, as `docs/TEST_PLAN.md`, section 8,
 Gate 2 is met. Every line the handoff lists for it is built and tested, on branch
 `phase2/gate2-laptop-skeleton`. Nothing was pushed, and nothing under `app/` changed.
 
+An independent review of the whole branch found two critical and ten important defects. All
+twelve are fixed, each with a test that failed first, and the check was run again on the fixed
+commit. The review is the last section of this report.
+
 | Gate 2 line | Built in | Proved by |
 |---|---|---|
 | Tauri app builds and launches | `laptop/src-tauri`, `laptop/src` | The end-to-end run starts the built app and reads its window |
-| SQLite schema and migrations | `laptop/crates/storage` | 27 tests: fresh database, reopening, wrong key, migrations once, a failed migration rolled back, a marker string unreadable in the file |
+| SQLite schema and migrations | `laptop/crates/storage` | 28 tests: fresh database, reopening, wrong key, migrations once, a failed migration rolled back, a marker string unreadable in the file |
 | Windows DPAPI adapter | `laptop/crates/secrets` | 23 tests, with real DPAPI round trips |
-| Task queue with lifecycle, lease, retry and idempotency | `laptop/crates/orchestrator`, `laptop/crates/core` | 99 orchestrator tests under a virtual clock, 35 core tests |
-| Command palette and task inbox | `laptop/src` | 27 component tests, and the end-to-end run by keyboard |
-| Tests for queue, lease, retry and idempotency | `laptop/crates/orchestrator/tests` | `queue.rs` 23, `lease.rs` 19, `retry.rs` 10, `idempotency.rs` 16, and 300 seeded random stories checked for the three-part guarantee |
+| Task queue with lifecycle, lease, retry and idempotency | `laptop/crates/orchestrator`, `laptop/crates/core` | 103 orchestrator tests under a virtual clock, 43 core tests |
+| Command palette and task inbox | `laptop/src` | 33 component tests, and the end-to-end run by keyboard |
+| Tests for queue, lease, retry and idempotency | `laptop/crates/orchestrator/tests` | `queue.rs` 23, `lease.rs` 21, `retry.rs` 10, `idempotency.rs` 17, and 300 seeded random stories checked for the three-part guarantee |
 
 ## Evidence
 
-All of it is from `scripts\check.ps1 -E2e`, run at commit `b19f205` on 2026-12-18 from 08:55 to
-08:59. Every step passed.
+All of it is from `scripts\check.ps1 -E2e`, run at commit `0321eaf` on 2026-12-18 from 10:06 to
+10:11, after the review's fixes. Every step passed. The same check had passed at `b19f205` before
+the review.
 
 | Step | Result |
 |---|---|
 | `guard` | `app/`, `docs/SPEC.md` and `docs/DECISIONS.md` are the same as on `main` |
 | `secrets` | No key-shaped string and no 0.5 credential file name in the tree |
-| `scripts` | 34 passed, 0 failed: the heavy-job wrapper 22, the secret scan 12 |
-| `phase1` | 174 run, 0 failed, 0 skipped: the same as `docs/TEST_BASELINE.md`. See "Not run" below |
-| `ui` | 27 passed, 0 failed. The type check and the build pass |
+| `scripts` | 37 passed, 0 failed: the heavy-job wrapper 25, the secret scan 12 |
+| `phase1` | 174 run, 0 failed, 0 skipped: the same as `docs/TEST_BASELINE.md`. The tests were executed again, not taken from the earlier run |
+| `ui` | 33 passed, 0 failed. The type check and the build pass |
 | `fmt`, `clippy` | Clean, with warnings as errors |
-| `rust` | 243 passed, 0 failed, 0 ignored |
+| `rust` | 257 passed, 0 failed. One more is not a test: it writes a fixture and runs only when asked |
 | `e2e` | Five of five steps |
 
-The Rust tests by crate: orchestrator 99, core 35, storage 27, protocol 24, secrets 23, the app's
-commands and web-view policy 18, telemetry 13, simhost 4.
+The Rust tests by crate: orchestrator 103, core 43, storage 28, protocol 24, secrets 23, the app's
+commands and web-view policy 19, telemetry 13, simhost 4.
 
 ### The five steps of the slice, on the built app
 
@@ -55,7 +60,7 @@ with key presses. Its screenshots and report are in `.heavy/e2e/`, which is not 
 |---|---|
 | The Phase 1 tests pass as in the baseline, and `app/` is unchanged | Passed |
 | A fake key fed through every path appears in no log, event, error or audit row | Passed in `secrets`, `telemetry`, `protocol` and `core`. A key pasted into a task's goal is removed before anything is stored |
-| Every valid protocol example passes its schema and every invalid one fails, in Rust | Passed: 41 valid, 66 invalid, each failing on the rule it was written for |
+| Every valid protocol example passes its schema and every invalid one fails, in Rust | Passed: 41 valid, 68 invalid. That each invalid one fails on the rule it was written for was checked by hand once; the test asserts only that it fails |
 | The web view's capability file has no SQL, file, shell or HTTP access | Passed. It grants dialog, notification and global shortcut only |
 
 ### Were the tests able to fail?
@@ -73,7 +78,7 @@ Each of these was broken on purpose once, and the tests caught it:
 
 | What | Value |
 |---|---|
-| The idle app, one window, two finished tasks | 407 MB and 411 MB in two runs, against a budget of 600 MB. The program itself is 47 MB; the rest is the six WebView2 processes |
+| The idle app, one window, two finished tasks | 407, 411 and 414 MB in three runs, against a budget of 600 MB. The program itself is 48 MB; the rest is the six WebView2 processes |
 | First build of the whole workspace | 146 seconds |
 | First build of SQLCipher with its own OpenSSL | 10 minutes 21 seconds, once |
 | The full check with the end-to-end run | About 4.5 minutes |
@@ -83,7 +88,7 @@ The memory figure is from a debug build. A release build was not made.
 
 ## Crashes
 
-None. At the time of the final check the heavy-job journal had 154 entries and none unfinished.
+None. At the time of the final check the heavy-job journal had 188 entries and none unfinished.
 The laptop did not lose power, and no job was stopped for running over its time. The laptop's own
 model was never called.
 
@@ -97,9 +102,6 @@ lock on purpose: they start the app and wait, and build nothing.
 
 ## Not run
 
-- The Phase 1 tests were not executed again by the final check. Gradle found them up to date,
-  because nothing they depend on changed, so the counts are those of the run at 07:25 that made
-  the baseline.
 - The five steps were not done by a person. The script sends real key presses to the real window,
   but nobody looked at it except through its screenshots.
 - No release build, and so no measurement of one.
@@ -118,6 +120,7 @@ lock on purpose: they start the app and wait, and build nothing.
 | The exporter for events, and the OpenTelemetry names | Gate 5, as the architecture says |
 | Session, pairing and transport message types in Rust | They come with the code that sends them, at Gates 3 and 4. The schemas for all of them are written |
 | A release build's fake device | By design. A release build has no device until Gate 3, and says so on every task |
+| A control to mark a task as work for the phones | A task typed on the laptop is personal and stays on the laptop. Gate 4 adds the control |
 
 ## What the build changed outside the repository
 
@@ -144,8 +147,53 @@ Each of these is a decision made during the build. The owner may overrule any of
 | Recovery reads the tasks table; replaying the log is a check, not the way back | This report. The replay is tested equal to memory after every story |
 | The app's data is in the local app data folder, not the roaming one | `README.md` |
 
+## The review
+
+A fresh reviewer read every source file of the branch at `aaf4e5a` against the plan, the spec and
+the 0.5 line's lock tools. Its verdict was "ready with fixes". It found no sequence of events
+that breaks the task guarantee inside one orchestrator.
+
+Fixed, in commit `0321eaf`, each with a test that failed before the fix:
+
+| Finding | Fix |
+|---|---|
+| Critical: a build could outlive its lock if the wrapper was stopped or killed | The job runs in a Windows job object and ends with the wrapper. The wrapper also stops the job before it gives the lock back, and keeps the lock if it cannot |
+| Critical: two copies of the app on one data folder would each run every task | The core locks its data folder. A second copy says it is already running |
+| The wrapper could delete a lock another job took in the same moment | It replaces a dead lock only if it is still the file it judged |
+| A submission of several tasks that refer to each other could stop the core | References between rows are checked when the write is committed |
+| A deadline or lease of any length was accepted, and could overflow | The schema bounds them, and times are counted without overflow |
+| A task routed elsewhere after a denied approval was offered before the first device's lease was over | It waits for that lease to run out. The same holds when the owner runs a blocked task again. The seeded test now walks these paths |
+| After a failed write the core stopped without saying so | The status says so, the task list is refused, and the page shows why |
+| A sleep of the laptop ran every lease out | A long gap between two looks at the clock counts as a restart |
+| Only the owner's goal was redacted, not what a device reports | Every event is redacted before it is acted on |
+| The task panel lost the keyboard after an action | The focus goes to Close |
+| A blocked task's panel put the focus on "Run again" and did not show a late result | The focus starts on Close, and a late result is shown with its outcome and summary |
+| The check counted Phase 1 results from an earlier run | It runs the tests again |
+| An audit row named the owner for a change a timer made | Changes made by the laptop's own rules are audited as the system's |
+| A command from the palette lost the focus it set; a late answer could replace a newer task state | Both fixed |
+
+Changed on the reviewer's advice: a task typed on the laptop is now personal by default, so the
+owner's own words cannot reach a worker phone unless the owner says so.
+
+Left as they are, each for a later gate or the owner's word. None changes what Gate 2 shows:
+
+- A result's attempt number is the device's own, and an accepted late result is not written to
+  the table of tries.
+- A device that was unpaired is still honoured for the lease it holds, until that runs out.
+- The event file's second redaction pass can break a line in rare input, and the header pattern
+  misses some forms of auth header. Keys of the `sk-` shape are caught in every form.
+- A missing key file beside an existing database makes a new key and then reports a wrong key.
+- The test stand-in for DPAPI is exported from the production crate.
+- The debug-only override of the data folder accepts any path.
+- Smaller points in the wrapper, the secret scan and the UI: wait markers carry no process id;
+  files over 5 MB are not scanned; a card's "try" number counts offers; `Ctrl+K` discards an open
+  new-task dialog.
+
 ## Open points for the owner
 
+0. The heavy-job lock. The owner said "Execute" and to go on while avoiding crashes, and this
+   work took that as leave to write `C:\Geeg\heavy.lock`. The reviewer points out that it is not
+   a yes in so many words. Please confirm it, or say no and no further build runs.
 1. The log keeps every heartbeat. With eight phones that is about 70,000 rows a day. Gate 7 needs
    a rule for how long they are kept.
 2. A release build shows "No paired device can run this task" for every task until Gate 3. If the
