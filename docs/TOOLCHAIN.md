@@ -23,6 +23,7 @@ had 20.4 GB free.
 | Microsoft C++ build tools | Visual Studio Build Tools 2022, 17.14.38010.16 | `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools` | `winget install Microsoft.VisualStudio.2022.BuildTools`, quiet, with the two components below. This is the one install that asked for elevation |
 | MSVC compiler and linker | 14.44.35207 (x64 and x86) | under the build tools | Component `Microsoft.VisualStudio.Component.VC.Tools.x86.x64` |
 | Windows SDK | 10.0.26100.0 | `C:\Program Files (x86)\Windows Kits\10` | Component `Microsoft.VisualStudio.Component.Windows11SDK.26100` |
+| Perl | Strawberry Perl 5.42.3.1, 64-bit, portable | `%LOCALAPPDATA%\Programs\strawberry-perl-5.42.3.1` (172 MB: only its `perl` folder was unpacked) | The portable zip from the Strawberry Perl releases on GitHub, checked against the SHA-256 GitHub publishes for it. No elevation. It is not on the PATH: the user variable `OPENSSL_SRC_PERL` points the OpenSSL build at `perl.exe` |
 
 Vite 8.4.4 asks for Node `^20.19.0 || >=22.12.0`; Node 26.15.1 meets it.
 
@@ -43,6 +44,7 @@ find.
 
 ## What changed outside the repository
 
+- The user variable `OPENSSL_SRC_PERL` was set, as described above.
 - The user PATH gained two entries: `%USERPROFILE%\.cargo\bin` (added by rustup) and the Node.js
   folder above. A terminal opened after the install finds `cargo`, `rustc`, `node` and `npm`.
 - Visual Studio Build Tools 2022 is a system install.
@@ -55,12 +57,21 @@ find.
 | Rust | `rustup self uninstall` |
 | Node.js | Delete its folder and take its entry out of the user PATH |
 | Build tools | `winget uninstall Microsoft.VisualStudio.2022.BuildTools` |
+| Perl | Delete its folder and the user variable `OPENSSL_SRC_PERL` |
 
-## Not installed yet
+## Why Perl
 
-- Perl, which building SQLCipher's OpenSSL from source needs. It is added in task T4, and this
-  file is updated then.
-- Docker and `uv`. Nothing in the first slice needs them.
+SQLCipher needs a crypto library, and on Windows the `rusqlite` crate builds OpenSSL from source
+for it (ADR 0007). OpenSSL's build is driven by Perl and needs a native Windows Perl; the one that
+comes with Git does not work for it. NASM is not installed, so OpenSSL is built without assembly
+code, which is slower but correct.
+
+That first build of OpenSSL (3.6.3) and SQLCipher (4.22.0) took 10 minutes 21 seconds on this
+laptop, in one hold of the heavy-job lock. It is not repeated while the `target` folder stays.
+
+## Not installed
+
+- NASM, Docker and `uv`. Nothing in the first slice needs them.
 
 ## Pins
 
