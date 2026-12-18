@@ -39,25 +39,51 @@ data class AssistSettings(
     val memorySync: Boolean = false,
     /** The laptop's testing agent on its own screen, reached over the hand-off link (app.geeg.testagent). */
     val testAgent: Boolean = false,
-)
+    /** The conductor screen and its rules: work goes to the laptop, check-ins, results (app.geeg.dot). */
+    val conductor: Boolean = false,
+    /** With the conductor on: start listening as soon as the app opens. */
+    val listenOnOpen: Boolean = false,
+) {
+    companion object {
+        /**
+         * Where the Geegee build starts (app.geeg.Geegee): the conductor and what it leans on are on
+         * from the first start, so it works without a trip through Settings. Memory sync stays off:
+         * the Geeg app on the N30 is the memory master, and a second app must not sync a second copy.
+         */
+        val GEEGEE = AssistSettings(
+            phoneTools = true,
+            smartConversation = true,
+            projectsMemory = true,
+            laptopHandoff = true,
+            conductor = true,
+            listenOnOpen = true,
+        )
+    }
+}
 
-class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
+class AssistSettingsStore(
+    private val dataStore: DataStore<Preferences>,
+    /** What a switch is before cfg has ever touched it. */
+    private val defaults: AssistSettings = AssistSettings(),
+) {
 
     val settings: Flow<AssistSettings> = dataStore.data.map { prefs ->
         AssistSettings(
-            shortSpokenReplies = prefs[SHORT_SPOKEN] ?: false,
-            searchOnlyWhenNeeded = prefs[SEARCH_GATE] ?: false,
-            answerCache = prefs[CACHE] ?: false,
-            conversationStyle = prefs[STYLE] ?: false,
-            learnFromOutcomes = prefs[LEARN] ?: false,
-            musicQueueAndPlaylists = prefs[MUSIC] ?: false,
-            taskRouting = prefs[ROUTING] ?: false,
-            phoneTools = prefs[TOOLS] ?: false,
-            smartConversation = prefs[SMART] ?: false,
-            projectsMemory = prefs[PROJECTS] ?: false,
-            laptopHandoff = prefs[HANDOFF] ?: false,
-            memorySync = prefs[MEMORY_SYNC] ?: false,
-            testAgent = prefs[TEST_AGENT] ?: false,
+            shortSpokenReplies = prefs[SHORT_SPOKEN] ?: defaults.shortSpokenReplies,
+            searchOnlyWhenNeeded = prefs[SEARCH_GATE] ?: defaults.searchOnlyWhenNeeded,
+            answerCache = prefs[CACHE] ?: defaults.answerCache,
+            conversationStyle = prefs[STYLE] ?: defaults.conversationStyle,
+            learnFromOutcomes = prefs[LEARN] ?: defaults.learnFromOutcomes,
+            musicQueueAndPlaylists = prefs[MUSIC] ?: defaults.musicQueueAndPlaylists,
+            taskRouting = prefs[ROUTING] ?: defaults.taskRouting,
+            phoneTools = prefs[TOOLS] ?: defaults.phoneTools,
+            smartConversation = prefs[SMART] ?: defaults.smartConversation,
+            projectsMemory = prefs[PROJECTS] ?: defaults.projectsMemory,
+            laptopHandoff = prefs[HANDOFF] ?: defaults.laptopHandoff,
+            memorySync = prefs[MEMORY_SYNC] ?: defaults.memorySync,
+            testAgent = prefs[TEST_AGENT] ?: defaults.testAgent,
+            conductor = prefs[CONDUCTOR] ?: defaults.conductor,
+            listenOnOpen = prefs[LISTEN_ON_OPEN] ?: defaults.listenOnOpen,
         )
     }
 
@@ -78,6 +104,8 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
             it[HANDOFF] = value.laptopHandoff
             it[MEMORY_SYNC] = value.memorySync
             it[TEST_AGENT] = value.testAgent
+            it[CONDUCTOR] = value.conductor
+            it[LISTEN_ON_OPEN] = value.listenOnOpen
         }
     }
 
@@ -95,5 +123,7 @@ class AssistSettingsStore(private val dataStore: DataStore<Preferences>) {
         val HANDOFF = booleanPreferencesKey("assist_laptop_handoff")
         val MEMORY_SYNC = booleanPreferencesKey("assist_memory_sync")
         val TEST_AGENT = booleanPreferencesKey("assist_test_agent")
+        val CONDUCTOR = booleanPreferencesKey("assist_conductor")
+        val LISTEN_ON_OPEN = booleanPreferencesKey("assist_listen_on_open")
     }
 }

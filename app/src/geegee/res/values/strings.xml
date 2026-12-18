@@ -1,0 +1,4 @@
+<resources>
+    <!-- The Geegee build's own name; every other text comes from src/main. -->
+    <string name="app_name">Geegee</string>
+</resources>

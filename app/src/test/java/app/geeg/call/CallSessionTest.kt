@@ -94,6 +94,97 @@ class CallSessionTest {
     }
 
     @Test
+    fun newsFromOutsideIsSaidWhenGeegIsFreeAndKeptAsItsOwnLine() = runTest {
+        val saved = mutableListOf<ChatMessage>()
+        val call = CallSession(
+            ears = { heard }, mouth = mouth, commands = { CommandResult.Done("") }, scope = backgroundScope,
+            onRemember = { saved += it }, brain = { _, _ -> "" },
+        )
+        call.start()
+        runCurrent()
+        call.announce("Done: research the best e-bikes.")
+        runCurrent()
+
+        assertEquals(listOf("Done: research the best e-bikes."), said)
+        assertEquals(CallPhase.LISTENING, call.state.value.phase)
+        assertEquals(listOf(ChatMessage(ChatMessage.Role.ASSISTANT, "Done: research the best e-bikes.")), call.history)
+        assertEquals(call.history, saved)
+        assertEquals(listOf("Done: research the best e-bikes."), call.state.value.lines.map { it.text })
+    }
+
+    @Test
+    fun newsWaitsUntilTheAnswerInProgressIsFinished() = runTest {
+        holdSecondSentence = CompletableDeferred()
+        val call = session(backgroundScope) { _, onText ->
+            onText("First part. Second part. ")
+            "First part. Second part."
+        }
+        call.start()
+        runCurrent()
+        heard.emit(Heard.Final("tell me something"))
+        runCurrent()
+        call.announce("Done: the report.")
+        runCurrent()
+        assertEquals(listOf("First part.", "Second part."), said)
+
+        holdSecondSentence!!.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("First part.", "Second part.", "Done: the report."), said)
+        assertEquals("Done: the report.", call.history.last().text)
+    }
+
+    @Test
+    fun newsIsHeldWhileTheCallIsPausedAndSaidAfterResume() = runTest {
+        val call = session(backgroundScope) { _, _ -> "" }
+        call.start()
+        runCurrent()
+        call.pause()
+        call.announce("Done: the report.")
+        runCurrent()
+        assertTrue(said.isEmpty())
+
+        call.resume()
+        runCurrent()
+        assertEquals(listOf("Done: the report."), said)
+    }
+
+    @Test
+    fun talkingOverNewsStopsItAndStartsCfgsTurn() = runTest {
+        var asked = ""
+        val gate = CompletableDeferred<Unit>()
+        val slowMouth = object : Mouth {
+            override suspend fun say(text: String) {
+                said += text
+                if (text.startsWith("Done:")) gate.await()
+            }
+
+            override fun stop() {
+                stops++
+            }
+        }
+        val call = CallSession(
+            ears = { heard }, mouth = slowMouth, commands = { CommandResult.Done("") }, scope = backgroundScope,
+            brain = { history, onText ->
+                asked = history.last().text
+                onText("Sure thing. ")
+                "Sure thing."
+            },
+        )
+        call.start()
+        runCurrent()
+        call.announce("Done: the report is ready for you.")
+        runCurrent()
+        assertEquals(CallPhase.SPEAKING, call.state.value.phase)
+
+        heard.emit(Heard.Final("hold on what time is it"))
+        runCurrent()
+
+        assertEquals(1, stops)
+        assertEquals("hold on what time is it", asked)
+        assertEquals(listOf("Done: the report is ready for you.", "Sure thing."), said)
+    }
+
+    @Test
     fun talkingOverGeegStopsItAtOnce() = runTest {
         holdSecondSentence = CompletableDeferred()
         val call = session(backgroundScope) { _, onText ->

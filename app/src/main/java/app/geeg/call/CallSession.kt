@@ -107,7 +107,7 @@ class CallSession(
                         lines = (it.lines + ChatMessage(ChatMessage.Role.ASSISTANT, hello)).takeLast(MAX_LINES),
                     )
                 }
-            }
+            }.also { hi -> hi.invokeOnCompletion { cause -> if (cause == null) sayNews() } }
         }
         try {
             ears.hear().collect(::onHeard)
@@ -137,6 +137,38 @@ class CallSession(
 
     fun resume() {
         _state.update { it.copy(paused = false, phase = CallPhase.LISTENING) }
+        sayNews()
+    }
+
+    /** News waiting to be said (see [announce]), oldest first. */
+    private val news = ArrayDeque<String>()
+
+    /**
+     * Something cfg did not just ask for but should hear (a laptop job came back). It is said when
+     * Geeg is free: not over cfg, not over its own answer, not while paused. It becomes a line of
+     * the call like any other, so Geeg knows what cfg heard; talking over it stops it like any answer.
+     */
+    fun announce(text: String) {
+        val line = text.trim()
+        if (line.isEmpty()) return
+        synchronized(news) { news.addLast(line) }
+        sayNews()
+    }
+
+    private fun sayNews() {
+        val s = _state.value
+        if (s.paused || s.phase != CallPhase.LISTENING || turn?.isActive == true) return
+        val line = synchronized(news) { news.removeFirstOrNull() } ?: return
+        // In the history before it is spoken: if cfg talks over it, his line still comes after it.
+        remember(ChatMessage(ChatMessage.Role.ASSISTANT, line))
+        synchronized(answer) { answer.setLength(0); answer.append(line) } // so its echo never counts as cfg
+        // Words over the news start cfg's own turn; they are never joined to an older sentence.
+        turnSpoke = true
+        _state.update { it.copy(phase = CallPhase.SPEAKING, heard = "", said = line, step = "") }
+        turn = scope.launch {
+            mouth.say(line)
+            _state.update { it.copy(phase = CallPhase.LISTENING) }
+        }.also { said -> said.invokeOnCompletion { cause -> if (cause == null) sayNews() } }
     }
 
     /** Asks the last thing cfg said again, after a turn failed. */
@@ -301,7 +333,7 @@ class CallSession(
                 val said = synchronized(spoken) { spoken.toString().trim() }
                 if (said.isNotEmpty()) remember(ChatMessage(ChatMessage.Role.ASSISTANT, said))
             }
-        }
+        }.also { answered -> answered.invokeOnCompletion { cause -> if (cause == null) sayNews() } }
     }
 
     /** cfg's line that is on screen and in the history but not yet in the shared conversation. */

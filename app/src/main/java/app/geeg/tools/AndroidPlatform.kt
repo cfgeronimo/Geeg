@@ -51,8 +51,16 @@ object RootShell {
         "com.termux.permission.RUN_COMMAND",
     )
 
+    /**
+     * The package this app is installed as: "app.geeg", or "app.geegee" for the Geegee build of the
+     * same code. Set from the running app by [app.geeg.RootGrants.apply] before anything below runs,
+     * so one build never changes the other's grants. The classes keep the name app.geeg in both.
+     */
+    @Volatile var pkg = "app.geeg"
+        set(value) { if (packageName.matches(value)) field = value }
+
     /** Grants Geeg one of its own declared permissions through root, so there is no prompt to tap. */
-    fun grant(permission: String) = permission in grantable && run("pm grant app.geeg $permission")
+    fun grant(permission: String) = permission in grantable && run("pm grant $pkg $permission")
 
     /**
      * True while the Phone tools switch is on ([app.geeg.RootGrants.apply] keeps it in step). The two
@@ -62,14 +70,14 @@ object RootShell {
     @Volatile var toolsOn = false
 
     /** Turns on Geeg's notification listener (read notifications, see what's playing). */
-    fun allowListener() = toolsOn && run("cmd notification allow_listener app.geeg/app.geeg.tools.GeegNotificationListener")
+    fun allowListener() = toolsOn && run("cmd notification allow_listener $pkg/app.geeg.tools.GeegNotificationListener")
 
     /** "All files" access for the file tools (read only in Geeg's code). */
-    fun allFiles() = run("appops set --uid app.geeg MANAGE_EXTERNAL_STORAGE allow")
+    fun allFiles() = run("appops set --uid $pkg MANAGE_EXTERNAL_STORAGE allow")
 
     /** Adds Geeg's screen reader to the enabled accessibility services, keeping the others. */
     fun allowAccessibility() = toolsOn && run(
-        "s=\$(settings get secure enabled_accessibility_services); c=app.geeg/app.geeg.tools.GeegAccessibility; " +
+        "s=\$(settings get secure enabled_accessibility_services); c=$pkg/app.geeg.tools.GeegAccessibility; " +
             "case \"\$s\" in *\$c*) ;; null|'') settings put secure enabled_accessibility_services \$c ;; " +
             "*) settings put secure enabled_accessibility_services \"\$s:\$c\" ;; esac; settings put secure accessibility_enabled 1",
     )

@@ -276,7 +276,8 @@ class AppClose(private val apps: Apps) : Tool {
         val name = args.getValue("name")
         val found = AppMatcher.find(name, apps.installed()).singleOrNull()
             ?: return ToolResult.failed("I'm not sure which app you mean by $name.")
-        if (found.packageName == SELF) return ToolResult.failed("I can't close myself.")
+        // Its own package, under whichever name this build is installed (app.geeg, or app.geegee for Geegee).
+        if (found.packageName == SELF || found.packageName == RootShell.pkg) return ToolResult.failed("I can't close myself.")
         return if (apps.forceStop(found.packageName)) ToolResult.done("Closed ${found.label}.")
         else ToolResult.failed("Closing apps needs root, and it isn't available.")
     }

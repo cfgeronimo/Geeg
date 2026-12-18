@@ -1,0 +1,48 @@
+package app.geeg.dot
+
+import kotlinx.serialization.Serializable
+
+/**
+ * One piece of work the laptop is doing, or did, for cfg. [id] is the laptop app's own ("t12" for a
+ * task, "j3" for a job split over the workers); [task] is what cfg asked, in his words.
+ */
+@Serializable
+data class DotJob(
+    val id: String,
+    val task: String,
+    val state: State,
+    /** The laptop's own word for where the job is, sent back so the next look waits for a change. */
+    val laptopState: String = "",
+    val progress: String = "",
+    /** The result, once it is done. */
+    val text: String? = null,
+    val error: String? = null,
+    val startedAt: Long,
+    val updatedAt: Long = startedAt,
+    /** cfg has heard or opened the result. */
+    val told: Boolean = false,
+    /** How the laptop would run it (from its triage); used when it is sent again after cfg's yes. */
+    val swarm: Boolean = false,
+    val kind: String? = null,
+    /** cfg's thumbs up or down, once given. */
+    val rated: Boolean? = null,
+) {
+    enum class State { WAITING_FOR_YES, WORKING, DONE, FAILED, CANCELLED }
+
+    /** Still to be done or decided. */
+    val open: Boolean get() = state == State.WORKING || state == State.WAITING_FOR_YES
+
+    val title: String get() = Conductor.title(task)
+}
+
+/** What the conductor makes of one turn. */
+sealed interface Turn {
+    /** Geegee's whole reply; no model is asked. */
+    data class Said(val text: String) : Turn
+
+    /** Said first; then the model answers the turn. */
+    data class Lead(val text: String) : Turn
+
+    /** Nothing for the conductor: the tools and the model carry on. */
+    data object Pass : Turn
+}

@@ -102,6 +102,8 @@ android {
         // The live app talks to the laptop app on 8770. The farm build below overrides both.
         buildConfigField("boolean", "FARM", "false")
         buildConfigField("String", "LAPTOP_PORT", "\"8770\"")
+        // Only the "geegee" build type below turns this on.
+        buildConfigField("boolean", "GEEGEE", "false")
     }
 
     buildTypes {
@@ -119,12 +121,24 @@ android {
             buildConfigField("boolean", "FARM", "true")
             buildConfigField("String", "LAPTOP_PORT", "\"${(project.findProperty("farmPort") ?: "8779")}\"")
         }
+        // Geegee (cfg, Dec 18): the same code as its own app beside Geeg on the N30. Its own package
+        // (app.geegee, set below), name and icon (src/geegee/res), and the conductor screen with its
+        // helpers switched on from the first start (app.geeg.Geegee, AssistSettings.GEEGEE). It is a
+        // debug build for cfg's own phone, so it carries the starter memory like the live builds.
+        // Build: gradlew :app:assembleGeegee. Remove: this block, the two lines for it below,
+        // src/geegee and app.geeg.dot.
+        create("geegee") {
+            initWith(getByName("debug"))
+            matchingFallbacks += "debug"
+            buildConfigField("boolean", "GEEGEE", "true")
+        }
     }
     // Geeg's starter memory (seed_v*.tsv) has lines about cfg, so it is packed into the live builds
     // only. The farm build gets no seed file at all; its memory is Farm.SEED, made up.
     sourceSets {
         getByName("debug").assets.srcDir("src/live/assets")
         getByName("release").assets.srcDir("src/live/assets")
+        getByName("geegee").assets.srcDir("src/live/assets")
     }
     // Instrumented tests (app/src/androidTest) run against the farm build only, never the live package.
     testBuildType = "farm"
@@ -144,6 +158,14 @@ android {
         unitTests {
             isIncludeAndroidResources = true
         }
+    }
+}
+
+// A build type can only add a suffix to the package name; Geegee gets a name of its own, so it
+// installs beside app.geeg with its own data and never as an update of it.
+androidComponents {
+    onVariants(selector().withBuildType("geegee")) { variant ->
+        variant.applicationId.set("app.geegee")
     }
 }
 

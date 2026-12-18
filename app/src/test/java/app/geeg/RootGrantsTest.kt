@@ -36,6 +36,23 @@ class RootGrantsTest {
     }
 
     @Test
+    fun under_another_app_name_every_command_is_for_that_app_and_none_touches_geeg() {
+        // Geegee (app.geegee) is built from the same code: it must grant itself, and never switch
+        // off the notification or screen access of the Geeg app beside it.
+        val main = Regex("""(^|[ +=])app\.geeg([ /]|$)""")
+        for (on in listOf(true, false)) {
+            val c = RootGrants.commands(missing, on, pkg = "app.geegee")
+            assertEquals("pm grant app.geegee android.permission.READ_CONTACTS", c.first())
+            for (command in c) {
+                assertTrue(command, "app.geegee" in command)
+                assertFalse(command, main.containsMatchIn(command))
+            }
+        }
+        val on = RootGrants.commands(missing, true, pkg = "app.geegee")
+        assertTrue(on.any { it == "cmd notification allow_listener app.geegee/app.geeg.tools.GeegNotificationListener" })
+    }
+
+    @Test
     fun each_command_is_its_own_su_call() {
         // One long "a; b; c" chain timed out the 5 s su wait (audit H2).
         for (command in RootGrants.commands(missing, true) + RootGrants.commands(missing, false)) {
