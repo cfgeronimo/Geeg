@@ -82,8 +82,8 @@ fn table_names(db: &Database) -> Vec<String> {
 #[test]
 fn a_fresh_database_gets_the_first_migrations_tables() {
     let db = Database::open(&temp_dir().join("geeg.db"), &KEY, NOW).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 1);
-    assert_eq!(db.migrations_run(), [1]);
+    assert_eq!(db.schema_version().unwrap(), shipped());
+    assert_eq!(db.migrations_run(), shipped_levels());
     let tables = table_names(&db);
     for expected in [
         "tasks",
@@ -126,14 +126,14 @@ fn migrations_run_once() {
     let path = temp_dir().join("geeg.db");
     assert_eq!(
         Database::open(&path, &KEY, NOW).unwrap().migrations_run(),
-        [1]
+        shipped_levels()
     );
     let again = Database::open(&path, &KEY, NOW + 1).unwrap();
     assert!(
         again.migrations_run().is_empty(),
-        "the first migration ran a second time"
+        "a migration ran a second time"
     );
-    assert_eq!(again.schema_version().unwrap(), 1);
+    assert_eq!(again.schema_version().unwrap(), shipped());
 }
 
 #[test]
@@ -399,16 +399,31 @@ fn a_write_that_fails_leaves_nothing_behind() {
     assert_eq!(db.events_after(0, 10).unwrap().len(), 0);
 }
 
-const SECOND: Migration = Migration {
-    level: 2,
-    name: "notes",
-    sql: "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT;",
-};
-const BROKEN: Migration = Migration {
-    level: 2,
-    name: "broken",
-    sql: "CREATE TABLE half (id INTEGER PRIMARY KEY); CREATE TABLE tasks (again TEXT);",
-};
+/// The level of the newest migration the program has.
+fn shipped() -> u32 {
+    MIGRATIONS.last().unwrap().level
+}
+
+fn shipped_levels() -> Vec<u32> {
+    MIGRATIONS.iter().map(|migration| migration.level).collect()
+}
+
+/// A migration one level above what the program has.
+fn later() -> Migration {
+    Migration {
+        level: shipped() + 1,
+        name: "notes",
+        sql: "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT;",
+    }
+}
+
+fn broken() -> Migration {
+    Migration {
+        level: shipped() + 1,
+        name: "broken",
+        sql: "CREATE TABLE half (id INTEGER PRIMARY KEY); CREATE TABLE tasks (again TEXT);",
+    }
+}
 
 fn with(extra: &[Migration]) -> Vec<Migration> {
     MIGRATIONS.iter().chain(extra).cloned().collect()
@@ -422,9 +437,9 @@ fn a_later_migration_runs_on_an_existing_database_and_keeps_its_data() {
         db.write(|w| w.put_task(&task("t1", "k1", "first")))
             .unwrap();
     }
-    let db = Database::open_with(&path, &KEY, NOW + 1, &with(&[SECOND])).unwrap();
-    assert_eq!(db.migrations_run(), [2]);
-    assert_eq!(db.schema_version().unwrap(), 2);
+    let db = Database::open_with(&path, &KEY, NOW + 1, &with(&[later()])).unwrap();
+    assert_eq!(db.migrations_run(), [shipped() + 1]);
+    assert_eq!(db.schema_version().unwrap(), shipped() + 1);
     assert!(table_names(&db).iter().any(|t| t == "notes"));
     assert!(db.task("t1").unwrap().is_some());
 }
@@ -437,15 +452,15 @@ fn a_migration_that_fails_is_rolled_back_and_reported() {
         db.write(|w| w.put_task(&task("t1", "k1", "first")))
             .unwrap();
     }
-    match Database::open_with(&path, &KEY, NOW + 1, &with(&[BROKEN])) {
-        Err(StorageError::MigrationFailed { level: 2, .. }) => {}
-        Err(other) => panic!("expected MigrationFailed for level 2, got {other}"),
+    match Database::open_with(&path, &KEY, NOW + 1, &with(&[broken()])) {
+        Err(StorageError::MigrationFailed { level, .. }) if level == shipped() + 1 => {}
+        Err(other) => panic!("expected MigrationFailed for the new level, got {other}"),
         Ok(_) => panic!("a broken migration was reported as done"),
     }
     let db = Database::open(&path, &KEY, NOW + 2).unwrap();
     assert_eq!(
         db.schema_version().unwrap(),
-        1,
+        shipped(),
         "the level moved although the migration failed"
     );
     assert!(
@@ -458,10 +473,10 @@ fn a_migration_that_fails_is_rolled_back_and_reported() {
 #[test]
 fn a_database_newer_than_the_program_is_refused() {
     let path = temp_dir().join("geeg.db");
-    drop(Database::open_with(&path, &KEY, NOW, &with(&[SECOND])).unwrap());
+    drop(Database::open_with(&path, &KEY, NOW, &with(&[later()])).unwrap());
     assert!(matches!(
         Database::open(&path, &KEY, NOW + 1),
-        Err(StorageError::TooNew { found: 2, known: 1 })
+        Err(StorageError::TooNew { found, known }) if found == shipped() + 1 && known == shipped()
     ));
 }
 
@@ -487,11 +502,14 @@ fn a_copy_is_kept_before_a_migration_changes_an_existing_database() {
         backups(&dir).is_empty(),
         "a fresh database has nothing to copy"
     );
-    let db = Database::open_with(&path, &KEY, NOW + 1, &with(&[SECOND])).unwrap();
+    let db = Database::open_with(&path, &KEY, NOW + 1, &with(&[later()])).unwrap();
     let copy = db.backup_made().expect("a copy was made").to_path_buf();
     assert_eq!(
         backups(&dir),
-        ["geeg.db.before-migration-0002.20270115T080000Z.bak"]
+        [format!(
+            "geeg.db.before-migration-{:04}.20270115T080000Z.bak",
+            shipped() + 1
+        )]
     );
     drop(db);
     assert!(
@@ -501,7 +519,7 @@ fn a_copy_is_kept_before_a_migration_changes_an_existing_database() {
     let old = Database::open(&copy, &KEY, NOW + 2).unwrap();
     assert_eq!(
         old.schema_version().unwrap(),
-        1,
+        shipped(),
         "the copy is the database as it was before the migration"
     );
     assert!(old.task("t1").unwrap().is_some());
@@ -514,7 +532,7 @@ fn only_the_five_newest_copies_are_kept() {
     drop(Database::open(&path, &KEY, NOW).unwrap());
     let mut all = MIGRATIONS.to_vec();
     // Leaked names and SQL: a test-only way to make seven more migrations.
-    for level in 2..=8u32 {
+    for level in shipped() + 1..=shipped() + 7 {
         let sql: &'static str = Box::leak(
             format!("CREATE TABLE extra_{level} (id INTEGER PRIMARY KEY) STRICT;").into_boxed_str(),
         );
@@ -528,10 +546,10 @@ fn only_the_five_newest_copies_are_kept() {
     let kept = backups(&dir);
     assert_eq!(kept.len(), 5, "{kept:?}");
     assert!(
-        kept[0].contains("before-migration-0004"),
+        kept[0].contains(&format!("before-migration-{:04}", shipped() + 3)),
         "the oldest copies were not the ones removed: {kept:?}"
     );
-    assert!(kept[4].contains("before-migration-0008"));
+    assert!(kept[4].contains(&format!("before-migration-{:04}", shipped() + 7)));
 }
 
 #[test]

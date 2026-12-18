@@ -31,11 +31,18 @@ pub struct Migration {
 }
 
 /// Every migration this program knows, in order.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    level: 1,
-    name: "tasks",
-    sql: include_str!("../migrations/0001_tasks.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        level: 1,
+        name: "tasks",
+        sql: include_str!("../migrations/0001_tasks.sql"),
+    },
+    Migration {
+        level: 2,
+        name: "devices",
+        sql: include_str!("../migrations/0002_devices.sql"),
+    },
+];
 
 /// What can go wrong with the database. No error repeats the key or a stored value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -156,6 +163,60 @@ pub struct AuditRow {
     pub action: String,
     pub subject: Option<String>,
     pub detail: String,
+}
+
+/// One row of `devices`: a phone that was paired.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceRow {
+    pub id: String,
+    pub name: String,
+    /// `personal` or `worker`. `untrusted` once the device is unpaired.
+    pub tier: String,
+    /// ECDSA P-256 as DER SubjectPublicKeyInfo. `None` once the device is unpaired.
+    pub public_key: Option<Vec<u8>>,
+    pub key_storage: String,
+    pub program: String,
+    /// The last manifest the device sent, as JSON.
+    pub manifest: String,
+    pub paired_at: i64,
+    pub last_seen_at: Option<i64>,
+    pub unpaired_at: Option<i64>,
+}
+
+/// One row of `approvals`: one request, answered at most once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApprovalRow {
+    pub id: String,
+    pub task_id: String,
+    pub tool: String,
+    pub tool_class: String,
+    /// The tool's arguments as JSON, after redaction.
+    pub arguments: String,
+    /// A JSON list.
+    pub warnings: String,
+    /// `pending`, `approved`, `denied` or `expired`.
+    pub state: String,
+    pub scope: Option<String>,
+    /// `laptop`, `n30` or `nobody`.
+    pub answered_by: Option<String>,
+    pub answered_by_device: Option<String>,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub resolved_at: Option<i64>,
+}
+
+/// One row of `outbox`: a message for a device that has not acknowledged it yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutboxRow {
+    pub seq: i64,
+    pub device_id: String,
+    pub msg_id: String,
+    /// The message type, such as `task.state`.
+    pub kind: String,
+    /// What the message is about: a task or an approval.
+    pub subject: Option<String>,
+    pub body: String,
+    pub created_at: i64,
 }
 
 /// The open database. It holds the one connection that writes.
@@ -490,6 +551,114 @@ impl Database {
             .optional()
             .map_err(sqlite("read a setting"))
     }
+
+    pub fn device(&self, id: &str) -> Result<Option<DeviceRow>, StorageError> {
+        self.conn
+            .query_row(
+                &format!("SELECT {DEVICE_COLUMNS} FROM devices WHERE id = ?1"),
+                params![id],
+                device_from_row,
+            )
+            .optional()
+            .map_err(sqlite("read a device"))
+    }
+
+    /// Every device that was ever paired, in the order of their ids.
+    pub fn devices(&self) -> Result<Vec<DeviceRow>, StorageError> {
+        let what = "read the devices";
+        let mut statement = self
+            .conn
+            .prepare(&format!("SELECT {DEVICE_COLUMNS} FROM devices ORDER BY id"))
+            .map_err(sqlite(what))?;
+        let rows = statement
+            .query_map([], device_from_row)
+            .map_err(sqlite(what))?;
+        rows.collect::<Result<_, _>>().map_err(sqlite(what))
+    }
+
+    pub fn approval(&self, id: &str) -> Result<Option<ApprovalRow>, StorageError> {
+        self.conn
+            .query_row(
+                &format!("SELECT {APPROVAL_COLUMNS} FROM approvals WHERE id = ?1"),
+                params![id],
+                approval_from_row,
+            )
+            .optional()
+            .map_err(sqlite("read an approval"))
+    }
+
+    /// The requests nobody has answered yet, oldest first.
+    pub fn approvals_pending(&self) -> Result<Vec<ApprovalRow>, StorageError> {
+        self.approvals_where("WHERE state = 'pending' ORDER BY created_at, id", params![])
+    }
+
+    /// The newest requests, answered or not, newest first.
+    pub fn approvals(&self, limit: u32) -> Result<Vec<ApprovalRow>, StorageError> {
+        self.approvals_where("ORDER BY created_at DESC, id DESC LIMIT ?1", params![limit])
+    }
+
+    /// Every request made for one task, oldest first.
+    pub fn approvals_for_task(&self, task_id: &str) -> Result<Vec<ApprovalRow>, StorageError> {
+        self.approvals_where(
+            "WHERE task_id = ?1 ORDER BY created_at, id",
+            params![task_id],
+        )
+    }
+
+    fn approvals_where(
+        &self,
+        rest: &str,
+        values: &[&dyn rusqlite::ToSql],
+    ) -> Result<Vec<ApprovalRow>, StorageError> {
+        let what = "read the approvals";
+        let mut statement = self
+            .conn
+            .prepare(&format!("SELECT {APPROVAL_COLUMNS} FROM approvals {rest}"))
+            .map_err(sqlite(what))?;
+        let rows = statement
+            .query_map(values, approval_from_row)
+            .map_err(sqlite(what))?;
+        rows.collect::<Result<_, _>>().map_err(sqlite(what))
+    }
+
+    /// The messages a device has not acknowledged, oldest first.
+    pub fn outbox_for(&self, device_id: &str, limit: u32) -> Result<Vec<OutboxRow>, StorageError> {
+        let what = "read the outbox";
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT seq, device_id, msg_id, type, subject, body, created_at FROM outbox \
+                 WHERE device_id = ?1 ORDER BY seq LIMIT ?2",
+            )
+            .map_err(sqlite(what))?;
+        let rows = statement
+            .query_map(params![device_id, limit], |row| {
+                Ok(OutboxRow {
+                    seq: row.get(0)?,
+                    device_id: row.get(1)?,
+                    msg_id: row.get(2)?,
+                    kind: row.get(3)?,
+                    subject: row.get(4)?,
+                    body: row.get(5)?,
+                    created_at: row.get(6)?,
+                })
+            })
+            .map_err(sqlite(what))?;
+        rows.collect::<Result<_, _>>().map_err(sqlite(what))
+    }
+
+    /// Whether a message with this id from this device was stored before.
+    pub fn message_seen(&self, device_id: &str, msg_id: &str) -> Result<bool, StorageError> {
+        self.conn
+            .query_row(
+                "SELECT 1 FROM seen_messages WHERE device_id = ?1 AND msg_id = ?2",
+                params![device_id, msg_id],
+                |_| Ok(()),
+            )
+            .optional()
+            .map(|found| found.is_some())
+            .map_err(sqlite("read the seen messages"))
+    }
 }
 
 /// The changes one [`Database::write`] may make.
@@ -658,6 +827,184 @@ impl Writer<'_> {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Stores a paired device, or pairs again the one with the same id.
+    pub fn put_device(&self, device: &DeviceRow) -> Result<(), StorageError> {
+        self.conn
+            .execute(
+                "INSERT INTO devices (id, name, tier, public_key, key_storage, program, manifest, paired_at, last_seen_at, unpaired_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+                 ON CONFLICT (id) DO UPDATE SET name = excluded.name, tier = excluded.tier, public_key = excluded.public_key, \
+                 key_storage = excluded.key_storage, program = excluded.program, manifest = excluded.manifest, \
+                 paired_at = excluded.paired_at, last_seen_at = excluded.last_seen_at, unpaired_at = excluded.unpaired_at",
+                params![
+                    device.id,
+                    device.name,
+                    device.tier,
+                    device.public_key,
+                    device.key_storage,
+                    device.program,
+                    device.manifest,
+                    device.paired_at,
+                    device.last_seen_at,
+                    device.unpaired_at,
+                ],
+            )
+            .map_err(sqlite("store a device"))?;
+        Ok(())
+    }
+
+    /// Notes that a session of the device opened or closed.
+    pub fn touch_device(&self, id: &str, at: i64) -> Result<(), StorageError> {
+        self.conn
+            .execute(
+                "UPDATE devices SET last_seen_at = ?2 WHERE id = ?1",
+                params![id, at],
+            )
+            .map_err(sqlite("store when a device was seen"))?;
+        Ok(())
+    }
+
+    /// Unpairs a device: its key is deleted, it becomes `untrusted`, and nothing waits for it
+    /// any more. Its name stays, for the record. False when it was not paired.
+    pub fn unpair_device(&self, id: &str, at: i64) -> Result<bool, StorageError> {
+        let what = "unpair a device";
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE devices SET public_key = NULL, tier = 'untrusted', unpaired_at = ?2 \
+                 WHERE id = ?1 AND unpaired_at IS NULL",
+                params![id, at],
+            )
+            .map_err(sqlite(what))?;
+        if changed > 0 {
+            self.conn
+                .execute("DELETE FROM outbox WHERE device_id = ?1", params![id])
+                .map_err(sqlite(what))?;
+        }
+        Ok(changed > 0)
+    }
+
+    pub fn put_approval(&self, approval: &ApprovalRow) -> Result<(), StorageError> {
+        self.conn
+            .execute(
+                "INSERT INTO approvals (id, task_id, tool, tool_class, arguments, warnings, state, scope, answered_by, \
+                 answered_by_device, created_at, expires_at, resolved_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                params![
+                    approval.id,
+                    approval.task_id,
+                    approval.tool,
+                    approval.tool_class,
+                    approval.arguments,
+                    approval.warnings,
+                    approval.state,
+                    approval.scope,
+                    approval.answered_by,
+                    approval.answered_by_device,
+                    approval.created_at,
+                    approval.expires_at,
+                    approval.resolved_at,
+                ],
+            )
+            .map_err(sqlite("store an approval"))?;
+        Ok(())
+    }
+
+    /// Answers a request that is still pending. False when it was answered before, or does not
+    /// exist: the first answer wins and a later one changes nothing.
+    pub fn resolve_approval(
+        &self,
+        id: &str,
+        state: &str,
+        scope: Option<&str>,
+        answered_by: &str,
+        answered_by_device: Option<&str>,
+        at: i64,
+    ) -> Result<bool, StorageError> {
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE approvals SET state = ?2, scope = ?3, answered_by = ?4, answered_by_device = ?5, resolved_at = ?6 \
+                 WHERE id = ?1 AND state = 'pending'",
+                params![id, state, scope, answered_by, answered_by_device, at],
+            )
+            .map_err(sqlite("store the answer to an approval"))?;
+        Ok(changed > 0)
+    }
+
+    /// Puts a message for a device into the outbox and returns its number. With `replace`, an
+    /// older message of the same type about the same subject, still waiting for the same
+    /// device, is taken out: only the newest state of a task needs to arrive.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_outbox(
+        &self,
+        device_id: &str,
+        msg_id: &str,
+        kind: &str,
+        subject: Option<&str>,
+        body: &str,
+        at: i64,
+        replace: bool,
+    ) -> Result<i64, StorageError> {
+        let what = "store a message for a device";
+        if replace && let Some(subject) = subject {
+            self.conn
+                .execute(
+                    "DELETE FROM outbox WHERE device_id = ?1 AND type = ?2 AND subject = ?3",
+                    params![device_id, kind, subject],
+                )
+                .map_err(sqlite(what))?;
+        }
+        self.conn
+            .execute(
+                "INSERT INTO outbox (device_id, msg_id, type, subject, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![device_id, msg_id, kind, subject, body, at],
+            )
+            .map_err(sqlite(what))?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Takes an acknowledged message out of the outbox. False when it was not there.
+    pub fn ack_outbox(&self, device_id: &str, msg_id: &str) -> Result<bool, StorageError> {
+        let changed = self
+            .conn
+            .execute(
+                "DELETE FROM outbox WHERE device_id = ?1 AND msg_id = ?2",
+                params![device_id, msg_id],
+            )
+            .map_err(sqlite("take a message out of the outbox"))?;
+        Ok(changed > 0)
+    }
+
+    /// Notes that a message from a device was stored. False when it was noted before: the
+    /// message is a repeat.
+    pub fn mark_seen(
+        &self,
+        device_id: &str,
+        msg_id: &str,
+        kind: &str,
+        at: i64,
+    ) -> Result<bool, StorageError> {
+        let changed = self
+            .conn
+            .execute(
+                "INSERT OR IGNORE INTO seen_messages (device_id, msg_id, type, received_at) VALUES (?1, ?2, ?3, ?4)",
+                params![device_id, msg_id, kind, at],
+            )
+            .map_err(sqlite("note a message as seen"))?;
+        Ok(changed > 0)
+    }
+
+    /// Forgets the messages seen before `at`, and says how many.
+    pub fn forget_seen_before(&self, at: i64) -> Result<usize, StorageError> {
+        self.conn
+            .execute(
+                "DELETE FROM seen_messages WHERE received_at < ?1",
+                params![at],
+            )
+            .map_err(sqlite("forget old messages"))
+    }
+
     pub fn put_setting(&self, key: &str, value: &str, at: i64) -> Result<(), StorageError> {
         self.conn
             .execute(
@@ -668,6 +1015,44 @@ impl Writer<'_> {
             .map_err(sqlite("store a setting"))?;
         Ok(())
     }
+}
+
+const DEVICE_COLUMNS: &str = "id, name, tier, public_key, key_storage, program, manifest, paired_at, last_seen_at, unpaired_at";
+
+fn device_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DeviceRow> {
+    Ok(DeviceRow {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        tier: row.get(2)?,
+        public_key: row.get(3)?,
+        key_storage: row.get(4)?,
+        program: row.get(5)?,
+        manifest: row.get(6)?,
+        paired_at: row.get(7)?,
+        last_seen_at: row.get(8)?,
+        unpaired_at: row.get(9)?,
+    })
+}
+
+const APPROVAL_COLUMNS: &str = "id, task_id, tool, tool_class, arguments, warnings, state, scope, answered_by, answered_by_device, \
+                                created_at, expires_at, resolved_at";
+
+fn approval_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ApprovalRow> {
+    Ok(ApprovalRow {
+        id: row.get(0)?,
+        task_id: row.get(1)?,
+        tool: row.get(2)?,
+        tool_class: row.get(3)?,
+        arguments: row.get(4)?,
+        warnings: row.get(5)?,
+        state: row.get(6)?,
+        scope: row.get(7)?,
+        answered_by: row.get(8)?,
+        answered_by_device: row.get(9)?,
+        created_at: row.get(10)?,
+        expires_at: row.get(11)?,
+        resolved_at: row.get(12)?,
+    })
 }
 
 const TASK_COLUMNS: &str = "id, idempotency_key, origin, origin_device_id, parent_task_id, kind, task_class, sensitivity, goal, priority, state, \
