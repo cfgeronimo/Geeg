@@ -38,3 +38,6 @@ google-services.json
 
 # Logs
 *.log
+
+# Phase 2: heavy-job wrapper state (journal and logs)
+.heavy/
