@@ -1451,6 +1451,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "geeg-simhost"
+version = "0.1.0"
+dependencies = [
+ "geeg-orchestrator",
+ "geeg-protocol",
+ "serde_json",
+]
+
+[[package]]
 name = "geeg-storage"
 version = "0.1.0"
 dependencies = [

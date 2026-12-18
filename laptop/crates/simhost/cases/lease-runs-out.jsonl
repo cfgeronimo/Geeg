@@ -1,0 +1,14 @@
+{"at": 1000, "event": "device_seen", "device": {"id": "000000000000000000000000000000a1", "tier": "worker", "capabilities": {"shell": 1.0}, "slots": 1}}
+{"at": 1000, "event": "device_seen", "device": {"id": "000000000000000000000000000000a2", "tier": "worker", "capabilities": {"shell": 1.0}, "slots": 1}}
+{"at": 2000, "event": "submit", "tasks": [{"task_id": "22222222-2222-4222-8222-222222222222", "idempotency_key": "case-lease-1", "origin": "laptop", "origin_device_id": null, "kind": "work", "task_class": "case", "sensitivity": "work", "goal": "Report the kernel version.", "inputs": {"action": "probe", "input_artifacts": []}, "required_capabilities": [{"name": "shell"}], "priority": 0, "created_at": 2000, "idempotent": true}]}
+{"at": 2500, "event": "claim", "device_id": "000000000000000000000000000000a1", "task_id": "22222222-2222-4222-8222-222222222222", "attempt": 1, "lease_id": "$lease"}
+{"at": 11000, "event": "heartbeat", "device_id": "000000000000000000000000000000a2", "leases": "$held"}
+{"at": 21000, "event": "heartbeat", "device_id": "000000000000000000000000000000a2", "leases": "$held"}
+{"at": 31000, "event": "heartbeat", "device_id": "000000000000000000000000000000a2", "leases": "$held"}
+{"at": 34499, "event": "tick"}
+{"at": 34500, "event": "tick"}
+{"at": 34500, "cmd": "state"}
+{"at": 39500, "event": "heartbeat", "device_id": "000000000000000000000000000000a2", "leases": "$held"}
+{"at": 39600, "event": "claim", "device_id": "000000000000000000000000000000a2", "task_id": "22222222-2222-4222-8222-222222222222", "attempt": 2, "lease_id": "$lease"}
+{"at": 41000, "event": "result", "device_id": "000000000000000000000000000000a2", "report": {"task_id": "22222222-2222-4222-8222-222222222222", "attempt": 2, "lease_id": "$lease", "outcome": "succeeded", "exit_code": 0, "summary": "Linux 4.4.302", "artifacts": [], "run_ms": 1400}}
+{"at": 41000, "cmd": "state"}

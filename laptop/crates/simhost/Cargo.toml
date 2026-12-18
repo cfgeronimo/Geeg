@@ -1,0 +1,15 @@
+[package]
+name = "geeg-simhost"
+description = "A headless host for the orchestrator: events in on standard input, effects out on standard output, under a virtual clock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+geeg-orchestrator = { path = "../orchestrator" }
+geeg-protocol = { path = "../protocol" }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
