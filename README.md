@@ -95,7 +95,10 @@ scripts\cargo-heavy.ps1 'build -p geeg-harness'
 target\debug\geeg-harness.exe
 ```
 
-Never run `clean`: the first build of SQLCipher's OpenSSL takes about ten minutes.
+Never run `clean`: the first build of SQLCipher's OpenSSL takes about ten minutes. Cargo keeps
+every old build of this workspace's crates, which filled drive C: once. `scripts\prune-target.ps1`
+removes that old output and keeps the slow libraries; the check runs it by itself when the drive
+is short of room, and stops rather than fill it.
 
 ### Where the app keeps its data
 
