@@ -13,6 +13,9 @@
     fmt      cargo fmt --check
     clippy   cargo clippy, warnings as errors
     rust     cargo test for the whole workspace
+    e2e      the built app, driven by keyboard through the five steps of the first slice.
+             It opens the app's window for about two minutes, so it runs only when asked
+             for: -E2e, or -Only e2e
 
   A step that fails stops the run. Every step is listed at the end as passed, failed or not run.
 
@@ -24,7 +27,8 @@
 [CmdletBinding()]
 param(
     [string[]]$Only = @(),
-    [string[]]$Skip = @()
+    [string[]]$Skip = @(),
+    [switch]$E2e
 )
 
 $ErrorActionPreference = 'Stop'
@@ -158,6 +162,20 @@ function Step-Rust {
     return $null
 }
 
+# The app itself, by keyboard: scripts/e2e/slice.mjs. It uses a throwaway data folder.
+function Step-E2e {
+    $r = Invoke-HeavyStep -What 'app build' -Command 'cargo build -p geeg-harness --locked' -Minutes 10 -Resumes 4 -LogName 'app-build'
+    if ($r.Code -ne 0) { Get-Tail $r.Log 40 | Write-Host; return "cargo build exited with $($r.Code)" }
+    $exe = Join-Path $RepoRoot 'target\debug\geeg-harness.exe'
+    $out = Join-Path $RepoRoot '.heavy\e2e'
+    $log = Join-Path $LogDir "$stamp-e2e.log"
+    & cmd.exe /d /c "node `"$(Join-Path $PSScriptRoot 'e2e\slice.mjs')`" `"$exe`" `"$out`" > `"$log`" 2>&1"
+    $code = $LASTEXITCODE
+    Get-Content -LiteralPath $log | Where-Object { $_ -match '^\[e2e' } | ForEach-Object { Write-Host "  $_" }
+    if ($code -ne 0) { Get-Tail $log 30 | Write-Host; return "the end-to-end run exited with $code" }
+    return $null
+}
+
 $steps = [ordered]@{
     guard   = ${function:Step-Guard}
     secrets = ${function:Step-Secrets}
@@ -167,6 +185,7 @@ $steps = [ordered]@{
     fmt     = ${function:Step-Fmt}
     clippy  = ${function:Step-Clippy}
     rust    = ${function:Step-Rust}
+    e2e     = ${function:Step-E2e}
 }
 
 foreach ($name in @($Only) + @($Skip)) {
@@ -177,6 +196,10 @@ $stopped = $false
 foreach ($name in $steps.Keys) {
     if (($Only.Count -gt 0 -and $Only -notcontains $name) -or ($Skip -contains $name)) {
         $results.Add([pscustomobject]@{ Step = $name; Result = 'not run'; Seconds = ''; Note = 'left out on the command line' })
+        continue
+    }
+    if ($name -eq 'e2e' -and -not $E2e -and $Only -notcontains 'e2e') {
+        $results.Add([pscustomobject]@{ Step = $name; Result = 'not run'; Seconds = ''; Note = 'opens the app window; ask for it with -E2e' })
         continue
     }
     if ($stopped) {

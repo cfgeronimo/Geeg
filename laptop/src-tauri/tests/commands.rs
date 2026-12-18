@@ -258,6 +258,25 @@ fn a_started_core_reports_ready() {
 }
 
 #[test]
+fn the_status_names_the_newest_log_entry_so_the_screen_can_follow_from_there() {
+    let (runtime, _) = runtime();
+    let created = commands::task_create(&runtime, request("say hello")).unwrap();
+    let newest = runtime
+        .call(|engine, _| engine.entries_after(0, 100_000))
+        .unwrap()
+        .last()
+        .unwrap()
+        .seq;
+    let state = AppState::started(runtime, true);
+    assert_eq!(commands::app_status(&state).last_seq, newest);
+    assert!(newest > 0 && created.task.attempt == 1);
+    assert_eq!(
+        commands::app_status(&AppState::failed("no".to_string())).last_seq,
+        0
+    );
+}
+
+#[test]
 fn a_view_of_a_task_is_written_for_the_web_view_in_plain_names() {
     let (runtime, _) = runtime();
     let created = commands::task_create(&runtime, request("say hello")).unwrap();

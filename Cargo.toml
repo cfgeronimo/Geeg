@@ -26,6 +26,8 @@ rusqlite = { version = "=0.44.0", features = ["bundled-sqlcipher-vendored-openss
 
 [workspace.lints.rust]
 unsafe_code = "deny"
+# The linker says for each OpenSSL object that its debug file is missing. That is true and harmless.
+linker_messages = "allow"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

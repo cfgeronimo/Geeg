@@ -73,14 +73,24 @@ pub struct AppStatus {
     pub version: &'static str,
     /// The built-in fake device is on. Debug builds only.
     pub fake_device: bool,
+    /// The number of the newest log entry. The screen reads the tasks and then follows the log
+    /// from here, so it misses nothing in between.
+    pub last_seq: i64,
 }
 
 pub fn app_status(state: &AppState) -> AppStatus {
+    let last_seq = match &state.core {
+        Ok(runtime) => runtime
+            .call(|engine, _| engine.database().last_event_seq())
+            .unwrap_or(0),
+        Err(_) => 0,
+    };
     AppStatus {
         ready: state.core.is_ok(),
         message: state.core.as_ref().err().cloned(),
         version: env!("CARGO_PKG_VERSION"),
         fake_device: state.fake_device,
+        last_seq,
     }
 }
 
