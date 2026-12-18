@@ -97,6 +97,31 @@ class FreeBrainTest {
     }
 
     @Test
+    fun whatWasReadOnTheWebIsNotTakenForCfgsOwn() = runTest {
+        // A shop's page has its phone number and mailbox on it: public text, read for the job.
+        val page = BrainMessage("user", "Sources:\n[1] Call 415-555-0137 or write to sales@example.com. Dana says: great phone.", fromWeb = true)
+        val reply = brain().ask(Purpose.REASON, ask + page)
+        assertTrue(reply.toString(), reply is BrainReply.Text)
+        // One user message goes out: the task, then what was read.
+        assertTrue(sent.last().body.contains("Which budget phone has the most RAM?\\n\\nSources:"))
+        // cfg's own words beside it are screened as ever.
+        sent.clear()
+        val own = brain().ask(Purpose.REASON, listOf(BrainMessage("user", "what should I get Dana for her birthday"), page))
+        assertTrue(own is BrainReply.Failed && own.why == BrainReply.Why.PRIVATE)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun theAppsOwnInstructionsAreNotWhatIsScreened() = runTest {
+        // N30, Dec 18: the screen agent's rules say "never enter a password", and that word held every step back.
+        val rules = BrainMessage("system", "Never enter a password or payment details.")
+        assertTrue(brain().ask(Purpose.REASON, listOf(rules, BrainMessage("user", "Goal: search for cheap phones"))) is BrainReply.Text)
+        // What cfg said is still screened.
+        val own = brain().ask(Purpose.REASON, listOf(rules, BrainMessage("user", "Goal: type my password hunter2")))
+        assertTrue(own is BrainReply.Failed && own.why == BrainReply.Why.PRIVATE)
+    }
+
+    @Test
     fun switchedOffNothingIsSent() = runTest {
         switchedOn = false
         val brain = brain()

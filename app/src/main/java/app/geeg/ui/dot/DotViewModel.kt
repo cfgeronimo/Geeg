@@ -46,6 +46,7 @@ class DotViewModel(
     fun loadBrain() = brainChange { }
     fun brainOn(on: Boolean) = brainChange { it.setOn(on) }
     fun brainKeyless(on: Boolean) = brainChange { it.setKeyless(on) }
+    fun brainSight(sight: app.geeg.agent.ScreenSight) = brainChange { it.setSight(sight) }
     fun brainKey(provider: app.geeg.agent.FreeProvider, key: String) = brainChange { it.saveKey(provider, key) }
 
     private fun brainChange(change: suspend (app.geeg.agent.BrainSetup) -> Unit) {

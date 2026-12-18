@@ -17,7 +17,7 @@
 param(
     [Parameter(Mandatory)][string]$Batch,
     [string]$Levels = "1-2",
-    [ValidateSet("ladder", "noise", "conductor", "agent")][string]$Set = "ladder",
+    [ValidateSet("ladder", "noise", "conductor", "agent", "research")][string]$Set = "ladder",
     # The Geegee build of the same code keeps its own files; -Set conductor is its question list
     # (status, a hand-off to the laptop, a check-in: COMMANDS.md section 21).
     [ValidateSet("app.geeg", "app.geegee")][string]$Package = "app.geeg",

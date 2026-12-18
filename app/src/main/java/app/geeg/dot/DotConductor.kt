@@ -33,6 +33,30 @@ class DotConductor(
     /** Each job as it comes back (done or failed), once, for the call or a notification to announce. */
     val finished: SharedFlow<DotJob> = _finished
 
+    private val _asking = MutableSharedFlow<DotJob>(extraBufferCapacity = 16)
+
+    /** A phone job that has stopped to ask cfg something ([DotJob.ask]), for the call or a notification to put to him. */
+    val asking: SharedFlow<DotJob> = _asking
+
+    /** cfg's answer to the question each waiting phone job asked. */
+    private val answers = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<Boolean>>()
+
+    /** A phone job's question to cfg: the job waits (as a laptop job held for a yes does), up to [ASK_WAIT_MS]. */
+    private suspend fun askCfg(id: String, question: String): Boolean {
+        val answer = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        answers[id] = answer
+        val waiting = store.update(id) { if (it.state == DotJob.State.WORKING) it.copy(state = DotJob.State.WAITING_FOR_YES, ask = question, updatedAt = now()) else it }
+        if (waiting?.state != DotJob.State.WAITING_FOR_YES) return false
+        _asking.tryEmit(waiting)
+        val yes = try {
+            kotlinx.coroutines.withTimeoutOrNull(ASK_WAIT_MS) { answer.await() } ?: false
+        } finally {
+            answers.remove(id)
+            store.update(id) { if (it.state == DotJob.State.WAITING_FOR_YES) it.copy(state = DotJob.State.WORKING, ask = null, updatedAt = now()) else it }
+        }
+        return yes
+    }
+
     private val watching = java.util.Collections.synchronizedSet(HashSet<String>())
     private var acks = 0
 
@@ -66,7 +90,8 @@ class DotConductor(
 
     /** The job still inside its window for a spoken yes or no. After that only the card answers it. */
     private fun waitingJob(): DotJob? =
-        store.jobs.value.firstOrNull { it.state == DotJob.State.WAITING_FOR_YES && now() - it.startedAt < CONFIRM_MS }
+        // A phone job asks in the middle of its work, so its minute starts when it asked.
+        store.jobs.value.firstOrNull { it.state == DotJob.State.WAITING_FOR_YES && now() - (if (it.onPhone) it.updatedAt else it.startedAt) < CONFIRM_MS }
 
     /** The result cfg just heard and has not rated. */
     private fun lastTold(): DotJob? =
@@ -104,8 +129,10 @@ class DotConductor(
 
     /** Hands [said] to the laptop (or, on its own, to the phone's worker) when it is work for it. [Turn.Pass] when it is not. */
     suspend fun delegate(said: String): Turn {
-        val worker = !linked() && phone?.let { runCatching { it.ready() }.getOrDefault(false) } == true
-        val intent = Conductor.intent(said, Conductor.Scene(worker = worker), learned = learned::prefers)
+        val worker = phone?.takeIf { !linked() && runCatching { it.ready() }.getOrDefault(false) }
+        // A task inside an app is the worker's to recognise: it knows which apps are on the phone.
+        if (worker != null && runCatching { worker.takes(said) }.getOrDefault(false)) return startOnPhone(worker, said.trim(), lead = null)
+        val intent = Conductor.intent(said, Conductor.Scene(worker = worker != null), learned = learned::prefers)
         return if (intent is Conductor.Intent.Delegate) start(intent.task, intent.named) else Turn.Pass
     }
 
@@ -127,7 +154,11 @@ class DotConductor(
         store.put(DotJob(id = id, task = task, state = DotJob.State.WORKING, progress = "Starting", startedAt = t))
         onPhone[id] = scope.launch {
             val result = try {
-                worker.run(task) { step -> store.update(id) { if (it.state == DotJob.State.WORKING) it.copy(progress = step, updatedAt = now()) else it } }
+                worker.run(
+                    task,
+                    progress = { step -> store.update(id) { if (it.state == DotJob.State.WORKING) it.copy(progress = step, updatedAt = now()) else it } },
+                    ask = { question -> askCfg(id, question) },
+                )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -143,7 +174,7 @@ class DotConductor(
                 }
             }
         }.also { job -> job.invokeOnCompletion { onPhone.remove(id) } }
-        val ack = Conductor.ACKS[acks++ % Conductor.ACKS.size]
+        val ack = Conductor.PHONE_ACKS[acks++ % Conductor.PHONE_ACKS.size]
         return Turn.Said(if (lead == null) ack else "$lead $ack")
     }
 
@@ -192,6 +223,7 @@ class DotConductor(
     /** cfg's yes to a held job: the held copy is dropped and the task goes again, unheld, as the laptop had decided. */
     suspend fun approve(id: String): String {
         val job = store.get(id)?.takeIf { it.state == DotJob.State.WAITING_FOR_YES } ?: return "There's nothing waiting for a yes."
+        if (job.onPhone) return if (answers[id]?.complete(true) == true) "Okay, going on." else "There's nothing waiting for a yes."
         laptop.cancel(id)
         val view = when (val started = laptop.start(job.task, swarm = job.swarm, kind = job.kind)) {
             is LaptopJobs.Started.Failed -> return "${started.why} It's still waiting; say yes again when the laptop is back."
@@ -210,7 +242,8 @@ class DotConductor(
     }
 
     suspend fun deny(id: String): String {
-        store.get(id)?.takeIf { it.state == DotJob.State.WAITING_FOR_YES } ?: return "There's nothing waiting for a yes."
+        val held = store.get(id)?.takeIf { it.state == DotJob.State.WAITING_FOR_YES } ?: return "There's nothing waiting for a yes."
+        if (held.onPhone) return if (answers[id]?.complete(false) == true) "Okay, I won't." else "There's nothing waiting for a yes."
         laptop.cancel(id)
         store.update(id) { it.copy(state = DotJob.State.CANCELLED, updatedAt = now(), told = true) }
         return "Okay, I dropped it."
@@ -236,12 +269,15 @@ class DotConductor(
     private fun result(): Turn {
         val jobs = store.jobs.value
         jobs.firstOrNull { (it.state == DotJob.State.DONE || it.state == DotJob.State.FAILED) && !it.told }?.let { back ->
-            told(back.id)
+            told(back.id, aloud = true)
             return Turn.Said(Conductor.done(back))
         }
         val newest = jobs.firstOrNull { it.state != DotJob.State.CANCELLED } ?: return Turn.Pass
         return when {
             newest.open -> Turn.Said("It's not back yet. " + Conductor.status(jobs, now()))
+            // A result that came with a short version is said short the first time it is said at all (it may
+            // only have been seen on screen); asked again, the longer part follows.
+            newest.state == DotJob.State.DONE && !newest.spoken.isNullOrBlank() && saidShort.add(newest.id) -> Turn.Said(Conductor.done(newest)).also { told(newest.id) }
             newest.state == DotJob.State.DONE -> Turn.Said(Conductor.more(newest)).also { told(newest.id) }
             else -> Turn.Said(Conductor.done(newest))
         }
@@ -272,8 +308,12 @@ class DotConductor(
         }
     }
 
-    /** cfg heard or opened the result of [id]. */
-    fun told(id: String) {
+    /** The results whose short version has been said aloud (in this run of the app). */
+    private val saidShort = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /** cfg heard or opened the result of [id]. [aloud]: its short version was spoken, not only shown. */
+    fun told(id: String, aloud: Boolean = false) {
+        if (aloud) saidShort.add(id)
         store.update(id) { if (it.told) it else it.copy(told = true, updatedAt = now()) }
     }
 
@@ -355,6 +395,9 @@ class DotConductor(
 
         /** A job with no word from the laptop for this long is given up. */
         const val LOST_MS = 6 * 60 * 60 * 1000L
+
+        /** A phone job's question waits this long for an answer on the card; then it is a no. */
+        const val ASK_WAIT_MS = 5 * 60 * 1000L
 
         /** As for the phone tools: a spoken yes counts for a minute; silence or a mishearing is a no. */
         const val CONFIRM_MS = 60_000L

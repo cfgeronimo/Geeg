@@ -23,8 +23,12 @@ enum class Purpose {
     READ,
 }
 
-/** [role] is "system", "user" or "assistant". */
-data class BrainMessage(val role: String, val text: String)
+/**
+ * [role] is "system", "user" or "assistant". [fromWeb]: the text was read on the public web for the
+ * job (a shop's page, a review), so it is not cfg's own and is not held back for the phone number
+ * or the name that happens to be on it.
+ */
+data class BrainMessage(val role: String, val text: String, val fromWeb: Boolean = false)
 
 sealed interface BrainReply {
     /** [provider] and [model] say who answered, for the result's footer. */
@@ -170,6 +174,8 @@ class FreeBrain(
     private val keyless: suspend () -> Boolean = { false },
     private val private: Private = Private(),
     private val now: () -> Long = System::currentTimeMillis,
+    /** One line per request for the log: the service, the model and the HTTP status. Never the text or the key. */
+    private val note: (String) -> Unit = {},
 ) : Brain {
     private val restingUntil = java.util.concurrent.ConcurrentHashMap<FreeProvider, Long>()
 
@@ -177,9 +183,12 @@ class FreeBrain(
 
     override suspend fun ask(purpose: Purpose, messages: List<BrainMessage>, maxTokens: Int): BrainReply {
         if (!on()) return BrainReply.Failed(BrainReply.Why.OFF, "The free cloud brain is switched off.")
-        messages.firstNotNullOfOrNull { private.why(it.text) }?.let {
+        // What is screened is what comes from cfg and his phone. The system message is the app's own fixed
+        // instructions (they may say "never enter a password"), and text read on the web is public.
+        messages.filter { it.role != "system" && !it.fromWeb }.firstNotNullOfOrNull { private.why(it.text) }?.let {
             return BrainReply.Failed(BrainReply.Why.PRIVATE, "That has $it in it, so it stays on the phone.")
         }
+        val outgoing = joined(messages)
         var set = false
         var busy = false
         for (provider in FreeProvider.ORDER.getValue(purpose)) {
@@ -187,7 +196,14 @@ class FreeBrain(
             set = true
             if ((restingUntil[provider] ?: 0L) > now()) { busy = true; continue }
             models@ for (model in provider.models.getValue(purpose)) {
-                val reply = http.post(provider.baseUrl + "/chat/completions", key.ifEmpty { null }, BrainWire.request(model, messages, maxTokens))
+                val started = now()
+                val reply = http.post(provider.baseUrl + "/chat/completions", key.ifEmpty { null }, BrainWire.request(model, outgoing, maxTokens))
+                val got = when {
+                    reply.code == 0 -> "no answer"
+                    reply.code == 200 && BrainWire.answer(reply.body) == null -> "200 but empty"
+                    else -> reply.code.toString()
+                }
+                note("brain: ${provider.label}, $model, ${purpose.name.lowercase()}: $got after ${now() - started} ms")
                 when (reply.code) {
                     200 -> BrainWire.answer(reply.body)?.let { return BrainReply.Text(it, provider.label, model) }
                     // The service no longer has this model, or will not take the request for it: its next one.
@@ -203,6 +219,16 @@ class FreeBrain(
             busy -> BrainReply.Failed(BrainReply.Why.BUSY, "The free model services are out of quota for now.")
             else -> BrainReply.Failed(BrainReply.Why.UNREACHABLE, "None of the free model services answered.")
         }
+    }
+
+    /** Messages in a row from the same speaker go out as one: some services refuse two user messages in a row. */
+    private fun joined(messages: List<BrainMessage>): List<BrainMessage> {
+        val out = ArrayList<BrainMessage>()
+        for (m in messages) {
+            val last = out.lastOrNull()
+            if (last != null && last.role == m.role) out[out.lastIndex] = last.copy(text = last.text + "\n\n" + m.text) else out += m
+        }
+        return out
     }
 
     /** The key to send: the saved one, an empty one for the service that needs none (when allowed), or null. */

@@ -36,12 +36,15 @@ object WebSearch {
         val links = link.findAll(html).toList()
         return links.mapIndexedNotNull { i, m ->
             val url = realUrl(unescape(m.groupValues[1])) ?: return@mapIndexedNotNull null
-            if ("duckduckgo.com/y.js" in url) return@mapIndexedNotNull null // ads
+            // Ads ("y.js") and the search page's own links ("more info" under an ad) are not results.
+            if (OWN.containsMatchIn(url)) return@mapIndexedNotNull null
             val blockEnd = links.getOrNull(i + 1)?.range?.first ?: html.length
             val snip = snippet.find(html.substring(m.range.last + 1, blockEnd))?.groupValues?.get(1).orEmpty()
             Hit(text(m.groupValues[2]), url, text(snip))
         }.distinctBy { it.url }.take(limit)
     }
+
+    private val OWN = Regex("""^https?://(?:[\w-]+\.)?duckduckgo\.com/""")
 
     /** DuckDuckGo wraps links as //duckduckgo.com/l/?uddg=<real url>. */
     private fun realUrl(href: String): String? {

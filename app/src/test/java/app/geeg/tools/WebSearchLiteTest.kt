@@ -48,6 +48,15 @@ class WebSearchLiteTest {
     }
 
     @Test
+    fun theSearchPagesOwnLinksAndAdsAreNotResults() {
+        // N30, Dec 18: a research job listed "more info — duckduckgo.com/duckduckgo-help-pages/…ads-by-microsoft…" as its first source.
+        val html = """<a rel="nofollow" href="https://duckduckgo.com/duckduckgo-help-pages/company/ads-by-microsoft-on-duckduckgo-private-search/" class='result-link'>more info</a>
+            <a rel="nofollow" href="//duckduckgo.com/y.js?ad_domain=shop.example.com&amp;u3=x" class='result-link'>Buy phones cheap</a>
+            <a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.wired.com%2Fstory%2Fbest-cheap-phones%2F&amp;rut=1" class='result-link'>7 Best Cheap Phones</a>"""
+        assertEquals(listOf("https://www.wired.com/story/best-cheap-phones/"), WebSearch.parse(html, limit = 5).map { it.url })
+    }
+
+    @Test
     fun theOlderPagesResultsAreStillRead() {
         val html = """<a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa">Example A</a>
             <a class="result__snippet" href="x">Snippet A</a>"""

@@ -164,7 +164,7 @@ fun DotRoute(
     val waitingJob = jobs.firstOrNull { it.state == DotJob.State.WAITING_FOR_YES }
     val toolWaiting = remember(lines.size, tick / 3) { dot.toolWaiting() }
     val ask = when {
-        waitingJob != null -> DotAsk("Allow ${Geegee.NAME} to do this?", waitingJob.title, waitingJob.id)
+        waitingJob != null -> DotAsk("Allow ${Geegee.NAME} to do this?", waitingJob.ask ?: waitingJob.title, waitingJob.id)
         toolWaiting -> DotAsk(
             "Allow ${Geegee.NAME} to do this?",
             lines.lastOrNull { it.message.role == ChatMessage.Role.ASSISTANT }?.message?.text.orEmpty(),
@@ -236,6 +236,7 @@ fun DotRoute(
                     onKeyless = dot::brainKeyless,
                     onKey = dot::brainKey,
                     onOpenLink = onOpenLink,
+                    onSight = dot::brainSight,
                 )
             }
             Page.ACTIVITY -> DotActivityList(

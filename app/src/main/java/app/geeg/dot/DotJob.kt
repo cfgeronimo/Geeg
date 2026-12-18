@@ -32,6 +32,8 @@ data class DotJob(
     val link: String? = null,
     /** The model that wrote the result, when it was done on the phone. */
     val by: String? = null,
+    /** The question a phone job is waiting on ("Tap "Place order" in Chrome?"), while it waits. */
+    val ask: String? = null,
 ) {
     enum class State { WAITING_FOR_YES, WORKING, DONE, FAILED, CANCELLED }
 

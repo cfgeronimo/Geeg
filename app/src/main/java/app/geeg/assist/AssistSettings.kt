@@ -60,6 +60,7 @@ data class AssistSettings(
          * from the first start, so it works without a trip through Settings. It stands on its own
          * (cfg, Dec 18): Laptop hand-off is off until cfg switches it on. Memory sync stays off too:
          * the Geeg app on the N30 is the memory master, and a second app must not sync a second copy.
+         * The agent and its free brain are on (cfg, Dec 18); in Geeg both stay off until cfg switches them on.
          */
         val GEEGEE = AssistSettings(
             phoneTools = true,
@@ -68,6 +69,8 @@ data class AssistSettings(
             conductor = true,
             listenOnOpen = true,
             agent = true,
+            // cfg, Dec 18 (his answer on the question card): "On, works today", the no-account service included.
+            freeBrain = true,
         )
     }
 }

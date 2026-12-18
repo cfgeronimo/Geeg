@@ -42,7 +42,9 @@ class Researcher(
     private data class Source(val title: String, val url: String, val text: String)
 
     suspend fun run(task: String, progress: (String) -> Unit): Report? {
-        val notes = runCatching { recall(task) }.getOrDefault(emptyList()).filter { it.isNotBlank() && !private.personal(it) }.take(MAX_NOTES)
+        // cfg is "the user" to a model outside: his own name for himself stays here too.
+        val notes = runCatching { recall(task) }.getOrDefault(emptyList())
+            .filter { it.isNotBlank() && !private.personal(it) }.take(MAX_NOTES).map(::withoutCfg)
         if (CODE_TASK.containsMatchIn(task)) {
             progress("Writing the code")
             return write(Purpose.CODE, CODER, task, notes, emptyList(), emptyList(), searched = false)
@@ -70,10 +72,10 @@ class Researcher(
 
     /** Up to three searches from the brain; its own words as the one search when that fails. */
     private suspend fun plan(task: String, notes: List<String>): List<String> {
-        val ask = "Task: $task" + notesBlock(notes) +
+        val ask = "Task: ${withoutCfg(task)}" + notesBlock(notes) +
             "\n\nGive up to three web search queries that would find what is needed to do this task well. " +
             "Reply with JSON only: {\"queries\": [\"...\"]}. An empty list if no search is needed."
-        val reply = brain.ask(Purpose.QUICK, listOf(BrainMessage("system", PLANNER), BrainMessage("user", ask)), maxTokens = 200) as? BrainReply.Text
+        val reply = brain.ask(Purpose.QUICK, listOf(BrainMessage("system", PLANNER), BrainMessage("user", ask)), maxTokens = 600) as? BrainReply.Text
         return reply?.let { queriesIn(it.text) } ?: listOf(asQuery(task))
     }
 
@@ -81,19 +83,20 @@ class Researcher(
         purpose: Purpose, system: String, task: String, notes: List<String>, sources: List<Source>, found: List<String>, searched: Boolean,
     ): Report? {
         val body = buildString {
-            append("Task: ").append(task)
+            append("Task: ").append(withoutCfg(task))
             append(notesBlock(notes))
-            if (searched) {
-                append("\n\n")
-                if (sources.isEmpty()) {
-                    append("No sources could be found. Say that you could not check this on the web, then answer from what you know.")
-                } else {
-                    append("Sources:")
-                    sources.forEachIndexed { i, s -> append("\n\n[").append(i + 1).append("] ").append(s.title).append(" — ").append(s.url).append('\n').append(s.text) }
-                }
+            if (searched && sources.isEmpty()) {
+                append("\n\nNo sources could be found. Say that you could not check this on the web, then answer from what you know.")
             }
         }
-        val reply = brain.ask(purpose, listOf(BrainMessage("system", system), BrainMessage("user", body)), maxTokens = 1_600) as? BrainReply.Text ?: return null
+        // What was read on the web goes as its own message, marked as public text: a page's phone number is not cfg's.
+        val pages = if (sources.isEmpty()) null else BrainMessage(
+            "user",
+            "Sources:" + sources.mapIndexed { i, s -> "\n\n[${i + 1}] ${s.title} — ${s.url}\n${s.text}" }.joinToString(""),
+            fromWeb = true,
+        )
+        val reply = brain.ask(purpose, listOfNotNull(BrainMessage("system", system), BrainMessage("user", body), pages), maxTokens = 2_400) as? BrainReply.Text
+            ?: return null
         return report(reply, sources, found)
     }
 
@@ -122,7 +125,7 @@ class Researcher(
     }
 
     private fun notesBlock(notes: List<String>) =
-        if (notes.isEmpty()) "" else "\n\nWhat cfg has saved that may matter:\n" + notes.joinToString("\n") { "- $it" }
+        if (notes.isEmpty()) "" else "\n\nWhat the user has saved that may matter:\n" + notes.joinToString("\n") { "- $it" }
 
     companion object {
         private const val MAX_NOTES = 5
@@ -144,21 +147,26 @@ class Researcher(
         private const val PLANNER = "You plan web research. You reply with JSON only."
 
         private const val FORMAT =
-            "Write for cfg, who hears a short summary and reads the rest on his phone.\n" +
+            "Write for the user, who hears a short summary and reads the rest on a phone.\n" +
                 "First line: SPOKEN: then two or three plain spoken sentences with the answer itself.\n" +
-                "Last line: LINK: then the one web address from the sources that cfg should open (the page of the thing you picked, where it can be seen or bought), or LINK: none.\n" +
+                "Last line: LINK: then the one web address from the sources that the user should open (the page of the thing you picked, where it can be seen or bought), or LINK: none.\n" +
                 "Plain text only: no markdown tables, no headings with #."
 
         private const val WRITER =
             "You are a careful researcher writing up an answer.\n" + FORMAT + "\n" +
                 "Between those two lines write the full answer: what you recommend and why, with the numbers from the sources; " +
-                "how it fits what cfg already has (from his saved notes, when given); two other options and when each would be the better pick; " +
+                "how it fits what the user already has (from the saved notes, when given); two other options and when each would be the better pick; " +
                 "and what you could not confirm. Cite the sources as [1], [2]. Use only what the sources and notes say for facts and prices; " +
                 "if they do not settle something, say so instead of guessing."
 
         private const val CODER =
             "You are an expert programmer.\n" + FORMAT + "\n" +
                 "Between those two lines give the complete, working code and a short note on how to run it. Say plainly what you could not test."
+
+        private val CFG = Regex("""\bcfg\b""", RegexOption.IGNORE_CASE)
+
+        /** [text] with cfg's own name for himself turned into "the user". */
+        internal fun withoutCfg(text: String): String = CFG.replace(text) { if (it.range.first == 0) "The user" else "the user" }
 
         private val LEAD_IN = Regex(
             """^(?:please |can you |could you )?(?:find|get|look up|look for|search for|research|recommend|suggest|pick|choose)(?: me| us)?(?: the| a| an| some)? """,
@@ -184,10 +192,37 @@ class Researcher(
     }
 }
 
-/** The researcher as the conductor's worker for jobs done on the phone ([app.geeg.dot.PhoneWork]). */
-class ResearchWork(private val brain: Brain, private val researcher: Researcher) : app.geeg.dot.PhoneWork {
+/**
+ * The conductor's worker for jobs done on the phone ([app.geeg.dot.PhoneWork]): a task inside an
+ * app goes to the [ScreenAgent], everything else to the [Researcher].
+ */
+class AgentWork(
+    private val brain: Brain,
+    private val researcher: Researcher,
+    private val view: ScreenView,
+    private val sight: () -> ScreenSight,
+    /** The apps on the phone, and the phone's app for a kind of thing. */
+    private val apps: () -> List<app.geeg.tools.InstalledApp>,
+    private val appFor: (AppKind) -> app.geeg.tools.InstalledApp? = { null },
+    /** This app's own package: its screen is in front only while another app is still coming up. */
+    private val own: Set<String> = emptySet(),
+) : app.geeg.dot.PhoneWork {
     override suspend fun ready(): Boolean = brain.ready()
 
-    override suspend fun run(task: String, progress: (String) -> Unit): app.geeg.dot.PhoneWork.Result? =
-        researcher.run(task, progress)?.let { app.geeg.dot.PhoneWork.Result(it.text, it.spoken, it.link, it.model) }
+    override suspend fun takes(said: String): Boolean = screenTask(said) != null
+
+    override suspend fun run(task: String, progress: (String) -> Unit, ask: suspend (String) -> Boolean): app.geeg.dot.PhoneWork.Result? {
+        val inApp = screenTask(task)
+            ?: return researcher.run(task, progress)?.let { app.geeg.dot.PhoneWork.Result(it.text, it.spoken, it.link, it.model) }
+        val kinds = AppKind.entries.mapNotNull { kind -> appFor(kind)?.packageName?.let { it to kind.name } }.toMap()
+        val outcome = ScreenAgent(brain, view, sight, confirm = ask, kindOf = { kinds[it] }, own = own).run(inApp, progress)
+        val (said, steps) = when (outcome) {
+            is ScreenAgent.Outcome.Done -> outcome.said to outcome.steps
+            is ScreenAgent.Outcome.Stopped -> outcome.why to outcome.steps
+        }
+        val log = if (steps.isEmpty()) "" else "\n\nWhat I did in ${inApp.app.label}:\n" + steps.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n")
+        return app.geeg.dot.PhoneWork.Result(text = said + log, spoken = said)
+    }
+
+    private fun screenTask(said: String): ScreenTask? = runCatching { ScreenTask.parse(said, apps(), appFor) }.getOrNull()
 }

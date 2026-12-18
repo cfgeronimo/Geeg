@@ -52,6 +52,14 @@ class AgentRulesTest {
     }
 
     @Test
+    fun aTaskInsideAnAppIsNotTakenForAnAppOfThatName() {
+        // It is a job for the worker (the conductor hands it on); with the agent off the old answer stays.
+        assertNull(on.match("open chrome and search for cheap phones"))
+        assertNull(ToolRules(agent = { true }, apps = { listOf(InstalledApp("Chrome", "com.android.chrome")) }).match("open chrome search for cheap phones"))
+        assertEquals(ToolCall("app.open", mapOf("name" to "chrome and search for cheap phones")), off.match("open chrome and search for cheap phones"))
+    }
+
+    @Test
     fun theRulesHearARequestThatStartsWithGeegeesName() {
         assertEquals(ToolCall("time.now"), on.match("hey geegee, what time is it"))
         assertEquals(ToolCall("time.now"), off.match("Hey Geegee what time is it?"))

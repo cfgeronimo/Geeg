@@ -150,18 +150,30 @@ class BrainSetup(
     private val keys: app.geeg.keys.ApiKeyStore,
     private val switches: app.geeg.assist.AssistSettingsStore,
     context: Context,
+    /** Whether the service that needs no account may be used before cfg has touched its switch. */
+    private val keylessAtFirst: Boolean = false,
 ) {
-    data class State(val on: Boolean = false, val keyless: Boolean = false, val saved: Set<FreeProvider> = emptySet())
+    data class State(
+        val on: Boolean = false,
+        val keyless: Boolean = false,
+        val saved: Set<FreeProvider> = emptySet(),
+        val sight: ScreenSight = ScreenSight.PUBLIC,
+    )
 
     private val prefs = context.getSharedPreferences("geeg_agent", Context.MODE_PRIVATE)
 
     suspend fun on(): Boolean = switches.get().freeBrain
 
-    fun keyless(): Boolean = prefs.getBoolean(KEYLESS, false)
+    fun keyless(): Boolean = prefs.getBoolean(KEYLESS, keylessAtFirst)
+
+    /** Which apps' screens the free brain may read while it works in them. */
+    fun sight(): ScreenSight = runCatching { ScreenSight.valueOf(prefs.getString(SIGHT, null) ?: ScreenSight.PUBLIC.name) }.getOrDefault(ScreenSight.PUBLIC)
+
+    fun setSight(value: ScreenSight) = prefs.edit().putString(SIGHT, value.name).apply()
 
     suspend fun key(provider: FreeProvider): String? = withContext(Dispatchers.IO) { runCatching { keys.get(name(provider))?.value }.getOrNull() }
 
-    suspend fun state(): State = State(on(), keyless(), FreeProvider.entries.filter { !it.keyless && !key(it).isNullOrBlank() }.toSet())
+    suspend fun state(): State = State(on(), keyless(), FreeProvider.entries.filter { !it.keyless && !key(it).isNullOrBlank() }.toSet(), sight())
 
     suspend fun setOn(value: Boolean) = switches.set(switches.get().copy(freeBrain = value))
 
@@ -178,5 +190,6 @@ class BrainSetup(
 
     private companion object {
         const val KEYLESS = "brain_keyless"
+        const val SIGHT = "brain_sight"
     }
 }

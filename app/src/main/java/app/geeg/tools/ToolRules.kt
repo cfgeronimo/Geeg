@@ -83,7 +83,11 @@ class ToolRules(
                 null -> null
             }
         },
-        rule("""^(open|launch|start) (the )?(.+?)( app)?$""") { ToolCall("app.open", mapOf("name" to it.groupValues[3])) },
+        // With the agent on, "open Chrome and search for cheap phones" is a task inside the app (a job), not an app of that name.
+        rule("""^(open|launch|start) (the )?(.+?)( app)?$""") {
+            val task = agent() && (AND_THEN.containsMatchIn(it.groupValues[3]) || app.geeg.agent.ScreenTask.parse(it.value, apps()) != null)
+            if (task) null else ToolCall("app.open", mapOf("name" to it.groupValues[3]))
+        },
         rule("""^(close|kill|force stop) (the )?(.+?)( app)?$""") { ToolCall("app.close", mapOf("name" to it.groupValues[3])) },
         // Device
         rule("""^(turn |switch )?(wi-?fi|bluetooth|flashlight|torch|do not disturb|dnd|airplane mode) (on|off)$""") {
@@ -220,6 +224,7 @@ class ToolRules(
         // "geegee" before "geeg": the Geegee build is spoken to by that name (it used to leave "ee, what time is it").
         private val lead = Regex("""^(hey |ok |okay |yo )?((?:geegee|geeg)[,.!]?\s*)?(please |can you |could you |would you )*""", RegexOption.IGNORE_CASE)
         private val tail = Regex("""[\s,]*(geegee|geeg)?[\s,]*(please|pls|plz|for me|thanks|thank you|real quick|lol)?[\s,]*(geegee|geeg)?[\s.!]*$""", RegexOption.IGNORE_CASE)
+        private val AND_THEN = Regex(""" and (?:then )?\w+""", RegexOption.IGNORE_CASE)
         private val USE_FOR_MUSIC = Regex("""^(?:use|set) (.+?) (?:for|as) (?:my |the )?music(?: app| player)?$""", RegexOption.IGNORE_CASE)
 
         private val politeTail = Regex("""[\s,]*(please|pls|plz|for me|thanks|thank you|real quick|lol)?[\s.!]*$""", RegexOption.IGNORE_CASE)

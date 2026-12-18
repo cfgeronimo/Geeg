@@ -75,6 +75,9 @@ object Conductor {
         "Starting that now. You'll hear from me when it's done.",
     )
 
+    /** The same for a job the phone does itself: no laptop has it. */
+    val PHONE_ACKS = ACKS.filterNot { it.contains("laptop", ignoreCase = true) } + "Got it. I'm on it, and I'll tell you when it's ready."
+
     private fun rx(pattern: String) = Regex(pattern, RegexOption.IGNORE_CASE)
 
     private const val MACHINE = "(?:laptop|computer|pc|desktop|swarm)"

@@ -77,6 +77,18 @@ class ResearcherTest {
     }
 
     @Test
+    fun cfgIsNotNamedToTheModelAndThePagesAreMarkedAsReadOnTheWeb() = runTest {
+        researcher().run(task) {}
+        val messages = asked.flatMap { it.second }
+        assertFalse(messages.any { Regex("\\bcfg\\b", RegexOption.IGNORE_CASE).containsMatchIn(it.text) })
+        assertTrue(messages.any { it.text.contains("The user's phone swarm: eight Android worker phones") })
+        // The pages go as their own message, marked as public; the task and the notes do not.
+        val writing = asked.last().second
+        assertTrue(writing.last().fromWeb && writing.last().text.startsWith("Sources:"))
+        assertTrue(writing.dropLast(1).none { it.fromWeb })
+    }
+
+    @Test
     fun theLinkMustBeOneOfThePagesThatWereFound() = runTest {
         written = "SPOKEN: Buy this.\nBecause.\nLINK: https://somewhere-else.example.net/deal"
         assertNull(researcher().run(task) {}!!.link)
@@ -97,7 +109,7 @@ class ResearcherTest {
     fun withNothingFoundItSaysItCouldNotCheckInsteadOfMakingSourcesUp() = runTest {
         hits = emptyList()
         val report = researcher().run(task) {}!!
-        assertTrue(asked.last().second.last().text.contains("No sources could be found"))
+        assertTrue(asked.last().second.joinToString(" ") { it.text }.contains("No sources could be found"))
         assertFalse(report.text.contains("Sources:"))
     }
 

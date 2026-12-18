@@ -328,6 +328,7 @@ fun DotBrain(
     onKeyless: (Boolean) -> Unit,
     onKey: (app.geeg.agent.FreeProvider, String) -> Unit,
     onOpenLink: (String) -> Unit,
+    onSight: (app.geeg.agent.ScreenSight) -> Unit = {},
 ) {
     var editing by remember { mutableStateOf<app.geeg.agent.FreeProvider?>(null) }
     Column(
@@ -362,6 +363,16 @@ fun DotBrain(
             state.keyless, onKeyless,
         )
         Spacer(Modifier.height(12.dp))
+        Text("What it may see on the screen", color = DotColors.Muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp))
+        Text(
+            "For a task with several taps inside another app, the brain has to read that app's screen. " +
+                "Anything that pays, sends or deletes still stops and asks you first.",
+            color = DotColors.Muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+        )
+        app.geeg.agent.ScreenSight.entries.forEach { choice ->
+            ChoiceRow(choice.title, choice.detail, chosen = state.sight == choice) { onSight(choice) }
+        }
+        Spacer(Modifier.height(12.dp))
         Text(
             "Which is asked first: hard thinking goes to Google's Gemini Helium, code to Kimi K3.1 Pro at NVIDIA, quick steps to Groq. " +
                 "A service that is out of its free quota is skipped for ten minutes.",
@@ -389,6 +400,22 @@ fun DotBrain(
                 }
             },
         )
+    }
+}
+
+/** One of a few choices; the chosen one carries a filled dot. */
+@Composable
+private fun ChoiceRow(title: String, detail: String, chosen: Boolean, onChoose: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.RadioButton, onClick = onChoose).padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.material3.RadioButton(selected = chosen, onClick = null)
+        Spacer(Modifier.size(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = DotColors.Text, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+            Text(detail, color = DotColors.Muted, fontSize = 14.sp)
+        }
     }
 }
 

@@ -46,6 +46,19 @@ class PrivateTest {
     }
 
     @Test
+    fun aContactWhoseNameIsAnEverydayWordDoesNotMakeEverySentencePersonal() {
+        // The N30, Dec 18: 96 contacts, and "find me the best budget phone for my phone swarm" was held back.
+        // A shop, "Home" and "Work" are in a phone book too; their words are in half of what is said.
+        val phoneBook = Private(names = { setOf("Best Buy", "Home", "Work", "Phone Repair Shop", "Budget Car Rental", "Dana Smith", "Mom") })
+        assertNull(phoneBook.why("find me the best budget phone for my phone swarm"))
+        assertNull(phoneBook.why("what is the best way to work from home"))
+        // A shop's whole name is still a name, and people still are.
+        assertTrue(phoneBook.personal("when does best buy close today"))
+        assertTrue(phoneBook.personal("plan a dinner with dana on friday"))
+        assertTrue(phoneBook.personal("text mom that I'm running late"))
+    }
+
+    @Test
     fun cfgsOwnLifeStaysOnThePhone() {
         listOf(
             "my wife thinks we should move",

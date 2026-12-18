@@ -150,10 +150,15 @@ Step 5 needs all four. Step 6 needs step 5 and cfg's yes.
 - **Done when:** the unit tests, the build and lint pass; on the N30 a spoken "pull up YouTube",
   "play … ", "look up … on YouTube" and "open my email" do it; with the free brain on, "find me the
   best …" comes back with a sourced answer and "open it" opens the page.
-- **Needs cfg:** switching the free brain on (house rule 6) and a free key from at least one service,
-  or his yes to the no-account one.
+  4. A task inside another app, step by step (`ScreenAgent`): the brain sees the screen as numbered
+     lines, only in the apps cfg allows (public apps to start with), and a tap that pays or sends
+     waits for his yes.
+- **cfg's decisions (Dec 18, on the question card):** the free brain is on in Geegee, the no-account
+  service included; which apps the brain may see is a setting, public apps to start with.
+- **Still needs cfg:** a free key from Google AI Studio or NVIDIA pasted in Geegee's menu (Brain) for
+  the stronger models. The no-account model does research well enough and tasks inside apps badly.
 - **If it fails:** switch `agent` off in Geegee's Settings; everything is as in step 1d.
-- **Not part of it:** driving other apps' screens step by step for a whole task; paying; the farm run.
+- **Not part of it:** paying (always cfg's own yes); the farm run.
 
 ## Step 2: Phone fast on its own
 - **Owner:** N30 thread.

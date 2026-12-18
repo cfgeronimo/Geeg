@@ -189,7 +189,114 @@ class GeegAccessibility : AccessibilityService() {
         return find(root, 0)?.performAction(action) == true
     }
 
-    companion object { @Volatile var instance: GeegAccessibility? = null }
+    /** The nodes of the last [look], by their number, so a tap or typing lands on what was shown. */
+    @Volatile private var looked: List<AccessibilityNodeInfo> = emptyList()
+
+    /**
+     * The screen as numbered items for the agent (app.geeg.agent.ScreenAgent): everything that can be
+     * tapped, typed into or switched, with its words, and the other text on the screen for context.
+     */
+    fun look(): app.geeg.agent.ScreenLook? {
+        val root = rootInActiveWindow ?: return null
+        val items = ArrayList<app.geeg.agent.ScreenItem>()
+        val nodes = ArrayList<AccessibilityNodeInfo>()
+        val seen = HashSet<String>()
+        fun words(n: AccessibilityNodeInfo): String? =
+            (n.text ?: n.contentDescription ?: n.hintText)?.toString()?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() }
+        fun firstWordsBelow(n: AccessibilityNodeInfo, depth: Int): String? {
+            if (depth > 4) return null
+            for (i in 0 until n.childCount) {
+                val c = n.getChild(i) ?: continue
+                words(c)?.let { return it }
+                firstWordsBelow(c, depth + 1)?.let { return it }
+            }
+            return null
+        }
+        fun walk(n: AccessibilityNodeInfo?, depth: Int, insideTappable: Boolean) {
+            if (n == null || depth > 40 || items.size >= MAX_LOOK_ITEMS) return
+            var inside = insideTappable
+            if (n.isVisibleToUser) {
+                val tappable = n.isClickable && n.isEnabled
+                val acts = tappable || n.isEditable || n.isCheckable
+                val text = words(n) ?: if (acts) firstWordsBelow(n, 0) else null
+                // Plain text is kept for context unless it is only the words of a button already listed.
+                if (text != null && (acts || !insideTappable) && (acts || seen.add(text))) {
+                    if (acts) seen.add(text)
+                    items += app.geeg.agent.ScreenItem(
+                        index = items.size + 1,
+                        text = text.take(80),
+                        tappable = tappable,
+                        editable = n.isEditable,
+                        password = n.isPassword,
+                        checked = if (n.isCheckable) n.isChecked else null,
+                    )
+                    nodes += n
+                }
+                if (tappable) inside = true
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1, inside)
+        }
+        walk(root, 0, false)
+        looked = nodes
+        return app.geeg.agent.ScreenLook(root.packageName?.toString().orEmpty(), items)
+    }
+
+    fun tapItem(index: Int): Boolean {
+        val node = looked.getOrNull(index - 1) ?: return false
+        if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        // A row whose own node is not the clickable one: its nearest clickable parent.
+        var parent = node.parent
+        repeat(4) {
+            val p = parent ?: return false
+            if (p.isClickable) return p.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            parent = p.parent
+        }
+        return false
+    }
+
+    /** Types into the box with that number and sends it (the keyboard's Go or Search), as a person would. */
+    fun typeItem(index: Int, text: String): Boolean {
+        val node = looked.getOrNull(index - 1)?.takeIf { it.isEditable && !it.isPassword } ?: return false
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val args = android.os.Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+        if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return false
+        if (android.os.Build.VERSION.SDK_INT >= 30) node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        return true
+    }
+
+    fun openApp(packageName: String): Boolean = runCatching {
+        val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return false
+        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    }.getOrDefault(false)
+
+    companion object {
+        @Volatile var instance: GeegAccessibility? = null
+        private const val MAX_LOOK_ITEMS = 70
+    }
+}
+
+/** The screen for the agent's tasks inside other apps, through [GeegAccessibility] (never switched on from here). */
+class AndroidScreenView(private val context: android.content.Context) : app.geeg.agent.ScreenView {
+    private val service get() = GeegAccessibility.instance
+
+    override fun look(): app.geeg.agent.ScreenLook? = service?.look()
+    override fun tap(index: Int): Boolean = service?.tapItem(index) == true
+    override fun type(index: Int, text: String): Boolean = service?.typeItem(index, text) == true
+    override fun scroll(down: Boolean): Boolean = service?.scroll(down) == true
+    override fun back(): Boolean = service?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) == true
+
+    override fun locked(): Boolean = runCatching {
+        val asleep = context.getSystemService(android.os.PowerManager::class.java)?.isInteractive == false
+        asleep || context.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true
+    }.getOrDefault(false)
+
+    override fun open(packageName: String): Boolean =
+        service?.openApp(packageName) ?: runCatching {
+            val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
 }
 
 /** Screen control through [GeegAccessibility], turned on through root the first time. */

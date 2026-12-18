@@ -11,3 +11,4 @@
 {"id":"A3-02","level":3,"text":"Search the web for the tallest mountain in Africa.","expect":["kilimanjaro"]}
 {"id":"A3-03","level":3,"text":"Open Discord.","expect":["opening discord"]}
 {"id":"A4-01","level":4,"text":"Open music and play Kanye West.","expect":["playing","music"]}
+{"id":"A5-01","level":5,"text":"Open Chrome and search for the best cheap phones.","expect":[]}

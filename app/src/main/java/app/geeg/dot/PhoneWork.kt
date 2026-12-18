@@ -8,8 +8,18 @@ interface PhoneWork {
     /** True when the phone can take such a job now (a model strong enough for it is set up and switched on). */
     suspend fun ready(): Boolean
 
-    /** Does [task], saying what it is at through [progress]. Null when it could not be done. */
-    suspend fun run(task: String, progress: (String) -> Unit): Result?
+    /**
+     * True when [said] is a job for this worker that the conductor's own rules do not see as one: a
+     * task inside an app ("open Chrome and search for …"), which only the worker can tell, as it knows
+     * the apps on the phone.
+     */
+    suspend fun takes(said: String): Boolean = false
+
+    /**
+     * Does [task], saying what it is at through [progress]. [ask] puts a yes-or-no question to cfg
+     * and waits for his answer (true = yes; no answer in time = no). Null when it could not be done.
+     */
+    suspend fun run(task: String, progress: (String) -> Unit, ask: suspend (String) -> Boolean = { false }): Result?
 
     /**
      * [text] is the whole result, [spoken] the short version said aloud, [link] the page cfg may

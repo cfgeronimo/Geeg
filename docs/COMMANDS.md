@@ -792,14 +792,16 @@ applies once cfg switches Laptop hand-off on in Geegee's Settings.
   starts off. On the N30 the screen, a call and the typed thread were checked; a hand-off from the phone itself
   was not (the route was checked from the laptop with the phone's token).
 
-## 22. The phone agent — "pull up YouTube", "play some music", "find me the best …", "open it", "buy it" (`agent`, off by default in Geeg; `freeBrain`, off everywhere)
+## 22. The phone agent — "pull up YouTube", "play some music", "find me the best …", "open it", "buy it" (`agent` and `freeBrain`, off by default in Geeg, on in Geegee)
 
 cfg, Dec 18: "open any app from what I say not from a sent command", "play music: there is an app called music that
 I use… I no longer use Spotify", "look up this video on YouTube: find the best one and play it", "find me the best
 budget phone for my phone swarm: reference the swarm, do the research, explain why, open the link, purchase it with
 confirmation", "coding tasks should swap its built in model", and "a free alternative that works as well if not
-better than GPTs". Two switches: `agent` (the tools and the worker; on in Geegee) and `freeBrain` (free model
-services on the internet; off until cfg switches it on in Geegee's menu, Brain).
+better than GPTs". Two switches: `agent` (the tools and the worker) and `freeBrain` (free model services on the
+internet). Both are off in Geeg. In Geegee both are on: cfg switched the free brain on on Dec 18 ("On, works today",
+the no-account service included) and asked for the choice of which apps it may see as a setting, public apps to
+start with. Geegee's menu, Brain, holds the switch, the keys, the no-account switch and that choice.
 
 - **Reads, by rules (no model, instant in a call; `app.geeg.agent`):**
   - *An app, in ordinary words* (`AppAsk`): "pull up YouTube", "can you bring up Discord", "let me see my photos",
@@ -818,6 +820,12 @@ services on the internet; off until cfg switches it on in Geegee's menu, Brain).
     in an app the phone calls Music, then Metrolist, YouTube Music, Auxio, any other player, and Spotify last.
   - *A YouTube video* (`YouTubeAsk`): "look up … on YouTube", "play … on YouTube", "YouTube …", "search YouTube
     for …", "find me a video about …", "I want to watch a video on …". Films and shows stay with the media server.
+  - *Two steps in one breath:* "open music and play Kanye West" is music and "open YouTube and search for …" a
+    video, not an app of that name (cfg tried the first on the N30 and got "I can't find an app called music
+    and play kanye west").
+  - *A task inside an app* (`ScreenTask`): "open Chrome and search for the best cheap phones", "in Settings, turn
+    on dark mode", "use Chrome to find …", also without the "and" (the recogniser drops it). The app must be on
+    the phone and something must be asked of it.
   - *A link:* `link.open` opens a web address (http or https only) in the browser.
 - **Does:**
   - `app.open` launches the app. `music.play` sends Android's "play from search" to the music app (an empty search
@@ -833,6 +841,13 @@ services on the internet; off until cfg switches it on in Geegee's menu, Brain).
     could not be confirmed, a two-sentence spoken version, and the one page to open. What Geegee's memory holds
     about the thing ("my phone swarm") goes to the writer. A coding job ("write a script that …") skips the web
     and goes to the coding model. Status, cancel, result and thumbs work as for a laptop job; its id starts "p".
+  - *A task inside an app* (`ScreenAgent`, a phone job like the others): the app is opened, and then, step by
+    step, the brain gets the goal, the steps so far and the screen as numbered lines (what can be tapped, typed
+    into or switched, and the other text), and answers with one action: tap, type, scroll, back, wait, done or
+    stuck. At most twelve steps; the same action three times in a row, two answers that are no action, or two
+    with no answer end it, and the job says what it did and where it stopped. Built on what the open-source
+    phone agents found (PokeClaw, Mobilerun, AndroidWorld's text agent). It needs Geegee's accessibility
+    service, and an unlocked phone ("Your phone is locked …").
   - *After a result with a page:* "open it", "show me the page", "pull up that link", "take me there" open it.
     "Buy it", "order it for me", "add it to my cart" ask first ("… nothing is paid until you confirm the order
     there yourself. Go ahead?"); a yes within a minute opens the page and Geegee says to tell it what to tap. It
@@ -854,17 +869,40 @@ services on the internet; off until cfg switches it on in Geegee's menu, Brain).
   answers in the same turn, as before. A job that cannot be done says so ("That didn't work …"). A phone job
   left running when the app closes is marked failed at the next start.
 - **Needs yes:** opening an app, music, a video and a link are tier A. Buying opens a page only after a yes;
-  paying is always cfg's own tap or his yes to a tier C tap. The free brain is off until cfg switches it on.
+  paying is always cfg's own tap or his yes. In a task inside an app, a tap on anything that pays, orders,
+  sends or deletes stops the job and asks ("Tap "Place order" in Chrome?"): the card's Allow or a spoken yes
+  within a minute lets it go on, and no, or five minutes of silence, leaves it untapped. It never types into
+  a password box.
 - **Privacy** (`Private`, house rule 3): everything a free service would be sent passes one screen first.
   Text with a secret, an email address, a phone number, a street address, the name of someone in cfg's contacts
   or in Geegee's memory, or his own life ("my wife", "my doctor", "my salary", "I feel …") is never sent: the
-  phone's model takes it. Memory lines given to a job pass the same screen. The spoken conversation itself
-  stays on the phone.
+  phone's model takes it. Memory lines given to a job pass the same screen, and "cfg" goes out as "the user".
+  A contact whose name is an everyday word ("Home", "Work", a shop) does not make every sentence personal; a
+  shop's whole name and people's first names do. Text read on the web for a job is public and is not held
+  back for the phone number on a shop's page; the app's own fixed instructions are not screened either. The
+  spoken conversation itself stays on the phone.
+- **What the brain may see of the screen** (`ScreenSight`, cfg's choice in Brain): *public apps only* (browser,
+  shopping, YouTube, music, maps, settings; where it starts), *everything but private apps*, or *no screen
+  reading*. Messages, mail, passwords, wallet and banking are never shown to it, whatever the choice; a task
+  that strays into such an app stops there.
 - **Also fixed:** web search read DuckDuckGo's "html" page, which answers a program with a bot check since
   December (every search came back empty); it now reads the "lite" page. The rule table heard nothing after
   "hey Geegee" (it stripped "geeg" and left "ee, …").
+- **On the N30, Dec 18** (recorded questions; the no-account service, model Nemotron 3 Ultra):
+  - "Pull up YouTube for me" (the phone shows it as "yt"), "take me to settings", "open my email", "open
+    Discord" opened the app; "play some music" and "open music and play Kanye West" played in the music app;
+    "look up how to change a flat tire on YouTube" played a 4-minute how-to; the call went on behind them.
+  - "Find me the best budget phone for my phone swarm": acknowledged at once, done in 70 s (plan 13 s, five
+    pages read, write-up 44 s). The answer named a phone with its price and memory, tied it to the swarm's
+    needs from the saved note (a 2B or 4B model in llama-server, a bootloader that unlocks for Magisk), gave
+    two other options, said what it could not confirm, and listed its sources. "What did you find" read it,
+    "open it" opened the page in Chrome, "buy it for me" asked and opened the page on "yes".
+  - A task inside Chrome ("open Chrome and search for the best cheap phones") was taken as a job and made its
+    first move (25 s for the step), then the model answered with nothing and the job said so. With this model
+    a task of several steps is slow and unreliable; the stronger free models need a key. Not run with one.
 - **Remove:** switch `agent` off; delete `app.geeg.agent`, its rules in `ToolRules`, its lines in `PhoneTools`,
   `AppContainer` and `DotConductor`, and the Brain page.
 - **Tests:** `AppAskTest`, `AgentRulesTest`, `AgentToolsTest`, `MusicPickTest`, `YouTubeTest`, `WebSearchLiteTest`,
-  `PrivateTest`, `FreeBrainTest`, `ResearcherTest`, `PagesTest`, `PhoneJobsTest`, and the new cases in
-  `ConductorTest`. Spoken on the N30: `tools\n30-calltest.ps1 -Set agent -Package app.geegee`.
+  `PrivateTest`, `FreeBrainTest`, `ResearcherTest`, `PagesTest`, `PhoneJobsTest`, `ScreenAgentTest`,
+  `ScreenSightTest`, `RememberFileTest`, and the new cases in `ConductorTest`. Spoken on the N30:
+  `tools\n30-calltest.ps1 -Set agent -Package app.geegee` (and `-Set research`).

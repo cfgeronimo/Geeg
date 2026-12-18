@@ -328,6 +328,13 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
             // Laptop jobs that were still out when the app last closed are watched again, and each
             // job that comes back is told to cfg (in the call, or as a line and a notification).
             launch { conductor.finished.collect { job -> runCatching { jobBack(job) } } }
+            // A phone job that stops to ask (a tap that pays): said in the call, else a notification; the card answers it too.
+            launch {
+                conductor.asking.collect { job ->
+                    val question = job.ask ?: return@collect
+                    runCatching { if (callAnnouncer?.invoke(question, question) != true && !inFront) app.geeg.dot.DotNotice.post(appContext, job, question) }
+                }
+            }
             conductor.resume()
             assistSettings.settings.collect {
                 handoffOn = it.laptopHandoff
@@ -427,7 +434,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     // ---------- the agent (app.geeg.agent): a free brain, the web, and larger jobs done on the phone ----------
 
     /** The free brain's switch and keys, for its page in Geegee's menu. */
-    val brainSetup by lazy { app.geeg.agent.BrainSetup(apiKeyStore, assistSettings, appContext) }
+    val brainSetup by lazy { app.geeg.agent.BrainSetup(apiKeyStore, assistSettings, appContext, keylessAtFirst = Geegee.ON) }
 
     private val agentMedia by lazy { app.geeg.agent.AndroidMediaApps(appContext) }
 
@@ -456,18 +463,26 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
             on = { brainSetup.on() },
             keyless = { brainSetup.keyless() },
             private = privateScreen,
+            note = { line -> app.geeg.call.CallLog.info(line) },
         )
     }
 
+    private val agentApps by lazy { app.geeg.tools.AndroidApps(appContext) { app.geeg.agent.MusicPick.pick(agentMedia.players(), app.geeg.agent.PrefsMusicChoice(appContext).get()) } }
+
     private val phoneWork by lazy {
-        app.geeg.agent.ResearchWork(
-            freeBrain,
-            app.geeg.agent.Researcher(
+        app.geeg.agent.AgentWork(
+            brain = freeBrain,
+            researcher = app.geeg.agent.Researcher(
                 brain = freeBrain,
                 web = app.geeg.agent.AndroidWeb(app.geeg.agent.OkPageHttp()),
                 recall = { task -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { memory.search(task, limit = 4).map { it.text } } },
                 private = privateScreen,
             ),
+            view = app.geeg.tools.AndroidScreenView(appContext),
+            sight = { brainSetup.sight() },
+            apps = { agentApps.installed() },
+            appFor = { kind -> agentApps.defaultFor(kind.name) },
+            own = setOf(appContext.packageName),
         )
     }
 
@@ -496,7 +511,8 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         // The agent switch: with no laptop linked, larger jobs are done on the phone itself (app.geeg.agent).
         phone = object : app.geeg.dot.PhoneWork {
             override suspend fun ready(): Boolean = assistSettings.get().agent && phoneWork.ready()
-            override suspend fun run(task: String, progress: (String) -> Unit) = phoneWork.run(task, progress)
+            override suspend fun takes(said: String): Boolean = phoneWork.takes(said)
+            override suspend fun run(task: String, progress: (String) -> Unit, ask: suspend (String) -> Boolean) = phoneWork.run(task, progress, ask)
         },
         open = { url -> agentMedia.view(url, null) },
     )
@@ -519,7 +535,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         val spoken = app.geeg.dot.Conductor.done(job)
         val kept = "$spoken\n[Open the result](geeg://job/${job.id})"
         if (callAnnouncer?.invoke(spoken, kept) == true) {
-            conductor.told(job.id)
+            conductor.told(job.id, aloud = true)
             return
         }
         conversation.add(app.geeg.providers.ChatMessage(app.geeg.providers.ChatMessage.Role.ASSISTANT, kept), app.geeg.conversation.Channel.TASK)
