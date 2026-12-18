@@ -117,7 +117,7 @@ class LaptopEndToEndTest {
             assertEquals("true", listed.primitiveText("online"))
 
             // The N30 sends a task and the laptop receives it, runs it, and says how it went.
-            val first = bridge.submitTask(work("sent from the bridge fake:run=1s"))
+            val first = bridge.submitTask(work("sent from the bridge fake:run=1s"))!!
             await("the task to succeed", bridge) { bridge.view().tasks.single().state == "succeeded" }
             val done = bridge.view().tasks.single()
             assertNotNull("the result's summary came with the last state", done.summary)

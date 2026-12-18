@@ -28,6 +28,8 @@ fn temp_dir() -> PathBuf {
         std::process::id(),
         NEXT.fetch_add(1, Ordering::SeqCst)
     ));
+    // A folder left by an earlier run that had the same process id must not be reused.
+    let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -367,4 +369,37 @@ fn a_task_view_says_where_the_task_came_from() {
     let json = serde_json::to_value(&created.task).unwrap();
     assert_eq!(json["origin"], "laptop");
     assert!(json["origin_device_id"].is_null());
+}
+
+#[test]
+fn the_listener_can_be_started_again_from_inside_the_apps_own_async_runtime() {
+    // The commands of the app run on its async runtime. The listener has threads of its own,
+    // and stopping them there must not bring the command down: this is what happens the first
+    // time the owner opens pairing, when the listener moves to the network.
+    let (state, _, dir) = app();
+    state.start_listener(&dir, &InMemoryProtector::new(), loopback());
+    let before = commands::listener_status(&state);
+    assert!(before.running);
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let state = Arc::new(state);
+    let inside = state.clone();
+    runtime
+        .block_on(runtime.spawn(async move { inside.restart_listener() }))
+        .expect("the restart did not panic");
+
+    let after = commands::listener_status(&state);
+    assert!(after.running, "{:?}", after.problem);
+    assert_eq!(
+        after.fingerprint, before.fingerprint,
+        "the same certificate"
+    );
+    assert_ne!(
+        after.port, before.port,
+        "a new listener, on a new free port"
+    );
 }

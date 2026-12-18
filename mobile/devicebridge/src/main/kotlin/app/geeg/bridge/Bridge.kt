@@ -82,7 +82,9 @@ class Bridge(
         var pairingId: String? = null
         var laptopConfirmed = false
         var phoneConfirmed = false
-        var confirmSent = false
+
+        /** The id of the `pair.confirm` this phone sent. Only an answer to it may finish the pairing. */
+        var confirmId: String? = null
     }
 
     private val lock = Any()
@@ -102,6 +104,19 @@ class Bridge(
     private var heartbeatMs = 10_000L
     private var lastBeatAt = 0L
     private var lastTryAt = 0L
+
+    /** How long to wait before the next try. It grows while the laptop stays away. */
+    private var retryMs = RETRY_MS
+
+    /** When the open connection was started, and when the laptop was last heard on it. */
+    private var connectStartedAt = 0L
+    private var lastHeardAt = 0L
+
+    /** Messages the laptop asked to be sent again later, with the time to do so. */
+    private val resendAt = HashMap<String, Long>()
+
+    /** How deep the calls into the bridge are nested on the thread that holds its state. */
+    private var depth = 0
 
     // ---- for the screens ----
 
@@ -131,11 +146,15 @@ class Bridge(
      */
     fun startPairing(host: String, port: Int, typedCode: String): Boolean {
         val code = PairingMath.normalizeCode(typedCode) ?: return false
+        // The address is typed by hand. What cannot be one is refused here, not half-way in.
+        val address = host.trim()
+        val plausible = address.isNotEmpty() && address.all { it.isLetterOrDigit() || it in ".-:[]" }
+        if (!plausible || port !in 1..65535) return false
         act {
             closeWire()
-            run = PairingRun(code, host, port)
+            run = PairingRun(code, address, port)
             progress = PairingProgress.Connecting
-            open(host, port, Trust.FirstUse)
+            open(address, port, Trust.FirstUse)
         }
         return true
     }
@@ -178,16 +197,30 @@ class Bridge(
     fun tick() = act {
         val now = clock()
         if (online && now - lastBeatAt >= heartbeatMs) heartbeat(now)
-        if (wanted && wire == null && run == null && state.laptop != null && !pinMismatch && now - lastTryAt >= RETRY_MS) openSession()
+        if (online) resendDue(now)
+        // A connection can die without a word: the phone changes network, or the laptop sleeps.
+        // The laptop answers every heartbeat, so a long silence means it is gone; and a laptop
+        // that takes a connection and never answers is not waited for.
+        val silent = online && now - lastHeardAt >= heartbeatMs * 5 / 2
+        val stalled = wire != null && !online && run == null && now - connectStartedAt >= CONNECT_MS
+        if (silent || stalled) {
+            closeWire()
+            closed(false, reachedSession = silent)
+        }
+        if (wanted && wire == null && run == null && state.laptop != null && !pinMismatch && now - lastTryAt >= retryMs) openSession()
     }
 
     /**
      * Sends a task to the laptop and returns its idempotency key. Offline, it waits in the
      * outbox and is sent once the laptop is reached; sending it twice still makes one task.
      */
-    fun submitTask(request: TaskRequest): String {
+    fun submitTask(request: TaskRequest): String? {
         val key = UUID.randomUUID().toString()
+        var taken = false
         act {
+            // With no laptop paired there is nowhere for the task to go, now or later.
+            if (state.laptop?.unpairing != false) return@act
+            taken = true
             val body = buildJsonObject {
                 put("idempotency_key", key)
                 put("kind", request.kind)
@@ -211,11 +244,12 @@ class Bridge(
             state = state.copy(tasks = state.tasks + TaskEntry(idempotencyKey = key, goal = request.goal, updatedAt = clock()))
             enqueue("task.submit", body)
         }
-        return key
+        return key.takeIf { taken }
     }
 
     /** The owner's answer to an approval request. The laptop holds the one record; the first answer wins. */
     fun answerApproval(approvalId: String, approve: Boolean, scope: String = "once") = act {
+        if (state.laptop?.unpairing != false) return@act
         enqueue(
             "approval.answer",
             buildJsonObject {
@@ -245,12 +279,40 @@ class Bridge(
 
     // ---- inside ----
 
+    /**
+     * Does one piece of work on the bridge's state, and then tells the host that something may
+     * have changed. The host is told only by the outermost call, after the state has been let
+     * go: a host that reads the bridge from another thread in answer must not find it held.
+     */
     private fun act(work: () -> Unit) {
-        synchronized(lock) { work() }
-        onChanged()
+        val outermost = synchronized(lock) {
+            depth++
+            try {
+                work()
+            } finally {
+                depth--
+            }
+            depth == 0
+        }
+        if (outermost) onChanged()
     }
 
-    private fun save() = store.save(state)
+    /** Stores the state, without what no longer needs keeping. */
+    private fun save() {
+        val finished = state.tasks.filter { it.state in FINISHED }
+        val extra = state.tasks.size - TASKS_KEPT
+        if (extra > 0) {
+            // The oldest of the finished go first. A task that is still open is always kept.
+            val dropped = finished.sortedBy { it.updatedAt }.take(extra).toSet()
+            state = state.copy(tasks = state.tasks.filterNot { it in dropped })
+        }
+        val answered = state.approvals.filter { it.decision != null }
+        if (answered.size > APPROVALS_KEPT) {
+            val dropped = answered.take(answered.size - APPROVALS_KEPT).toSet()
+            state = state.copy(approvals = state.approvals.filterNot { it in dropped })
+        }
+        store.save(state)
+    }
 
     private fun send(frame: Frame) {
         wire?.send(frame.toText())
@@ -262,12 +324,14 @@ class Bridge(
         wire = null
         online = false
         connecting = false
+        resendAt.clear()
     }
 
     private fun open(host: String, port: Int, trust: Trust) {
         val mine = ++generation
         connecting = true
         lastTryAt = clock()
+        connectStartedAt = lastTryAt
         // A connector may call back before it has returned the connection: at once when the
         // laptop cannot be reached, and in tests always. What it says then is kept until the
         // connection is in place, so that an answer to it has somewhere to go.
@@ -288,8 +352,11 @@ class Bridge(
 
             override fun onClosed(pinMismatch: Boolean) = at { closed(pinMismatch) }
         }
-        wire = connector.open(host, port, trust, listener)
+        val opened = runCatching { connector.open(host, port, trust, listener) }
+        wire = opened.getOrNull()
         ready = true
+        // An address the connector cannot even try is a connection that failed.
+        if (opened.isFailure) return closed(false)
         for (work in early) if (mine == generation) work()
     }
 
@@ -329,12 +396,16 @@ class Bridge(
         )
     }
 
-    private fun closed(mismatch: Boolean) {
+    private fun closed(mismatch: Boolean, reachedSession: Boolean = online) {
         wire = null
         online = false
         connecting = false
-        // The next try waits a while, counted from now.
+        resendAt.clear()
+        // The next try waits a while, counted from now. After a try that never got as far as a
+        // session the wait doubles, so a laptop that is switched off is not asked every five
+        // seconds all night.
         lastTryAt = clock()
+        if (run == null && !reachedSession) retryMs = (retryMs * 2).coerceAtMost(RETRY_MAX_MS)
         if (mismatch) pinMismatch = true
         if (run != null) {
             // A pairing lives and dies with its connection.
@@ -344,6 +415,7 @@ class Bridge(
     }
 
     private fun received(text: String) {
+        lastHeardAt = clock()
         val frame = Frame.parse(text) ?: return
         val pairing = run
         if (pairing != null) pairingFrame(pairing, frame) else sessionFrame(frame)
@@ -363,17 +435,23 @@ class Bridge(
     private fun maybeConfirm(pairing: PairingRun) {
         val fingerprint = pairing.fingerprint ?: return
         val pairingId = pairing.pairingId ?: return
-        if (!pairing.laptopConfirmed || !pairing.phoneConfirmed || pairing.confirmSent) return
-        pairing.confirmSent = true
-        send(
-            Frame.of(
-                "pair.confirm",
-                buildJsonObject {
-                    put("pairing_id", pairingId)
-                    put("keyed_hash", PairingMath.keyedHash(fingerprint, identity.publicKeyDer, pairing.code, pairingId))
-                },
-            ),
+        if (!pairing.laptopConfirmed || !pairing.phoneConfirmed || pairing.confirmId != null) return
+        val confirm = Frame.of(
+            "pair.confirm",
+            buildJsonObject {
+                put("pairing_id", pairingId)
+                put("keyed_hash", PairingMath.keyedHash(fingerprint, identity.publicKeyDer, pairing.code, pairingId))
+            },
         )
+        pairing.confirmId = confirm.msgId
+        send(confirm)
+    }
+
+    /** Ends a pairing that went wrong on the phone's side of things. Nothing is pinned. */
+    private fun failPairing(reason: String) {
+        run = null
+        progress = PairingProgress.Failed(reason)
+        closeWire()
     }
 
     private fun pairingFrame(pairing: PairingRun, frame: Frame) {
@@ -383,11 +461,21 @@ class Bridge(
                 showCompare(pairing)
             }
             "pair.laptop_confirmed" -> {
+                // Only for the pairing this phone was told about.
+                if (pairing.pairingId == null || frame.text("pairing_id") != pairing.pairingId) return
                 pairing.laptopConfirmed = true
                 showCompare(pairing)
                 maybeConfirm(pairing)
             }
             "pair.done" -> {
+                // The pin is taken only when this is the laptop's answer to the phone's own
+                // confirm, which the phone sends only after the owner confirmed on it, and when
+                // it is about this phone. Anything else is somebody who wants to be pinned
+                // without the owner having compared the digits.
+                val answersConfirm = pairing.confirmId != null && frame.re == pairing.confirmId
+                if (!answersConfirm || frame.text("device_id") != identity.deviceId) {
+                    return failPairing("The laptop answered out of turn, so nothing was stored. Pair again with a new code.")
+                }
                 val fingerprint = pairing.fingerprint ?: return
                 state = BridgeState(
                     laptop = Laptop(pairing.host, pairing.port, fingerprint.toHex(), frame.text("tier") ?: "personal"),
@@ -434,6 +522,7 @@ class Bridge(
             "welcome" -> {
                 online = true
                 connecting = false
+                retryMs = RETRY_MS
                 heartbeatMs = frame.long("heartbeat_interval_ms")?.coerceIn(1_000L, 3_600_000L) ?: 10_000L
                 if (laptop.unpairing) {
                     sendUnpair()
@@ -452,7 +541,17 @@ class Bridge(
             "task.accepted" -> {
                 val key = frame.text("idempotency_key") ?: return
                 val taskId = frame.text("task_id") ?: return
-                updateTask({ it.idempotencyKey == key }) { it.copy(taskId = taskId) }
+                // How the task went may have arrived before this, under an entry of its own.
+                // The two are one task.
+                val early = state.tasks.find { it.taskId == taskId && it.idempotencyKey != key }
+                state = state.copy(tasks = state.tasks.filterNot { it === early })
+                updateTask({ it.idempotencyKey == key }) {
+                    if (early == null) {
+                        it.copy(taskId = taskId)
+                    } else {
+                        it.copy(taskId = taskId, state = early.state, errorCode = early.errorCode, errorMessage = early.errorMessage, summary = early.summary, updatedAt = early.updatedAt)
+                    }
+                }
             }
             "task.state" -> stored(frame) { taskState(frame.body) }
             "approval.request" -> stored(frame) { approvalRequest(frame.body) }
@@ -495,7 +594,11 @@ class Bridge(
             return
         }
         val entry = state.outbox.find { it.msgId == frame.re } ?: return
-        if ((frame.body["retryable"] as? JsonPrimitive)?.contentOrNull == "true") return
+        if ((frame.body["retryable"] as? JsonPrimitive)?.contentOrNull == "true") {
+            // "Send it again later": on this connection, after a while.
+            resendAt[entry.msgId] = clock() + RETRY_MS
+            return
+        }
         // The laptop's last word on that message: it is not sent again.
         state = state.copy(outbox = state.outbox - entry)
         entry.body.string("idempotency_key")?.let { key ->
@@ -578,6 +681,16 @@ class Bridge(
         if (online) send(Frame(entry.type, entry.msgId, sentAt = entry.createdAt, body = entry.body))
     }
 
+    /** Sends again what the laptop could not take a while ago, under the same ids. */
+    private fun resendDue(now: Long) {
+        val due = resendAt.filterValues { it <= now }.keys
+        for (msgId in due) {
+            resendAt.remove(msgId)
+            val entry = state.outbox.find { it.msgId == msgId } ?: continue
+            send(Frame(entry.type, entry.msgId, sentAt = now, ageMs = (now - entry.createdAt).coerceAtLeast(0), body = entry.body))
+        }
+    }
+
     private fun heartbeat(now: Long) {
         lastBeatAt = now
         val phone = status()
@@ -612,8 +725,22 @@ class Bridge(
     }
 
     private companion object {
-        /** How long the bridge waits before it tries the laptop again. */
+        /** How long the bridge waits before it tries the laptop again, at first. */
         const val RETRY_MS = 5_000L
+
+        /** The longest wait between tries. */
+        const val RETRY_MAX_MS = 300_000L
+
+        /** How long a connection may take to become a session. */
+        const val CONNECT_MS = 15_000L
+
+        /** How many tasks are kept. Tasks that are still open are kept beyond it. */
+        const val TASKS_KEPT = 300
+
+        /** How many answered approval requests are kept. */
+        const val APPROVALS_KEPT = 50
+
+        val FINISHED = setOf("succeeded", "failed", "canceled", "expired")
 
         /** How many message ids from the laptop are remembered. */
         const val SEEN_KEPT = 256

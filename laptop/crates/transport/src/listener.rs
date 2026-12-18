@@ -18,7 +18,7 @@ use axum::routing::get;
 use geeg_core::{LinkId, Push, Runtime};
 use geeg_protocol::messages::{Frame, MAX_FRAME_BYTES};
 use hyper::body::Incoming;
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio_rustls::TlsAcceptor;
@@ -32,11 +32,29 @@ pub const DEFAULT_PORT: u16 = 47611;
 /// Where a phone opens its WebSocket.
 pub const SESSION_PATH: &str = "/v1/session";
 
-/// A phone has this long for the TLS handshake, and the laptop this long to hand it a message.
+/// The laptop this long to hand a phone a message before it gives the phone up.
 const SLOW: Duration = Duration::from_secs(10);
 
-/// The most connections at once. One owner has a handful of phones.
-const MOST_CONNECTIONS: usize = 64;
+/// What the listener allows a connection before it knows who is on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// A connection has this long for the TLS handshake, and this long again to ask for its
+    /// WebSocket. One that is slower is closed, so that connections which say nothing cannot
+    /// hold every place and keep the phones out.
+    pub slow: Duration,
+    /// The most connections at once: this many that have not asked for a WebSocket yet, and
+    /// this many WebSockets. One owner has a handful of phones.
+    pub connections: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits {
+            slow: SLOW,
+            connections: 64,
+        }
+    }
+}
 
 /// Where the listener takes connections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +89,16 @@ impl Listener {
         core: Arc<Runtime>,
         identity: &Identity,
         bind: Bind,
+    ) -> Result<Listener, TransportError> {
+        Listener::start_with(core, identity, bind, Limits::default())
+    }
+
+    /// As [`Listener::start`], with other limits. Tests use it, so they need not wait.
+    pub fn start_with(
+        core: Arc<Runtime>,
+        identity: &Identity,
+        bind: Bind,
+        limits: Limits,
     ) -> Result<Listener, TransportError> {
         let tls = TlsAcceptor::from(identity.tls_config()?);
         let fingerprint = identity.fingerprint();
@@ -113,13 +141,13 @@ impl Listener {
             .with_state(Shared {
                 core,
                 stopping: stopping.clone(),
-                room: Arc::new(Semaphore::new(MOST_CONNECTIONS)),
+                room: Arc::new(Semaphore::new(limits.connections)),
             });
         let socket = {
             let _inside = runtime.enter();
             TcpListener::from_std(socket).map_err(io("hand the port to the listener"))?
         };
-        runtime.spawn(accept(socket, tls, app, stopping));
+        runtime.spawn(accept(socket, tls, app, stopping, limits));
         Ok(Listener {
             address,
             fingerprint,
@@ -171,8 +199,9 @@ async fn accept(
     tls: TlsAcceptor,
     app: Router,
     mut stopping: watch::Receiver<bool>,
+    limits: Limits,
 ) {
-    let room = Arc::new(Semaphore::new(MOST_CONNECTIONS));
+    let room = Arc::new(Semaphore::new(limits.connections));
     loop {
         let accepted = tokio::select! {
             _ = stopping.changed() => break,
@@ -189,7 +218,7 @@ async fn accept(
         };
         let (tls, app, stopping) = (tls.clone(), app.clone(), stopping.clone());
         tokio::spawn(async move {
-            serve(stream, tls, app, stopping).await;
+            serve(stream, tls, app, stopping, limits).await;
             drop(permit);
         });
     }
@@ -201,19 +230,25 @@ async fn serve(
     tls: TlsAcceptor,
     app: Router,
     mut stopping: watch::Receiver<bool>,
+    limits: Limits,
 ) {
     let _ = stream.set_nodelay(true);
-    let Ok(Ok(stream)) = tokio::time::timeout(SLOW, tls.accept(stream)).await else {
+    let Ok(Ok(stream)) = tokio::time::timeout(limits.slow, tls.accept(stream)).await else {
         return;
     };
     let service = hyper::service::service_fn(move |request: hyper::Request<Incoming>| {
         app.clone().call(request)
     });
     let connection = hyper::server::conn::http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(limits.slow)
         .serve_connection(TokioIo::new(stream), service)
         .with_upgrades();
+    // This ends when the phone has its WebSocket, which then lives on by itself. A phone asks
+    // for it at once; whoever is still here after the time allowed is closed, and gives its
+    // place back.
     tokio::select! {
-        _ = connection => {}
+        _ = tokio::time::timeout(limits.slow, connection) => {}
         _ = stopping.changed() => {}
     }
 }

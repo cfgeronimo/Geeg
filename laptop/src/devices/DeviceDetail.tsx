@@ -41,7 +41,7 @@ export function DeviceDetail({ device, onUnpair, onClose }: Props) {
         <dd>Android {device.android_version}</dd>
         <dt>App version</dt>
         <dd>{device.app_version}</dd>
-        <dt>Its key is kept</dt>
+        <dt>The phone says its key is kept</dt>
         <dd>{device.key_storage === "keystore" ? "In the phone's keystore" : "In a file on the phone"}</dd>
         <dt>Battery</dt>
         <dd>{batteryOf(device) || "Not reported"}</dd>

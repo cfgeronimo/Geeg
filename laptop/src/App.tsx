@@ -32,6 +32,12 @@ export function App({ api, pollMs = 2000 }: { api: Api; pollMs?: number }) {
   const [over, setOver] = useState<Over>(null);
   const search = useRef<HTMLInputElement>(null);
   const deviceSearch = useRef<HTMLInputElement>(null);
+  // The palette's "Search tasks" may be run from another page, where the field does not exist
+  // yet. The wish is kept and granted once the tasks are on the screen.
+  const [searchWanted, setSearchWanted] = useState(0);
+  useEffect(() => {
+    if (searchWanted > 0 && route === "tasks") search.current?.focus();
+  }, [searchWanted, route]);
 
   // When the core says it has stopped, what the page shows may never have been stored. Read
   // the status again: the page then says what happened instead of showing stale tasks.
@@ -95,7 +101,7 @@ export function App({ api, pollMs = 2000 }: { api: Api; pollMs?: number }) {
         keys: "/",
         run: () => {
           go("tasks");
-          search.current?.focus();
+          setSearchWanted((n) => n + 1);
         },
       },
       { id: "reload", label: "Read the tasks again", run: reload },

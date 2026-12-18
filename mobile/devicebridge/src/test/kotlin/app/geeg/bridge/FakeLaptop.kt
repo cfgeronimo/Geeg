@@ -32,6 +32,23 @@ class FakeLaptop : Connector {
 
     /** When true, the laptop takes a submission and says nothing, so a test can answer for it. */
     var silentOnSubmit = false
+
+    /** Called with a task's id after the laptop took its submission and before it answers. */
+    var beforeAccepting: ((String) -> Unit)? = null
+
+    /** When true, the laptop takes a hello and never answers it. */
+    var silentOnHello = false
+
+    /** When true, the laptop does not acknowledge heartbeats. */
+    var deaf = false
+
+    /**
+     * Not a laptop but someone in its place, who tries to be pinned without the owner's
+     * confirmation: `early` says "done" right after the phone's start; `no-re` and
+     * `other-device` answer the phone's confirm with a "done" that is not an answer to it, or
+     * that names another device.
+     */
+    var cheat: String? = null
     var heartbeatMs = 10_000L
 
     /** What the laptop puts in a snapshot. */
@@ -151,6 +168,7 @@ class FakeLaptop : Connector {
                 candidateKey = Base64.getDecoder().decode(frame.text("public_key"))
                 pairingId = UUID.randomUUID().toString()
                 reply(frame, "pair.ready", buildJsonObject { put("pairing_id", pairingId) })
+                if (cheat == "early") push("pair.done", done(PairingMath.deviceId(candidateKey!!)))
             }
             "pair.confirm" -> {
                 val key = candidateKey ?: return refuse(frame, "not_paired")
@@ -161,19 +179,16 @@ class FakeLaptop : Connector {
                 val deviceId = PairingMath.deviceId(key)
                 paired[deviceId] = key
                 val pairingConnection = listener
-                reply(
-                    frame,
-                    "pair.done",
-                    buildJsonObject {
-                        put("device_id", deviceId)
-                        put("display_name", "N30")
-                        put("tier", tier)
-                    },
-                )
+                when (cheat) {
+                    "no-re" -> push("pair.done", done(deviceId))
+                    "other-device" -> reply(frame, "pair.done", done("ab".repeat(16)))
+                    else -> reply(frame, "pair.done", done(deviceId))
+                }
                 // The phone may already have opened its session. Only the pairing connection ends.
                 if (listener === pairingConnection) drop()
             }
             "hello" -> {
+                if (silentOnHello) return
                 val deviceId = frame.text("device_id")
                 if (deviceId !in paired) return refuse(frame, "not_paired")
                 helloDevice = deviceId
@@ -221,20 +236,23 @@ class FakeLaptop : Connector {
 
     private fun sessionFrame(frame: Frame) {
         when (frame.type) {
-            "heartbeat" -> reply(
-                frame,
-                "heartbeat.ack",
-                buildJsonObject {
-                    put("renewed", JsonArray(emptyList()))
-                    put("abandon", JsonArray(emptyList()))
-                },
-            )
+            "heartbeat" -> if (!deaf) {
+                reply(
+                    frame,
+                    "heartbeat.ack",
+                    buildJsonObject {
+                        put("renewed", JsonArray(emptyList()))
+                        put("abandon", JsonArray(emptyList()))
+                    },
+                )
+            }
             "task.submit" -> {
                 val key = frame.text("idempotency_key")!!
                 val known = key in tasks
                 val taskId = tasks.getOrPut(key) { UUID.randomUUID().toString() }
                 if (!answersSubmissions) return drop()
                 if (silentOnSubmit) return
+                beforeAccepting?.invoke(taskId)
                 reply(
                     frame,
                     "task.accepted",
@@ -261,6 +279,12 @@ class FakeLaptop : Connector {
                 drop()
             }
         }
+    }
+
+    private fun done(deviceId: String): JsonObject = buildJsonObject {
+        put("device_id", deviceId)
+        put("display_name", "N30")
+        put("tier", tier)
     }
 
     fun resolved(approvalId: String, decision: String, by: String): JsonObject = buildJsonObject {

@@ -651,3 +651,88 @@ fn a_task_that_ends_another_way_closes_its_request() {
             .contains(&"approval.withdrawn".to_string())
     );
 }
+
+// ---- found by the review ----
+
+#[test]
+fn a_request_that_ended_while_the_phone_was_away_is_not_shown_to_it_afterwards() {
+    let mut bench = Bench::new();
+    let mut phone = bridge(&mut bench, 0x11);
+    bench.disconnect(&phone);
+    let (_, request) = waiting(&mut bench);
+    bench
+        .engine
+        .answer_approval(
+            bench.now,
+            request.id,
+            ApprovalDecision::Approve,
+            ApprovalScope::Once,
+        )
+        .unwrap();
+
+    bench.sign_in(&mut phone);
+    let frames = bench.deliver_and_ack(&mut phone);
+    assert!(
+        requests(&frames).is_empty(),
+        "a request that is over is not put on the phone's screen"
+    );
+}
+
+#[test]
+fn a_request_too_large_to_show_is_refused() {
+    let mut bench = Bench::new();
+    let task = create(&mut bench, "wait fake:run=300s");
+    run_until(&mut bench, task, State::Running, 5);
+    let huge = bench.engine.request_approval(
+        bench.now,
+        ApprovalAsk {
+            task_id: task,
+            tool: "shell".to_string(),
+            tool_class: ToolClass::SideEffect,
+            arguments: json!({ "command": "x".repeat(70_000) })
+                .as_object()
+                .unwrap()
+                .clone(),
+            warnings: vec![],
+        },
+    );
+    assert!(matches!(huge, Err(CoreError::BadRequest(_))), "{huge:?}");
+    assert_eq!(
+        bench.state(task),
+        State::Running,
+        "the task does not start to wait"
+    );
+    assert!(bench.engine.approvals_pending().is_empty());
+}
+
+#[test]
+fn the_snapshot_counts_its_approvals_against_the_size_of_a_frame() {
+    let mut bench = Bench::new();
+    let phone = bridge(&mut bench, 0x11);
+    // Two tasks, each waiting with a request close to the largest one allowed.
+    for index in 0..2 {
+        let task = create(&mut bench, &format!("wait {index} fake:run=300s"));
+        run_until(&mut bench, task, State::Running, 5);
+        bench
+            .engine
+            .request_approval(
+                bench.now,
+                ApprovalAsk {
+                    task_id: task,
+                    tool: "shell".to_string(),
+                    tool_class: ToolClass::SideEffect,
+                    arguments: json!({ "command": "y".repeat(60_000) })
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                    warnings: vec![],
+                },
+            )
+            .unwrap();
+    }
+    let reply = bench.send(&phone, "sync.request", json!({}));
+    let frame = one(&reply, Kind::SyncSnapshot);
+    assert!(frame.to_text().len() <= 1_048_576);
+    let snapshot: SyncSnapshot = frame.body_as().unwrap();
+    assert_eq!(snapshot.approvals.len(), 2);
+}

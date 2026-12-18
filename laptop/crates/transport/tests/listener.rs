@@ -418,3 +418,40 @@ fn a_stopped_listener_takes_no_connections_and_its_phones_go_offline() {
     });
     core.shutdown();
 }
+
+// ---- found by the review ----
+
+#[test]
+fn connections_that_say_nothing_do_not_keep_phones_out() {
+    use geeg_transport::Limits;
+    let laptop = Laptop::start_with(Limits {
+        slow: Duration::from_millis(400),
+        connections: 3,
+    });
+    run(async {
+        // Three connections finish the TLS handshake and then say nothing.
+        let connector = tokio_rustls::TlsConnector::from(client_config(laptop.pin()));
+        let mut idle = Vec::new();
+        for _ in 0..3 {
+            let tcp = tokio::net::TcpStream::connect(laptop.address())
+                .await
+                .unwrap();
+            let name = ServerName::try_from("127.0.0.1").unwrap();
+            idle.push(connector.connect(name, tcp).await.unwrap());
+        }
+        // While they hold every place, a phone is turned away.
+        assert!(Wire::connect(laptop.address(), laptop.pin()).await.is_err());
+
+        // The laptop does not wait for them for ever: their places come free.
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        let mut wire = Wire::connect(laptop.address(), laptop.pin())
+            .await
+            .expect("a phone gets in once the silent connections were closed");
+        wire.send_text("hello?".to_string()).await;
+        assert_eq!(wire.next().await.unwrap().body["code"], "bad_message");
+        // And the silent ones were closed by the laptop.
+        let mut buffer = [0u8; 8];
+        let read = tokio::time::timeout(Duration::from_secs(2), idle[0].read(&mut buffer)).await;
+        assert!(matches!(read, Ok(Ok(0)) | Ok(Err(_))), "{read:?}");
+    });
+}

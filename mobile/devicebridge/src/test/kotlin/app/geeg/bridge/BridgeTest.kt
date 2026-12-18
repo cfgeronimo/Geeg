@@ -231,7 +231,7 @@ class BridgeTest {
     @Test
     fun `a task is sent, accepted, and its states arrive with the result`() {
         pair()
-        val key = bridge.submitTask(TaskRequest(goal = "Summarise the open pull requests."))
+        val key = bridge.submitTask(TaskRequest(goal = "Summarise the open pull requests."))!!
         val sent = laptop.framesOf("task.submit").single()
         assertEquals(key, sent.text("idempotency_key"))
         assertEquals("agent", sent.text("kind"))
@@ -281,7 +281,7 @@ class BridgeTest {
         pair()
         laptop.drop()
         laptop.reachable = false
-        val key = bridge.submitTask(TaskRequest(goal = "written on the train"))
+        val key = bridge.submitTask(TaskRequest(goal = "written on the train"))!!
         assertEquals(1, bridge.view().waiting)
         assertEquals(0, laptop.framesOf("task.submit").size)
         now += 6_000
@@ -289,14 +289,18 @@ class BridgeTest {
         assertEquals(Connection.OFFLINE, bridge.view().connection)
         assertEquals(1, store.load().outbox.size)
 
+        // After a try that failed, the next one waits longer.
         laptop.reachable = true
         now += 6_000
+        bridge.tick()
+        assertEquals("not yet", Connection.OFFLINE, bridge.view().connection)
+        now += 4_000
         bridge.tick()
         assertEquals(Connection.ONLINE, bridge.view().connection)
         val sent = laptop.framesOf("task.submit")
         assertEquals("once", 1, sent.size)
         assertEquals(key, sent.single().text("idempotency_key"))
-        assertEquals("it says how long it waited", 12_000L, sent.single().ageMs)
+        assertEquals("it says how long it waited", 16_000L, sent.single().ageMs)
         assertEquals(0, bridge.view().waiting)
         assertEquals(1, laptop.tasks.size)
         assertNotNull(bridge.view().tasks.single().taskId)
@@ -450,7 +454,7 @@ class BridgeTest {
     @Test
     fun `a snapshot says where things stand after a time away`() {
         pair()
-        val key = bridge.submitTask(TaskRequest(goal = "say hello"))
+        val key = bridge.submitTask(TaskRequest(goal = "say hello"))!!
         val taskId = laptop.tasks[key]!!
         laptop.push("approval.request", laptop.approvalRequest("11111111-1111-4111-8111-111111111111", taskId))
         assertEquals(1, bridge.view().approvals.size)
@@ -525,7 +529,7 @@ class BridgeTest {
         assertTrue(laptop.paired.isNotEmpty())
 
         laptop.reachable = true
-        now += 6_000
+        now += 11_000
         bridge.tick()
         assertEquals(1, laptop.framesOf("unpair").size)
         assertTrue(laptop.paired.isEmpty())
@@ -552,7 +556,7 @@ class BridgeTest {
         pair(first)
         laptop.drop()
         laptop.reachable = false
-        val key = first.submitTask(TaskRequest(goal = "written before the phone restarted"))
+        val key = first.submitTask(TaskRequest(goal = "written before the phone restarted"))!!
 
         // A new process: nothing but the files.
         val second = bridge(FileStore(folder))

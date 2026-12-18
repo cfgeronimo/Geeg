@@ -99,6 +99,17 @@ More rules of the exchange:
   The laptop says "no" the same way.
 - After `pair.done` the laptop closes the connection. The phone then opens a session as in
   section 4, which also proves that its pin works.
+- The phone stores the fingerprint only when `pair.done` answers its own `pair.confirm` (the
+  `re` field names it) and names the phone's own `device_id`. It takes `pair.laptop_confirmed`
+  only for the pairing id it was given. A "done" that comes any other way is somebody who wants
+  to be pinned without the owner having compared the digits: the phone ends the pairing and
+  stores nothing.
+- A phone that is already paired may be paired again without being unpaired first. Its open
+  session is closed, and the tier chosen now is the one that holds.
+- Pairing is not protected against someone on the network who only wants to stop it: whoever
+  sends the first usable `pair.start` holds the pairing, and the owner then sees a device on the
+  laptop's screen that is not the phone in hand, and says no. Such a person can delay a pairing.
+  They cannot finish one.
 
 How the values are made:
 
@@ -147,6 +158,15 @@ A connection that has not signed in within 10 seconds is closed. Before `welcome
 nothing but `hello`, `proof` and the pairing messages: anything else is answered with
 `bad_message` and the connection is closed. A new session of a device replaces its older one, and
 the laptop closes the older connection.
+
+Before that, a connection has 10 seconds for the TLS handshake and 10 seconds to ask for its
+WebSocket. The laptop takes 64 connections that have not asked yet, and 64 WebSockets; past
+that a new connection is dropped. A failed proof is written to the audit log once a minute for
+each device, however many there are.
+
+The phone, for its part, gives up a connection that has not become a session within 15 seconds,
+and tries again: after 5 seconds, then 10, doubling up to 5 minutes, and from 5 seconds again
+after a session. A certificate that does not match the pin is never tried again by itself.
 
 The bytes the phone signs, in this order:
 
@@ -221,7 +241,8 @@ A device sends `heartbeat` on an interval the laptop sets, 10 seconds by default
 The laptop answers `heartbeat.ack` with the leases it renewed and the leases the device must
 abandon. A device is offline when its connection closes or three heartbeats are missed. After
 three missed heartbeats the laptop closes the connection, and the device opens a new one when it
-can.
+can. The device does the same from its side: when it has heard nothing from the laptop for two
+and a half heartbeat intervals, it closes the connection and tries again.
 
 ## 7. Tasks
 
@@ -335,7 +356,10 @@ at Gate 4.
   waits, so only a task's newest state is kept for a phone that is away. A message that waited
   carries `age_ms`.
 - A message is sent once on a connection. What was not acknowledged is sent again on the next
-  connection, with the same `msg_id`.
+  connection, with the same `msg_id`. The one exception is a message answered with a retryable
+  `error`: the sender sends it again on the same connection after a few seconds.
+- The laptop keeps at most 500 messages waiting for one phone. Past that the oldest are dropped:
+  a phone that was away that long gets where things stand from the snapshot.
 - Offers are not queued for an offline device. An offer goes only to a device that is connected.
 - Receivers remember recent `msg_id` values and drop repeats. Tasks are also protected by
   `idempotency_key`, and attempts by task id and attempt number. The laptop remembers a device's
@@ -366,6 +390,9 @@ at Gate 4.
   earlier one when it was late. The phone that answered is not sent the result a second time.
 - A request for a task that stops waiting for another reason (a cancel, a deadline, a lease that
   ran out) is closed as `expired`, answered by `nobody`, so that no screen keeps showing it.
+- A request that has ended is not sent to a phone that had not received it yet.
+- A request is at most 64 KiB of JSON. A larger one is refused where it is made: it could not be
+  read on a screen.
 - The scope of an answer is stored with the request. Grants that last for a session or a task
   class take effect with the tool registry, at Gate 5.
 

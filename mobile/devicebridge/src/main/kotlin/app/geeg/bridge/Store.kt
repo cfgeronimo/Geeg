@@ -102,13 +102,13 @@ class FileStore(private val folder: Path) : BridgeStore {
     override fun load(): BridgeState {
         if (!Files.exists(file)) return BridgeState()
         // A file that cannot be read is not a reason to lose the pin without saying so.
-        return json.decodeFromString(BridgeState.serializer(), Files.readString(file))
+        return json.decodeFromString(BridgeState.serializer(), String(Files.readAllBytes(file), Charsets.UTF_8))
     }
 
     override fun save(state: BridgeState) {
         Files.createDirectories(folder)
         val partial = folder.resolve("bridge.json.partial")
-        Files.writeString(partial, json.encodeToString(BridgeState.serializer(), state))
+        Files.write(partial, json.encodeToString(BridgeState.serializer(), state).toByteArray(Charsets.UTF_8))
         try {
             Files.move(partial, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } catch (_: java.nio.file.AtomicMoveNotSupportedException) {

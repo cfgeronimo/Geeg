@@ -268,7 +268,7 @@ describe("pairing a device", () => {
     api.pairing = { ...api.pairing!, stage: "compare", check_string: "022314", device_id: id, device_name: "N30", device_model: "CPH2513" };
     await userEvent.click(await screen.findByRole("button", { name: "They match" }));
     // The phone confirmed too: the pairing is finished and the device is stored.
-    api.devices = [device({ id, name: "N30" })];
+    api.devices = [device({ id, name: "N30", paired_at: Date.now() })];
     api.pairing = null;
 
     expect(await screen.findByText("N30 is paired.")).toBeInTheDocument();
@@ -328,6 +328,68 @@ describe("pairing a device", () => {
     await userEvent.click(screen.getByRole("button", { name: "Show code" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/stopped taking work/);
     expect(currentStep()).toMatch(/Choose/);
+  });
+});
+
+describe("what the review found", () => {
+  test("a phone that was paired before is not called paired when a new pairing of it fails", async () => {
+    const api = fakeApi();
+    const id = "5a".repeat(16);
+    // The phone is already paired, from last week.
+    api.devices = [device({ id, name: "N30", paired_at: 1_000 })];
+    await devicesPage(api);
+    await userEvent.click(screen.getAllByRole("button", { name: "Pair a device" })[0]!);
+    await userEvent.click(await screen.findByRole("button", { name: "Show code" }));
+    await screen.findByText("K7M2 QX9D");
+    api.pairing = { ...api.pairing!, stage: "compare", check_string: "022314", device_id: id, device_name: "N30", device_model: "CPH2513" };
+    await screen.findByText("022 314");
+    // The owner typed a wrong code on the phone: the pairing ends, and the old pairing stays.
+    api.pairing = null;
+    expect(await screen.findByText(/The pairing ended and no device was paired/)).toBeInTheDocument();
+    expect(screen.queryByText("N30 is paired.")).not.toBeInTheDocument();
+  });
+
+  test("the palette's search command reaches the search field from another page", async () => {
+    await devicesPage(fakeApi());
+    await userEvent.keyboard("{Control>}k{/Control}");
+    await userEvent.keyboard("search tasks{Enter}");
+    expect(await screen.findByRole("heading", { name: "Tasks", level: 2 })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("searchbox", { name: "Search tasks" })).toHaveFocus());
+  });
+
+  test("an answer that came too late says what was decided instead", async () => {
+    const waiting = task({ goal: "tidy the logs", state: "needs_approval" });
+    const api = fakeApi([waiting]);
+    api.approvals = [approval(waiting.id)];
+    render(<App api={api} pollMs={15} />);
+    await userEvent.click(await screen.findByRole("button", { name: /tidy the logs/ }));
+    const panel = within(screen.getByRole("dialog", { name: "Task" }));
+    await panel.findByRole("button", { name: "Approve once" });
+    // The owner's phone denies it a moment before the click on the laptop.
+    api.approvals = [{ ...api.approvals[0]!, state: "denied", scope: "once", answered_by: "n30", resolved_at: 5 }];
+    await userEvent.click(panel.getByRole("button", { name: "Approve once" }));
+    expect(await panel.findByText("This request was already denied on the phone. Your answer changed nothing.")).toBeInTheDocument();
+  });
+
+  test("what a phone says about its own key is shown as its word", async () => {
+    const api = fakeApi();
+    api.devices = [n30()];
+    await devicesPage(api);
+    await userEvent.click(screen.getByRole("button", { name: "N30" }));
+    const panel = within(screen.getByRole("dialog", { name: "Device" }));
+    expect(panel.getByText("The phone says its key is kept")).toBeInTheDocument();
+  });
+
+  test("the steps say which are done, and a new step is announced", async () => {
+    const api = fakeApi();
+    await devicesPage(api);
+    await userEvent.click(screen.getAllByRole("button", { name: "Pair a device" })[0]!);
+    await userEvent.click(await screen.findByRole("button", { name: "Show code" }));
+    await screen.findByText("K7M2 QX9D");
+    const steps = within(screen.getByRole("list", { name: "Steps" })).getAllByRole("listitem");
+    expect(steps[0]).toHaveTextContent(/Choose what the device is.*done/);
+    expect(steps[1]).not.toHaveTextContent(/done/);
+    expect(screen.getByText("K7M2 QX9D").closest("[aria-live]")).toHaveAttribute("aria-live", "polite");
   });
 });
 

@@ -19,7 +19,7 @@ use geeg_protocol::messages::{
 use geeg_protocol::pairing;
 use geeg_protocol::types::DeviceId;
 use geeg_secrets::InMemoryProtector;
-use geeg_transport::{Bind, Identity, Listener, SESSION_PATH};
+use geeg_transport::{Bind, Identity, Limits, Listener, SESSION_PATH};
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use p256::pkcs8::EncodePublicKey;
@@ -40,6 +40,8 @@ pub fn temp_dir() -> PathBuf {
         std::process::id(),
         NEXT.fetch_add(1, Ordering::SeqCst)
     ));
+    // A folder left by an earlier run that had the same process id must not be reused.
+    let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -69,7 +71,16 @@ impl Laptop {
         Laptop::start_in(temp_dir(), Arc::new(InMemoryProtector::new()))
     }
 
+    /// With other limits than the listener's own, so a test need not wait ten seconds.
+    pub fn start_with(limits: Limits) -> Laptop {
+        Laptop::start_limited(temp_dir(), Arc::new(InMemoryProtector::new()), limits)
+    }
+
     pub fn start_in(dir: PathBuf, protector: Arc<InMemoryProtector>) -> Laptop {
+        Laptop::start_limited(dir, protector, Limits::default())
+    }
+
+    fn start_limited(dir: PathBuf, protector: Arc<InMemoryProtector>, limits: Limits) -> Laptop {
         let engine = Engine::open(
             &Paths::in_dir(&dir),
             protector.as_ref(),
@@ -83,7 +94,8 @@ impl Laptop {
         let core = Arc::new(Runtime::new(engine, now_ms));
         core.start_ticker(Duration::from_millis(50));
         let identity = Identity::load_or_create(&dir, protector.as_ref()).unwrap();
-        let listener = Listener::start(core.clone(), &identity, Bind::Loopback(0)).unwrap();
+        let listener =
+            Listener::start_with(core.clone(), &identity, Bind::Loopback(0), limits).unwrap();
         Laptop {
             dir,
             core,

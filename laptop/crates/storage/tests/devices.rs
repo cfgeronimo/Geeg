@@ -19,6 +19,8 @@ fn temp_dir() -> PathBuf {
         std::process::id(),
         NEXT.fetch_add(1, Ordering::SeqCst)
     ));
+    // A folder left by an earlier run that had the same process id must not be reused.
+    let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -441,4 +443,85 @@ fn a_failed_write_leaves_no_device_behind() {
     });
     assert!(result.is_err());
     assert!(db.devices().unwrap().is_empty());
+}
+
+#[test]
+fn the_requests_about_one_subject_can_be_taken_out_for_every_device() {
+    let mut db = open();
+    db.write(|w| {
+        w.put_device(&device(N30, "N30"))?;
+        w.put_device(&device(P3, "P3"))?;
+        w.push_outbox(N30, "m-1", "approval.request", Some("a1"), "{}", NOW, false)?;
+        w.push_outbox(P3, "m-2", "approval.request", Some("a1"), "{}", NOW, false)?;
+        w.push_outbox(N30, "m-3", "approval.request", Some("a2"), "{}", NOW, false)?;
+        w.push_outbox(
+            N30,
+            "m-4",
+            "approval.resolved",
+            Some("a1"),
+            "{}",
+            NOW,
+            false,
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        db.write(|w| w.drop_outbox("approval.request", "a1"))
+            .unwrap(),
+        2
+    );
+    let left: Vec<String> = db
+        .outbox_for(N30, 0, 10)
+        .unwrap()
+        .into_iter()
+        .map(|m| m.msg_id)
+        .collect();
+    assert_eq!(
+        left,
+        ["m-3", "m-4"],
+        "another subject and another type stay"
+    );
+    assert!(db.outbox_for(P3, 0, 10).unwrap().is_empty());
+}
+
+#[test]
+fn the_outbox_of_one_device_can_be_cut_to_its_newest_messages() {
+    let mut db = open();
+    db.write(|w| {
+        w.put_device(&device(N30, "N30"))?;
+        w.put_device(&device(P3, "P3"))?;
+        for n in 0..10 {
+            w.push_outbox(
+                N30,
+                &format!("n-{n}"),
+                "task.state",
+                Some(&format!("t{n}")),
+                "{}",
+                NOW + n,
+                false,
+            )?;
+        }
+        w.push_outbox(P3, "p-0", "task.state", Some("t0"), "{}", NOW, false)?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(db.write(|w| w.trim_outbox(N30, 4)).unwrap(), 6);
+    let left: Vec<String> = db
+        .outbox_for(N30, 0, 100)
+        .unwrap()
+        .into_iter()
+        .map(|m| m.msg_id)
+        .collect();
+    assert_eq!(left, ["n-6", "n-7", "n-8", "n-9"], "the newest stay");
+    assert_eq!(
+        db.outbox_for(P3, 0, 100).unwrap().len(),
+        1,
+        "another device's are not touched"
+    );
+    assert_eq!(
+        db.write(|w| w.trim_outbox(N30, 4)).unwrap(),
+        0,
+        "nothing more to cut"
+    );
 }

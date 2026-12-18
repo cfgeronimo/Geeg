@@ -18,6 +18,7 @@ interface Props {
 export function TaskDetail({ api, task, onChanged, onFailure, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const close = useRef<HTMLButtonElement>(null);
   // A task that came from a phone names the phone, by the name the owner knows it under.
   const [phone, setPhone] = useState<string | null>(null);
@@ -74,7 +75,12 @@ export function TaskDetail({ api, task, onChanged, onFailure, onClose }: Props) 
           <p>Accept it if you trust it. Running the task again would run it a second time.</p>
         </div>
       ) : null}
-      {task.state === "needs_approval" ? <ApprovalCard api={api} task={task} onChanged={onChanged} onFailure={onFailure} /> : null}
+      {task.state === "needs_approval" ? <ApprovalCard api={api} task={task} onChanged={onChanged} onFailure={onFailure} onNotice={setNotice} /> : null}
+      {notice ? (
+        <p className="note" role="status">
+          {notice}
+        </p>
+      ) : null}
       {problem ? (
         <p className="problem" role="alert">
           {problem}

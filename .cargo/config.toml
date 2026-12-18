@@ -2,3 +2,8 @@
 # section 3). Four compile jobs keep a build to about a third of its twelve threads.
 [build]
 jobs = 4
+# No incremental cache. It grew to 2.6 GB in one day of work and, with the old build output
+# Cargo never removes, filled drive C: on 2026-12-18. Without it a changed crate is compiled
+# again as a whole, which for these crates is seconds. scripts\prune-target.ps1 removes the
+# old output.
+incremental = false

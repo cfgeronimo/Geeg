@@ -44,6 +44,16 @@ const SNAPSHOT_TASKS: usize = 200;
 /// How long the id of a message from a phone is remembered.
 const SEEN_KEPT_MS: Millis = 7 * 24 * 60 * 60 * 1_000;
 
+/// How often the remembered message ids are looked through for ones to forget.
+const SEEN_SWEEP_MS: Millis = 60 * 60 * 1_000;
+
+/// A proof that fails is audited once in this long for each device. A flood of them would
+/// only fill the audit log.
+const REFUSAL_NOTE_MS: Millis = 60_000;
+
+/// The most approval requests in one snapshot.
+const SNAPSHOT_APPROVALS: usize = 100;
+
 /// The setting that says the owner has opened pairing at least once, and so allowed the
 /// listener on the network (ADR 0008, point 4).
 const SETTING_EXPOSED: &str = "listener.exposed";
@@ -193,6 +203,10 @@ pub(crate) struct Devices {
     next_link: LinkId,
     outgoing: Vec<Outgoing>,
     exposed: bool,
+    /// When the remembered message ids were last looked through.
+    seen_swept_at: Millis,
+    /// When a failed proof was last audited, for each device.
+    refusal_noted_at: BTreeMap<DeviceId, Millis>,
 }
 
 impl Devices {
@@ -215,6 +229,8 @@ impl Devices {
             next_link: 1,
             outgoing: Vec::new(),
             exposed,
+            seen_swept_at: now,
+            refusal_noted_at: BTreeMap::new(),
         })
     }
 
@@ -651,6 +667,12 @@ impl Engine {
     /// approval requests nobody answered.
     pub(crate) fn sweep(&mut self, now: Millis) {
         self.expire_approvals(now);
+        if now.saturating_sub(self.devices.seen_swept_at) >= SEEN_SWEEP_MS {
+            self.devices.seen_swept_at = now;
+            let _ = self
+                .db
+                .write(|w| w.forget_seen_before(now.saturating_sub(SEEN_KEPT_MS)));
+        }
         if self.devices.desk.expire(now) {
             if let Some(link) = self.devices.pairing_link.take() {
                 let told = ProtocolError::new(ErrorCode::NotPaired, "The pairing code ran out.");
@@ -677,8 +699,17 @@ impl Engine {
         }
     }
 
-    /// Marks a connection as finished after an answer that closes it.
-    fn finish_link(&mut self, _now: Millis, link: LinkId, mut reply: Reply) -> Reply {
+    /// Marks a connection as finished after an answer that closes it. A pairing ends with its
+    /// connection, also when the laptop is the one to close it: otherwise the pairing would
+    /// stay held by a connection that is gone, and nobody else could answer it.
+    fn finish_link(&mut self, now: Millis, link: LinkId, mut reply: Reply) -> Reply {
+        if self.devices.pairing_link == Some(link) {
+            self.devices.pairing_link = None;
+            let who = self.candidate_actor(now);
+            if self.devices.desk.cancel() {
+                let _ = self.pairing_failed(now, &who, "connection_closed");
+            }
+        }
         if let Some(state) = self.devices.links.get_mut(&link) {
             *state = Link::Closed;
         }
@@ -807,13 +838,17 @@ impl Engine {
             version,
             &signature,
         ) {
-            let _ = self.record(
-                now,
-                &format!("device:{device_id}"),
-                "session.refused",
-                Some(device_id.as_str()),
-                json!({ "reason": "bad_proof" }),
-            );
+            let noted = self.devices.refusal_noted_at.get(&device_id).copied();
+            if noted.is_none_or(|at| now.saturating_sub(at) >= REFUSAL_NOTE_MS) {
+                self.devices.refusal_noted_at.insert(device_id.clone(), now);
+                let _ = self.record(
+                    now,
+                    &format!("device:{device_id}"),
+                    "session.refused",
+                    Some(device_id.as_str()),
+                    json!({ "reason": "bad_proof" }),
+                );
+            }
             return Err(not_paired());
         }
         let manifest = read_manifest(&proof.manifest)
@@ -1028,11 +1063,30 @@ impl Engine {
             "key_storage": row.key_storage,
         })
         .to_string();
-        self.db.write(|w| {
+        // The same phone may be paired again without having been unpaired, perhaps with another
+        // tier. What the orchestrator knew of it is taken away with a stored event, so that a
+        // replay agrees, and it learns of the device afresh when the phone next signs in. A
+        // session under the old choice does not go on.
+        let old_session = self.devices.sessions.remove(&paired.device_id);
+        let known_to_routing = self
+            .devices
+            .known
+            .get(&paired.device_id)
+            .is_some_and(|device| device.row.last_seen_at.is_some());
+        let store = |w: &geeg_storage::Writer<'_>| {
             w.put_device(&row)?;
             w.append_audit(now, "owner", "device.pair", Some(&row.id), &detail)?;
             Ok(())
-        })?;
+        };
+        if known_to_routing || old_session.is_some() {
+            let device_id = paired.device_id.clone();
+            self.apply_with(now, Event::DeviceRemoved { device_id }, store)?;
+        } else {
+            self.db.write(store)?;
+        }
+        if let Some(session) = old_session {
+            self.devices.close(session.link);
+        }
         self.emit(
             now,
             "device.paired",
@@ -1319,8 +1373,27 @@ impl Engine {
             })
             .collect();
         tasks.sort_by_key(|task| std::cmp::Reverse((task.updated_at, task.seq)));
-        // Room is left for the frame around the list.
+        // Room is left for the frame around the lists.
         let mut room = MAX_FRAME_BYTES.saturating_sub(16 * 1024);
+        // What waits for an answer comes first: it is what the owner must act on. Only the
+        // owner's own phone is shown it.
+        let mut approvals = Vec::new();
+        if self.devices.is_personal(device_id) {
+            for request in self
+                .approvals_pending()
+                .iter()
+                .take(SNAPSHOT_APPROVALS)
+                .map(|approval| approval.request())
+            {
+                let size =
+                    serde_json::to_string(&request).map_or(usize::MAX, |text| text.len() + 1);
+                if size > room {
+                    break;
+                }
+                room -= size;
+                approvals.push(request);
+            }
+        }
         let mut listed = Vec::new();
         for task in tasks.into_iter().take(SNAPSHOT_TASKS) {
             let entry = SnapshotTask {
@@ -1338,15 +1411,6 @@ impl Engine {
             room -= size;
             listed.push(entry);
         }
-        // Only the owner's own phone is shown what waits for an answer.
-        let approvals = if self.devices.is_personal(device_id) {
-            self.approvals_pending()
-                .iter()
-                .map(|approval| approval.request())
-                .collect()
-        } else {
-            Vec::new()
-        };
         SyncSnapshot {
             tasks: listed,
             approvals,

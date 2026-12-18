@@ -970,6 +970,29 @@ impl Writer<'_> {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Takes every waiting message of one type about one subject out of the outbox, for all
+    /// devices, and says how many. A request that is over must not be shown to a phone that
+    /// had not received it yet.
+    pub fn drop_outbox(&self, kind: &str, subject: &str) -> Result<usize, StorageError> {
+        self.conn
+            .execute(
+                "DELETE FROM outbox WHERE type = ?1 AND subject = ?2",
+                params![kind, subject],
+            )
+            .map_err(sqlite("take messages out of the outbox"))
+    }
+
+    /// Keeps only the newest `keep` messages that wait for a device, and says how many were
+    /// dropped. A phone that stays away must not make the outbox grow for ever.
+    pub fn trim_outbox(&self, device_id: &str, keep: u32) -> Result<usize, StorageError> {
+        self.conn
+            .execute(
+                "DELETE FROM outbox WHERE device_id = ?1 AND seq NOT IN                  (SELECT seq FROM outbox WHERE device_id = ?1 ORDER BY seq DESC LIMIT ?2)",
+                params![device_id, keep],
+            )
+            .map_err(sqlite("cut the outbox"))
+    }
+
     /// Takes an acknowledged message out of the outbox. False when it was not there.
     pub fn ack_outbox(&self, device_id: &str, msg_id: &str) -> Result<bool, StorageError> {
         let changed = self

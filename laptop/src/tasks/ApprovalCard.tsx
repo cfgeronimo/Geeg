@@ -9,13 +9,22 @@ interface Props {
   onChanged: (task: TaskView) => void;
   /** Called with what the core answered when the answer was refused. */
   onFailure: (failure: unknown) => void;
+  /** Called with words for the owner when the answer came too late to count. */
+  onNotice: (text: string) => void;
+}
+
+/** What had already been decided, when the owner's answer here came second. */
+function already(result: ApprovalView): string {
+  if (result.state === "expired") return "This request had already expired. Your answer changed nothing.";
+  const where = result.answered_by === "n30" ? "on the phone" : "on this laptop";
+  return `This request was already ${result.state} ${where}. Your answer changed nothing.`;
 }
 
 /**
  * What a waiting task wants to run, with the owner's two answers. The same request is on the
  * owner's phone; whichever screen answers first decides, and the other then shows that.
  */
-export function ApprovalCard({ api, task, onChanged, onFailure }: Props) {
+export function ApprovalCard({ api, task, onChanged, onFailure, onNotice }: Props) {
   const [request, setRequest] = useState<ApprovalView | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -40,7 +49,11 @@ export function ApprovalCard({ api, task, onChanged, onFailure }: Props) {
     setBusy(true);
     setProblem(null);
     try {
-      await api.answerApproval(request.id, decision);
+      // The first answer wins, from either screen. The core answers with what is stored, which
+      // is another answer when the phone was first.
+      const result = await api.answerApproval(request.id, decision);
+      const mine = result.answered_by === "laptop" && result.state === (decision === "approve" ? "approved" : "denied");
+      if (!mine) onNotice(already(result));
       onChanged(await api.getTask(task.id));
     } catch (failure) {
       setProblem(messageOf(failure));

@@ -162,9 +162,24 @@ impl AppState {
         self.match_listener();
     }
 
+    /// Stops the listener and starts it again where it belongs: the way to try again after a
+    /// port was in use.
+    pub fn restart_listener(&self) {
+        on_own_thread(|| {
+            if let Some(old) = self.phones().listener.take() {
+                old.stop();
+            }
+        });
+        self.match_listener();
+    }
+
     /// Puts the listener where it belongs now, starting it again if that changed. It is also
     /// the retry after a failure, such as a port that was in use.
     fn match_listener(&self) {
+        on_own_thread(|| self.match_listener_here());
+    }
+
+    fn match_listener_here(&self) {
         let Ok(core) = &self.core else { return };
         let exposed = core.call(|engine, _| engine.listener_exposed());
         let mut phones = self.phones();
@@ -172,24 +187,50 @@ impl AppState {
         if phones.listener.is_some() && phones.bound == Some(wanted) {
             return;
         }
+        // The certificate could not be read: there is nothing to start, and the problem is
+        // already kept.
+        if phones.identity.is_none() {
+            return;
+        }
+        // The old listener must give up the port before the new one can take it.
+        let before = phones.bound;
         if let Some(old) = phones.listener.take() {
             old.stop();
         }
         phones.bound = None;
-        let started = match &phones.identity {
-            Some(identity) => Listener::start(core.clone(), identity, wanted),
-            // Never started: the certificate could not be read. The problem is already kept.
-            None => return,
+        let start = |phones: &Phones, bind: Bind| match &phones.identity {
+            Some(identity) => Listener::start(core.clone(), identity, bind),
+            None => Err(geeg_transport::TransportError::KeyUnreadable),
         };
-        match started {
+        match start(&phones, wanted) {
             Ok(listener) => {
                 phones.listener = Some(listener);
                 phones.bound = Some(wanted);
                 phones.problem = None;
             }
-            Err(error) => phones.problem = Some(error.to_string()),
+            Err(error) => {
+                phones.problem = Some(error.to_string());
+                // Better the listener it had than none: a phone on this laptop, or a later
+                // try, still finds it. The problem stays on the screen.
+                if let Some(old) = before.filter(|old| *old != wanted)
+                    && let Ok(listener) = start(&phones, old)
+                {
+                    phones.listener = Some(listener);
+                    phones.bound = Some(old);
+                }
+            }
         }
     }
+}
+
+/// Runs work on a thread of its own and waits for it. The listener keeps a small async runtime,
+/// and such a runtime may be neither started nor stopped on a thread that belongs to another
+/// one, which is where the app's commands run: stopping it there brings the command down.
+fn on_own_thread<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| match scope.spawn(work).join() {
+        Ok(value) => value,
+        Err(panic) => std::panic::resume_unwind(panic),
+    })
 }
 
 /// Where phones can reach the laptop, for the pairing screen.
@@ -246,7 +287,8 @@ pub fn listener_status(state: &AppState) -> ListenerStatus {
                     .map(|byte| format!("{byte:02x}"))
                     .collect(),
             ),
-            problem: None,
+            // Set when it could not move to the network and went back to where it was.
+            problem: phones.problem.clone(),
         },
         None => ListenerStatus {
             running: false,

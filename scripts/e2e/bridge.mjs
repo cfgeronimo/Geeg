@@ -193,6 +193,11 @@ try {
   wire.close();
   await page.waitFor("the task to finish without the phone", `${columnOf(awayGoal)} === 'Succeeded'`, 30);
   ({ wire, welcome } = await signIn(phone, listenerPort, pin));
+  // The new session keeps itself alive, as the first one did.
+  heartbeat();
+  beat = setInterval(() => {
+    if (!wire.closed) heartbeat();
+  }, 5000);
   const waited = [];
   try {
     for (;;) {

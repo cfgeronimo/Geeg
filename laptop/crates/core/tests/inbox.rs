@@ -479,3 +479,34 @@ fn a_repeat_after_a_restart_is_still_one_task() {
     assert!(repeat.duplicate);
     assert_eq!(bench.engine.tasks().len(), 1);
 }
+
+// ---- found by the review ----
+
+#[test]
+fn what_waits_for_a_phone_that_stays_away_is_bounded() {
+    let mut bench = Bench::bare();
+    let mut phone = Phone::bridge(0x11);
+    bench.pair(&mut phone, WireTier::Personal);
+    bench.sign_in(&mut phone);
+    // Each of these fails at once, with no device to run it, and leaves one state to send.
+    for index in 0..560 {
+        bench.now += 1;
+        bench.submit(&phone, &format!("n30-{index}"), "nobody can run this");
+    }
+    let waiting = bench
+        .engine
+        .database()
+        .outbox_for(phone.id.as_str(), 0, 10_000)
+        .unwrap();
+    assert_eq!(
+        waiting.len(),
+        500,
+        "the oldest are dropped; the snapshot says where every task stands"
+    );
+    let newest: TaskStateBody = serde_json::from_str(&waiting.last().unwrap().body).unwrap();
+    assert_eq!(
+        newest.task_id,
+        bench.engine.tasks().last().unwrap().id,
+        "the newest are the ones kept"
+    );
+}

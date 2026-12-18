@@ -376,6 +376,14 @@ Rules:
 It reaches the N30 as its own app, `app.geeg.bridge`, beside the Geeg app already installed, and
 only after the owner confirms (ADR 0011).
 
+As built at Gate 3: `mobile/devicebridge` is a plain Kotlin library with no Android code. It has
+the identity behind an interface, pairing, the connection with its pin, the outbox, the inbox and
+the approvals, and it owns no thread: its host calls `tick()`. The Keystore identity, the
+screens, the notifications and the foreground service are not built. They are added when the
+bridge goes into the N30's app, which another line of work is building (ADR 0011, "Amended at
+Gate 3"). The bridge needs Android 10 or later, because TLS 1.3 is not there before it; the N30
+runs Android 14.
+
 ## 13. The worker
 
 One Rust program inside Termux, using the same `protocol` crate as the laptop (ADR 0004).

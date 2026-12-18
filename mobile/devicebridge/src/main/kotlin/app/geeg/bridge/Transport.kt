@@ -98,6 +98,8 @@ class OkHttpConnector : Connector {
             .connectionSpecs(listOf(ConnectionSpec.Builder(ConnectionSpec.RESTRICTED_TLS).tlsVersions(TlsVersion.TLS_1_3).build()))
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.SECONDS)
+            // A connection that died without a word is noticed: the laptop answers each ping.
+            .pingInterval(15, TimeUnit.SECONDS)
             .build()
         val request = Request.Builder().url("https://$host:$port/v1/session").build()
         val closed = java.util.concurrent.atomic.AtomicBoolean(false)

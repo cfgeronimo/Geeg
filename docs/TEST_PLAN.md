@@ -24,12 +24,13 @@ The plan commit contained documents only. Since then the Phase 1 tests were run 
 
 | Module | Command | Covers |
 |---|---|---|
-| `app/`, `mobile/devicebridge/`, `mobile/bridgehost/` | `gradlew testDebugUnitTest` | The Phase 1 tests, unchanged, and the bridge's JVM tests |
+| `app/` | `gradlew testDebugUnitTest` | The Phase 1 tests, unchanged |
+| `mobile/devicebridge/` | `gradlew :mobile:devicebridge:test` | The bridge's JVM tests. With `-Pgeeg.probe=<path>` also the bridge against the laptop's listener; `scripts/check.ps1` passes it, as the step `bridge` |
 | The Cargo workspace (`laptop/`, `swarm-worker/`) | `cargo test --workspace` | The Rust core, the worker, `geeg-simhost` |
 | The same | `cargo fmt --check` and `cargo clippy --workspace` with warnings as errors | Format and lint |
 | `laptop/` UI | `npm test` | Component tests |
 | `tester/` | `pytest` | The simulator, the graders, the ledger client |
-| The built app | `scripts/check.ps1 -E2e` | The five steps of the first slice, by keyboard, on the real window |
+| The built app | `scripts/check.ps1 -E2e` | By keyboard, on the real window: the five steps of the first slice, and then a stand-in phone that pairs, signs in, sends tasks, has an approval answered and is unpaired |
 | Everything | `scripts/check.ps1` | All of the above but the last, in order, through the heavy-job wrapper |
 
 The UI tests use Vitest and React Testing Library. Their versions are pinned at Gate 2, with the
@@ -132,6 +133,17 @@ on the real N30.
 The Android Keystore does not exist in a JVM test. The bridge's identity key sits behind an
 interface, and JVM tests use a P-256 key held in memory. The Keystore itself is exercised on the
 phone.
+
+As built at Gate 3 (ADR 0011, "Amended at Gate 3"; ADR 0014):
+
+- The bridge is a plain Kotlin library, so its tests are `gradlew :mobile:devicebridge:test`,
+  not `testDebugUnitTest`. The Phase 1 command and its count are unchanged.
+- "End to end, automated" has two runs. The Kotlin bridge runs against `geeg-listener-probe`, the
+  laptop's real core and listener in a throwaway folder; `scripts/check.ps1` fails if that test
+  was skipped. And the built app is driven by keyboard while a stand-in phone, written in Node,
+  works with it over TLS, which shows the laptop's own screens.
+- The two rows that need the real N30, "End to end, on the phone" and "Foreground service",
+  are not done. They wait until the bridge is inside an app on the phone.
 
 ### Gate 4: worker phones
 

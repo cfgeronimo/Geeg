@@ -74,6 +74,11 @@ export function PairPage({ api, pollMs, onDone, onFailure }: Props) {
   const [problem, setProblem] = useState<string | null>(null);
   /** The phone that answered, so the page can tell a finished pairing from one that ended. */
   const answered = useRef<{ id: string; name: string } | null>(null);
+  /** When the pairing on this page was opened, on the laptop's clock. A code is valid for five minutes. */
+  const openedAt = useRef(0);
+  const noteOpened = (open: PairingView) => {
+    openedAt.current = open.expires_at - 300_000;
+  };
   const heading = useRef<HTMLHeadingElement>(null);
 
   // A pairing that is already open is picked up: after a reload, or after a look at another page.
@@ -84,6 +89,7 @@ export function PairPage({ api, pollMs, onDone, onFailure }: Props) {
         if (!live) return;
         setListener(reach);
         setPairing(open);
+        if (open) noteOpened(open);
         setPhase(open ? { at: "open" } : { at: "choose" });
       })
       .catch((failure: unknown) => {
@@ -113,11 +119,12 @@ export function PairPage({ api, pollMs, onDone, onFailure }: Props) {
           setPairing(open);
           return;
         }
-        // The pairing is gone. It finished if the phone that answered is now a paired device.
+        // The pairing is gone. It finished if the phone that answered was paired by it: a phone
+        // that was paired before, and whose new pairing failed, is still listed as paired.
         const phone = answered.current;
         const devices = phone ? await api.listDevices() : [];
         if (!live) return;
-        const paired = devices.find((device) => device.id === phone?.id && !device.unpaired);
+        const paired = devices.find((device) => device.id === phone?.id && !device.unpaired && device.paired_at >= openedAt.current);
         setPairing(null);
         setPhase(paired ? { at: "paired", name: paired.name } : { at: "ended" });
       } catch (failure) {
@@ -154,7 +161,9 @@ export function PairPage({ api, pollMs, onDone, onFailure }: Props) {
     event.preventDefault();
     void act(async () => {
       answered.current = null;
-      setPairing(await api.openPairing(tier));
+      const open = await api.openPairing(tier);
+      noteOpened(open);
+      setPairing(open);
       setNow(Date.now());
       setPhase({ at: "open" });
     });
@@ -183,11 +192,12 @@ export function PairPage({ api, pollMs, onDone, onFailure }: Props) {
           <li key={name} className={index < step ? "step done" : index === step ? "step now" : "step"} aria-current={index === step ? "step" : undefined}>
             <span className="step-number">{index + 1}</span>
             {name}
+            {index < step ? <span className="hidden"> (done)</span> : null}
           </li>
         ))}
       </ol>
 
-      <section className="wizard-body">
+      <section className="wizard-body" aria-live="polite">
         <h3 className="wizard-title" tabIndex={-1} ref={heading}>
           {phase.at === "paired" ? "Paired" : phase.at === "ended" ? "Not paired" : (STEPS[step] ?? "")}
         </h3>

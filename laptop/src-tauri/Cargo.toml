@@ -33,6 +33,7 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 rusqlite = { workspace = true }
+tokio = { workspace = true }
 
 [features]
 # With `custom-protocol` the program carries its own UI files from laptop/dist. It is on by

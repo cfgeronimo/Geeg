@@ -856,3 +856,170 @@ fn paired_devices_are_still_paired_after_a_restart_and_start_offline() {
     assert!(bench.engine.devices().iter().all(|device| device.online));
     assert_eq!(&bench.engine.replay().unwrap(), bench.engine.orchestrator());
 }
+
+// ---- found by the review ----
+
+#[test]
+fn a_pairing_whose_connection_the_laptop_closes_is_over_and_the_next_one_works() {
+    let mut bench = Bench::bare();
+    let mut phone = Phone::bridge(0x11);
+    bench
+        .engine
+        .open_pairing(bench.now, WireTier::Personal)
+        .unwrap();
+    bench.connect(&mut phone);
+    bench.send(&phone, "pair.start", start_body(&phone));
+    // The phone then sends something a pairing connection may not send. The laptop closes it.
+    let reply = bench.send(
+        &phone,
+        "heartbeat",
+        json!({ "free_slots": 0, "leases": [] }),
+    );
+    assert_eq!(error_code(&reply), "bad_message");
+    assert!(reply.close);
+    assert!(
+        bench.engine.pairing(bench.now).is_none(),
+        "a pairing ends with its connection, also when the laptop is the one to close it"
+    );
+    assert!(
+        bench
+            .audit_actions()
+            .contains(&"pairing.failed".to_string())
+    );
+    bench.disconnect(&phone);
+
+    // Nothing is left behind: the same phone pairs with a new code.
+    let done = bench.pair(&mut phone, WireTier::Personal);
+    assert_eq!(done.device_id, phone.id);
+}
+
+#[test]
+fn a_second_start_the_holder_cannot_use_ends_its_pairing_cleanly() {
+    let mut bench = Bench::bare();
+    let mut phone = Phone::bridge(0x11);
+    bench
+        .engine
+        .open_pairing(bench.now, WireTier::Personal)
+        .unwrap();
+    bench.connect(&mut phone);
+    bench.send(&phone, "pair.start", start_body(&phone));
+    let mut wrong = start_body(&phone);
+    wrong["manifest"]["device_id"] = json!("ab".repeat(16));
+    let reply = bench.send(&phone, "pair.start", wrong);
+    assert!(reply.close);
+    assert!(bench.engine.pairing(bench.now).is_none());
+    // The owner can open pairing again at once.
+    bench
+        .engine
+        .open_pairing(bench.now, WireTier::Personal)
+        .unwrap();
+}
+
+#[test]
+fn pairing_a_phone_again_closes_its_old_session_and_the_new_choice_holds() {
+    let mut bench = Bench::bare();
+    let mut phone = Phone::bridge(0x11);
+    bench.pair(&mut phone, WireTier::Personal);
+    bench.sign_in(&mut phone);
+    let old_link = phone.link;
+    bench.pushes_for(old_link);
+
+    // The owner pairs the same phone again, this time as a worker, without unpairing first.
+    bench.pair(&mut phone, WireTier::Worker);
+    assert!(
+        bench
+            .pushes_for(old_link)
+            .iter()
+            .any(|push| matches!(push, Push::Close)),
+        "the session under the old choice is closed"
+    );
+    let listed = bench.engine.devices();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].tier, Tier::Worker);
+    assert!(!listed[0].online);
+    assert_eq!(&bench.engine.replay().unwrap(), bench.engine.orchestrator());
+
+    bench.restart(5_000);
+    assert_eq!(
+        &bench.engine.replay().unwrap(),
+        bench.engine.orchestrator(),
+        "what is restored is what the stored events give"
+    );
+    let welcome = bench.sign_in(&mut phone);
+    assert_eq!(welcome.tier, WireTier::Worker);
+    assert_eq!(&bench.engine.replay().unwrap(), bench.engine.orchestrator());
+}
+
+#[test]
+fn a_flood_of_bad_proofs_writes_one_audit_row_a_minute() {
+    let mut bench = Bench::bare();
+    let mut phone = Phone::bridge(0x11);
+    bench.pair(&mut phone, WireTier::Personal);
+    let mut thief = Phone::bridge(0x22);
+    thief.id = phone.id.clone();
+    let refused = |bench: &Bench| {
+        bench
+            .audit()
+            .into_iter()
+            .filter(|row| row.action == "session.refused")
+            .count()
+    };
+    let mut attempt = |bench: &mut Bench| {
+        bench.connect(&mut phone);
+        let challenge: Challenge = one(&bench.hello(&phone), Kind::Challenge)
+            .body_as()
+            .unwrap();
+        let reply = bench.send(
+            &phone,
+            "proof",
+            json!({ "signature": thief.proof_for(&challenge), "manifest": phone.manifest() }),
+        );
+        assert_eq!(error_code(&reply), "not_paired");
+        bench.disconnect(&phone);
+    };
+    for _ in 0..5 {
+        attempt(&mut bench);
+        bench.now += 1_000;
+    }
+    assert_eq!(
+        refused(&bench),
+        1,
+        "one row says it; the rest would only fill the log"
+    );
+    bench.now += 60_000;
+    attempt(&mut bench);
+    assert_eq!(refused(&bench), 2);
+}
+
+#[test]
+fn message_ids_older_than_a_week_are_forgotten_while_the_app_runs() {
+    let mut bench = Bench::new();
+    let mut phone = Phone::bridge(0x11);
+    bench.pair(&mut phone, WireTier::Personal);
+    bench.sign_in(&mut phone);
+    let (id, text) = frame(
+        "task.submit",
+        common::submission("n30-1", "say hello fake:run=1s"),
+    );
+    bench.send_text(&phone, &text);
+    let seen = |bench: &Bench| {
+        bench
+            .engine
+            .database()
+            .message_seen(phone.id.as_str(), &id.to_string())
+            .unwrap()
+    };
+    assert!(seen(&bench));
+    // Six days on, it is still remembered.
+    bench.now += 6 * 24 * 3_600_000;
+    bench.engine.tick(bench.now).unwrap();
+    bench.now += 3_600_000;
+    bench.engine.tick(bench.now).unwrap();
+    assert!(seen(&bench));
+    // After a week it is not, without a restart in between.
+    bench.now += 2 * 24 * 3_600_000;
+    bench.engine.tick(bench.now).unwrap();
+    bench.now += 3_600_000;
+    bench.engine.tick(bench.now).unwrap();
+    assert!(!seen(&bench));
+}

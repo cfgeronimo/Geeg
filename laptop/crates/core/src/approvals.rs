@@ -17,6 +17,15 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::engine::{Engine, Note};
+
+/// The largest request the laptop takes, in bytes of JSON. A request is shown to the owner on
+/// two screens; one that is larger than this cannot be read there, and would crowd out
+/// everything else a phone is sent.
+const MAX_REQUEST_BYTES: usize = 64 * 1024;
+
+/// The most messages that wait for one phone. Past this the oldest are dropped: a phone that
+/// was away that long asks for a snapshot, which says where everything stands.
+const OUTBOX_KEPT: u32 = 500;
 use crate::links::Reply;
 use crate::view::CoreError;
 
@@ -217,6 +226,12 @@ impl Engine {
             expires_at: now.saturating_add(self.approval_ms),
             resolved_at: None,
         };
+        let size = serde_json::to_string(&view.request()).map_or(usize::MAX, |text| text.len());
+        if size > MAX_REQUEST_BYTES {
+            return Err(CoreError::BadRequest(
+                "The request is too large to show to the owner.".to_string(),
+            ));
+        }
         let row = view.to_row();
         let notes = self.notes_for_personal_devices(
             Kind::ApprovalRequest,
@@ -452,6 +467,8 @@ impl Engine {
                 now,
             )?;
             w.append_audit(now, &actor, ending.action, Some(&subject), &detail)?;
+            // A phone that has not been sent the request yet is not shown one that is over.
+            w.drop_outbox(Kind::ApprovalRequest.as_str(), &row_id)?;
             push_notes(w, &notes, now)
         };
         let waits = self
@@ -589,6 +606,7 @@ impl Withdrawal {
             Some(&self.task_id.to_string()),
             &self.detail,
         )?;
+        w.drop_outbox(Kind::ApprovalRequest.as_str(), &self.id.to_string())?;
         push_notes(w, &self.notes, now)
     }
 }
@@ -604,6 +622,12 @@ pub(crate) fn push_notes(w: &Writer<'_>, notes: &[Note], now: Millis) -> Result<
             now,
             note.replace,
         )?;
+    }
+    let mut devices: Vec<&str> = notes.iter().map(|note| note.device_id.as_str()).collect();
+    devices.sort_unstable();
+    devices.dedup();
+    for device in devices {
+        w.trim_outbox(device, OUTBOX_KEPT)?;
     }
     Ok(())
 }

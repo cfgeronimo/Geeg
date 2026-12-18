@@ -5,6 +5,8 @@
 
 .DESCRIPTION
   Steps:
+    disk     the drive has room for a build; old build output of this workspace is removed
+             first when it is short
     guard    app/, docs/SPEC.md and docs/DECISIONS.md are the same as on main
     secrets  no key-shaped string and no 0.5 credential file name in the tree
     scripts  the tests of the scripts themselves
@@ -65,6 +67,22 @@ function Invoke-HeavyStep {
         Start-Sleep -Seconds 20
     }
     return @{ Code = $code; Log = $log }
+}
+
+# The drive must have room before anything is built. On 2026-12-18 old build output of this
+# workspace filled drive C: and stopped a build; a full system drive puts the whole laptop at
+# risk. When room is short, the old output of the workspace's own crates is removed first.
+function Step-Disk {
+    $drive = Get-PSDrive -Name ((Get-Item -LiteralPath $RepoRoot).PSDrive.Name)
+    $free = [math]::Round($drive.Free / 1GB, 1)
+    if ($free -lt 8) {
+        Write-Host "  $($drive.Name): has $free GB free. Removing old build output of this workspace's own crates."
+        & (Join-Path $PSScriptRoot 'prune-target.ps1') | ForEach-Object { Write-Host "  $_" }
+        $free = [math]::Round((Get-PSDrive -Name $drive.Name).Free / 1GB, 1)
+    }
+    Write-Host "  $($drive.Name): has $free GB free"
+    if ($free -lt 4) { return "$($drive.Name): has only $free GB free, and a full check needs about 4 GB. Free some space first." }
+    return $null
 }
 
 function Step-Guard {
@@ -211,6 +229,7 @@ function Step-E2e {
 }
 
 $steps = [ordered]@{
+    disk    = ${function:Step-Disk}
     guard   = ${function:Step-Guard}
     secrets = ${function:Step-Secrets}
     scripts = ${function:Step-Scripts}

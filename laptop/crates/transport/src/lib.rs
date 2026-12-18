@@ -10,7 +10,7 @@ mod listener;
 use std::fmt;
 
 pub use identity::Identity;
-pub use listener::{Bind, DEFAULT_PORT, Listener, SESSION_PATH};
+pub use listener::{Bind, DEFAULT_PORT, Limits, Listener, SESSION_PATH};
 
 /// What can go wrong with the listener. No message repeats a key.
 #[derive(Clone, Debug, PartialEq, Eq)]
