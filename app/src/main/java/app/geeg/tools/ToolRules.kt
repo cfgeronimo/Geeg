@@ -62,6 +62,16 @@ class ToolRules(
         rule("""^(convert |what'?s |what is )?(-?[\d.]+)\s*([a-z°]+)\s+(to|in|into)\s+([a-z°]+)\??$""") {
             ToolCall("calc.convert", mapOf("value" to it.groupValues[2], "from" to it.groupValues[3], "to" to it.groupValues[5]))
         },
+        // The agent switch: a video goes to YouTube, music to the music app cfg uses (not Spotify). Above the app rules:
+        // "open music and play kanye west" is music, not an app of that name.
+        rule("""^.+$""") {
+            if (!agent()) return@rule null
+            app.geeg.agent.YouTubeAsk.query(it.value)?.let { q -> return@rule ToolCall("youtube.play", mapOf("query" to q)) }
+            USE_FOR_MUSIC.matchEntire(it.value)?.let { m -> return@rule ToolCall("music.use", mapOf("player" to m.groupValues[1].trim())) }
+            app.geeg.agent.MusicAsk.parse(it.value)?.let { ask ->
+                ToolCall("music.play", listOfNotNull(ask.query?.let { q -> "query" to q }, ask.player?.let { p -> "player" to p }).toMap())
+            }
+        },
         // Apps (a file named in the request is opened as a file, not an app)
         rule("""^open (the |my )?(file|document) (called |named )?(.+)$""") { ToolCall("file.open", mapOf("name" to it.groupValues[4])) },
         // The agent switch: an app asked for in ordinary speech ("pull up YouTube", "let me see my photos", "music").
@@ -119,15 +129,6 @@ class ToolRules(
         rule("""^(how much |what('?s| is) (my |the )?)?(storage|space)( left| free)?\??$""") { ToolCall("status.get", mapOf("what" to "storage")) },
         rule("""^(am i |is the phone )?(online|connected)\??$""") { ToolCall("status.get", mapOf("what" to "network")) },
         // Wave 2: music, info, people, memory
-        // The agent switch: a video goes to YouTube, music to the music app cfg uses (not Spotify).
-        rule("""^.+$""") {
-            if (!agent()) return@rule null
-            app.geeg.agent.YouTubeAsk.query(it.value)?.let { q -> return@rule ToolCall("youtube.play", mapOf("query" to q)) }
-            USE_FOR_MUSIC.matchEntire(it.value)?.let { m -> return@rule ToolCall("music.use", mapOf("player" to m.groupValues[1].trim())) }
-            app.geeg.agent.MusicAsk.parse(it.value)?.let { ask ->
-                ToolCall("music.play", listOfNotNull(ask.query?.let { q -> "query" to q }, ask.player?.let { p -> "player" to p }).toMap())
-            }
-        },
         // "play a movie" / "play the show X" is the media server's job, not Spotify's (unless cfg says "on spotify").
         rule("""^play (.+?)( on spotify)?$""") {
             if (agent() || it.groupValues[2].isBlank() && VIDEO.containsMatchIn(it.groupValues[1])) null

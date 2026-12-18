@@ -299,6 +299,11 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     fun watchLaptopHandoff() {
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
             laptopLinks.importFrom(File(appContext.filesDir, "laptop_link.json"))
+            // Facts left for this app at install (tools/geegee-install.ps1 -Remember): kept once, then the file goes.
+            File(appContext.filesDir, "remember.txt").takeIf { it.isFile }?.let { file ->
+                runCatching { app.geeg.agent.RememberFile.apply(file.readText(), memory, System.currentTimeMillis()) }
+                file.delete()
+            }
             runCatching { app.geeg.mind.Playbook.use(appContext.assets.open(app.geeg.mind.Playbook.ASSET).bufferedReader().use { it.readText() }) }
             app.geeg.laptop.HandoffMeta.extras = { conversation, call -> mindLayer.handoffExtras(conversation, call) }
             launch { handoff.watch({ url -> app.geeg.laptop.Handoff.httpReachable(url) }) }

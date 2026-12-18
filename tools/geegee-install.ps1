@@ -10,7 +10,7 @@
 # An update (the app is already there) needs only: -SkipFiles -SkipLink.
 # Build first: gradlew :app:assembleGeegee.
 #   powershell -NoProfile -File tools\geegee-install.ps1 [-Serial de55e241] [-LaptopUrl http://192.168.1.30:8770]
-#       [-SkipFiles] [-SkipLink] [-NoGrant] [-NoStart]
+#       [-SkipFiles] [-SkipLink] [-NoGrant] [-NoStart] [-Remember facts.txt]
 param(
     [string]$Serial = "de55e241",
     [string]$Apk = "app\build\outputs\apk\geegee\app-geegee.apk",
@@ -19,6 +19,9 @@ param(
     [string]$PhoneModelFile = "Huihui-gemma-4-E2B-it-abliterated.i1-Q4_0.gguf",
     [switch]$SkipFiles,
     [switch]$SkipLink,
+    # A text file of facts for Geegee's memory, one per line: "+ a fact to keep", "- the exact text of one to retire".
+    # The app reads it once at its next start and deletes it (app.geeg.agent.RememberFile).
+    [string]$Remember = "",
     # Without -NoGrant the runtime permissions (microphone, notifications and the rest) are granted at install.
     [switch]$NoGrant,
     [switch]$NoStart
@@ -140,6 +143,15 @@ if (-not $SkipLink) {
             Step "link file written ($size bytes)"
             $token = $null; $link = $null
         }
+    }
+}
+
+if ($Remember) {
+    if (-not (Test-Path $Remember)) { Write-Output "No file at $Remember; nothing handed to Geegee's memory." }
+    else {
+        Get-Content $Remember -Raw | & $adb -s $Serial shell "run-as $pkg sh -c 'mkdir -p files && cat > files/remember.txt'"
+        $size = (Adb shell "run-as $pkg sh -c 'wc -c < files/remember.txt'" | Out-String).Trim()
+        Step "facts for Geegee's memory written ($size bytes); it reads them at its next start"
     }
 }
 

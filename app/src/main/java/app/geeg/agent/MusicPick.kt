@@ -13,6 +13,14 @@ data class MusicAsk(val query: String?, val player: String?) {
         private val ON_PLAYER = Regex("""^$VERB (.+?) (?:on|in|with|using|from) ($PLAYERS)$""", RegexOption.IGNORE_CASE)
         private val PLAY = Regex("""^$VERB (.+)$""", RegexOption.IGNORE_CASE)
 
+        // Two steps in one breath: "open music and play kanye west" (cfg on the N30, Dec 18).
+        private const val OPEN = """(?:open|launch|start|pull up|bring up|go (?:to|on)|use)(?: up)?"""
+        private val OPEN_AND_PLAY = Regex("""^$OPEN ($PLAYERS) and (?:then )?(?:play|put on|queue up|search(?: for)?|look up|find)(?: me)? (.+)$""", RegexOption.IGNORE_CASE)
+        private val OPEN_AND_JUST_PLAY = Regex(
+            """^$OPEN ($PLAYERS) and (?:then )?(?:just )?play(?: (?:something|anything|some music|music|some tunes))?$""",
+            RegexOption.IGNORE_CASE,
+        )
+
         /** A film, a show or a video: the media server's or YouTube's, never the music app's. */
         private val VIDEO = Regex(
             """^(?:a |an |the |some |my |that |this )?(?:random |next |new |latest |last )?(?:movie|film|show|episode|tv show|series|video|videos|trailer)\b|\bon (?:the )?(?:tv|apple tv|jellyfin|moonfin)$""",
@@ -25,10 +33,13 @@ data class MusicAsk(val query: String?, val player: String?) {
             val text = Said.tidy(said)
             if (YOUTUBE.containsMatchIn(text)) return null
             JUST.matchEntire(text)?.let { return MusicAsk(null, player(it.groupValues[1])) }
-            val named = ON_PLAYER.matchEntire(text)
-            val query = (named?.groupValues?.get(1) ?: PLAY.matchEntire(text)?.groupValues?.get(1))?.trim()?.trim('"', '\'', '“', '”') ?: return null
+            OPEN_AND_JUST_PLAY.matchEntire(text)?.let { return MusicAsk(null, player(it.groupValues[1])) }
+            val opened = OPEN_AND_PLAY.matchEntire(text)
+            val named = if (opened == null) ON_PLAYER.matchEntire(text) else null
+            val query = (opened?.groupValues?.get(2) ?: named?.groupValues?.get(1) ?: PLAY.matchEntire(text)?.groupValues?.get(1))
+                ?.trim()?.trim('"', '\'', '“', '”') ?: return null
             if (query.isEmpty() || VIDEO.containsMatchIn(query)) return null
-            return MusicAsk(query, named?.let { player(it.groupValues[2]) })
+            return MusicAsk(query, (opened?.groupValues?.get(1) ?: named?.groupValues?.get(2))?.let(::player))
         }
 
         /** "the music app" and "music" are the app he already uses, so no player is named. */

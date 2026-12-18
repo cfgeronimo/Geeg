@@ -44,6 +44,9 @@ class AgentRulesTest {
         assertEquals(ToolCall("music.use", mapOf("player" to "Auxio")), on.match("use Auxio for music"))
         assertEquals(ToolCall("youtube.play", mapOf("query" to "how to tie a bowline")), on.match("look up how to tie a bowline on youtube"))
         assertEquals(ToolCall("youtube.play", mapOf("query" to "fixing a leaky tap")), on.match("find me a video about fixing a leaky tap"))
+        // One breath for two steps: the app and what to play in it.
+        assertEquals(ToolCall("music.play", mapOf("query" to "kanye west")), on.match("Open music and play kanye west"))
+        assertEquals(ToolCall("youtube.play", mapOf("query" to "lofi beats")), on.match("open youtube and search for lofi beats"))
         // Films and shows stay with the media server.
         assertNull(on.match("play a movie"))
     }

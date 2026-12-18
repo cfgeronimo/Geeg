@@ -135,6 +135,10 @@ object YouTubeAsk {
         """^(?:look up|search(?: for)?|find|play|put on|pull up|watch|show me|get|open|i (?:(?:want|would like|'d like|’d like) to|wanna) (?:watch|see)|let'?s watch)(?: me)? (.+?) (?:on|in|from) youtube$""",
         RegexOption.IGNORE_CASE,
     )
+    private val OPEN_AND = Regex(
+        """^(?:open|launch|start|pull up|bring up|go (?:to|on)|get on|hop on|use)(?: up)? (?:youtube|yt)(?: app)? and (?:then )?(?:play|put on|search(?: for)?|look up|find|watch|show me|pull up)(?: me)? (.+)$""",
+        RegexOption.IGNORE_CASE,
+    )
     private val SEARCH_YOUTUBE = Regex("""^(?:search|look)(?: on| in| up on)? youtube for (.+)$""", RegexOption.IGNORE_CASE)
     private val YOUTUBE_FIRST = Regex("""^youtube (?:search )?(?:for )?(?!(?:music|tv|kids|studio)$)(.+)$""", RegexOption.IGNORE_CASE)
     private val A_VIDEO = Regex(
@@ -144,7 +148,7 @@ object YouTubeAsk {
 
     fun query(said: String): String? {
         val text = Said.tidy(said)
-        val found = listOf(ON_YOUTUBE, SEARCH_YOUTUBE, A_VIDEO, YOUTUBE_FIRST).firstNotNullOfOrNull { it.matchEntire(text)?.groupValues?.get(1) }
+        val found = listOf(OPEN_AND, ON_YOUTUBE, SEARCH_YOUTUBE, A_VIDEO, YOUTUBE_FIRST).firstNotNullOfOrNull { it.matchEntire(text)?.groupValues?.get(1) }
         return found?.trim()?.trim('"', '\'', '“', '”')?.takeIf { it.isNotEmpty() }
     }
 }

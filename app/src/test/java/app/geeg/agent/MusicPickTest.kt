@@ -52,6 +52,11 @@ class MusicPickTest {
         assertEquals(MusicAsk("some lofi beats", null), MusicAsk.parse("i wanna listen to some lofi beats"))
         assertEquals(MusicAsk("Blinding Lights", "spotify"), MusicAsk.parse("play Blinding Lights on Spotify"))
         assertEquals(MusicAsk("the new Kendrick album", "yt music"), MusicAsk.parse("put on the new Kendrick album in YT Music"))
+        // cfg on the N30, Dec 18: "Open music and play kanye west" was taken for an app called "music and play kanye west".
+        assertEquals(MusicAsk("kanye west", null), MusicAsk.parse("Open music and play kanye west"))
+        assertEquals(MusicAsk("some jazz", "spotify"), MusicAsk.parse("open spotify and play some jazz"))
+        assertEquals(MusicAsk(null, null), MusicAsk.parse("open the music app and play something"))
+        assertEquals(MusicAsk("Hey Jude", "yt music"), MusicAsk.parse("go to YT Music and put on Hey Jude"))
         // Films, shows and YouTube are other tools' work.
         assertNull(MusicAsk.parse("play the next episode"))
         assertNull(MusicAsk.parse("play a movie"))

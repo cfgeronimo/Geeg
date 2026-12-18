@@ -72,6 +72,9 @@ class YouTubeTest {
             "find me a video about fixing a leaky tap" to "fixing a leaky tap",
             "pull up that video of the cat playing piano" to "the cat playing piano",
             "i want to watch a video on rust lifetimes" to "rust lifetimes",
+            "open youtube and search for lofi beats" to "lofi beats",
+            "go on YouTube and look up how to fix a flat" to "how to fix a flat",
+            "open yt and play the new MKBHD video" to "the new MKBHD video",
         ).forEach { (said, query) -> assertEquals(said, query, YouTubeAsk.query(said)) }
         // Films and shows belong to the media server; plain questions to the model.
         listOf("play a movie", "put on the next episode", "what is youtube", "open youtube", "play some music").forEach { assertNull(it, YouTubeAsk.query(it)) }
