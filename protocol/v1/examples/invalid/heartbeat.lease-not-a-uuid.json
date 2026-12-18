@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "type": "heartbeat",
+  "msg_id": "5f0c7a52-9f1e-4d53-8a35-0c2c1c9b7a11",
+  "body": {
+    "battery_pct": 71,
+    "charging": true,
+    "battery_temp_c": 31.5,
+    "thermal_level": 0,
+    "storage_free_mb": 18200,
+    "network": "wifi",
+    "shizuku_running": false,
+    "free_slots": 1,
+    "leases": [
+      "lease-1"
+    ]
+  }
+}

@@ -1,0 +1,709 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://protocol.geeg.invalid/v1/frame.schema.json",
+  "title": "Frame",
+  "description": "One WebSocket message of protocol version 1 (docs/PROTOCOL.md, section 2). This schema is the entry point: it checks the frame and, by its type, the body. A receiver ignores fields it does not know, so no object here forbids extra fields.",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "msg_id",
+    "body"
+  ],
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "Protocol version."
+    },
+    "type": {
+      "enum": [
+        "hello",
+        "challenge",
+        "proof",
+        "welcome",
+        "pair.start",
+        "pair.ready",
+        "pair.laptop_confirmed",
+        "pair.confirm",
+        "pair.done",
+        "unpair",
+        "heartbeat",
+        "heartbeat.ack",
+        "task.submit",
+        "task.accepted",
+        "task.offer",
+        "task.claim",
+        "task.decline",
+        "task.progress",
+        "task.result",
+        "task.cancel",
+        "task.state",
+        "approval.request",
+        "approval.answer",
+        "approval.resolved",
+        "ledger.append",
+        "ledger.ack",
+        "sync.request",
+        "sync.snapshot",
+        "ack",
+        "error"
+      ]
+    },
+    "msg_id": {
+      "$ref": "frame.schema.json#/$defs/uuid"
+    },
+    "re": {
+      "$ref": "frame.schema.json#/$defs/uuid",
+      "description": "The msg_id this message answers."
+    },
+    "sent_at": {
+      "$ref": "frame.schema.json#/$defs/millis",
+      "description": "The sender's clock. Information only."
+    },
+    "age_ms": {
+      "$ref": "frame.schema.json#/$defs/millis",
+      "description": "How long the message waited in the sender's outbox."
+    },
+    "body": {
+      "type": "object"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "hello"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "session.schema.json#/$defs/hello"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "challenge"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "session.schema.json#/$defs/challenge"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "proof"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "session.schema.json#/$defs/proof"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "welcome"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "session.schema.json#/$defs/welcome"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "pair.start"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "pairing.schema.json#/$defs/pair.start"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "pair.ready"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "pairing.schema.json#/$defs/pair.ready"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "pair.laptop_confirmed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "pairing.schema.json#/$defs/pair.laptop_confirmed"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "pair.confirm"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "pairing.schema.json#/$defs/pair.confirm"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "pair.done"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "pairing.schema.json#/$defs/pair.done"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "unpair"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "pairing.schema.json#/$defs/unpair"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "heartbeat"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "heartbeat.schema.json#/$defs/heartbeat"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "heartbeat.ack"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "heartbeat.schema.json#/$defs/heartbeat.ack"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "task.submit"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "task-submission.schema.json#/$defs/task.submit"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "task.accepted"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "task-submission.schema.json#/$defs/task.accepted"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "task.offer"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "task-messages.schema.json#/$defs/task.offer"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "task.claim"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "task-messages.schema.json#/$defs/task.claim"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "task.decline"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "task-messages.schema.json#/$defs/task.decline"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "task.progress"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "task-messages.schema.json#/$defs/task.progress"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "task.result"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "task-messages.schema.json#/$defs/task.result"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "task.cancel"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "task-messages.schema.json#/$defs/task.cancel"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "task.state"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "task-messages.schema.json#/$defs/task.state"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "approval.request"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "approval.schema.json#/$defs/approval.request"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "approval.answer"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "approval.schema.json#/$defs/approval.answer"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "approval.resolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "approval.schema.json#/$defs/approval.resolved"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "ledger.append"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "ledger.schema.json#/$defs/ledger.append"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "ledger.ack"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "ledger.schema.json#/$defs/ledger.ack"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "sync.request"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "sync.schema.json#/$defs/sync.request"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "sync.snapshot"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "sync.schema.json#/$defs/sync.snapshot"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "ack"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "frame.schema.json#/$defs/ack"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "error"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "$ref": "error.schema.json"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "A UUID in lowercase."
+    },
+    "device_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "The first 16 bytes of SHA-256 of the device's public key, in lowercase hexadecimal."
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "A SHA-256 hash in lowercase hexadecimal."
+    },
+    "base64": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+      "description": "Standard base64 with padding."
+    },
+    "millis": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Milliseconds. As a time: UTC milliseconds since 1970."
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "ack": {
+      "title": "ack",
+      "description": "The message named by `re` arrived and is stored. The body is empty.",
+      "type": "object"
+    }
+  }
+}

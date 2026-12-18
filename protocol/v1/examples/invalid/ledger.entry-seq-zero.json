@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "type": "ledger.append",
+  "msg_id": "5f0c7a52-9f1e-4d53-8a35-0c2c1c9b7a11",
+  "body": {
+    "entries": [
+      {
+        "seq": 0,
+        "task_id": "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f",
+        "attempt": 1,
+        "action": "shell",
+        "target": "uname -a",
+        "duration_ms": 840,
+        "ok": true,
+        "at": 1797578400900
+      }
+    ]
+  }
+}

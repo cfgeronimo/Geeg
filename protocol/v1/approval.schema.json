@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://protocol.geeg.invalid/v1/approval.schema.json",
+  "title": "Approval messages",
+  "description": "One approval record on the laptop, answered from either screen (docs/PROTOCOL.md, section 10).",
+  "allOf": [
+    {
+      "$ref": "frame.schema.json"
+    },
+    {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "approval.request",
+            "approval.answer",
+            "approval.resolved"
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "approval.request": {
+      "type": "object",
+      "required": [
+        "approval_id",
+        "task_id",
+        "tool",
+        "tool_class",
+        "arguments",
+        "warnings",
+        "expires_at"
+      ],
+      "properties": {
+        "approval_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "tool": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "tool_class": {
+          "enum": [
+            "read_only",
+            "side_effect"
+          ]
+        },
+        "arguments": {
+          "type": "object",
+          "description": "After redaction."
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "expires_at": {
+          "$ref": "frame.schema.json#/$defs/millis"
+        }
+      }
+    },
+    "approval.answer": {
+      "type": "object",
+      "required": [
+        "approval_id",
+        "decision",
+        "scope"
+      ],
+      "properties": {
+        "approval_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "decision": {
+          "enum": [
+            "approve",
+            "deny"
+          ]
+        },
+        "scope": {
+          "enum": [
+            "once",
+            "session",
+            "task_class"
+          ]
+        }
+      }
+    },
+    "approval.resolved": {
+      "type": "object",
+      "required": [
+        "approval_id",
+        "decision",
+        "answered_by",
+        "resolved_at"
+      ],
+      "properties": {
+        "approval_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "decision": {
+          "enum": [
+            "approved",
+            "denied",
+            "expired"
+          ]
+        },
+        "scope": {
+          "enum": [
+            "once",
+            "session",
+            "task_class"
+          ]
+        },
+        "answered_by": {
+          "enum": [
+            "laptop",
+            "n30",
+            "nobody"
+          ]
+        },
+        "resolved_at": {
+          "$ref": "frame.schema.json#/$defs/millis"
+        }
+      }
+    }
+  }
+}

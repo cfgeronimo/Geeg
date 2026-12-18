@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://protocol.geeg.invalid/v1/task-submission.schema.json",
+  "title": "Task submission messages",
+  "description": "The N30 submits a task, and the laptop accepts it (docs/PROTOCOL.md, section 7). The same idempotency_key from the same device creates nothing new.",
+  "allOf": [
+    {
+      "$ref": "frame.schema.json"
+    },
+    {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "task.submit",
+            "task.accepted"
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "task.submit": {
+      "type": "object",
+      "required": [
+        "idempotency_key",
+        "kind",
+        "task_class",
+        "sensitivity",
+        "goal"
+      ],
+      "properties": {
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "parent_task_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "correlation_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "depends_on": {
+          "type": "array",
+          "items": {
+            "$ref": "frame.schema.json#/$defs/uuid"
+          },
+          "uniqueItems": true
+        },
+        "kind": {
+          "$ref": "task-envelope.schema.json#/$defs/kind"
+        },
+        "task_class": {
+          "$ref": "task-envelope.schema.json#/$defs/task_class"
+        },
+        "sensitivity": {
+          "$ref": "task-envelope.schema.json#/$defs/sensitivity"
+        },
+        "goal": {
+          "$ref": "task-envelope.schema.json#/$defs/goal"
+        },
+        "inputs": {
+          "$ref": "task-envelope.schema.json#/$defs/inputs"
+        },
+        "constraints": {
+          "$ref": "task-envelope.schema.json#/$defs/constraints"
+        },
+        "required_capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "task-envelope.schema.json#/$defs/requirement"
+          }
+        },
+        "forbidden_capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": -1000,
+          "maximum": 1000,
+          "description": "Higher runs first."
+        },
+        "deadline_s": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds allowed from acceptance. Never a clock time from a phone."
+        },
+        "budget": {
+          "$ref": "task-envelope.schema.json#/$defs/budget"
+        },
+        "approval_policy": {
+          "$ref": "task-envelope.schema.json#/$defs/approval_policy"
+        },
+        "artifact_policy": {
+          "$ref": "task-envelope.schema.json#/$defs/artifact_policy"
+        },
+        "lease": {
+          "$ref": "task-envelope.schema.json#/$defs/lease"
+        },
+        "retry": {
+          "$ref": "task-envelope.schema.json#/$defs/retry"
+        },
+        "idempotent": {
+          "type": "boolean",
+          "description": "True by default. False when a repeat would do harm."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "work"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "inputs"
+            ]
+          }
+        }
+      ]
+    },
+    "task.accepted": {
+      "type": "object",
+      "required": [
+        "task_id",
+        "idempotency_key"
+      ],
+      "properties": {
+        "task_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "duplicate": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

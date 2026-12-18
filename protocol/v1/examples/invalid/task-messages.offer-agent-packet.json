@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "type": "task.offer",
+  "msg_id": "5f0c7a52-9f1e-4d53-8a35-0c2c1c9b7a11",
+  "body": {
+    "task_id": "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f",
+    "attempt": 1,
+    "lease_id": "3e2d1c0b-a9f8-4e7d-b6c5-a4b3c2d1e0f9",
+    "lease_ms": 30000,
+    "packet": {
+      "task_id": "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f",
+      "kind": "agent",
+      "task_class": "probe.uname",
+      "goal": "Report the kernel version.",
+      "inputs": {
+        "action": "shell",
+        "args": {
+          "command": "uname -a"
+        },
+        "input_artifacts": []
+      },
+      "idempotent": true,
+      "remaining_s": 540
+    }
+  }
+}

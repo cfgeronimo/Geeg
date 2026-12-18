@@ -1,0 +1,60 @@
+{
+  "v": 1,
+  "type": "proof",
+  "msg_id": "5f0c7a52-9f1e-4d53-8a35-0c2c1c9b7a11",
+  "re": "0b6a2f4e-3c1d-4e7a-9b8c-2d5e6f7a8b9c",
+  "body": {
+    "signature": "MEQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+    "manifest": {
+      "device_id": "5a7a78cca4a0f420d9bc62bb669c3c27",
+      "display_name": "N30",
+      "model": "CPH2513",
+      "android_version": "14",
+      "sdk_int": 34,
+      "program": "bridge",
+      "app_version": "0.1.0",
+      "key_storage": "keystore",
+      "capabilities": {
+        "compute": {
+          "cpu_abi": "arm64-v8a",
+          "cores": 8,
+          "memory_mb": 7600
+        },
+        "storage": {
+          "total_mb": 20000
+        },
+        "shell": false,
+        "termux": {
+          "present": false,
+          "api": false
+        },
+        "shizuku": {
+          "installed": false
+        },
+        "network": [
+          "wifi"
+        ],
+        "battery": {
+          "reports_charge": true,
+          "reports_temperature": true
+        },
+        "display": {
+          "present": true
+        },
+        "sensors": [
+          "accelerometer"
+        ]
+      },
+      "limits": {
+        "concurrent_tasks": 0,
+        "max_artifact_bytes": 52428800,
+        "battery_min_pct": 40,
+        "thermal_max": 3,
+        "allowed_hours": {
+          "start": "08:00",
+          "end": "23:30"
+        }
+      }
+    }
+  }
+}

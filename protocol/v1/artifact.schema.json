@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://protocol.geeg.invalid/v1/artifact.schema.json",
+  "title": "Artifact",
+  "description": "A reference to an artifact, which is named by the SHA-256 of its content (docs/PROTOCOL.md, section 11).",
+  "type": "object",
+  "required": [
+    "name",
+    "sha256",
+    "size_bytes"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "sha256": {
+      "$ref": "frame.schema.json#/$defs/sha256"
+    },
+    "size_bytes": {
+      "$ref": "frame.schema.json#/$defs/count"
+    },
+    "media_type": {
+      "type": "string",
+      "maxLength": 100
+    }
+  },
+  "$defs": {
+    "status": {
+      "title": "Artifact status",
+      "description": "The body of the answer to HEAD and PUT: how many bytes the laptop holds.",
+      "type": "object",
+      "required": [
+        "sha256",
+        "received_bytes",
+        "complete"
+      ],
+      "properties": {
+        "sha256": {
+          "$ref": "frame.schema.json#/$defs/sha256"
+        },
+        "received_bytes": {
+          "$ref": "frame.schema.json#/$defs/count"
+        },
+        "complete": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://protocol.geeg.invalid/v1/ledger.schema.json",
+  "title": "Action ledger messages",
+  "description": "A worker's action ledger, sent to the laptop and acknowledged by sequence number (docs/PROTOCOL.md, section 12).",
+  "allOf": [
+    {
+      "$ref": "frame.schema.json"
+    },
+    {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "ledger.append",
+            "ledger.ack"
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "ledger.append": {
+      "type": "object",
+      "required": [
+        "entries"
+      ],
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entry"
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "ledger.ack": {
+      "type": "object",
+      "required": [
+        "up_to_seq"
+      ],
+      "properties": {
+        "up_to_seq": {
+          "$ref": "frame.schema.json#/$defs/count"
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "required": [
+        "seq",
+        "task_id",
+        "attempt",
+        "action",
+        "target",
+        "duration_ms",
+        "ok",
+        "at"
+      ],
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "task_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "target": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "duration_ms": {
+          "$ref": "frame.schema.json#/$defs/millis"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "at": {
+          "$ref": "frame.schema.json#/$defs/millis",
+          "description": "The phone's own time. Information only."
+        }
+      }
+    }
+  }
+}

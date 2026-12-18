@@ -1,0 +1,312 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://protocol.geeg.invalid/v1/task-messages.schema.json",
+  "title": "Task messages",
+  "description": "Running a task: offer, claim, decline, progress, result, cancel and state (docs/PROTOCOL.md, sections 7 and 8).",
+  "allOf": [
+    {
+      "$ref": "frame.schema.json"
+    },
+    {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "task.offer",
+            "task.claim",
+            "task.decline",
+            "task.progress",
+            "task.result",
+            "task.cancel",
+            "task.state"
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "task.offer": {
+      "type": "object",
+      "required": [
+        "task_id",
+        "attempt",
+        "lease_id",
+        "lease_ms",
+        "packet"
+      ],
+      "properties": {
+        "task_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "lease_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "lease_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "packet": {
+          "$ref": "#/$defs/packet"
+        }
+      }
+    },
+    "task.claim": {
+      "type": "object",
+      "required": [
+        "task_id",
+        "attempt",
+        "lease_id"
+      ],
+      "properties": {
+        "task_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "lease_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        }
+      }
+    },
+    "task.decline": {
+      "type": "object",
+      "required": [
+        "task_id",
+        "attempt",
+        "lease_id",
+        "reason"
+      ],
+      "properties": {
+        "task_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "lease_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "reason": {
+          "enum": [
+            "busy",
+            "battery",
+            "heat",
+            "capability"
+          ]
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 500
+        }
+      }
+    },
+    "task.progress": {
+      "type": "object",
+      "required": [
+        "task_id",
+        "attempt",
+        "lease_id"
+      ],
+      "properties": {
+        "task_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "lease_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "output": {
+          "type": "string",
+          "maxLength": 65536
+        }
+      }
+    },
+    "task.result": {
+      "type": "object",
+      "required": [
+        "task_id",
+        "attempt",
+        "lease_id",
+        "outcome",
+        "summary",
+        "artifacts",
+        "run_ms"
+      ],
+      "properties": {
+        "task_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "lease_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "outcome": {
+          "enum": [
+            "succeeded",
+            "failed"
+          ]
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "$ref": "artifact.schema.json"
+          }
+        },
+        "run_ms": {
+          "$ref": "frame.schema.json#/$defs/millis"
+        },
+        "error": {
+          "$ref": "error.schema.json"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": [
+              "outcome"
+            ],
+            "properties": {
+              "outcome": {
+                "const": "failed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "error"
+            ]
+          }
+        }
+      ]
+    },
+    "task.cancel": {
+      "type": "object",
+      "required": [
+        "task_id"
+      ],
+      "properties": {
+        "task_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 500
+        }
+      }
+    },
+    "task.state": {
+      "type": "object",
+      "required": [
+        "task_id",
+        "state",
+        "updated_at"
+      ],
+      "properties": {
+        "task_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "state": {
+          "$ref": "#/$defs/state"
+        },
+        "attempt": {
+          "$ref": "frame.schema.json#/$defs/count"
+        },
+        "error": {
+          "$ref": "error.schema.json"
+        },
+        "updated_at": {
+          "$ref": "frame.schema.json#/$defs/millis"
+        }
+      }
+    },
+    "state": {
+      "enum": [
+        "created",
+        "queued",
+        "assigned",
+        "running",
+        "blocked",
+        "needs_approval",
+        "succeeded",
+        "failed",
+        "canceled",
+        "expired"
+      ]
+    },
+    "packet": {
+      "title": "Worker packet",
+      "description": "What a worker receives. It is built from the envelope by one function that copies only these fields. It never carries memory or a transcript.",
+      "type": "object",
+      "required": [
+        "task_id",
+        "kind",
+        "task_class",
+        "goal",
+        "inputs",
+        "idempotent"
+      ],
+      "properties": {
+        "task_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "kind": {
+          "const": "work"
+        },
+        "task_class": {
+          "$ref": "task-envelope.schema.json#/$defs/task_class"
+        },
+        "goal": {
+          "$ref": "task-envelope.schema.json#/$defs/goal"
+        },
+        "inputs": {
+          "$ref": "task-envelope.schema.json#/$defs/inputs"
+        },
+        "constraints": {
+          "$ref": "task-envelope.schema.json#/$defs/constraints"
+        },
+        "budget": {
+          "$ref": "task-envelope.schema.json#/$defs/budget"
+        },
+        "artifact_policy": {
+          "$ref": "task-envelope.schema.json#/$defs/artifact_policy"
+        },
+        "idempotent": {
+          "type": "boolean"
+        },
+        "remaining_s": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds left before the task's deadline, worked out on the laptop's clock."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://protocol.geeg.invalid/v1/sync.schema.json",
+  "title": "Sync messages",
+  "description": "After a reconnect the bridge asks for the current state instead of a replay (docs/PROTOCOL.md, section 9).",
+  "allOf": [
+    {
+      "$ref": "frame.schema.json"
+    },
+    {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "sync.request",
+            "sync.snapshot"
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "sync.request": {
+      "type": "object",
+      "description": "The body is empty."
+    },
+    "sync.snapshot": {
+      "type": "object",
+      "required": [
+        "tasks",
+        "approvals"
+      ],
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "task_id",
+              "state",
+              "updated_at"
+            ],
+            "properties": {
+              "task_id": {
+                "$ref": "frame.schema.json#/$defs/uuid"
+              },
+              "state": {
+                "$ref": "task-messages.schema.json#/$defs/state"
+              },
+              "goal": {
+                "$ref": "task-envelope.schema.json#/$defs/goal"
+              },
+              "error": {
+                "$ref": "error.schema.json"
+              },
+              "updated_at": {
+                "$ref": "frame.schema.json#/$defs/millis"
+              }
+            }
+          }
+        },
+        "approvals": {
+          "type": "array",
+          "items": {
+            "$ref": "approval.schema.json#/$defs/approval.request"
+          }
+        }
+      }
+    }
+  }
+}

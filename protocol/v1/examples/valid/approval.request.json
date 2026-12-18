@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "type": "approval.request",
+  "msg_id": "5f0c7a52-9f1e-4d53-8a35-0c2c1c9b7a11",
+  "body": {
+    "approval_id": "7d6e5f4a-3b2c-4d1e-9f0a-b1c2d3e4f5a6",
+    "task_id": "0b6a2f4e-3c1d-4e7a-9b8c-2d5e6f7a8b9c",
+    "tool": "shell.run",
+    "tool_class": "side_effect",
+    "arguments": {
+      "command": "git status"
+    },
+    "warnings": [
+      "The command names a path outside the workspace."
+    ],
+    "expires_at": 1797579300000
+  }
+}

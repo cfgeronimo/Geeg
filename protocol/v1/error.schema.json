@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://protocol.geeg.invalid/v1/error.schema.json",
+  "title": "Error",
+  "description": "An error, as a message body or inside a result (docs/PROTOCOL.md, section 13). The message is safe to show: it never holds a key or a path outside the workspace.",
+  "type": "object",
+  "required": [
+    "code",
+    "message",
+    "retryable"
+  ],
+  "properties": {
+    "code": {
+      "enum": [
+        "unsupported_version",
+        "not_paired",
+        "bad_message",
+        "no_capable_device",
+        "lease_expired",
+        "lease_superseded",
+        "duplicate",
+        "approval_denied",
+        "approval_expired",
+        "artifact_hash_mismatch",
+        "artifact_too_large",
+        "budget_exceeded",
+        "deadline_exceeded",
+        "dependency_failed",
+        "policy_blocked",
+        "model_unavailable",
+        "canceled",
+        "internal"
+      ]
+    },
+    "message": {
+      "type": "string",
+      "maxLength": 1000
+    },
+    "retryable": {
+      "type": "boolean"
+    },
+    "diagnostics_ref": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 200
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Points to stored detail."
+    }
+  }
+}

@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://protocol.geeg.invalid/v1/session.schema.json",
+  "title": "Session messages",
+  "description": "Opening a session: hello, challenge, proof and welcome (docs/PROTOCOL.md, section 4). The root accepts a frame of one of these types.",
+  "allOf": [
+    {
+      "$ref": "frame.schema.json"
+    },
+    {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "hello",
+            "challenge",
+            "proof",
+            "welcome"
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "hello": {
+      "type": "object",
+      "required": [
+        "device_id",
+        "versions",
+        "program",
+        "program_version"
+      ],
+      "properties": {
+        "device_id": {
+          "$ref": "frame.schema.json#/$defs/device_id"
+        },
+        "versions": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "minItems": 1,
+          "description": "Every protocol version the sender speaks."
+        },
+        "program": {
+          "enum": [
+            "bridge",
+            "worker"
+          ]
+        },
+        "program_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      }
+    },
+    "challenge": {
+      "type": "object",
+      "required": [
+        "nonce",
+        "version"
+      ],
+      "properties": {
+        "nonce": {
+          "$ref": "frame.schema.json#/$defs/base64",
+          "minLength": 44,
+          "maxLength": 44,
+          "description": "32 random bytes."
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The version the laptop chose."
+        }
+      }
+    },
+    "proof": {
+      "type": "object",
+      "required": [
+        "signature",
+        "manifest"
+      ],
+      "properties": {
+        "signature": {
+          "$ref": "frame.schema.json#/$defs/base64",
+          "description": "ECDSA P-256 with SHA-256, in DER form."
+        },
+        "manifest": {
+          "$ref": "manifest.schema.json"
+        }
+      }
+    },
+    "welcome": {
+      "type": "object",
+      "required": [
+        "session_token",
+        "heartbeat_interval_ms",
+        "lease_ms",
+        "tier",
+        "limits"
+      ],
+      "properties": {
+        "session_token": {
+          "$ref": "frame.schema.json#/$defs/base64",
+          "minLength": 44,
+          "maxLength": 44,
+          "description": "32 random bytes. An auth header: never logged."
+        },
+        "heartbeat_interval_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "lease_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "tier": {
+          "enum": [
+            "personal",
+            "worker"
+          ]
+        },
+        "limits": {
+          "type": "object",
+          "required": [
+            "max_frame_bytes",
+            "max_artifact_bytes"
+          ],
+          "properties": {
+            "max_frame_bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_artifact_bytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    }
+  }
+}

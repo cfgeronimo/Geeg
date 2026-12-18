@@ -1,0 +1,6 @@
+{
+  "code": "lease_expired",
+  "message": "The lease ran out.",
+  "retryable": true,
+  "diagnostics_ref": null
+}

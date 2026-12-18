@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "task.accepted",
+  "msg_id": "5f0c7a52-9f1e-4d53-8a35-0c2c1c9b7a11",
+  "re": "5f0c7a52-9f1e-4d53-8a35-0c2c1c9b7a11",
+  "body": {
+    "idempotency_key": "n30-2026-12-18-0001",
+    "duplicate": false
+  }
+}

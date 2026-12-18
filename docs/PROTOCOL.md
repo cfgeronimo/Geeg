@@ -4,8 +4,9 @@ This is version 1 of the protocol between the laptop and the phones: pairing, se
 leases, approvals and artifacts. It follows the handoff (`docs/ARCHITECT_HANDOFF.md`, sections 5
 and 7), ADR 0004 and ADR 0008. The parts of the system are described in `docs/ARCHITECTURE.md`.
 
-The JSON Schemas in `protocol/v1/` are written in the first slice, from this document. Both the
-Rust code and the Android code check messages against them.
+The JSON Schemas in `protocol/v1/` were written in the first slice, from this document. Both the
+Rust code and the Android code check messages against them. Where writing them found a gap in this
+document, the gap was closed here in the same change.
 
 This protocol is sized for one owner on a home network. It has not been formally analysed.
 
@@ -42,8 +43,20 @@ Versions:
 - A receiver ignores fields it does not know. A new optional field is therefore not a new version.
 - A change that a receiver must understand to behave correctly is a new version.
 
-Encodings: ids are UUIDs, except `device_id`. Hashes are lowercase hexadecimal. Other binary
-values are base64. Money is whole micro-dollars. Durations say their unit in the field name.
+Encodings: ids are UUIDs in lowercase, except `device_id`. Hashes are lowercase hexadecimal. Other
+binary values are standard base64 with padding. Money is whole micro-dollars. Durations say their
+unit in the field name.
+
+Two message types belong to the frame itself:
+
+- `ack` says that the message named by `re` arrived and is stored. Its body is empty.
+- `error` carries the error object of section 13 as its body.
+
+There are thirty message types in version 1: the two above and the twenty-eight in the sections
+below. A message with any other type fails with `bad_message`.
+
+`hello` and `error` keep their version 1 form in every later version, so two sides can always
+find out that they share no version.
 
 ## 3. Pairing
 
@@ -77,6 +90,12 @@ How the values are made:
 | Check string | SHA-256 of `geeg-pair-v1`, a zero byte, the fingerprint, the public key and the code. The first four bytes, read as an unsigned big-endian number, modulo 1,000,000, written as six digits |
 | Keyed hash | HMAC-SHA-256 over `geeg-pair-confirm-v1`, a zero byte, the fingerprint, the public key and the pairing id. The key is SHA-256 of `geeg-pair-key-v1`, a zero byte and the code |
 | `device_id` | The first 16 bytes of SHA-256 of the public key, as 32 hexadecimal characters |
+
+The code is eight characters from `23456789ABCDEFGHJKMNPQRSTUVWXYZ`: digits and capitals without
+0, 1, I, L and O. A phone turns typed letters into capitals before it uses them. The code and the
+pairing id go into the hashes as their ASCII text, the pairing id in its lowercase 36-character
+form. Fixed values for all three computations are in
+`protocol/v1/examples/pairing-vectors.json`.
 
 Someone in the middle would have to present a different certificate or a different key. That
 changes the check string on one side, and without the code they cannot make the two match except
@@ -161,8 +180,13 @@ abandon. A device is offline when its connection closes or three heartbeats are 
 ### Submitting
 
 The N30 sends `task.submit`. It makes the `idempotency_key`; the laptop makes the `task_id` and
-returns it in `task.accepted`. A second submission with the same key from the same device creates
-nothing: the laptop returns the same `task_id`.
+returns it in `task.accepted`, with the key and a `duplicate` flag. A second submission with the
+same key from the same device creates nothing: the laptop returns the same `task_id`, with
+`duplicate` set.
+
+A submission carries the envelope's fields that the origin chooses: the key, `kind`, `task_class`,
+`sensitivity` and `goal`, and optionally the rest of the table below. The laptop adds `task_id`,
+`origin`, `origin_device_id` and `created_at`, and fills in the defaults.
 
 In version 1 a worker cannot submit a task. The origin value `worker` is reserved.
 
@@ -195,7 +219,10 @@ A deadline is a length of time, never a clock time from a phone. The laptop work
 on its own clock.
 
 The packet a worker receives is built from the envelope by one function that copies only listed
-fields. It never carries memory or a transcript (ADR 0004).
+fields: `task_id`, `kind`, `task_class`, `goal`, `inputs`, `constraints`, `budget`,
+`artifact_policy` and `idempotent`, plus `remaining_s`, the seconds left before the deadline as
+the laptop works them out. It never carries memory or a transcript (ADR 0004). A packet's `kind`
+is always `work`.
 
 ### States
 
@@ -264,6 +291,7 @@ at Gate 4.
 | `approval.answer` | N30 | Approve or deny, and the scope: once, this session, or this task class |
 | `approval.resolved` | Laptop | The final answer, who gave it, and when |
 
+- `approval.resolved` says who answered: `laptop`, `n30`, or `nobody` when the request expired.
 - Only a `personal` device may answer. An answer from a `worker` device is refused and audited.
 - The laptop holds the one record. The first answer wins, from either screen. A later answer gets
   the stored result back.
@@ -280,6 +308,8 @@ Artifacts travel over HTTPS on the same port. Each is named by the SHA-256 of it
 | `GET /v1/artifacts/{sha256}` with a byte range | Fetch all or part |
 
 - Every request carries the session token.
+- `HEAD` and `PUT` answer with the artifact's status: its hash, the bytes received so far, and
+  whether it is complete.
 - A transfer that breaks continues from the byte count that `HEAD` reports.
 - When the last byte arrives, the receiver hashes the whole file. If the hash is not the name, the
   file is deleted, the sender gets `artifact_hash_mismatch`, and the event is audited. A device
@@ -328,7 +358,7 @@ a path outside the workspace), `retryable`, and `diagnostics_ref`, which points 
 
 ## 14. Unpairing
 
-Either side may send `unpair`. On the laptop it deletes the device's public key, closes its
+Either side may send `unpair`, with an optional reason. On the laptop it deletes the device's public key, closes its
 connection and is audited. The device's leases run out and its tasks return to the queue. On the
 phone it deletes the stored fingerprint, and the phone tells the laptop when it can next reach it.
 Pairing again starts with a new code.
@@ -351,10 +381,18 @@ protocol/v1/
   examples/valid/              examples/invalid/
 ```
 
-The examples are test data. The Rust tests and the Android tests both load every file in
+`frame.schema.json` is the entry point. It checks the frame and, by the frame's `type`, the body
+against the schema file that defines it. The other eight message files each accept a frame of one
+of their own types. `manifest`, `task-envelope`, `artifact` and `error` describe objects, not
+frames. No schema forbids unknown fields, because a receiver ignores them. The schemas refer only
+to each other, and the Rust validator is built with network and file access switched off.
+
+The examples are test data. An example is named `<schema>.<case>.json` and is checked against
+`<schema>.schema.json`. The Rust tests and the Android tests both load every file in
 `examples/valid` and expect it to pass, and every file in `examples/invalid` and expect it to
 fail. That keeps the two implementations reading the schemas the same way. The pairing values in
-section 3 get fixed test vectors in the same folders.
+section 3 have fixed test vectors in `examples/pairing-vectors.json`, computed outside the Rust
+code.
 
 The handoff names the files `protocol/*.schema.json`. They sit one folder down, in `v1`, so a
 second version can live beside the first.

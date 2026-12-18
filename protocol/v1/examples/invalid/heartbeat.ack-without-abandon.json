@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "type": "heartbeat.ack",
+  "msg_id": "5f0c7a52-9f1e-4d53-8a35-0c2c1c9b7a11",
+  "re": "5f0c7a52-9f1e-4d53-8a35-0c2c1c9b7a11",
+  "body": {
+    "renewed": [
+      "3e2d1c0b-a9f8-4e7d-b6c5-a4b3c2d1e0f9"
+    ]
+  }
+}

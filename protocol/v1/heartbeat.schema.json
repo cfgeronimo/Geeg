@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://protocol.geeg.invalid/v1/heartbeat.schema.json",
+  "title": "Heartbeat messages",
+  "description": "A device's heartbeat and the laptop's answer (docs/PROTOCOL.md, section 6).",
+  "allOf": [
+    {
+      "$ref": "frame.schema.json"
+    },
+    {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "heartbeat",
+            "heartbeat.ack"
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "heartbeat": {
+      "type": "object",
+      "required": [
+        "free_slots",
+        "leases"
+      ],
+      "properties": {
+        "battery_pct": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "charging": {
+          "type": "boolean"
+        },
+        "battery_temp_c": {
+          "type": "number"
+        },
+        "thermal_level": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "storage_free_mb": {
+          "$ref": "frame.schema.json#/$defs/count"
+        },
+        "network": {
+          "enum": [
+            "wifi",
+            "ethernet",
+            "cellular",
+            "mesh",
+            "none"
+          ]
+        },
+        "shizuku_running": {
+          "type": "boolean"
+        },
+        "free_slots": {
+          "$ref": "frame.schema.json#/$defs/count"
+        },
+        "leases": {
+          "type": "array",
+          "items": {
+            "$ref": "frame.schema.json#/$defs/uuid"
+          },
+          "description": "The lease_id of every task it is running. Listing one asks to renew it."
+        }
+      }
+    },
+    "heartbeat.ack": {
+      "type": "object",
+      "required": [
+        "renewed",
+        "abandon"
+      ],
+      "properties": {
+        "renewed": {
+          "type": "array",
+          "items": {
+            "$ref": "frame.schema.json#/$defs/uuid"
+          }
+        },
+        "abandon": {
+          "type": "array",
+          "items": {
+            "$ref": "frame.schema.json#/$defs/uuid"
+          },
+          "description": "Leases the device must give up."
+        }
+      }
+    }
+  }
+}

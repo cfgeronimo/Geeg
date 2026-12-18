@@ -1,0 +1,5 @@
+{
+  "code": "no_capable_device",
+  "message": "No paired device can run this task.",
+  "retryable": false
+}

@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "type": "task.submit",
+  "msg_id": "5f0c7a52-9f1e-4d53-8a35-0c2c1c9b7a11",
+  "age_ms": 45000,
+  "body": {
+    "idempotency_key": "n30-2026-12-18-0001",
+    "kind": "agent",
+    "task_class": "research",
+    "sensitivity": "personal",
+    "goal": "Summarise the three open pull requests."
+  }
+}

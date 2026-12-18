@@ -1,0 +1,45 @@
+{
+  "v": 1,
+  "type": "task.submit",
+  "msg_id": "5f0c7a52-9f1e-4d53-8a35-0c2c1c9b7a11",
+  "body": {
+    "idempotency_key": "laptop-0002",
+    "kind": "work",
+    "task_class": "probe.uname",
+    "sensitivity": "work",
+    "goal": "Report the kernel version.",
+    "inputs": {
+      "action": "shell",
+      "args": {
+        "command": "uname -a"
+      },
+      "input_artifacts": []
+    },
+    "required_capabilities": [
+      {
+        "name": "shell"
+      },
+      {
+        "name": "storage_free_mb",
+        "min": 500
+      }
+    ],
+    "forbidden_capabilities": [
+      "shizuku"
+    ],
+    "priority": 5,
+    "deadline_s": 600,
+    "idempotent": true,
+    "retry": {
+      "max_tries": 3,
+      "wait_s": 5
+    },
+    "constraints": [
+      {
+        "name": "network",
+        "value": false,
+        "reason": "The probe needs no network."
+      }
+    ]
+  }
+}

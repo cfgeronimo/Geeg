@@ -1,0 +1,6 @@
+{
+  "code": "out_of_coffee",
+  "message": "The lease ran out.",
+  "retryable": true,
+  "diagnostics_ref": null
+}

@@ -1,0 +1,216 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://protocol.geeg.invalid/v1/manifest.schema.json",
+  "title": "Capability manifest",
+  "description": "How a device describes itself, at pairing and at the start of every session (docs/PROTOCOL.md, section 5). The trust tier is not here: the laptop keeps it. There is no imaging or capture capability.",
+  "type": "object",
+  "required": [
+    "device_id",
+    "display_name",
+    "model",
+    "android_version",
+    "sdk_int",
+    "program",
+    "app_version",
+    "key_storage",
+    "capabilities",
+    "limits"
+  ],
+  "properties": {
+    "device_id": {
+      "$ref": "frame.schema.json#/$defs/device_id"
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "model": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "android_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16,
+      "description": "Read from the phone."
+    },
+    "sdk_int": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "program": {
+      "enum": [
+        "bridge",
+        "worker"
+      ]
+    },
+    "app_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "key_storage": {
+      "enum": [
+        "keystore",
+        "file"
+      ]
+    },
+    "capabilities": {
+      "type": "object",
+      "required": [
+        "shell"
+      ],
+      "properties": {
+        "compute": {
+          "type": "object",
+          "required": [
+            "cores",
+            "memory_mb"
+          ],
+          "properties": {
+            "cpu_abi": {
+              "type": "string",
+              "maxLength": 32
+            },
+            "cores": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "memory_mb": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "storage": {
+          "type": "object",
+          "required": [
+            "total_mb"
+          ],
+          "properties": {
+            "total_mb": {
+              "$ref": "frame.schema.json#/$defs/count"
+            }
+          }
+        },
+        "shell": {
+          "type": "boolean"
+        },
+        "termux": {
+          "type": "object",
+          "required": [
+            "present"
+          ],
+          "properties": {
+            "present": {
+              "type": "boolean"
+            },
+            "api": {
+              "type": "boolean"
+            }
+          }
+        },
+        "shizuku": {
+          "type": "object",
+          "required": [
+            "installed"
+          ],
+          "properties": {
+            "installed": {
+              "type": "boolean"
+            }
+          }
+        },
+        "network": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "wifi",
+              "ethernet",
+              "cellular",
+              "mesh"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "battery": {
+          "type": "object",
+          "required": [],
+          "properties": {
+            "reports_charge": {
+              "type": "boolean"
+            },
+            "reports_temperature": {
+              "type": "boolean"
+            }
+          }
+        },
+        "display": {
+          "type": "object",
+          "required": [
+            "present"
+          ],
+          "properties": {
+            "present": {
+              "type": "boolean"
+            }
+          }
+        },
+        "sensors": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64,
+            "not": {
+              "pattern": "(?i)camera"
+            }
+          },
+          "description": "Names of sensors, never a camera."
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "required": [
+        "concurrent_tasks",
+        "max_artifact_bytes"
+      ],
+      "properties": {
+        "concurrent_tasks": {
+          "$ref": "frame.schema.json#/$defs/count"
+        },
+        "max_artifact_bytes": {
+          "$ref": "frame.schema.json#/$defs/count"
+        },
+        "battery_min_pct": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "thermal_max": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "allowed_hours": {
+          "type": "object",
+          "required": [
+            "start",
+            "end"
+          ],
+          "properties": {
+            "start": {
+              "type": "string",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+            },
+            "end": {
+              "type": "string",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+            }
+          },
+          "description": "In the laptop's local time."
+        }
+      }
+    }
+  }
+}

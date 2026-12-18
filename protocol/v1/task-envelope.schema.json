@@ -1,0 +1,317 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://protocol.geeg.invalid/v1/task-envelope.schema.json",
+  "title": "Task envelope",
+  "description": "The laptop's record of one task (docs/PROTOCOL.md, section 7). A worker never receives the envelope: it receives a packet built from it.",
+  "type": "object",
+  "required": [
+    "task_id",
+    "idempotency_key",
+    "origin",
+    "kind",
+    "task_class",
+    "sensitivity",
+    "goal",
+    "priority",
+    "created_at",
+    "idempotent"
+  ],
+  "properties": {
+    "task_id": {
+      "$ref": "frame.schema.json#/$defs/uuid",
+      "description": "Made by the laptop."
+    },
+    "origin": {
+      "enum": [
+        "n30",
+        "laptop",
+        "worker"
+      ]
+    },
+    "origin_device_id": {
+      "anyOf": [
+        {
+          "$ref": "frame.schema.json#/$defs/device_id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "parent_task_id": {
+      "$ref": "frame.schema.json#/$defs/uuid"
+    },
+    "correlation_id": {
+      "$ref": "frame.schema.json#/$defs/uuid"
+    },
+    "depends_on": {
+      "type": "array",
+      "items": {
+        "$ref": "frame.schema.json#/$defs/uuid"
+      },
+      "uniqueItems": true
+    },
+    "kind": {
+      "$ref": "#/$defs/kind"
+    },
+    "task_class": {
+      "$ref": "#/$defs/task_class"
+    },
+    "sensitivity": {
+      "$ref": "#/$defs/sensitivity"
+    },
+    "goal": {
+      "$ref": "#/$defs/goal"
+    },
+    "inputs": {
+      "$ref": "#/$defs/inputs"
+    },
+    "constraints": {
+      "$ref": "#/$defs/constraints"
+    },
+    "required_capabilities": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/requirement"
+      }
+    },
+    "forbidden_capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "priority": {
+      "type": "integer",
+      "minimum": -1000,
+      "maximum": 1000,
+      "description": "Higher runs first."
+    },
+    "deadline_s": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Seconds allowed from acceptance. Never a clock time from a phone."
+    },
+    "budget": {
+      "$ref": "#/$defs/budget"
+    },
+    "approval_policy": {
+      "$ref": "#/$defs/approval_policy"
+    },
+    "artifact_policy": {
+      "$ref": "#/$defs/artifact_policy"
+    },
+    "lease": {
+      "$ref": "#/$defs/lease"
+    },
+    "retry": {
+      "$ref": "#/$defs/retry"
+    },
+    "idempotent": {
+      "type": "boolean",
+      "description": "True by default. False when a repeat would do harm."
+    },
+    "created_at": {
+      "$ref": "frame.schema.json#/$defs/millis",
+      "description": "When the laptop accepted it, on the laptop's clock."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "const": "work"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "inputs"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "kind": {
+      "enum": [
+        "agent",
+        "work"
+      ]
+    },
+    "task_class": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+    },
+    "sensitivity": {
+      "enum": [
+        "personal",
+        "work"
+      ]
+    },
+    "goal": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8000
+    },
+    "inputs": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "shell",
+            "script",
+            "probe"
+          ]
+        },
+        "args": {
+          "type": "object"
+        },
+        "input_artifacts": {
+          "type": "array",
+          "items": {
+            "$ref": "artifact.schema.json"
+          }
+        }
+      }
+    },
+    "constraints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "reason"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "value": {},
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Why this task is narrowed."
+          }
+        }
+      }
+    },
+    "requirement": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "min": {
+          "type": "number"
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "max_micro_dollars": {
+          "$ref": "frame.schema.json#/$defs/count"
+        },
+        "max_turns": {
+          "$ref": "frame.schema.json#/$defs/count"
+        },
+        "max_seconds": {
+          "$ref": "frame.schema.json#/$defs/count"
+        }
+      }
+    },
+    "approval_policy": {
+      "type": "object",
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "ask",
+            "class_grants"
+          ]
+        },
+        "on_denial": {
+          "enum": [
+            "fail",
+            "route_elsewhere"
+          ]
+        }
+      }
+    },
+    "artifact_policy": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "max_bytes": {
+          "$ref": "frame.schema.json#/$defs/count"
+        },
+        "required_names": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      }
+    },
+    "lease": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "lease_ms": {
+          "type": "integer",
+          "minimum": 1000
+        },
+        "heartbeat_interval_ms": {
+          "type": "integer",
+          "minimum": 1000
+        }
+      }
+    },
+    "retry": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "max_tries": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "wait_s": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600
+        }
+      }
+    }
+  }
+}

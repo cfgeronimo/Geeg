@@ -1,0 +1,52 @@
+{
+  "device_id": "5a7a78cca4a0f420d9bc62bb669c3c27",
+  "display_name": "P3",
+  "model": "Pixel 2 XL",
+  "android_version": "11",
+  "sdk_int": 30,
+  "program": "worker",
+  "app_version": "0.1.0",
+  "key_storage": "file",
+  "capabilities": {
+    "compute": {
+      "cpu_abi": "arm64-v8a",
+      "cores": 8,
+      "memory_mb": 7600
+    },
+    "storage": {
+      "total_mb": 20000
+    },
+    "shell": true,
+    "termux": {
+      "present": true,
+      "api": false
+    },
+    "shizuku": {
+      "installed": false
+    },
+    "network": [
+      "wifi"
+    ],
+    "battery": {
+      "reports_charge": true,
+      "reports_temperature": true
+    },
+    "display": {
+      "present": true
+    },
+    "sensors": [
+      "accelerometer",
+      "Camera2"
+    ]
+  },
+  "limits": {
+    "concurrent_tasks": 2,
+    "max_artifact_bytes": 52428800,
+    "battery_min_pct": 40,
+    "thermal_max": 3,
+    "allowed_hours": {
+      "start": "08:00",
+      "end": "23:30"
+    }
+  }
+}

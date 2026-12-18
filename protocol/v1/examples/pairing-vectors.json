@@ -1,0 +1,36 @@
+{
+  "description": "Fixed values for docs/PROTOCOL.md, section 3. The public key is the P-256 test key of RFC 6979, appendix A.2.5, as DER SubjectPublicKeyInfo in base64. Fingerprints are 32 bytes in hexadecimal. The code and the pairing id go into the hashes as their ASCII text.",
+  "code_alphabet": "23456789ABCDEFGHJKMNPQRSTUVWXYZ",
+  "vectors": [
+    {
+      "name": "first",
+      "fingerprint": "b8f5679d5b721a28deb9de5f0a2aebfe6297e3ce586553f31365030ef13b7c31",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEYP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Z5A/4QCLi8maQa6elWKLxk8vGyDC1+n1F3o8KU1EYimQ==",
+      "code": "K7M2QX9D",
+      "pairing_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+      "check_string": "022314",
+      "keyed_hash": "43d8a00dac0f0accd76e0f77777bbed50cac562641d8771a52f10eb9498e2571",
+      "device_id": "5a7a78cca4a0f420d9bc62bb669c3c27"
+    },
+    {
+      "name": "check string with leading zeros",
+      "fingerprint": "b8f5679d5b721a28deb9de5f0a2aebfe6297e3ce586553f31365030ef13b7c31",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEYP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Z5A/4QCLi8maQa6elWKLxk8vGyDC1+n1F3o8KU1EYimQ==",
+      "code": "22234KQT",
+      "pairing_id": "3e2d1c0b-a9f8-4e7d-b6c5-a4b3c2d1e0f9",
+      "check_string": "002665",
+      "keyed_hash": "048098efbce3c34c1e2cc80580ecf53601168cbcddf7952f9d881439e17c2806",
+      "device_id": "5a7a78cca4a0f420d9bc62bb669c3c27"
+    },
+    {
+      "name": "another certificate changes both values",
+      "fingerprint": "e7299f2ba625dca719b99439c10a11204a797f41f4761ea1159b7b9f6df7b52b",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEYP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Z5A/4QCLi8maQa6elWKLxk8vGyDC1+n1F3o8KU1EYimQ==",
+      "code": "K7M2QX9D",
+      "pairing_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+      "check_string": "299781",
+      "keyed_hash": "583f2de77f6ae2f2b33ebdf0a253feea1a60fb6868799317381277d6aa2e77b0",
+      "device_id": "5a7a78cca4a0f420d9bc62bb669c3c27"
+    }
+  ]
+}

@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://protocol.geeg.invalid/v1/pairing.schema.json",
+  "title": "Pairing messages",
+  "description": "Pairing a device, once, and unpairing it (docs/PROTOCOL.md, sections 3 and 14). The one-time code is never sent.",
+  "allOf": [
+    {
+      "$ref": "frame.schema.json"
+    },
+    {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "pair.start",
+            "pair.ready",
+            "pair.laptop_confirmed",
+            "pair.confirm",
+            "pair.done",
+            "unpair"
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "pair.start": {
+      "type": "object",
+      "required": [
+        "public_key",
+        "manifest"
+      ],
+      "properties": {
+        "public_key": {
+          "$ref": "frame.schema.json#/$defs/base64",
+          "description": "The phone's ECDSA P-256 public key as DER SubjectPublicKeyInfo."
+        },
+        "manifest": {
+          "$ref": "manifest.schema.json"
+        }
+      }
+    },
+    "pair.ready": {
+      "type": "object",
+      "required": [
+        "pairing_id"
+      ],
+      "properties": {
+        "pairing_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        }
+      }
+    },
+    "pair.laptop_confirmed": {
+      "type": "object",
+      "required": [
+        "pairing_id"
+      ],
+      "properties": {
+        "pairing_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        }
+      }
+    },
+    "pair.confirm": {
+      "type": "object",
+      "required": [
+        "pairing_id",
+        "keyed_hash"
+      ],
+      "properties": {
+        "pairing_id": {
+          "$ref": "frame.schema.json#/$defs/uuid"
+        },
+        "keyed_hash": {
+          "$ref": "frame.schema.json#/$defs/sha256",
+          "description": "HMAC-SHA-256 of the exchange, keyed from the code."
+        }
+      }
+    },
+    "pair.done": {
+      "type": "object",
+      "required": [
+        "device_id",
+        "display_name",
+        "tier"
+      ],
+      "properties": {
+        "device_id": {
+          "$ref": "frame.schema.json#/$defs/device_id"
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "tier": {
+          "enum": [
+            "personal",
+            "worker"
+          ]
+        }
+      }
+    },
+    "unpair": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "maxLength": 200
+        }
+      }
+    }
+  }
+}

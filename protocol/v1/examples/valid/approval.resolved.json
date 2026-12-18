@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "type": "approval.resolved",
+  "msg_id": "5f0c7a52-9f1e-4d53-8a35-0c2c1c9b7a11",
+  "body": {
+    "approval_id": "7d6e5f4a-3b2c-4d1e-9f0a-b1c2d3e4f5a6",
+    "decision": "approved",
+    "scope": "once",
+    "answered_by": "n30",
+    "resolved_at": 1797578420000
+  }
+}

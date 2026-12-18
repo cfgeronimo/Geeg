@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "type": "pair.laptop_confirmed",
+  "msg_id": "5f0c7a52-9f1e-4d53-8a35-0c2c1c9b7a11",
+  "body": {
+    "pairing_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+  }
+}

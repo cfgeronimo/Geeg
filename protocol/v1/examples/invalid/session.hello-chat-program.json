@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "type": "hello",
+  "msg_id": "5f0c7a52-9f1e-4d53-8a35-0c2c1c9b7a11",
+  "body": {
+    "device_id": "5a7a78cca4a0f420d9bc62bb669c3c27",
+    "versions": [
+      1
+    ],
+    "program": "chat",
+    "program_version": "0.1.0"
+  }
+}
