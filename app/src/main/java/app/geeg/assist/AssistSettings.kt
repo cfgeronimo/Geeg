@@ -49,7 +49,8 @@ data class AssistSettings(
      */
     val agent: Boolean = false,
     /**
-     * The agent's larger jobs may ask free model services on the internet (app.geeg.agent.FreeBrain).
+     * The agent's larger jobs may ask model services on the internet (app.geeg.agent.CloudBrain). The name is from
+     * when all of them were free; a paid one is only ever asked when cfg picked it.
      * Off unless cfg switches it on (house rule 6); nothing personal is sent (house rule 3).
      */
     val freeBrain: Boolean = false,

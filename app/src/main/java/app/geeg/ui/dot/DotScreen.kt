@@ -70,8 +70,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -99,7 +101,7 @@ import kotlinx.coroutines.delay
 /** A question on the screen that wants a yes or no: a laptop job held for one ([jobId]), or one of the phone's tools. */
 data class DotAsk(val title: String, val detail: String, val jobId: String?)
 
-private enum class Page { THREAD, MENU, ACTIVITY, JOB, BRAIN }
+private enum class Page { THREAD, MENU, ACTIVITY, JOB, BRAIN, BRAIN_SERVICE }
 
 /**
  * The conductor's screen (docs/COMMANDS.md section 21): one thread with Geegee, which cfg talks or
@@ -175,10 +177,12 @@ fun DotRoute(
 
     var page by rememberSaveable { mutableStateOf(Page.THREAD) }
     var jobId by rememberSaveable { mutableStateOf<String?>(null) }
+    var serviceName by rememberSaveable { mutableStateOf<String?>(null) }
     BackHandler(enabled = page != Page.THREAD) {
         page = when (page) {
             Page.JOB -> Page.ACTIVITY
             Page.BRAIN -> Page.MENU
+            Page.BRAIN_SERVICE -> Page.BRAIN
             else -> Page.THREAD
         }
     }
@@ -229,15 +233,39 @@ fun DotRoute(
             )
             Page.BRAIN -> {
                 val brain by dot.brain.collectAsStateWithLifecycle()
+                val live by dot.brainLive.collectAsStateWithLifecycle()
                 DotBrain(
                     state = brain,
+                    live = live,
                     onBack = { page = Page.MENU },
                     onSwitch = dot::brainOn,
                     onKeyless = dot::brainKeyless,
-                    onKey = dot::brainKey,
-                    onOpenLink = onOpenLink,
+                    onPick = dot::brainPick,
+                    onService = { provider -> serviceName = provider.name; page = Page.BRAIN_SERVICE },
                     onSight = dot::brainSight,
                 )
+            }
+            Page.BRAIN_SERVICE -> {
+                val brain by dot.brain.collectAsStateWithLifecycle()
+                val live by dot.brainLive.collectAsStateWithLifecycle()
+                val provider = app.geeg.agent.BrainProvider.entries.firstOrNull { it.name == serviceName }
+                if (provider == null) {
+                    LaunchedEffect(Unit) { page = Page.BRAIN }
+                } else {
+                    DotBrainService(
+                        provider = provider,
+                        state = brain,
+                        live = live,
+                        onBack = { page = Page.BRAIN },
+                        onKey = dot::brainKey,
+                        onKeyless = dot::brainKeyless,
+                        onPick = dot::brainPick,
+                        onModel = dot::brainModel,
+                        onTest = dot::brainTest,
+                        onListModels = dot::brainModels,
+                        onOpenLink = onOpenLink,
+                    )
+                }
             }
             Page.ACTIVITY -> DotActivityList(
                 jobs = jobs,
@@ -323,10 +351,20 @@ fun DotScreen(
     val listState = rememberLazyListState()
     val lastSize = (rows.lastOrNull() as? DotThread.Row.Saying)?.text?.length ?: (rows.lastOrNull() as? DotThread.Row.Hearing)?.text?.length ?: 0
     LaunchedEffect(rows.size, lastSize) {
-        if (rows.isNotEmpty()) listState.scrollToItem(rows.lastIndex, Int.MAX_VALUE / 2)
+        if (rows.isEmpty()) return@LaunchedEffect
+        listState.scrollToItem(rows.lastIndex, Int.MAX_VALUE / 2)
+        // A result taller than the screen is read from its top, not from its list of sources.
+        if ((rows.last() as? DotThread.Row.Theirs)?.job != null) {
+            val info = listState.layoutInfo
+            val room = info.viewportSize.height - info.beforeContentPadding - info.afterContentPadding
+            val last = info.visibleItemsInfo.lastOrNull { it.index == rows.lastIndex }
+            if (last != null && last.size > room) listState.scrollToItem(rows.lastIndex, 0)
+        }
     }
     val avatarSize by animateDpAsState(if (inCall) 104.dp else 76.dp, tween(260), label = "avatar")
-    val headerHeight = avatarSize + 104.dp
+    // The header's real height: its status line may take two lines, and the top inset differs by phone.
+    var headerPx by remember { mutableIntStateOf(0) }
+    val headerHeight = if (headerPx > 0) with(LocalDensity.current) { headerPx.toDp() } - 34.dp else avatarSize + 104.dp
 
     Box(Modifier.fillMaxSize().background(DotColors.Background)) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).imePadding()) {
@@ -360,7 +398,7 @@ fun DotScreen(
             if (inCall) CallBar(muted, onMute, onEndCall)
             Composer(name, accent, inCall, onSend, onCall, onMenu)
         }
-        Header(mood, status, accent, name, avatarSize, inCall, callClock, workingJobs, onMenu, onCall, onEndCall, onActivity)
+        Header(mood, status, accent, name, avatarSize, inCall, callClock, workingJobs, onMenu, onCall, onEndCall, onActivity, onHeight = { headerPx = it })
     }
 }
 
@@ -379,10 +417,13 @@ private fun Header(
     onCall: () -> Unit,
     onEndCall: () -> Unit,
     onActivity: () -> Unit,
+    /** Its height in pixels, whenever it changes: the thread starts below it. */
+    onHeight: (Int) -> Unit = {},
 ) {
     Box(
         Modifier
             .fillMaxWidth()
+            .onSizeChanged { onHeight(it.height) }
             .background(
                 // Solid behind the face, the name and the status line; the thread only fades in below them.
                 Brush.verticalGradient(
@@ -424,13 +465,16 @@ private fun Header(
                 }
             }
             Spacer(Modifier.height(6.dp))
+            // Two lines and nearly the whole width: a job's name or a step is not cut short.
             Text(
                 status,
                 color = DotColors.Muted,
                 fontSize = 13.sp,
-                maxLines = 1,
+                lineHeight = 17.sp,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 240.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.widthIn(max = (LocalConfiguration.current.screenWidthDp - 48).dp).semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
     }
@@ -501,8 +545,13 @@ private fun TimeRow(label: String) {
     )
 }
 
+/** cfg's own lines keep a margin on the left, so the two sides still read apart. */
 @Composable
-private fun bubbleWidth(): Dp = (LocalConfiguration.current.screenWidthDp * 0.8f).dp
+private fun bubbleWidth(): Dp = (LocalConfiguration.current.screenWidthDp * 0.86f).dp
+
+/** Geegee's lines may take the whole row: a long answer breaks into fewer lines. */
+@Composable
+private fun answerWidth(): Dp = (LocalConfiguration.current.screenWidthDp - 28).dp
 
 @Composable
 private fun MineBubble(text: String, accent: Color, seen: Boolean, forming: Boolean = false) {
@@ -532,7 +581,7 @@ private fun TheirsBubble(text: String, onOpenLink: (String) -> Unit) {
                 color = DotColors.Text,
                 style = BubbleText,
                 modifier = Modifier
-                    .widthIn(max = bubbleWidth() + 24.dp)
+                    .widthIn(max = answerWidth())
                     .clip(RoundedCornerShape(22.dp))
                     .background(DotColors.Bubble)
                     .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -573,10 +622,15 @@ private fun TheirsRow(
     }
 }
 
-/** The whole result of a laptop job, under the line that announced it: eight lines, and the rest on a tap. */
+/**
+ * The result of a job, under the line that announced it. It is shown whole (cfg, Dec 18: "so things
+ * don't get cut off"); only a very long one stops after [RESULT_LINES] lines, with the rest one tap away.
+ */
 @Composable
 private fun ResultCard(job: DotJob, accent: Color, onRate: (Boolean) -> Unit, onOpen: () -> Unit, onOpenLink: (String) -> Unit = {}) {
     val shape = RoundedCornerShape(20.dp)
+    var expanded by rememberSaveable(job.id) { mutableStateOf(false) }
+    var cut by remember(job.id) { mutableStateOf(false) }
     Column(
         Modifier
             .fillMaxWidth()
@@ -586,10 +640,31 @@ private fun ResultCard(job: DotJob, accent: Color, onRate: (Boolean) -> Unit, on
             .clickable(onClickLabel = "Open the whole result", onClick = onOpen)
             .padding(16.dp),
     ) {
-        Text(job.title, color = DotColors.Text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+        // The card has the room for what was asked, whole.
+        Text(app.geeg.dot.Conductor.title(job.task, CARD_TITLE_CHARS), color = DotColors.Text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
         Spacer(Modifier.height(6.dp))
         val body = job.text ?: job.error?.let { if (job.onPhone) it.replaceFirstChar(Char::uppercase) else "The laptop said: $it" } ?: "Nothing came back."
-        Text(richText(body), color = DotColors.Muted, style = BubbleText.copy(fontSize = 15.sp), maxLines = 8, overflow = TextOverflow.Ellipsis)
+        Text(
+            richText(body),
+            color = DotColors.Muted,
+            style = BubbleText.copy(fontSize = 15.sp),
+            maxLines = if (expanded) Int.MAX_VALUE else RESULT_LINES,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { if (!expanded) cut = it.hasVisualOverflow },
+        )
+        if (cut || expanded) {
+            Text(
+                if (expanded) "Show less" else "Show all of it",
+                color = accent,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .padding(top = 6.dp)
+                    .clip(RoundedCornerShape(50))
+                    .clickable(role = Role.Button) { expanded = !expanded }
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
+            )
+        }
         job.by?.takeIf { it.isNotBlank() }?.let {
             Spacer(Modifier.height(6.dp))
             Text("Written by $it", color = DotColors.Muted, fontSize = 12.sp)
@@ -607,6 +682,12 @@ private fun ResultCard(job: DotJob, accent: Color, onRate: (Boolean) -> Unit, on
         }
     }
 }
+
+/** A result longer than this many lines is cut in the thread, with "Show all of it" under it. */
+private const val RESULT_LINES = 40
+
+/** How much of what cfg asked a result's card shows above it. */
+private const val CARD_TITLE_CHARS = 240
 
 @Composable
 internal fun Thumbs(rated: Boolean?, onRate: (Boolean) -> Unit) {
@@ -693,7 +774,7 @@ private fun AskCard(ask: DotAsk, onAllow: () -> Unit, onDeny: () -> Unit) {
         Text(ask.title, color = DotColors.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         if (ask.detail.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
-            Text(ask.detail, color = DotColors.Muted, fontSize = 15.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            Text(ask.detail, color = DotColors.Muted, fontSize = 15.sp, lineHeight = 21.sp, maxLines = 12, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.height(14.dp))
         WideButton("Allow", Color.White, DotColors.Ink, onAllow)
@@ -745,7 +826,8 @@ private fun Composer(name: String, accent: Color, inCall: Boolean, onSend: (Stri
             modifier = Modifier.weight(1f).padding(horizontal = 4.dp, vertical = 10.dp),
             textStyle = BubbleText.copy(color = DotColors.Text),
             cursorBrush = SolidColor(accent),
-            maxLines = 5,
+            // Grows with what is typed, up to eight lines; then it scrolls.
+            maxLines = 8,
             decorationBox = { field ->
                 Box {
                     if (text.isEmpty()) Text("Message $name", color = DotColors.Muted, style = BubbleText)

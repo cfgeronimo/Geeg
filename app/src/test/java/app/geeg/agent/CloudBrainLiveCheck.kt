@@ -1,0 +1,83 @@
+package app.geeg.agent
+
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+/**
+ * Asks real model services over the internet, with the app's own brain and web client. Not part of
+ * a normal test run: it only runs with GEEGEE_LIVE=1 in the environment, and what it found is
+ * printed (the test report keeps it). It sends one fixed, harmless question and nothing of cfg's.
+ *
+ * Without keys it checks the no-account service. To check a keyed one from the laptop, put its key
+ * in the environment as GEEGEE_KEY_<NAME> (GEEGEE_KEY_GOOGLE, GEEGEE_KEY_CLAUDE, ...).
+ */
+class CloudBrainLiveCheck {
+
+    private val notes = ArrayList<String>()
+
+    private fun brain(choice: BrainChoice? = null) = CloudBrain(
+        key = { System.getenv("GEEGEE_KEY_" + it.name) },
+        http = OkBrainHttp(),
+        on = { true },
+        keyless = { true },
+        note = { line -> notes += line; println(line) },
+        choice = { choice },
+    )
+
+    private fun live() = assumeTrue("set GEEGEE_LIVE=1 to ask real services", System.getenv("GEEGEE_LIVE") == "1")
+
+    @Test
+    fun everyServiceThatCanBeAskedAnswersATestQuestion() = runBlocking {
+        live()
+        val brain = brain()
+        val asked = BrainProvider.entries.filter { brain.usable(it) }
+        asked.forEach { provider ->
+            val health = brain.check(provider)
+            println("LIVE check ${provider.name}: ok=${health.ok}, ${health.words}, model=${health.model}")
+        }
+        // The one that needs no key has to answer; the keyed ones are reported above.
+        assertTrue(brain.check(BrainProvider.KILO).ok)
+    }
+
+    @Test
+    fun theNoAccountServiceListsItsFreeModelsAndEachPickAnswers() = runBlocking {
+        live()
+        val brain = brain()
+        val offered = brain.models(BrainProvider.KILO)
+        println("LIVE models KILO: ${offered?.map { it.id }}")
+        assertTrue(offered != null && offered.isNotEmpty())
+        // Every model the table names for Kilo is on its list today.
+        val listed = offered!!.map { it.id }.toSet()
+        val named = BrainProvider.KILO.models.values.flatten().distinct()
+        println("LIVE models KILO, named but not listed: ${named - listed}")
+        offered.forEach { model ->
+            val health = brain.check(BrainProvider.KILO, model.id)
+            println("LIVE model ${model.id}: ok=${health.ok}, ${health.words}, answered by ${health.model}")
+        }
+    }
+
+    @Test
+    fun aJobSizedQuestionComesBackThroughTheWholeBrain() = runBlocking {
+        live()
+        val messages = listOf(
+            BrainMessage("system", "You are a careful researcher. Answer in three short sentences."),
+            BrainMessage("user", "Task: say what makes a phone good for running a small language model on the phone itself."),
+        )
+        for (purpose in Purpose.entries) {
+            val started = System.currentTimeMillis()
+            val reply = brain().ask(purpose, messages, maxTokens = 1_000)
+            val took = System.currentTimeMillis() - started
+            when (reply) {
+                is BrainReply.Text -> println("LIVE ask ${purpose.name}: ${reply.provider}, ${reply.model}, $took ms, ${reply.text.length} chars: ${reply.text.take(160).replace('\n', ' ')}")
+                is BrainReply.Failed -> println("LIVE ask ${purpose.name}: FAILED ${reply.why} ${reply.message} after $took ms")
+            }
+            assertTrue(reply.toString(), reply is BrainReply.Text)
+        }
+        // cfg's pick with a model of his own, on the same service.
+        val picked = brain(BrainChoice(BrainProvider.KILO, "stealth/glyph-cluster")).ask(Purpose.REASON, messages)
+        println("LIVE ask picked: $picked".take(300))
+        assertTrue(picked is BrainReply.Text && picked.provider == BrainProvider.KILO.label)
+    }
+}

@@ -27,6 +27,8 @@ class DotConductor(
     private val phone: PhoneWork? = null,
     /** Opens a web page on the phone; false when it could not. */
     private val open: (String) -> Boolean = { false },
+    /** Which model service does the larger jobs, changed by saying so; null where there is no such choice. */
+    private val brains: BrainSwap? = null,
 ) {
     private val _finished = MutableSharedFlow<DotJob>(extraBufferCapacity = 16)
 
@@ -124,6 +126,9 @@ class DotConductor(
             }
         }
         Conductor.Intent.JustAnswer -> takeBack()
+        is Conductor.Intent.Brain -> brains?.let { if (intent.name == null) it.next() else it.use(intent.name) }?.let { Turn.Said(it) } ?: Turn.Pass
+        Conductor.Intent.NextModel -> brains?.nextModel()?.let { Turn.Said(it) } ?: Turn.Pass
+        Conductor.Intent.WhichBrain -> brains?.which()?.let { Turn.Said(it) } ?: Turn.Pass
         is Conductor.Intent.Delegate, Conductor.Intent.Chat -> Turn.Pass
     }
 
@@ -204,7 +209,7 @@ class DotConductor(
         return when {
             view.needsYes -> {
                 store.put(job.copy(state = DotJob.State.WAITING_FOR_YES))
-                Turn.Said("That one would send, delete or change something, so I need your yes first: ${Conductor.phrase(task)}. Should I go ahead?")
+                Turn.Said(Conductor.neat("That one would send, delete or change something, so I need your yes first: ${Conductor.phrase(task)}. Should I go ahead?"))
             }
             // The laptop answered at once (a ready answer, or it refused): said now, nothing to wait for.
             view.final -> {
@@ -254,7 +259,7 @@ class DotConductor(
         val job = store.get(id)?.takeIf { it.open } ?: return "That one isn't running."
         val reached = if (job.onPhone) true.also { onPhone[id]?.cancel() } else laptop.cancel(id)
         store.update(id) { it.copy(state = DotJob.State.CANCELLED, updatedAt = now(), told = true) }
-        return if (reached) "Okay, I stopped ${Conductor.phrase(job.task)}." else "I dropped ${Conductor.phrase(job.task)} here, but I couldn't reach the laptop to stop it there."
+        return Conductor.neat(if (reached) "Okay, I stopped ${Conductor.phrase(job.task)}." else "I dropped ${Conductor.phrase(job.task)} here, but I couldn't reach the laptop to stop it there.")
     }
 
     private suspend fun cancelSpoken(all: Boolean): Turn {
@@ -262,7 +267,7 @@ class DotConductor(
         if (open.isEmpty()) return Turn.Said("Nothing's running right now.")
         if (!all) return Turn.Said(cancel(open.first().id))
         open.forEach { cancel(it.id) }
-        return Turn.Said(if (open.size == 1) "Okay, I stopped ${Conductor.phrase(open[0].task)}." else "Okay, I stopped all ${open.size}.")
+        return Turn.Said(Conductor.neat(if (open.size == 1) "Okay, I stopped ${Conductor.phrase(open[0].task)}." else "Okay, I stopped all ${open.size}."))
     }
 
     /** "What did you find?": the newest result cfg hasn't heard; else whether it is still out; else more of the last one. */

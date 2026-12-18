@@ -60,6 +60,15 @@ object Conductor {
         /** "Buy it", "order it for me": the same page, after a yes. */
         data object Buy : Intent
 
+        /** "Next brain", "switch your brain to Groq", "use Claude as your brain". [name] null: the next service that is ready. */
+        data class Brain(val name: String?) : Intent
+
+        /** "Next model", "try another model": the next model of the service in use. */
+        data object NextModel : Intent
+
+        /** "Which brain are you using?" */
+        data object WhichBrain : Intent
+
         /** Work for the laptop; [task] is cfg's request without the lead-in. [named]: cfg said "the laptop" himself. */
         data class Delegate(val task: String, val named: Boolean = false) : Intent
 
@@ -163,6 +172,28 @@ object Conductor {
         rx("""^(?:thumbs down|bad job|not helpful)$"""),
     )
 
+    /** The model service that does the larger jobs. Always with the word itself, so "switch to Claude" still opens the app. */
+    private const val BRAIN = "(?:cloud )?(?:brain|model)"
+    private fun next(word: String) = listOf(
+        // "go to the next brain": the polite-words pass takes a leading "go" for "go ahead".
+        rx("""^(?:(?:use|try|pick|switch to|swap to|change to|move to|to) )?(?:the |a |an |your )?(?:next|another|other|different) (?:cloud )?$word$"""),
+        rx("""^(?:swap|switch|change|rotate|cycle)(?: through)? (?:the |your )?(?:cloud )?${word}s?$"""),
+    )
+
+    /** A brain is a service; a model is one of that service's models. */
+    private val NEXT_BRAIN = next("brain")
+    private val NEXT_MODEL = next("model")
+    private val USE_BRAIN = listOf(
+        rx("""^(?:switch|swap|change|set|move) (?:the |your )?$BRAIN to (.+)$"""),
+        rx("""^(?:use|try|pick) (.+?) (?:as|for) (?:the |your )?$BRAIN$"""),
+        rx("""^(?:(?:switch|swap|change|move)(?: over)? )?to (?:the |your )?(.+?) $BRAIN$"""),
+        rx("""^(?:use|try) (?:the |your )?(.+?) $BRAIN$"""),
+    )
+    private val WHICH_BRAIN = listOf(
+        rx("""^(?:which|what) $BRAIN (?:are you (?:using|on|running(?: on)?)|is (?:on|active|in use)|do you use)(?: (?:right )?now)?$"""),
+        rx("""^what(?:'s| is) your $BRAIN(?: (?:right )?now)?$"""),
+    )
+
     private val YES = rx("""^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|go ahead|do it|go for it|approved?|please do|confirm(?:ed)?)(?:[, ]+(?:yes|yeah|please|go ahead|do it|go for it|that'?s fine))*$""")
     private val NO = rx("""^(?:no|nope|nah|don'?t|do not|never ?mind|cancel(?: it| that)?|stop|deny|denied|not now)(?:[, ]+(?:no|don'?t|thanks|thank you|cancel it|never ?mind))*$""")
 
@@ -255,6 +286,10 @@ object Conductor {
             if (YES.matches(text)) return Intent.Yes
             if (NO.matches(text)) return Intent.No
         }
+        if (WHICH_BRAIN.match(request)) return Intent.WhichBrain
+        if (NEXT_BRAIN.match(request)) return Intent.Brain(null)
+        if (NEXT_MODEL.match(request)) return Intent.NextModel
+        USE_BRAIN.firstNotNullOfOrNull { it.find(request)?.groupValues?.get(1)?.trim() }?.takeIf { it.isNotEmpty() }?.let { return Intent.Brain(it) }
         if (REDO.match(request)) return Intent.Redo
         named(request)?.let { task ->
             return if (words(task) >= 2 && !NOT_A_JOB.containsMatchIn(task)) Intent.Delegate(task, named = true) else Intent.Chat
@@ -306,10 +341,13 @@ object Conductor {
 
     private const val TITLE_CHARS = 48
 
-    /** A job's name for lists: cfg's own words, capitalised and cut at a word. */
-    fun title(task: String): String {
+    /** On screen a job's name has two lines to itself; said aloud it stays short. */
+    const val SHOWN_TITLE_CHARS = 90
+
+    /** A job's name: cfg's own words, capitalised and cut at a word after [max] characters. */
+    fun title(task: String, max: Int = TITLE_CHARS): String {
         val clean = task.trim().replace(Regex("\\s+"), " ").trimEnd('.', '!', '?')
-        val short = if (clean.length <= TITLE_CHARS) clean else clean.take(TITLE_CHARS).substringBeforeLast(' ').trimEnd(',', ';', ':') + "…"
+        val short = if (clean.length <= max) clean else clean.take(max).substringBeforeLast(' ').trimEnd(',', ';', ':') + "…"
         return short.replaceFirstChar { it.uppercase() }
     }
 
@@ -367,8 +405,11 @@ object Conductor {
             1 -> parts += "One didn't work: ${phrase(failed[0])}."
             else -> parts += "${failed.size} didn't work: ${listed(failed.map(::phrase))}."
         }
-        return if (parts.isEmpty()) "Nothing's running right now." else parts.joinToString(" ")
+        return neat(if (parts.isEmpty()) "Nothing's running right now." else parts.joinToString(" "))
     }
+
+    /** A job's name that was cut short ends in "…": the sentence's own full stop after it is one mark too many. */
+    internal fun neat(sentence: String): String = sentence.replace("….", "…")
 
     /** Up to this much of a result is said whole. */
     private const val SAY_WHOLE_CHARS = 300
@@ -376,7 +417,9 @@ object Conductor {
     private const val SAY_MORE_CHARS = 1_400
 
     /** How a job that ended is said: short, the result first, the rest left on screen. */
-    fun done(job: DotJob): String = when (job.state) {
+    fun done(job: DotJob): String = neat(ended(job))
+
+    private fun ended(job: DotJob): String = when (job.state) {
         DotJob.State.DONE -> {
             val head = "Done: ${phrase(job)}."
             val all = speakable(withoutHeading(job.text.orEmpty()))

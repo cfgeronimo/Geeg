@@ -204,4 +204,40 @@ class DotScreenTest {
         compose.onNodeWithContentDescription("Bad result").performScrollTo().performClick()
         assertEquals(listOf(false), rated)
     }
+
+    @Test
+    fun aResultIsShownWholeInTheThread() {
+        // cfg, Dec 18: "scale the chatbox for larger text boxes so things don't get cut off". It used to stop after eight lines.
+        val usual = DotJob("p8", "compare two phones", DotJob.State.DONE, text = (1..20).joinToString("\n") { "Point $it of the answer." }, startedAt = 0)
+        compose.setContent {
+            DotTheme(accent) { DotScreen(rows = listOf(Row.Theirs(1, "Done: compare two phones.", usual)), mood = DotThread.Mood.IDLE, status = "Active", accent = accent, name = "Geegee") }
+        }
+        assertTrue(compose.onAllNodesWithText("Point 20 of the answer.", substring = true).fetchSemanticsNodes().isNotEmpty())
+        compose.onNodeWithText("Show all of it").assertDoesNotExist()
+    }
+
+    @Test
+    fun onlyAVeryLongResultIsCutAndTheRestIsOneTapAway() {
+        val long = DotJob("p7", "list sixty things", DotJob.State.DONE, text = (1..60).joinToString("\n") { "Line number $it of the answer." }, startedAt = 0)
+        compose.setContent {
+            DotTheme(accent) { DotScreen(rows = listOf(Row.Theirs(1, "Done: list sixty things.", long)), mood = DotThread.Mood.IDLE, status = "Active", accent = accent, name = "Geegee") }
+        }
+        compose.onNodeWithText("Show all of it").performScrollTo().performClick()
+        compose.onNodeWithText("Show less").assertExists()
+        compose.onNodeWithText("Show all of it").assertDoesNotExist()
+    }
+
+    @Test
+    fun aLongJobNameIsShownInFullUnderTheResultsLine() {
+        val task = "find me the best budget phone for my phone swarm that unlocks and has enough memory"
+        val job = DotJob("p9", task, DotJob.State.DONE, text = "The Moto G Power.", startedAt = 0)
+        // Said aloud the name stays short; on screen it is not cut at 48 characters any more.
+        assertEquals("Find me the best budget phone for my phone…", app.geeg.dot.Conductor.title(task))
+        assertEquals("Find me the best budget phone for my phone swarm that unlocks and has enough memory", job.title)
+        compose.setContent {
+            DotTheme(accent) { DotScreen(rows = listOf(Row.Theirs(1, "Done.", job)), mood = DotThread.Mood.WORKING, status = job.title, accent = accent, name = "Geegee") }
+        }
+        // Once on the card and once as the line under the name.
+        assertEquals(2, compose.onAllNodesWithText(job.title).fetchSemanticsNodes().size)
+    }
 }

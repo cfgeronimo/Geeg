@@ -356,4 +356,28 @@ class DotConductorTest {
         assertEquals(false, store.get("t12")!!.rated)
         assertNull(store.get("t99"))
     }
+
+    @Test
+    fun theBrainSwapAnswersInTheTurnAndWithoutOneTheTurnGoesOn() = runTest {
+        val asked = mutableListOf<String>()
+        val swap = object : BrainSwap {
+            override suspend fun next(): String? = "Now on Groq.".also { asked += "next" }
+            override suspend fun nextModel(): String? = "Now on Groq, model qwen/qwen3.8-27b."
+            override suspend fun use(name: String): String? = if (name == "gemini") "Okay, larger jobs go to Google now." else null
+            override suspend fun which(): String? = "It's on automatic."
+        }
+        val c = DotConductor(
+            laptop = LaptopJobs(post = { _, _ -> null }, get = { _, _ -> null }),
+            store = store, scope = backgroundScope, brains = swap,
+        )
+        assertEquals(Turn.Said("Now on Groq."), c.command("next brain"))
+        assertEquals(Turn.Said("Now on Groq, model qwen/qwen3.8-27b."), c.command("next model"))
+        assertEquals(Turn.Said("Okay, larger jobs go to Google now."), c.command("use gemini as your brain"))
+        assertEquals(Turn.Said("It's on automatic."), c.command("which brain are you using"))
+        // A name that is no service is not the conductor's to answer: the model gets the turn.
+        assertEquals(Turn.Pass, c.command("use the laptop as your brain"))
+        // Where there is no such choice (the Geeg app), nothing changes.
+        assertEquals(Turn.Pass, conductor(backgroundScope).command("next brain"))
+        assertEquals(listOf("next"), asked)
+    }
 }

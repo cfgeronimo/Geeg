@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.geeg.AppContainer
+import app.geeg.agent.BrainProvider
 import app.geeg.conversation.Channel
 import app.geeg.conversation.Line
 import app.geeg.dot.DotConductor
@@ -17,6 +18,7 @@ import app.geeg.providers.ChatMessage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -34,26 +36,77 @@ class DotViewModel(
     private val prefs: SharedPreferences? = null,
     /** True while a laptop is linked for hand-offs; on its own Geegee says nothing about one. */
     val laptop: () -> Boolean = { false },
-    /** The free brain's switch and keys (its page in the menu); null where there is none. */
+    /** The cloud brain's switch, keys and cfg's pick (its pages in the menu); null where there is none. */
     private val brainSetup: app.geeg.agent.BrainSetup? = null,
+    /** The brain itself, for a service's test and its list of models. */
+    private val cloudBrain: app.geeg.agent.CloudBrain? = null,
 ) : ViewModel() {
 
     private val _brain = MutableStateFlow(app.geeg.agent.BrainSetup.State())
 
-    /** The free brain's switch, and which services have a key. The keys themselves are never shown. */
+    /** The cloud brain's switch, which services have a key, and cfg's pick. The keys themselves are never shown. */
     val brain: StateFlow<app.geeg.agent.BrainSetup.State> = _brain.asStateFlow()
+
+    private val _brainLive = MutableStateFlow(BrainLive())
+
+    /** What each service last did, and the model lists fetched so far. */
+    val brainLive: StateFlow<BrainLive> = _brainLive.asStateFlow()
 
     fun loadBrain() = brainChange { }
     fun brainOn(on: Boolean) = brainChange { it.setOn(on) }
     fun brainKeyless(on: Boolean) = brainChange { it.setKeyless(on) }
     fun brainSight(sight: app.geeg.agent.ScreenSight) = brainChange { it.setSight(sight) }
-    fun brainKey(provider: app.geeg.agent.FreeProvider, key: String) = brainChange { it.saveKey(provider, key) }
+
+    /** A new key starts clean: what the old one was refused for is forgotten, and its models are listed afresh. */
+    fun brainKey(provider: BrainProvider, key: String) = brainChange {
+        it.saveKey(provider, key)
+        cloudBrain?.forget(provider)
+        _brainLive.update { live -> live.copy(models = live.models - provider, unlisted = live.unlisted - provider) }
+    }
+
+    /** [provider] null = automatic. */
+    fun brainPick(provider: BrainProvider?) = brainChange { it.setChoice(provider) }
+
+    /** [id] null = the service's own picks. */
+    fun brainModel(provider: BrainProvider, id: String?) = brainChange { it.setModel(provider, id) }
+
+    /** One small live question to [provider]; its answer shows on the service's page. */
+    fun brainTest(provider: BrainProvider) {
+        val brain = cloudBrain ?: return
+        if (provider in _brainLive.value.testing) return
+        _brainLive.update { it.copy(testing = it.testing + provider) }
+        viewModelScope.launch {
+            val health = runCatching { brain.check(provider, brainSetup?.model(provider)) }.getOrNull()
+            _brainLive.update { live -> live.copy(testing = live.testing - provider, health = if (health == null) live.health else live.health + (provider to health)) }
+        }
+    }
+
+    /** Asks [provider] which models it has, once. */
+    fun brainModels(provider: BrainProvider) {
+        val brain = cloudBrain ?: return
+        val live = _brainLive.value
+        if (provider in live.listing || provider in live.models) return
+        _brainLive.update { it.copy(listing = it.listing + provider, unlisted = it.unlisted - provider) }
+        viewModelScope.launch {
+            val list = runCatching { brain.models(provider) }.getOrNull()
+            _brainLive.update {
+                it.copy(
+                    listing = it.listing - provider,
+                    models = if (list == null) it.models else it.models + (provider to list),
+                    unlisted = if (list == null) it.unlisted + provider else it.unlisted,
+                )
+            }
+        }
+    }
 
     private fun brainChange(change: suspend (app.geeg.agent.BrainSetup) -> Unit) {
         val setup = brainSetup ?: return
         viewModelScope.launch {
             runCatching { change(setup) }
             runCatching { _brain.value = setup.state() }
+            cloudBrain?.let { brain ->
+                _brainLive.update { live -> live.copy(health = BrainProvider.entries.mapNotNull { p -> brain.health(p)?.let { p to it } }.toMap()) }
+            }
         }
     }
 
@@ -109,6 +162,7 @@ class DotViewModel(
                     prefs = container.appContext.getSharedPreferences("geegee_dot", Context.MODE_PRIVATE),
                     laptop = { container.laptopLinked },
                     brainSetup = container.brainSetup,
+                    cloudBrain = container.cloudBrain,
                 )
             }
         }

@@ -760,6 +760,12 @@ applies once cfg switches Laptop hand-off on in Geegee's Settings.
   (it leans in when listening, looks about when thinking, bounces when speaking, carries a moon per open job), the
   thread underneath, a composer at the bottom. A call runs on this same screen; cfg can type during it; ending the
   call does not stop the laptop's work. **Listen when the app opens** (`listenOnOpen`) starts a call at once.
+  Nothing in the thread is cut short (cfg, Dec 18: "scale the chatbox for larger text boxes so things don't get
+  cut off"): a result is shown whole in its card (only one longer than 40 lines stops there, with "Show all of
+  it" under it) and is read from its top when it is taller than the screen; Geegee's lines take the whole row and
+  cfg's 86% of it; the line under the name has two lines and nearly the full width; a job's name is shown up to
+  90 characters (said aloud it stays at 48); a question card shows twelve lines; the box cfg types in grows to
+  eight lines. The thread starts below the header's real height, so a second status line covers nothing.
 - **Speed in a call** (N30, Dec 18, recorded questions): the phone's model reuses what it read last turn only as
   far as the new prompt starts with the same text. At first every turn read the whole prompt again (1,101 tokens,
   0 reused, 22 s before the first word). What changed, with the conductor on:
@@ -798,10 +804,13 @@ cfg, Dec 18: "open any app from what I say not from a sent command", "play music
 I use… I no longer use Spotify", "look up this video on YouTube: find the best one and play it", "find me the best
 budget phone for my phone swarm: reference the swarm, do the research, explain why, open the link, purchase it with
 confirmation", "coding tasks should swap its built in model", and "a free alternative that works as well if not
-better than GPTs". Two switches: `agent` (the tools and the worker) and `freeBrain` (free model services on the
-internet). Both are off in Geeg. In Geegee both are on: cfg switched the free brain on on Dec 18 ("On, works today",
-the no-account service included) and asked for the choice of which apps it may see as a setting, public apps to
-start with. Geegee's menu, Brain, holds the switch, the keys, the no-account switch and that choice.
+better than GPTs". Later that day: "get all the free models with usage limits on the N30 app connected and ready
+to go and I'll just swap through them. I want deepseek in there too and claude login so I can use my weekly usage
+through geeg as well". Two switches: `agent` (the tools and the worker) and `freeBrain` (model services on the
+internet; the name is from when all of them were free). Both are off in Geeg. In Geegee both are on: cfg switched
+the brain on on Dec 18 ("On, works today", the no-account service included) and asked for the choice of which apps
+it may see as a setting, public apps to start with. Geegee's menu, Brain, holds the switch, which service is in
+use, every service with its key, its models and a test, the no-account switch and that choice.
 
 - **Reads, by rules (no model, instant in a call; `app.geeg.agent`):**
   - *An app, in ordinary words* (`AppAsk`): "pull up YouTube", "can you bring up Discord", "let me see my photos",
@@ -827,6 +836,16 @@ start with. Geegee's menu, Brain, holds the switch, the keys, the no-account swi
     on dark mode", "use Chrome to find …", also without the "and" (the recogniser drops it). The app must be on
     the phone and something must be asked of it.
   - *A link:* `link.open` opens a web address (http or https only) in the browser.
+  - *The brain, by saying so* (`Conductor`, `BrainSwitch`): a brain is a service, a model one of its models.
+    "Next brain", "another brain", "swap brains" move on to the next service that is ready, round and round,
+    with "automatic" as one stop. "Next model", "try a different model" move on to the next model of the
+    service in use (on automatic: of the service that would be asked first). "Switch your brain to Groq", "use
+    Gemini as your brain", "switch to the Claude model" pick a service by name (as the phone hears it: "grok"
+    is Groq, "cloud" is Claude); "use the glyph cluster model", "use the helium model", "use the Sonnet model"
+    pick a model by a few words of its name, on a service that is ready. "Set the brain to automatic" goes
+    back; "which brain are you using", "what model are you on" say which. Always with the word brain or model:
+    "switch to Claude" opens the Claude app, which is on the phone. A service without its key is not picked,
+    and one that bills says so when it is taken.
 - **Does:**
   - `app.open` launches the app. `music.play` sends Android's "play from search" to the music app (an empty search
     means "play anything"); no screen is driven. `youtube.play` reads YouTube's own results page (no key), picks
@@ -852,20 +871,52 @@ start with. Geegee's menu, Brain, holds the switch, the keys, the no-account swi
     "Buy it", "order it for me", "add it to my cart" ask first ("… nothing is paid until you confirm the order
     there yourself. Go ahead?"); a yes within a minute opens the page and Geegee says to tell it what to tap. It
     never pays: a tap on Buy, Pay, Order or Checkout is a tier C tap that is read back and waits for cfg's yes.
-- **The free brain** (`FreeBrain`, `FreeProvider`; researched Dec 18, 2026): free services that serve strong models
-  over the usual chat-completions interface. Hard thinking asks Google AI Studio first (Gemini Helium: the
-  closest free model to the newest GPT, closed, small daily quota), code asks NVIDIA first (Kimi K3.1 Pro: the
-  strongest open-weight model that is free to call), quick steps ask Groq first; OpenRouter is the next choice
-  for each, and Kilo's gateway (no account, a weaker model) is last and only when cfg allows it. A service
-  without a key is skipped; one that is out of quota or refuses its key rests ten minutes; a model that is gone
-  gives way to the service's next one. Keys are pasted once in Geegee's menu (Brain), kept encrypted like every
-  other key and never shown again. Nothing free equals the newest GPT: Gemini Helium is about one step behind
-  it, Kimi K3.1 Pro further (it matches it on agent work in a terminal, not on hard coding).
+- **The cloud brain** (`CloudBrain`, `BrainProvider`; each service's own pages and model list read on Dec 18, 2026):
+  - *Free with a key, no card:* Google AI Studio (Gemini Helium, the closest free model to the newest GPT;
+    a daily limit per model), NVIDIA (Nemotron 3 Ultra; about 40 requests a minute), OpenRouter (its ":free"
+    models; 20 a minute, 50 a day; its privacy page must allow free models once), Groq (GPT-OSS 120B; 10 a
+    minute and 100 a day per model, short texts only), SambaNova (20 a day per model), Cloudflare Workers AI
+    (10,000 of its units a day; the key is "account id:token"), Cohere (a trial key, 1,000 a month) and Z.ai
+    (GLM 4.7 Flash).
+  - *Free, no account:* Kilo's gateway. Eight of its free models answered without a key on Dec 18 (Nemotron 3
+    Ultra, Nemotron 3.5 Super VL, Lightning and Nano, Glyph Cluster, Flint 1.1, Solar Mini and its own
+    "kilo-auto/free"). All of them may learn from what is sent. Only when cfg allows it.
+  - *Paid, with cfg's own key:* DeepSeek (V4 Pro and Flash) and Claude (Sonnet 5.5 unless he picks Opus,
+    Haiku or Fable). A paid service is never asked unless cfg picked it: it is in no automatic order.
+  - *Not there:* Cerebras, Mistral, Hugging Face, Ollama Cloud, GitHub Models, Together and Chutes ended
+    free API use in 2026 (a card first, or pay per token; GitHub Models was retired on July 30).
+    Pollinations' no-account address failed on every fresh request. NVIDIA lists Kimi K3.1 Pro, but its
+    page says "API access for this model is not available yet", so the earlier line here that code went
+    to it was wrong: it was never called.
+  - *Who is asked:* left to itself, the free services in an order that suits the work (hard thinking: Google,
+    NVIDIA, OpenRouter first; quick steps: Groq first; the no-account one last). cfg's pick (the Brain page,
+    or by saying so) is asked first, with the model he chose for it; when it cannot answer, the free ones
+    take over. A service without a key is skipped. One that is out of its allowance rests as long as it
+    says (Retry-After), ten minutes when it does not; on a gateway only that model rests. A refused key is
+    not tried again until the key changes. A model that is gone, or that the key does not cover, gives way
+    to the service's next one.
+  - *Two things that made free models answer with nothing* (found Dec 18 on Kilo's models): they think
+    before they write and that counts against the token limit, so an answer that stopped at its limit with
+    no text is asked for once more with room (6,000), and no request goes out with less than 800; and a
+    model that refuses "temperature" or "max_tokens" is asked once more without them.
+  - *Its pages* (Geegee's menu, Brain): one tap swaps the service in use; each service's page has its
+    allowance, what it does with what is sent, its key (kept encrypted, never shown again), "Test it" (one
+    small live question) and every model it lists right now, with a box to find one.
+  - *Claude* (`ClaudeWire`): Anthropic's Messages interface, API version 2026-10-21, with an API key from the
+    Console, billed per request. **Not cfg's Claude subscription**: Anthropic allows that sign-in only in its
+    own apps and in Claude Code ("does not permit third-party developers to offer Claude.ai login into their
+    own applications", code.claude.com/docs/en/legal-and-compliance), so none was built. His weekly usage
+    can only come through Claude Code itself, on the laptop. The request leaves thinking to the model, asks
+    for low effort on quick steps and medium otherwise, gives 16,000 tokens of room, and for Sonnet, Opus and
+    Fable lets Anthropic re-run a request its safety check declined on the model it recommends. It is a
+    plain web request, not Anthropic's Java library: that is a 40 MB JVM package with no stated Android
+    support.
+  - Nothing free equals the newest GPT: Gemini Helium is about one step behind it.
 - **Decides:** rules first, in this order: the conductor's own answers, memory and projects, the phone's tools
   (where the app, music and video rules are), then a job. A model never decides whether something is sent.
 - **Source:** the phone itself, the web (search words and public page addresses only), and the free services
   that are switched on.
-- **Fallbacks:** no brain ready (switch off, no key, all out of quota, or nothing reachable): the phone's model
+- **Fallbacks:** no brain ready (switch off, no key, all out of their allowance, or nothing reachable): the phone's model
   answers in the same turn, as before. A job that cannot be done says so ("That didn't work …"). A phone job
   left running when the app closes is marked failed at the next start.
 - **Needs yes:** opening an app, music, a video and a link are tier A. Buying opens a page only after a yes;
@@ -873,7 +924,7 @@ start with. Geegee's menu, Brain, holds the switch, the keys, the no-account swi
   sends or deletes stops the job and asks ("Tap "Place order" in Chrome?"): the card's Allow or a spoken yes
   within a minute lets it go on, and no, or five minutes of silence, leaves it untapped. It never types into
   a password box.
-- **Privacy** (`Private`, house rule 3): everything a free service would be sent passes one screen first.
+- **Privacy** (`Private`, house rule 3): everything a model service would be sent, free or paid, passes one screen first.
   Text with a secret, an email address, a phone number, a street address, the name of someone in cfg's contacts
   or in Geegee's memory, or his own life ("my wife", "my doctor", "my salary", "I feel …") is never sent: the
   phone's model takes it. Memory lines given to a job pass the same screen, and "cfg" goes out as "the user".
@@ -900,9 +951,29 @@ start with. Geegee's menu, Brain, holds the switch, the keys, the no-account swi
   - A task inside Chrome ("open Chrome and search for the best cheap phones") was taken as a job and made its
     first move (25 s for the step), then the model answered with nothing and the job said so. With this model
     a task of several steps is slow and unreliable; the stronger free models need a key. Not run with one.
+- **From the laptop, Dec 18, afternoon** (the app's own brain and web client asking the real service,
+  `CloudBrainLiveCheck`; cfg was using the phone, so nothing was run on its screen):
+  - Kilo listed 11 free chat models, and each answered a test question through the brain's own test (0.4 to
+    3.2 s). A job-sized question came back for every kind of work in 3 to 7 s (Nemotron 3 Ultra), and with
+    Glyph Cluster picked in 10 s.
+  - The two steps of the Chrome task that stopped in the morning, sent to six of those models with the same
+    rules and a 1,000-token limit: Nemotron 3 Ultra, Glyph Cluster, Nemotron 3.5 Super VL and Solar Mini
+    answered both with a valid action in 1 to 7 s. Nemotron 3.5 Lightning answered neither and Flint only the
+    first: both stopped at the limit with nothing written, which is the morning's "200 but empty". That is
+    what the second try with room is for; it has not yet been seen to rescue a step on the phone.
+  - No service with a key has answered: there was no key. Each one's address answers a made-up key with
+    "unauthorized" (Google: "Please pass a valid API key"), so the addresses are right; the model names for
+    Google, Groq, Cohere, Z.ai, Cloudflare and DeepSeek are from their own pages and could not be listed
+    without a key. Claude's request and answer shapes are tested against the documented ones only.
+  - The build is on the N30 (installed 3:22 PM, not opened). Its pages were looked at as drawn on the laptop
+    at the N30's size (`DotShots`), not on the phone, and nothing new was spoken to it.
 - **Remove:** switch `agent` off; delete `app.geeg.agent`, its rules in `ToolRules`, its lines in `PhoneTools`,
   `AppContainer` and `DotConductor`, and the Brain page.
 - **Tests:** `AppAskTest`, `AgentRulesTest`, `AgentToolsTest`, `MusicPickTest`, `YouTubeTest`, `WebSearchLiteTest`,
-  `PrivateTest`, `FreeBrainTest`, `ResearcherTest`, `PagesTest`, `PhoneJobsTest`, `ScreenAgentTest`,
-  `ScreenSightTest`, `RememberFileTest`, and the new cases in `ConductorTest`. Spoken on the N30:
-  `tools\n30-calltest.ps1 -Set agent -Package app.geegee` (and `-Set research`).
+  `PrivateTest`, `CloudBrainTest`, `ClaudeWireTest`, `BrainSwitchTest`, `OkBrainHttpTest`, `DotBrainTest`, `ResearcherTest`,
+  `PagesTest`, `PhoneJobsTest`, `ScreenAgentTest`, `ScreenSightTest`, `RememberFileTest`, and the new cases in
+  `ConductorTest` and `DotScreenTest`. Spoken on the N30: `tools\n30-calltest.ps1 -Set agent -Package app.geegee`
+  (and `-Set research`). Two more only run when asked for: `CloudBrainLiveCheck` asks the real services from the
+  laptop (`GEEGEE_LIVE=1`; a key as `GEEGEE_KEY_<NAME>` checks a keyed one), and `DotShots` draws the screens at
+  the N30's size into `app\build\shots` (`GEEGEE_SHOTS=1`). `tools\n30-ui.py` taps, types and takes pictures
+  on the phone itself; it takes the screen, so not while cfg is using it.

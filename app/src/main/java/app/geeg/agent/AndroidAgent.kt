@@ -90,22 +90,24 @@ class OkPageHttp : PageHttp {
     }
 }
 
-/** Posts a chat-completions request with OkHttp. A network failure is code 0. */
+/** Sends a model service its request with OkHttp. A network failure is code 0. */
 class OkBrainHttp : BrainHttp {
     private val client = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .callTimeout(150, TimeUnit.SECONDS)
+        // A strong model thinking a write-up through can take minutes before its first word.
+        .readTimeout(240, TimeUnit.SECONDS)
+        .callTimeout(300, TimeUnit.SECONDS)
         .build()
 
-    override suspend fun post(url: String, key: String?, body: String): HttpReply = withContext(Dispatchers.IO) {
+    override suspend fun send(url: String, headers: Map<String, String>, body: String?): HttpReply = withContext(Dispatchers.IO) {
         runCatching {
             val request = Request.Builder().url(url)
-                .post(body.toRequestBody(JSON))
-                .header("Content-Type", "application/json")
-                .apply { if (!key.isNullOrEmpty()) header("Authorization", "Bearer $key") }
+                .apply { if (body == null) get() else post(body.toRequestBody(JSON)).header("Content-Type", "application/json") }
+                .apply { headers.forEach { (name, value) -> header(name, value) } }
                 .build()
-            client.newCall(request).execute().use { r -> HttpReply(r.code, r.body?.string().orEmpty()) }
+            client.newCall(request).execute().use { r ->
+                HttpReply(r.code, r.body?.string().orEmpty(), r.header("Retry-After")?.trim()?.toLongOrNull())
+            }
         }.getOrElse { HttpReply(0, "") }
     }
 
@@ -142,9 +144,10 @@ class AndroidWeb(private val http: PageHttp) : Web {
 }
 
 /**
- * The free brain's switches and keys, as its settings page and the brain itself read them. The
- * switch is one of the assistant's own ([app.geeg.assist.AssistSettings.freeBrain]); the keys are
- * kept like every other key (encrypted, [app.geeg.keys.ApiKeyStore]) and are never shown again.
+ * The cloud brain's switches, keys and cfg's pick, as its settings page and the brain itself read
+ * them. The switch is one of the assistant's own ([app.geeg.assist.AssistSettings.freeBrain]); the
+ * keys are kept like every other key (encrypted, [app.geeg.keys.ApiKeyStore]) and are never shown
+ * again.
  */
 class BrainSetup(
     private val keys: app.geeg.keys.ApiKeyStore,
@@ -156,9 +159,16 @@ class BrainSetup(
     data class State(
         val on: Boolean = false,
         val keyless: Boolean = false,
-        val saved: Set<FreeProvider> = emptySet(),
+        val saved: Set<BrainProvider> = emptySet(),
         val sight: ScreenSight = ScreenSight.PUBLIC,
-    )
+        /** The service cfg picked; null = automatic. */
+        val picked: BrainProvider? = null,
+        /** The model cfg chose for a service; one without an entry uses its own picks. */
+        val models: Map<BrainProvider, String> = emptyMap(),
+    ) {
+        /** The services that can be asked right now: a key is saved, or none is needed and those are allowed. */
+        val usable: List<BrainProvider> get() = BrainProvider.entries.filter { if (it.keyless) keyless else it in saved }
+    }
 
     private val prefs = context.getSharedPreferences("geeg_agent", Context.MODE_PRIVATE)
 
@@ -166,30 +176,52 @@ class BrainSetup(
 
     fun keyless(): Boolean = prefs.getBoolean(KEYLESS, keylessAtFirst)
 
-    /** Which apps' screens the free brain may read while it works in them. */
+    /** Which apps' screens the cloud brain may read while it works in them. */
     fun sight(): ScreenSight = runCatching { ScreenSight.valueOf(prefs.getString(SIGHT, null) ?: ScreenSight.PUBLIC.name) }.getOrDefault(ScreenSight.PUBLIC)
 
     fun setSight(value: ScreenSight) = prefs.edit().putString(SIGHT, value.name).apply()
 
-    suspend fun key(provider: FreeProvider): String? = withContext(Dispatchers.IO) { runCatching { keys.get(name(provider))?.value }.getOrNull() }
+    suspend fun key(provider: BrainProvider): String? = withContext(Dispatchers.IO) { runCatching { keys.get(name(provider))?.value }.getOrNull() }
 
-    suspend fun state(): State = State(on(), keyless(), FreeProvider.entries.filter { !it.keyless && !key(it).isNullOrBlank() }.toSet(), sight())
+    /** cfg's pick, with the model he chose for that service. */
+    fun choice(): BrainChoice? =
+        prefs.getString(PICKED, null)?.let { saved -> BrainProvider.entries.firstOrNull { it.name == saved } }?.let { BrainChoice(it, model(it)) }
+
+    /** [provider] null = automatic. */
+    fun setChoice(provider: BrainProvider?) = prefs.edit().apply { if (provider == null) remove(PICKED) else putString(PICKED, provider.name) }.apply()
+
+    fun model(provider: BrainProvider): String? = prefs.getString(MODEL + provider.name, null)?.takeIf { it.isNotBlank() }
+
+    /** [id] null = the service's own picks for each kind of work. */
+    fun setModel(provider: BrainProvider, id: String?) =
+        prefs.edit().apply { if (id.isNullOrBlank()) remove(MODEL + provider.name) else putString(MODEL + provider.name, id) }.apply()
+
+    suspend fun state(): State = State(
+        on(), keyless(), BrainProvider.entries.filter { !it.keyless && !key(it).isNullOrBlank() }.toSet(), sight(),
+        picked = choice()?.provider,
+        models = BrainProvider.entries.mapNotNull { p -> model(p)?.let { p to it } }.toMap(),
+    )
 
     suspend fun setOn(value: Boolean) = switches.set(switches.get().copy(freeBrain = value))
 
     fun setKeyless(value: Boolean) = prefs.edit().putBoolean(KEYLESS, value).apply()
 
     /** Saves [text] as the key of [provider]; an empty text removes it. */
-    suspend fun saveKey(provider: FreeProvider, text: String) = withContext(Dispatchers.IO) {
+    suspend fun saveKey(provider: BrainProvider, text: String) = withContext(Dispatchers.IO) {
         val key = text.trim()
         runCatching { if (key.isEmpty()) keys.clear(name(provider)) else keys.set(name(provider), app.geeg.keys.ApiKey(key)) }
+        // A service whose key is gone is no longer cfg's pick.
+        if (key.isEmpty() && choice()?.provider == provider) setChoice(null)
         Unit
     }
 
-    private fun name(provider: FreeProvider) = "FREE_${provider.name}"
+    /** Kept from when every service here was a free one. */
+    private fun name(provider: BrainProvider) = "FREE_${provider.name}"
 
     private companion object {
         const val KEYLESS = "brain_keyless"
         const val SIGHT = "brain_sight"
+        const val PICKED = "brain_picked"
+        const val MODEL = "brain_model_"
     }
 }

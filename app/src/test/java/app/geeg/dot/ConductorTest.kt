@@ -266,4 +266,43 @@ class ConductorTest {
             Conductor.speakable("# Top picks\n\n1. **First**, the Level 2.\n2. Second, the `Ride1Up`.\n\nSee [the guide](https://example.com/x)."),
         )
     }
+
+    @Test
+    fun aJobNameThatWasCutShortIsNotFollowedByAFullStop() {
+        val job = DotJob("p1", "find me the best budget phone for my phone swarm that unlocks", DotJob.State.DONE, text = "Get the Moto G Power.", startedAt = 0)
+        assertEquals("Done: find me the best budget phone for my phone… Get the Moto G Power.", Conductor.done(job))
+        assertEquals("It's not back yet: find me the best budget phone for my phone…", Conductor.done(job.copy(state = DotJob.State.WORKING)))
+        // A name that fits keeps its full stop.
+        assertEquals("Done: compare two phones. Get the Moto G Power.", Conductor.done(job.copy(task = "compare two phones")))
+    }
+
+    @Test
+    fun theBrainIsSwappedByNamingItAsABrain() {
+        // cfg, Dec 18: "connected and ready to go and I'll just swap through them".
+        listOf("next brain", "use another brain", "switch to a different brain", "swap brains", "go to the next brain", "Try a different cloud brain.")
+            .forEach { assertEquals(it, Intent.Brain(null), Conductor.intent(it)) }
+        // A brain is a service; a model is one of that service's models.
+        listOf("next model", "Next model.", "use another model", "try a different model", "swap models", "go to the next model")
+            .forEach { assertEquals(it, Intent.NextModel, Conductor.intent(it)) }
+        assertEquals(Intent.Brain("groq"), Conductor.intent("switch your brain to groq"))
+        assertEquals(Intent.Brain("Gemini"), Conductor.intent("Hey Geegee, use Gemini as your brain."))
+        assertEquals(Intent.Brain("deep seek"), Conductor.intent("change the model to deep seek"))
+        assertEquals(Intent.Brain("claude"), Conductor.intent("switch to the claude model"))
+        assertEquals(Intent.Brain("sonnet"), Conductor.intent("can you use the sonnet model"))
+        assertEquals(Intent.Brain("automatic"), Conductor.intent("set the brain to automatic"))
+        listOf("which brain are you using", "What model are you on right now?", "what's your model", "which cloud model is active")
+            .forEach { assertEquals(it, Intent.WhichBrain, Conductor.intent(it)) }
+    }
+
+    @Test
+    fun withoutTheWordBrainOrModelItIsNotABrainSwap() {
+        // The Claude, DeepSeek and ChatGPT apps are on the phone: "switch to Claude" opens the app.
+        listOf(
+            "switch to Claude", "open DeepSeek", "use Chrome to find cheap phones", "next song", "what's the best phone model",
+            "tell me about the next model of the Pixel", "what model is my phone",
+        ).forEach { said ->
+            val intent = Conductor.intent(said)
+            assertTrue("$said -> $intent", intent !is Intent.Brain && intent != Intent.WhichBrain && intent != Intent.NextModel)
+        }
+    }
 }

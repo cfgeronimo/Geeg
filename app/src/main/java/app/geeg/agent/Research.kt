@@ -21,7 +21,7 @@ interface Web {
  * What a job came back with: [text] is the whole write-up with its sources, [spoken] the two or
  * three sentences said aloud, [link] the one page to open (to see the pick, or to buy it).
  */
-data class Report(val text: String, val spoken: String, val link: String?, val model: String)
+data class Report(val text: String, val spoken: String, val link: String?, val model: String, /** The service that model answered through. */ val service: String = "")
 
 /**
  * Does a larger job the way a careful person would: works out what to look for, searches, reads
@@ -111,7 +111,7 @@ class Researcher(
         val link = linkLine?.substringAfter(':')?.trim()?.trim('<', '>', '.', ' ')
             ?.takeIf { it in known || sources.any { s -> it.startsWith("http") && s.text.contains(it) } }
         val listed = if (sources.isEmpty()) "" else "\n\nSources:\n" + sources.mapIndexed { i, s -> "[${i + 1}] ${s.title} — ${s.url}" }.joinToString("\n")
-        return Report(body + listed, spoken, link, reply.model)
+        return Report(body + listed, spoken, link, reply.model, reply.provider)
     }
 
     /** The pages worth reading: no videos or social feeds, not the same page twice, at most two from one site. */
@@ -213,7 +213,11 @@ class AgentWork(
 
     override suspend fun run(task: String, progress: (String) -> Unit, ask: suspend (String) -> Boolean): app.geeg.dot.PhoneWork.Result? {
         val inApp = screenTask(task)
-            ?: return researcher.run(task, progress)?.let { app.geeg.dot.PhoneWork.Result(it.text, it.spoken, it.link, it.model) }
+            ?: return researcher.run(task, progress)?.let { report ->
+                // "Written by kimi-k3.1-pro at NVIDIA": cfg swaps between services, so the card says which one it was.
+                val by = report.service.substringBefore(',').takeIf { it.isNotBlank() }?.let { "${report.model} at $it" } ?: report.model
+                app.geeg.dot.PhoneWork.Result(report.text, report.spoken, report.link, by)
+            }
         val kinds = AppKind.entries.mapNotNull { kind -> appFor(kind)?.packageName?.let { it to kind.name } }.toMap()
         val outcome = ScreenAgent(brain, view, sight, confirm = ask, kindOf = { kinds[it] }, own = own).run(inApp, progress)
         val (said, steps) = when (outcome) {

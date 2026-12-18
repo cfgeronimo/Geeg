@@ -3,10 +3,10 @@ package app.geeg.agent
 import app.geeg.mind.Secrets
 
 /**
- * The phone's one screen for house rule 3: nothing personal goes to a free cloud model. The same
+ * The phone's one screen for house rule 3: nothing personal goes to a cloud model, free or paid. The same
  * idea as the laptop's (laptop/swarm/screen.py): a secret, an email address, a phone number, a
- * street address, someone cfg knows by name, or his own life. Everything a free model would be
- * sent passes through here first ([FreeBrain]); what does not pass stays with the phone's model.
+ * street address, someone cfg knows by name, or his own life. Everything a model service would be
+ * sent passes through here first ([CloudBrain]); what does not pass stays with the phone's model.
  */
 class Private(
     /** People cfg knows: his contacts and the people in Geegee's memory. Read when asked, so new ones count. */

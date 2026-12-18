@@ -431,9 +431,9 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     /** The conversation the chat and the voice call share, on the phone only. */
     val conversation = app.geeg.conversation.ConversationStore(java.io.File(appContext.filesDir, "conversation.jsonl"))
 
-    // ---------- the agent (app.geeg.agent): a free brain, the web, and larger jobs done on the phone ----------
+    // ---------- the agent (app.geeg.agent): a cloud brain, the web, and larger jobs done on the phone ----------
 
-    /** The free brain's switch and keys, for its page in Geegee's menu. */
+    /** The cloud brain's switch, keys and cfg's pick, for its pages in Geegee's menu. */
     val brainSetup by lazy { app.geeg.agent.BrainSetup(apiKeyStore, assistSettings, appContext, keylessAtFirst = Geegee.ON) }
 
     private val agentMedia by lazy { app.geeg.agent.AndroidMediaApps(appContext) }
@@ -455,15 +455,29 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
 
     private val privateScreen by lazy { app.geeg.agent.Private(names = ::peopleNames) }
 
-    /** Free model services, asked for larger jobs while "Free cloud brain" is on. */
-    val freeBrain by lazy {
-        app.geeg.agent.FreeBrain(
+    /** Model services on the internet, asked for larger jobs while "Cloud brain" is on. */
+    val cloudBrain by lazy {
+        app.geeg.agent.CloudBrain(
             key = { brainSetup.key(it) },
             http = app.geeg.agent.OkBrainHttp(),
             on = { brainSetup.on() },
             keyless = { brainSetup.keyless() },
             private = privateScreen,
             note = { line -> app.geeg.call.CallLog.info(line) },
+            choice = { brainSetup.choice() },
+        )
+    }
+
+    /** "Next brain", "use Gemini as your brain": cfg's pick, changed by saying so. */
+    private val brainSwitch by lazy {
+        app.geeg.agent.BrainSwitch(
+            usable = { cloudBrain.usable(it) },
+            current = { brainSetup.choice() },
+            pick = { provider, model ->
+                brainSetup.setChoice(provider)
+                if (provider != null && model != null) brainSetup.setModel(provider, model)
+            },
+            on = { brainSetup.on() },
         )
     }
 
@@ -471,9 +485,9 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
 
     private val phoneWork by lazy {
         app.geeg.agent.AgentWork(
-            brain = freeBrain,
+            brain = cloudBrain,
             researcher = app.geeg.agent.Researcher(
-                brain = freeBrain,
+                brain = cloudBrain,
                 web = app.geeg.agent.AndroidWeb(app.geeg.agent.OkPageHttp()),
                 recall = { task -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { memory.search(task, limit = 4).map { it.text } } },
                 private = privateScreen,
@@ -515,6 +529,14 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
             override suspend fun run(task: String, progress: (String) -> Unit, ask: suspend (String) -> Boolean) = phoneWork.run(task, progress, ask)
         },
         open = { url -> agentMedia.view(url, null) },
+        // Only with the agent switch on; without it "which model are you using" is the phone model's to answer.
+        brains = object : app.geeg.dot.BrainSwap {
+            private suspend fun mine() = brainSwitch.takeIf { assistSettings.get().agent }
+            override suspend fun next() = mine()?.next()
+            override suspend fun nextModel() = mine()?.nextModel()
+            override suspend fun use(name: String) = mine()?.use(name)
+            override suspend fun which() = mine()?.which()
+        },
     )
 
     /** True while the conductor switch is on: the app opens on the conductor's screen. */

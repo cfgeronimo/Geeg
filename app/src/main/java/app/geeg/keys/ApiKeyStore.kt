@@ -28,7 +28,7 @@ class ApiKeyStore(context: Context, private val cipher: SecretCipher = KeystoreC
      */
     fun get(provider: Provider): ApiKey? = get(provider.name)
 
-    /** The same store under a name of the caller's own (the agent's free model services: "FREE_GOOGLE"…). */
+    /** The same store under a name of the caller's own (the agent's model services: "FREE_GOOGLE"…, named from when all of them were free). */
     @Throws(GeneralSecurityException::class)
     fun set(name: String, key: ApiKey) {
         val blob = cipher.encrypt(key.value.toByteArray(Charsets.UTF_8))

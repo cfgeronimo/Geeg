@@ -145,8 +145,12 @@ Step 5 needs all four. Step 6 needs step 5 and cfg's yes.
      the phone shows them under other ones (`app.geeg.agent`).
   2. Larger jobs on the phone itself when no laptop is linked: search, read, write up with sources and
      a page to open; "open it" and "buy it" (a yes first; Geegee never pays).
-  3. The free brain (switch `freeBrain`, off): free model services by kind of work, keys in Geegee's
-     menu, one screen that keeps anything personal on the phone.
+  3. The cloud brain (switch `freeBrain`): model services by kind of work, keys in Geegee's menu, one
+     screen that keeps anything personal on the phone. Since Dec 18 (cfg: "all the free models with
+     usage limits ... connected and ready to go and I'll just swap through them. I want deepseek in
+     there too and claude login"): every service that is still free to call (eight with a key, one
+     without an account), DeepSeek and Claude with his own keys, one tap or one sentence to swap, a
+     test and a model list per service.
 - **Done when:** the unit tests, the build and lint pass; on the N30 a spoken "pull up YouTube",
   "play … ", "look up … on YouTube" and "open my email" do it; with the free brain on, "find me the
   best …" comes back with a sourced answer and "open it" opens the page.
@@ -155,8 +159,12 @@ Step 5 needs all four. Step 6 needs step 5 and cfg's yes.
      waits for his yes.
 - **cfg's decisions (Dec 18, on the question card):** the free brain is on in Geegee, the no-account
   service included; which apps the brain may see is a setting, public apps to start with.
-- **Still needs cfg:** a free key from Google AI Studio or NVIDIA pasted in Geegee's menu (Brain) for
-  the stronger models. The no-account model does research well enough and tasks inside apps badly.
+- **Still needs cfg:** a key pasted in Geegee's menu (Brain) for each service he wants: none was there
+  on Dec 18, so every keyed service is built and unit-tested but has never answered on the phone.
+  The no-account models do research well enough and tasks inside apps badly.
+- **Cannot be done as asked:** signing in with his Claude subscription inside Geegee. Anthropic
+  allows that only in its own apps and in Claude Code. His weekly usage can reach Geegee only
+  through Claude Code on the laptop (a hand-off job run there); that is laptop work and not built.
 - **If it fails:** switch `agent` off in Geegee's Settings; everything is as in step 1d.
 - **Not part of it:** paying (always cfg's own yes); the farm run.
 

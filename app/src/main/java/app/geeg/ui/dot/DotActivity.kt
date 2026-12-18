@@ -33,10 +33,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,7 +68,7 @@ internal fun summary(job: DotJob, now: Long): String = when (job.state) {
 }
 
 @Composable
-private fun TopRow(onBack: () -> Unit, centre: @Composable () -> Unit) {
+internal fun TopRow(onBack: () -> Unit, centre: @Composable () -> Unit) {
     Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
         RoundButton("Back", onBack, Modifier.align(Alignment.TopStart)) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = Color.White)
@@ -122,14 +118,14 @@ fun DotActivityList(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(job.title, color = DotColors.Text, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            Text(job.title, color = DotColors.Text, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             if (!job.open && !job.told && job.state != DotJob.State.CANCELLED) {
                                 Spacer(Modifier.width(8.dp))
                                 Box(Modifier.size(8.dp).clip(CircleShape).background(accent))
                             }
                         }
                         Spacer(Modifier.height(4.dp))
-                        Text(summary(job, now), color = DotColors.Muted, fontSize = 15.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(summary(job, now), color = DotColors.Muted, fontSize = 15.sp, lineHeight = 20.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     }
                     Spacer(Modifier.width(14.dp))
                     Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(DotColors.Raised), contentAlignment = Alignment.Center) {
@@ -263,7 +259,7 @@ fun DotMenu(
     /** The newer hearing (speech-android) instead of Geeg's own. */
     soniqo: Boolean = false,
     onSoniqo: (Boolean) -> Unit = {},
-    /** Opens the free brain's page; null hides the row. */
+    /** Opens the cloud brain's page; null hides the row. */
     onBrain: (() -> Unit)? = null,
 ) {
     Column(
@@ -278,7 +274,7 @@ fun DotMenu(
         }
         Spacer(Modifier.height(8.dp))
         MenuRow("Activity", "Larger jobs: what is running and what came back", onActivity)
-        onBrain?.let { MenuRow("Brain", "Free models for research, code and larger jobs", it) }
+        onBrain?.let { MenuRow("Brain", "Which models do the research, code and larger jobs", it) }
         onMemory?.let { MenuRow("Memory", "What Geegee remembers about you", it) }
         onProjects?.let { MenuRow("Projects", "Projects, their tasks and decisions", it) }
         MenuRow("Settings", "Switches, the phone's model and the laptop link", onSettings)
@@ -316,96 +312,9 @@ fun DotMenu(
     }
 }
 
-/**
- * The free brain: its switch, a key for each free model service, and the service that needs none.
- * A saved key is never shown again; a row only says that one is saved.
- */
-@Composable
-fun DotBrain(
-    state: app.geeg.agent.BrainSetup.State,
-    onBack: () -> Unit,
-    onSwitch: (Boolean) -> Unit,
-    onKeyless: (Boolean) -> Unit,
-    onKey: (app.geeg.agent.FreeProvider, String) -> Unit,
-    onOpenLink: (String) -> Unit,
-    onSight: (app.geeg.agent.ScreenSight) -> Unit = {},
-) {
-    var editing by remember { mutableStateOf<app.geeg.agent.FreeProvider?>(null) }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(DotColors.Background)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .verticalScroll(rememberScrollState()),
-    ) {
-        TopRow(onBack) {
-            Text("Brain", color = DotColors.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
-        }
-        Spacer(Modifier.height(8.dp))
-        SwitchRow(
-            "Free cloud brain",
-            "Research, code and larger jobs go to free model services on the internet, which are far stronger than the model on this phone. " +
-                "Only the job itself is sent: nothing with a name you know, an address, a number or your own life in it. Talking stays on the phone.",
-            state.on, onSwitch,
-        )
-        Spacer(Modifier.height(12.dp))
-        Text("Free keys", color = DotColors.Muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp))
-        app.geeg.agent.FreeProvider.entries.filter { !it.keyless }.forEach { provider ->
-            val saved = provider in state.saved
-            MenuRow(
-                provider.label + if (saved) "  ✓" else "",
-                if (saved) "A key is saved. Tap to replace or remove it." else "Tap to paste a free key from ${provider.keyPage}",
-            ) { editing = provider }
-        }
-        SwitchRow(
-            "No-account service",
-            "Kilo's gateway needs no key. Its model is weaker and its providers may keep what is sent, so it is only used when no key above works.",
-            state.keyless, onKeyless,
-        )
-        Spacer(Modifier.height(12.dp))
-        Text("What it may see on the screen", color = DotColors.Muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp))
-        Text(
-            "For a task with several taps inside another app, the brain has to read that app's screen. " +
-                "Anything that pays, sends or deletes still stops and asks you first.",
-            color = DotColors.Muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-        )
-        app.geeg.agent.ScreenSight.entries.forEach { choice ->
-            ChoiceRow(choice.title, choice.detail, chosen = state.sight == choice) { onSight(choice) }
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            "Which is asked first: hard thinking goes to Google's Gemini Helium, code to Kimi K3.1 Pro at NVIDIA, quick steps to Groq. " +
-                "A service that is out of its free quota is skipped for ten minutes.",
-            color = DotColors.Muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-        )
-    }
-    editing?.let { provider ->
-        var text by remember(provider) { mutableStateOf("") }
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { editing = null },
-            title = { Text("${provider.label} key") },
-            text = {
-                Column {
-                    Text("Get a free key at ${provider.keyPage}, then paste it here. It is kept encrypted on this phone and not shown again.")
-                    Spacer(Modifier.height(10.dp))
-                    androidx.compose.material3.OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, label = { Text("Key") })
-                    androidx.compose.material3.TextButton(onClick = { onOpenLink("https://" + provider.keyPage) }) { Text("Open ${provider.keyPage}") }
-                }
-            },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = { onKey(provider, text); editing = null }, enabled = text.isNotBlank()) { Text("Save") } },
-            dismissButton = {
-                Row {
-                    if (provider in state.saved) androidx.compose.material3.TextButton(onClick = { onKey(provider, ""); editing = null }) { Text("Remove") }
-                    androidx.compose.material3.TextButton(onClick = { editing = null }) { Text("Cancel") }
-                }
-            },
-        )
-    }
-}
-
 /** One of a few choices; the chosen one carries a filled dot. */
 @Composable
-private fun ChoiceRow(title: String, detail: String, chosen: Boolean, onChoose: () -> Unit) {
+internal fun ChoiceRow(title: String, detail: String, chosen: Boolean, onChoose: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.RadioButton, onClick = onChoose).padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -414,13 +323,13 @@ private fun ChoiceRow(title: String, detail: String, chosen: Boolean, onChoose: 
         Spacer(Modifier.size(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = DotColors.Text, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-            Text(detail, color = DotColors.Muted, fontSize = 14.sp)
+            if (detail.isNotBlank()) Text(detail, color = DotColors.Muted, fontSize = 14.sp)
         }
     }
 }
 
 @Composable
-private fun SwitchRow(title: String, detail: String, on: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, detail: String, on: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Switch) { onChange(!on) }.padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -436,7 +345,7 @@ private fun SwitchRow(title: String, detail: String, on: Boolean, onChange: (Boo
 }
 
 @Composable
-private fun MenuRow(title: String, detail: String, onClick: () -> Unit) {
+internal fun MenuRow(title: String, detail: String, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp)) {
         Text(title, color = DotColors.Text, fontSize = 17.sp, fontWeight = FontWeight.Medium)
         Text(detail, color = DotColors.Muted, fontSize = 14.sp)

@@ -1,7 +1,7 @@
 package app.geeg.agent
 
 /**
- * Which apps' screens the free brain may read while it carries out a task in them (cfg, Dec 18:
+ * Which apps' screens the cloud brain may read while it carries out a task in them (cfg, Dec 18:
  * a choice he can change, public apps to start with). What is on a screen leaves the phone when
  * the brain reads it, so messages, mail, passwords, wallet and banking are never shown to it,
  * whatever the choice.

@@ -40,7 +40,7 @@ data class DotJob(
     /** Still to be done or decided. */
     val open: Boolean get() = state == State.WORKING || state == State.WAITING_FOR_YES
 
-    val title: String get() = Conductor.title(task)
+    val title: String get() = Conductor.title(task, Conductor.SHOWN_TITLE_CHARS)
 
     /** Done by the phone itself ([PhoneWork]), not by the laptop: its ids start with "p", the laptop's with "t" or "j". */
     val onPhone: Boolean get() = id.startsWith("p")
