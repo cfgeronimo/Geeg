@@ -79,6 +79,8 @@ The rows marked "review" were decided after an independent review of the whole b
 | Final review | (declined: the WebView2 debugging-port variable, manual clock changes, races among the 0.5 tools) — outside the security model or not Phase 2 code | — | a same-user program could drive the app's window, which it could do anyway. |
 | Final review | (declined: the 107 examples and lock files not read line by line; dependency flaws not checked) — accepted as not reviewed; listed under "Not run". | — | — |
 
+The owner confirmed the second row, the heavy-job lock, with a plain yes on 2026-12-18.
+
 ## Known defects left for later
 
 The review graded these as minor. None changes what Gate 2 shows. They were not fixed, so that

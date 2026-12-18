@@ -54,6 +54,22 @@ build from `main` installed over it would be a downgrade, and uninstalling it fi
     default is that the owner, or that thread, does the install, of the host app only.
 11. Until then Gate 3 is developed against an emulator or a simulator twin.
 
+## Amended at Gate 3 (2026-12-18)
+
+The owner said that another line of work is building the N30's app as Geegee, a separate package
+(`app.geegee`) beside the Geeg app, and that the bridge may work around it now or be built into
+it afterwards. The second is taken:
+
+- `:mobile:devicebridge` is built now as a plain Kotlin library for the JVM, with no Android
+  code: the protocol, the pairing values, the client and its outbox. It is tested on the JVM,
+  and end to end against the laptop's listener on the loopback address. A plain library can be
+  used by Geegee, whose build is on the 0.5 line, and by a host app alike.
+- The Android parts are built afterwards, into Geegee, when that app has settled: the identity
+  key in the Android Keystore, the screens, and the foreground service. The host app of points 4
+  to 6 is kept only as a fallback for trying the bridge on a phone.
+- Until then Phase 2 does not touch the N30 or the Geegee work tree, and the checks that need the
+  real phone (pairing by hand, the foreground service on Android 14) stay open in the gate report.
+
 ## Consequences
 
 - Two Geeg icons will sit on the N30 for a while: the 0.5 app and the bridge.

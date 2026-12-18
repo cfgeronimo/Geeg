@@ -193,9 +193,8 @@ full list of seventeen is in ADR 0013; the main ones:
 
 ## Open points for the owner
 
-0. The heavy-job lock. The owner said "Execute" and to go on while avoiding crashes, and this
-   work took that as leave to write `C:\Geeg\heavy.lock`. The reviewer points out that it is not
-   a yes in so many words. Please confirm it, or say no and no further build runs.
+0. The heavy-job lock: settled. The owner said yes to it in so many words on 2026-12-18, after
+   this report was first written.
 1. The log keeps every heartbeat. With eight phones that is about 70,000 rows a day. Gate 7 needs
    a rule for how long they are kept.
 2. A release build shows "No paired device can run this task" for every task until Gate 3. If the
