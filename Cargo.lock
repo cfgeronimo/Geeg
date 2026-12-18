@@ -1708,24 +1708,22 @@ name = "geeg-transport"
 version = "0.1.0"
 dependencies = [
  "axum",
- "base64 0.23.1",
  "futures-util",
  "geeg-core",
  "geeg-device-registry",
  "geeg-orchestrator",
  "geeg-protocol",
  "geeg-secrets",
- "getrandom 0.4.4",
+ "hyper",
  "hyper-util",
  "p256",
  "rcgen",
  "rustls",
- "serde",
  "serde_json",
- "sha2 0.11.3",
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
+ "tower-service",
  "uuid",
 ]
 

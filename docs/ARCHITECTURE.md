@@ -325,8 +325,13 @@ provider has a daily cap, 1.00 USD by default. Going past either needs an approv
 - One listener serves everything a device needs: HTTPS and WebSocket on one port, 47611 by
   default, TLS 1.3 only. It stays on the loopback address until the owner first opens pairing
   (ADR 0008).
-- The laptop's certificate is self-signed. A device trusts only the fingerprint it learned at
-  pairing.
+- The laptop's certificate is self-signed, with a P-256 key, and made once on the first start.
+  A device trusts only the fingerprint it learned at pairing. The certificate is the file
+  `geeg-harness.cert` in the data folder, and its key, wrapped by DPAPI, is
+  `geeg-harness.tlskey`. A certificate whose key cannot be read is never replaced by itself: a
+  new one would unpair every phone, so the app reports it and the owner decides.
+- The listener is built without TLS 1.2. A phone opens its WebSocket at `/v1/session`; no other
+  path is served yet.
 - A device finds the laptop by trying, in order: the last address that worked, mDNS, a UDP probe,
   an address typed by hand, and a mesh address if the owner set one. A relay is behind a flag, and
   only its interface is built.
