@@ -32,6 +32,13 @@ object DotPrompt {
         "and say plainly what you could not check. " +
         STANDING
 
+    /**
+     * Added under a job the phone does itself (no laptop): without it the phone's model answered
+     * "research ..." with "I'll look into it" and never gave the answer (N30, Dec 18).
+     */
+    const val DO_NOW = "(Do this yourself right now and give the result itself in this reply. " +
+        "Do not say you will look into it, get started or come back later.)"
+
     /** The rules for a voice call with the conductor on. */
     fun call(laptop: Boolean): String = CALL_RULES + "\n" + if (laptop) WITH_LAPTOP else ALONE
 

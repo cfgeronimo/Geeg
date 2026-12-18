@@ -40,8 +40,18 @@ sealed interface Turn {
     /** Geegee's whole reply; no model is asked. */
     data class Said(val text: String) : Turn
 
-    /** Said first; then the model answers the turn. */
-    data class Lead(val text: String) : Turn
+    /**
+     * Said first; then the model answers the turn. With [doNow] the model gets that job with the
+     * order to do it in this reply (see [Own]) instead of cfg's words as he said them.
+     */
+    data class Lead(val text: String, val doNow: String? = null) : Turn
+
+    /**
+     * A job the phone does itself, now, because there is no laptop to hand it to: the model gets
+     * [task] with the order to give the result in this reply ([DotPrompt.DO_NOW]). Left to itself
+     * the phone's model answered such a request with "I'll look into it" and nothing else.
+     */
+    data class Own(val task: String) : Turn
 
     /** Nothing for the conductor: the tools and the model carry on. */
     data object Pass : Turn

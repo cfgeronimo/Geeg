@@ -533,9 +533,12 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         fun own(text: String) = app.geeg.router.RouteResult.Answered(text, Provider.ON_PHONE, "Geegee (on phone)", emptyList())
         return when (val turn = runCatching { dotTurn(conversation, onScreen = true) }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else app.geeg.dot.Turn.Pass }) {
             is app.geeg.dot.Turn.Said -> own(turn.text)
+            // No laptop to hand it to: the phone's model gets the job with the order to do it now.
+            is app.geeg.dot.Turn.Own -> chatSend(app.geeg.dot.DotCallBrain.doNow(conversation, turn.task), pick, memoryAsked = true)
             is app.geeg.dot.Turn.Lead -> {
                 kotlin.coroutines.coroutineContext[app.geeg.providers.AnswerStream]?.onText(turn.text + "\n\n")
-                when (val result = chatSend(conversation, pick, memoryAsked = true)) {
+                val asked = turn.doNow?.let { app.geeg.dot.DotCallBrain.doNow(conversation, it) } ?: conversation
+                when (val result = chatSend(asked, pick, memoryAsked = true)) {
                     is app.geeg.router.RouteResult.Answered -> result.copy(text = turn.text + "\n\n" + result.text)
                     else -> own(turn.text)
                 }

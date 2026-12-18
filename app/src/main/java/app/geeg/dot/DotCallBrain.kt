@@ -28,9 +28,19 @@ class DotCallBrain(
             is Turn.Lead -> {
                 val lead = turn.text.trimEnd() + " "
                 onText(lead)
-                lead + inner.reply(history, onText)
+                lead + inner.reply(turn.doNow?.let { doNow(history, it) } ?: history, onText)
             }
+            is Turn.Own -> inner.reply(doNow(history, turn.task), onText)
             Turn.Pass -> inner.reply(history, onText)
+        }
+    }
+
+    companion object {
+        /** [history] with cfg's last line replaced by [task] and the order to do it in this reply. */
+        fun doNow(history: List<ChatMessage>, task: String): List<ChatMessage> {
+            val last = history.indexOfLast { it.role == ChatMessage.Role.USER }
+            val order = ChatMessage(ChatMessage.Role.USER, task + "\n" + DotPrompt.DO_NOW)
+            return if (last < 0) history + order else history.take(last) + order + history.drop(last + 1)
         }
     }
 

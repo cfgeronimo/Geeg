@@ -307,7 +307,7 @@ fun DotScreen(
         if (rows.isNotEmpty()) listState.scrollToItem(rows.lastIndex, Int.MAX_VALUE / 2)
     }
     val avatarSize by animateDpAsState(if (inCall) 104.dp else 76.dp, tween(260), label = "avatar")
-    val headerHeight = avatarSize + 96.dp
+    val headerHeight = avatarSize + 104.dp
 
     Box(Modifier.fillMaxSize().background(DotColors.Background)) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).imePadding()) {
@@ -365,14 +365,15 @@ private fun Header(
         Modifier
             .fillMaxWidth()
             .background(
+                // Solid behind the face, the name and the status line; the thread only fades in below them.
                 Brush.verticalGradient(
                     0f to DotColors.Background,
-                    0.62f to DotColors.Background.copy(alpha = 0.94f),
+                    0.8f to DotColors.Background.copy(alpha = 0.97f),
                     1f to Color.Transparent,
                 ),
             )
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 34.dp),
     ) {
         RoundButton("Menu", onMenu, Modifier.align(Alignment.TopStart)) { MenuGlyph() }
         RoundButton(

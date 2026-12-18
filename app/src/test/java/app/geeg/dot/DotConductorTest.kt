@@ -296,10 +296,11 @@ class DotConductorTest {
         // Standalone: no laptop is linked. Work is not handed off and nothing is said about a laptop.
         val c = conductor(backgroundScope)
         linked = false
-        assertEquals(Turn.Pass, c.delegate("research the best e-bikes under 2000 dollars"))
+        // The phone does it itself, now: the model is told to give the result in this reply.
+        assertEquals(Turn.Own("research the best e-bikes under 2000 dollars"), c.delegate("research the best e-bikes under 2000 dollars"))
 
         val named = c.delegate("have the laptop research the best e-bikes under 2000 dollars")
-        assertTrue(named.toString(), named is Turn.Lead && "laptop isn't linked" in named.text)
+        assertTrue(named.toString(), named is Turn.Lead && "laptop isn't linked" in named.text && named.doNow == "research the best e-bikes under 2000 dollars")
 
         val redo = c.command("do that on the laptop", previous = "explain how tides work")
         assertTrue(redo.toString(), redo is Turn.Said && "laptop isn't linked" in redo.text)
@@ -313,7 +314,7 @@ class DotConductorTest {
         val c = conductor(backgroundScope)
         postReplies += null as Pair<Int, String>?
         val silent = c.delegate("research the best e-bikes under 2000 dollars")
-        assertTrue(silent.toString(), silent is Turn.Lead && "laptop" in silent.text)
+        assertTrue(silent.toString(), silent is Turn.Lead && "laptop" in silent.text && silent.doNow == "research the best e-bikes under 2000 dollars")
         assertTrue(store.jobs.value.isEmpty())
     }
 

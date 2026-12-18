@@ -85,12 +85,13 @@ class DotConductor(
     /** [named]: cfg said "the laptop" himself, so he hears it when there is none. */
     private suspend fun start(task: String, named: Boolean): Turn {
         // On its own Geegee simply answers: no laptop is mentioned unless cfg asked for it.
-        if (!linked()) return if (named) Turn.Lead("The laptop isn't linked yet, so I'll take this one myself.") else Turn.Pass
+        if (!linked()) return if (named) Turn.Lead("The laptop isn't linked yet, so I'll take this one myself.", doNow = task) else Turn.Own(task)
         val view = when (val started = laptop.start(task)) {
             is LaptopJobs.Started.Failed ->
                 return Turn.Lead(
                     if (started.unreachable) "I can't reach the laptop right now, so here's my own quick take."
                     else "${started.why} I didn't hand that to the laptop, so here's my own quick take.",
+                    doNow = task,
                 )
             is LaptopJobs.Started.Ok -> started.view
         }
@@ -182,7 +183,7 @@ class DotConductor(
         laptop.cancel(job.id)
         store.update(job.id) { it.copy(state = DotJob.State.CANCELLED, updatedAt = now(), told = true) }
         learned.corrected(job.task, toLaptop = false)
-        return Turn.Lead("Okay, I took that back from the laptop.")
+        return Turn.Lead("Okay, I took that back from the laptop.", doNow = job.task)
     }
 
     /** cfg's verdict on a result: kept with the job and sent to the laptop, which learns from it. */

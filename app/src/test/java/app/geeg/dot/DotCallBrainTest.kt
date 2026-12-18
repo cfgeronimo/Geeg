@@ -48,6 +48,32 @@ class DotCallBrainTest {
     }
 
     @Test
+    fun aJobThePhoneDoesItselfReachesTheModelWithTheOrderToDoItNow() = runTest {
+        // On the N30 (Dec 18) the phone's model answered "research ..." with "I'll look into it" and nothing else.
+        var asked: List<ChatMessage>? = null
+        val model = CallBrain { history, _ -> asked = history; "Heat pumps are efficient." }
+        val earlier = listOf(ChatMessage(ChatMessage.Role.USER, "hi"), ChatMessage(ChatMessage.Role.ASSISTANT, "Hey."))
+        val turn = earlier + ChatMessage(ChatMessage.Role.USER, "can you research heat pumps for me")
+
+        DotCallBrain(model) { Turn.Own("research heat pumps for me") }.reply(turn) {}
+
+        assertEquals(earlier, asked!!.dropLast(1))
+        assertEquals(ChatMessage(ChatMessage.Role.USER, "research heat pumps for me\n" + DotPrompt.DO_NOW), asked!!.last())
+    }
+
+    @Test
+    fun aLeadCanAlsoHandTheJobToTheModelToDoNow() = runTest {
+        var asked: List<ChatMessage>? = null
+        val model = CallBrain { history, onText -> asked = history; onText("Sure."); "Sure." }
+        val pieces = mutableListOf<String>()
+        val whole = DotCallBrain(model) { Turn.Lead("The laptop isn't linked yet, so I'll take this one myself.", doNow = "compare two phones") }
+            .reply(history) { pieces += it }
+
+        assertEquals("The laptop isn't linked yet, so I'll take this one myself. Sure.", whole)
+        assertEquals("compare two phones\n" + DotPrompt.DO_NOW, asked!!.last().text)
+    }
+
+    @Test
     fun aTurnTheConductorPassesGoesToTheModelUntouched() = runTest {
         val (whole, pieces) = turn(Turn.Pass)
         assertEquals("Here's my take.", whole)
