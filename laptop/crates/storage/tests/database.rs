@@ -557,3 +557,77 @@ fn no_error_repeats_the_key() {
         );
     }
 }
+
+#[test]
+fn an_attempt_is_claimed_and_ended_once() {
+    let mut db = Database::open(&temp_dir().join("geeg.db"), &KEY, NOW).unwrap();
+    db.write(|w| {
+        w.put_task(&task("t1", "k1", "first"))?;
+        w.start_attempt("t1", 1, "d1", "l1", NOW)?;
+        w.claim_attempt("t1", 1, NOW + 10)?;
+        w.claim_attempt("t1", 1, NOW + 99)?;
+        w.end_attempt(
+            "t1",
+            1,
+            NOW + 500,
+            "failed",
+            Some("internal"),
+            Some("It failed."),
+            Some(r#"{"summary":""}"#),
+        )?;
+        w.end_attempt("t1", 1, NOW + 999, "lease_expired", None, None, None)
+    })
+    .unwrap();
+    let attempt = &db.attempts("t1").unwrap()[0];
+    assert_eq!(attempt.offered_at, Some(NOW));
+    assert_eq!(
+        attempt.claimed_at,
+        Some(NOW + 10),
+        "a repeated claim moved the time"
+    );
+    assert_eq!(
+        (attempt.ended_at, attempt.outcome.as_deref()),
+        (Some(NOW + 500), Some("failed")),
+        "an ended attempt was ended again"
+    );
+    assert_eq!(attempt.error_code.as_deref(), Some("internal"));
+    assert_eq!(attempt.result.as_deref(), Some(r#"{"summary":""}"#));
+}
+
+#[test]
+fn ending_an_attempt_that_was_never_started_changes_nothing() {
+    let mut db = Database::open(&temp_dir().join("geeg.db"), &KEY, NOW).unwrap();
+    db.write(|w| {
+        w.put_task(&task("t1", "k1", "first"))?;
+        w.end_attempt("t1", 3, NOW, "failed", None, None, None)
+    })
+    .unwrap();
+    assert!(db.attempts("t1").unwrap().is_empty());
+}
+
+#[test]
+fn events_can_be_read_without_one_kind_and_the_limit_counts_what_is_returned() {
+    let mut db = Database::open(&temp_dir().join("geeg.db"), &KEY, NOW).unwrap();
+    db.write(|w| {
+        for i in 0..10 {
+            w.append_event(NOW, "in", None, "{}")?;
+            w.append_event(
+                NOW,
+                if i % 2 == 0 { "task" } else { "out" },
+                Some("t1"),
+                "{}",
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let first = db.events_after_without(0, "in", 4).unwrap();
+    assert_eq!(
+        first.len(),
+        4,
+        "the limit was spent on rows that were left out"
+    );
+    assert!(first.iter().all(|e| e.kind != "in"));
+    let rest = db.events_after_without(first[3].seq, "in", 100).unwrap();
+    assert_eq!(rest.len(), 6);
+}

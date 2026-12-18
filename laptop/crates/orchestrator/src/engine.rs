@@ -627,8 +627,10 @@ impl Orchestrator {
                 lease.expires_at = now + length + grace;
             }
         }
+        // What was known about connections is gone with the old process.
         for device in self.devices.values_mut() {
             device.online = false;
+            device.last_heartbeat_at = 0;
         }
     }
 

@@ -1,0 +1,19 @@
+[package]
+name = "geeg-core"
+description = "The core's main loop: it feeds events to the orchestrator and stores each one before acting on it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+geeg-protocol = { path = "../protocol" }
+geeg-orchestrator = { path = "../orchestrator" }
+geeg-storage = { path = "../storage" }
+geeg-secrets = { path = "../secrets" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+
+[lints]
+workspace = true

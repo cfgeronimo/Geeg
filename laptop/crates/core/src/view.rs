@@ -1,0 +1,163 @@
+//! What the core shows and accepts: the types that cross to the screen, and its errors.
+
+use std::fmt;
+
+use geeg_orchestrator::Task;
+use geeg_protocol::types::{
+    DeviceId, ErrorCode, Millis, ProtocolError, Sensitivity, State, TaskId, TaskKind,
+};
+use geeg_secrets::SecretsError;
+use geeg_storage::StorageError;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// A task the owner asks for from the laptop.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewTask {
+    /// What is wanted, in words.
+    pub goal: String,
+    /// Made by the screen, once for each thing the owner asked. Sending it again creates nothing.
+    pub idempotency_key: String,
+    /// Higher runs first. Zero when left out.
+    #[serde(default)]
+    pub priority: Option<i32>,
+    /// False when a repeat would do harm. True when left out.
+    #[serde(default)]
+    pub idempotent: Option<bool>,
+    /// Seconds the task may take from now.
+    #[serde(default)]
+    pub deadline_s: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErrorView {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+/// One task as the screen shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskView {
+    pub id: TaskId,
+    pub goal: String,
+    pub state: State,
+    pub priority: i32,
+    pub kind: TaskKind,
+    pub task_class: String,
+    pub sensitivity: Sensitivity,
+    pub idempotent: bool,
+    /// How many times the task was offered to a device.
+    pub attempt: u32,
+    /// How many tries started.
+    pub tries: u32,
+    /// The device that holds the task now.
+    pub device_id: Option<DeviceId>,
+    /// The last error, if the task or its last try failed.
+    pub error: Option<ErrorView>,
+    /// The summary of the result that settled the task.
+    pub summary: Option<String>,
+    /// For a blocked task: a result has come in that the owner can accept.
+    pub has_late_result: bool,
+    /// The task waits until this time before its next try.
+    pub retry_at: Option<Millis>,
+    pub depends_on: Vec<TaskId>,
+    pub parent_task_id: Option<TaskId>,
+    pub deadline_at: Option<Millis>,
+    pub created_at: Millis,
+    pub updated_at: Millis,
+}
+
+impl TaskView {
+    pub fn of(task: &Task) -> TaskView {
+        let envelope = &task.envelope;
+        TaskView {
+            id: envelope.task_id,
+            goal: envelope.goal.clone(),
+            state: task.state,
+            priority: envelope.priority,
+            kind: envelope.kind,
+            task_class: envelope.task_class.clone(),
+            sensitivity: envelope.sensitivity,
+            idempotent: envelope.idempotent,
+            attempt: task.attempt,
+            tries: task.tries,
+            device_id: task.lease.as_ref().map(|lease| lease.device_id.clone()),
+            error: task.error.as_ref().map(|error| ErrorView {
+                code: error.code,
+                message: error.message.clone(),
+            }),
+            summary: task
+                .result
+                .as_ref()
+                .map(|result| result.report.summary.clone()),
+            has_late_result: task.late_result.is_some(),
+            retry_at: (task.state == State::Queued && task.not_before > 0)
+                .then_some(task.not_before),
+            depends_on: envelope.depends_on.clone(),
+            parent_task_id: envelope.parent_task_id,
+            deadline_at: envelope
+                .deadline_s
+                .map(|seconds| envelope.created_at + seconds as Millis * 1_000),
+            created_at: envelope.created_at,
+            updated_at: task.updated_at,
+        }
+    }
+}
+
+/// One line of the session log, as the screen follows it. Raw inputs are not among them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LogEntry {
+    pub seq: i64,
+    pub at: Millis,
+    /// `task` for a state change, `out` for something the laptop sent or recorded.
+    pub kind: String,
+    pub task_id: Option<TaskId>,
+    pub body: Value,
+}
+
+/// What can go wrong in the core. Every message is safe to show.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CoreError {
+    /// The request itself is wrong. Nothing was stored.
+    BadRequest(String),
+    /// The orchestrator refused the request. Nothing changed.
+    Refused(ProtocolError),
+    NotFound,
+    Storage(StorageError),
+    Secrets(SecretsError),
+    /// Something stored cannot be read back.
+    Corrupt(String),
+    /// A write failed earlier. The core does nothing more until it is started again.
+    Stopped(String),
+}
+
+impl fmt::Display for CoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CoreError::BadRequest(message) => f.write_str(message),
+            CoreError::Refused(error) => f.write_str(&error.message),
+            CoreError::NotFound => f.write_str("There is no such task."),
+            CoreError::Storage(error) => write!(f, "The database failed: {error}."),
+            CoreError::Secrets(error) => write!(f, "The secret store failed: {error}."),
+            CoreError::Corrupt(what) => write!(f, "Stored data cannot be read: {what}."),
+            CoreError::Stopped(why) => write!(
+                f,
+                "Geeg Harness stopped taking work after an error and must be started again. {why}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for CoreError {}
+
+impl From<StorageError> for CoreError {
+    fn from(error: StorageError) -> CoreError {
+        CoreError::Storage(error)
+    }
+}
+
+impl From<SecretsError> for CoreError {
+    fn from(error: SecretsError) -> CoreError {
+        CoreError::Secrets(error)
+    }
+}

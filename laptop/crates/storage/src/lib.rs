@@ -420,6 +420,33 @@ impl Database {
         rows.collect::<Result<_, _>>().map_err(sqlite(what))
     }
 
+    /// As [`Database::events_after`], leaving out one kind of event. The limit counts the events
+    /// returned.
+    pub fn events_after_without(
+        &self,
+        seq: i64,
+        kind: &str,
+        limit: u32,
+    ) -> Result<Vec<EventRow>, StorageError> {
+        let what = "read the session log";
+        let mut statement = self
+            .conn
+            .prepare("SELECT seq, at, kind, task_id, body FROM events WHERE seq > ?1 AND kind <> ?2 ORDER BY seq LIMIT ?3")
+            .map_err(sqlite(what))?;
+        let rows = statement
+            .query_map(params![seq, kind, limit], |row| {
+                Ok(EventRow {
+                    seq: row.get(0)?,
+                    at: row.get(1)?,
+                    kind: row.get(2)?,
+                    task_id: row.get(3)?,
+                    body: row.get(4)?,
+                })
+            })
+            .map_err(sqlite(what))?;
+        rows.collect::<Result<_, _>>().map_err(sqlite(what))
+    }
+
     /// The number of the newest event, or 0 when there is none.
     pub fn last_event_seq(&self) -> Result<i64, StorageError> {
         self.conn
@@ -541,6 +568,56 @@ impl Writer<'_> {
                 ],
             )
             .map_err(sqlite("store an attempt"))?;
+        Ok(())
+    }
+
+    /// Records that a task was offered to a device: the start of one try.
+    pub fn start_attempt(
+        &self,
+        task_id: &str,
+        attempt: u32,
+        device_id: &str,
+        lease_id: &str,
+        offered_at: i64,
+    ) -> Result<(), StorageError> {
+        self.conn
+            .execute(
+                "INSERT INTO attempts (task_id, attempt, device_id, lease_id, offered_at) VALUES (?1, ?2, ?3, ?4, ?5)                  ON CONFLICT (task_id, attempt) DO NOTHING",
+                params![task_id, attempt, device_id, lease_id, offered_at],
+            )
+            .map_err(sqlite("store an attempt"))?;
+        Ok(())
+    }
+
+    /// Records when the device claimed the offer. A repeat changes nothing.
+    pub fn claim_attempt(&self, task_id: &str, attempt: u32, at: i64) -> Result<(), StorageError> {
+        self.conn
+            .execute(
+                "UPDATE attempts SET claimed_at = ?3 WHERE task_id = ?1 AND attempt = ?2 AND claimed_at IS NULL",
+                params![task_id, attempt, at],
+            )
+            .map_err(sqlite("store a claim"))?;
+        Ok(())
+    }
+
+    /// Records how a try ended. A try ends once: a repeat changes nothing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn end_attempt(
+        &self,
+        task_id: &str,
+        attempt: u32,
+        at: i64,
+        outcome: &str,
+        error_code: Option<&str>,
+        error_message: Option<&str>,
+        result: Option<&str>,
+    ) -> Result<(), StorageError> {
+        self.conn
+            .execute(
+                "UPDATE attempts SET ended_at = ?3, outcome = ?4, error_code = ?5, error_message = ?6, result = ?7                  WHERE task_id = ?1 AND attempt = ?2 AND ended_at IS NULL",
+                params![task_id, attempt, at, outcome, error_code, error_message, result],
+            )
+            .map_err(sqlite("store the end of an attempt"))?;
         Ok(())
     }
 

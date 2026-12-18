@@ -265,3 +265,23 @@ fn after_a_restart_each_live_lease_gets_one_fresh_term() {
     sim.pass(32_000);
     assert_ne!(sim.state(1), State::Running, "one term, not more");
 }
+
+#[test]
+fn a_restart_forgets_every_connection() {
+    let mut sim = Sim::with(vec![worker(1), worker(2)]);
+    sim.now += 5_000;
+    sim.heartbeat(1);
+    sim.now += 60_000;
+    sim.send(Event::Restarted);
+    for device in sim.orch.devices() {
+        assert!(
+            !device.online,
+            "a device is online before it connected again"
+        );
+        assert_eq!(
+            device.last_heartbeat_at, 0,
+            "what was heard before the restart is not kept"
+        );
+    }
+    assert_eq!(sim.orch.next_wakeup(), None);
+}

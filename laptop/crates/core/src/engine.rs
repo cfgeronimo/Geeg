@@ -1,0 +1,540 @@
+//! The loop itself: one event at a time, stored before anything is done about it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use geeg_orchestrator::{
+    Cause, Config, Decision, Disposition, Effect, Event, Orchestrator, Outcome, ResultReport, Task,
+};
+use geeg_protocol::schema::{self, Schema};
+use geeg_protocol::types::{
+    Action, Envelope, Inputs, Millis, Origin, Requirement, Sensitivity, State, TaskId, TaskKind,
+};
+use geeg_secrets::{Protector, load_or_create_key};
+use geeg_storage::{Database, EventRow, TaskRow, Writer};
+use serde::Serialize;
+use uuid::Uuid;
+
+use crate::fake::FakeDevice;
+use crate::view::{CoreError, LogEntry, NewTask, TaskView};
+
+/// The kind of a log row that holds an event as it came in. These rows are what a replay reads.
+const INPUT: &str = "in";
+/// The kind of a log row that holds a task's change of state.
+const TASK: &str = "task";
+/// The kind of a log row that holds something the laptop sent or recorded.
+const OUTPUT: &str = "out";
+
+/// Where the core keeps its files. All of them are in the app's own data folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Paths {
+    pub database: PathBuf,
+    /// The database key, wrapped by DPAPI, beside the database.
+    pub key_file: PathBuf,
+}
+
+impl Paths {
+    pub fn in_dir(dir: &Path) -> Paths {
+        Paths {
+            database: dir.join("geeg-harness.db"),
+            key_file: dir.join("geeg-harness.key"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// Start the built-in fake device. For debug builds only.
+    pub fake_device: bool,
+    pub config: Config,
+}
+
+/// The answer to a request to create a task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Created {
+    pub task: TaskView,
+    /// True when the same request was made before: this is the task from then.
+    pub duplicate: bool,
+}
+
+pub struct Engine {
+    db: Database,
+    orchestrator: Orchestrator,
+    config: Config,
+    fake: Option<FakeDevice>,
+    /// What was last written for each task, and whether that was a final state. A task is
+    /// written again only when it differs from this.
+    written: BTreeMap<TaskId, (String, bool)>,
+    /// Log entries made since they were last taken.
+    fresh: Vec<LogEntry>,
+    stopped: Option<String>,
+}
+
+fn name_of<T: Serialize>(value: &T) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(name)) => name,
+        _ => String::new(),
+    }
+}
+
+fn row_of(task: &Task, runtime: String) -> Result<TaskRow, CoreError> {
+    let envelope = &task.envelope;
+    Ok(TaskRow {
+        id: envelope.task_id.to_string(),
+        idempotency_key: envelope.idempotency_key.clone(),
+        origin: name_of(&envelope.origin),
+        origin_device_id: envelope.origin_device_id.as_ref().map(|id| id.to_string()),
+        parent_task_id: envelope.parent_task_id.map(|id| id.to_string()),
+        kind: name_of(&envelope.kind),
+        task_class: envelope.task_class.clone(),
+        sensitivity: name_of(&envelope.sensitivity),
+        goal: envelope.goal.clone(),
+        priority: envelope.priority,
+        state: task.state.as_str().to_string(),
+        attempt_count: task.attempt,
+        depends_on: envelope
+            .depends_on
+            .iter()
+            .map(|id| id.to_string())
+            .collect(),
+        envelope: serde_json::to_string(envelope)
+            .map_err(|_| CoreError::Corrupt("a task could not be written".to_string()))?,
+        runtime,
+        error_code: task
+            .error
+            .as_ref()
+            .map(|error| error.code.as_str().to_string()),
+        error_message: task.error.as_ref().map(|error| error.message.clone()),
+        created_at: envelope.created_at,
+        updated_at: task.updated_at,
+    })
+}
+
+/// The task an event is about, for the log's task column.
+fn task_of_event(event: &Event) -> Option<TaskId> {
+    match event {
+        Event::Submit { tasks } if tasks.len() == 1 => Some(tasks[0].task_id),
+        Event::Cancel { task_id }
+        | Event::Decide { task_id, .. }
+        | Event::Claim { task_id, .. }
+        | Event::Decline { task_id, .. }
+        | Event::ApprovalNeeded { task_id }
+        | Event::ApprovalResolved { task_id, .. } => Some(*task_id),
+        Event::Result { report, .. } => Some(report.task_id),
+        _ => None,
+    }
+}
+
+fn entry_of(row: EventRow) -> LogEntry {
+    LogEntry {
+        seq: row.seq,
+        at: row.at,
+        kind: row.kind,
+        task_id: row
+            .task_id
+            .and_then(|id| Uuid::parse_str(&id).ok())
+            .map(TaskId),
+        body: serde_json::from_str(&row.body).unwrap_or(serde_json::Value::Null),
+    }
+}
+
+impl Engine {
+    /// Opens the database, brings back every task, and tells the orchestrator that the laptop
+    /// started. On the very first start it makes the database and its key.
+    pub fn open(
+        paths: &Paths,
+        protector: &dyn Protector,
+        options: Options,
+        now: Millis,
+    ) -> Result<Engine, CoreError> {
+        let key = load_or_create_key(&paths.key_file, protector)?;
+        let db = Database::open(&paths.database, key.expose(), now)?;
+        drop(key);
+
+        let mut tasks = Vec::new();
+        let mut written = BTreeMap::new();
+        for row in db.tasks()? {
+            let task: Task = serde_json::from_str(&row.runtime)
+                .map_err(|_| CoreError::Corrupt(format!("task {}", row.id)))?;
+            written.insert(
+                task.envelope.task_id,
+                (row.runtime, task.state.is_terminal()),
+            );
+            tasks.push(task);
+        }
+        let fake = options
+            .fake_device
+            .then(|| FakeDevice::new(options.config.heartbeat_ms));
+        let known = fake.iter().map(|device| device.info().clone()).collect();
+        let orchestrator = Orchestrator::restore(options.config.clone(), tasks, known);
+        let mut engine = Engine {
+            db,
+            orchestrator,
+            config: options.config,
+            fake,
+            written,
+            fresh: Vec::new(),
+            stopped: None,
+        };
+
+        engine.apply(now, Event::Restarted)?;
+        if let Some(device) = engine.fake.as_ref().map(|fake| fake.info().clone()) {
+            engine.apply(now, Event::DeviceSeen { device })?;
+        }
+        Ok(engine)
+    }
+
+    /// Creates a task from the laptop. The same idempotency key again gives the same task.
+    pub fn create_task(&mut self, now: Millis, request: NewTask) -> Result<Created, CoreError> {
+        let goal = request.goal.trim().to_string();
+        if goal.is_empty() {
+            return Err(CoreError::BadRequest("A task needs a goal.".to_string()));
+        }
+        let envelope = Envelope {
+            task_id: TaskId(Uuid::new_v4()),
+            idempotency_key: request.idempotency_key,
+            origin: Origin::Laptop,
+            origin_device_id: None,
+            parent_task_id: None,
+            correlation_id: None,
+            depends_on: Vec::new(),
+            kind: TaskKind::Work,
+            task_class: "manual".to_string(),
+            sensitivity: Sensitivity::Work,
+            goal,
+            inputs: Some(Inputs {
+                action: Action::Probe,
+                args: None,
+                input_artifacts: Vec::new(),
+            }),
+            constraints: Vec::new(),
+            required_capabilities: vec![Requirement::named("shell")],
+            forbidden_capabilities: Vec::new(),
+            priority: request.priority.unwrap_or(0),
+            deadline_s: request.deadline_s,
+            created_at: now,
+            budget: None,
+            approval_policy: None,
+            artifact_policy: None,
+            lease: None,
+            retry: None,
+            idempotent: request.idempotent.unwrap_or(true),
+        };
+        let as_json = serde_json::to_value(&envelope)
+            .map_err(|_| CoreError::BadRequest("The task could not be read.".to_string()))?;
+        if let Err(invalid) = schema::validate(Schema::TaskEnvelope, &as_json) {
+            return Err(CoreError::BadRequest(format!(
+                "The task is not valid: it {invalid}."
+            )));
+        }
+        for effect in self.apply(
+            now,
+            Event::Submit {
+                tasks: vec![envelope],
+            },
+        )? {
+            match effect {
+                Effect::Accepted {
+                    task_id, duplicate, ..
+                } => {
+                    let task = self.orchestrator.task(task_id).ok_or(CoreError::NotFound)?;
+                    return Ok(Created {
+                        task: TaskView::of(task),
+                        duplicate,
+                    });
+                }
+                Effect::Refused { error } => return Err(CoreError::Refused(error)),
+                _ => {}
+            }
+        }
+        Err(CoreError::Corrupt(
+            "the submission was neither accepted nor refused".to_string(),
+        ))
+    }
+
+    pub fn cancel_task(&mut self, now: Millis, id: TaskId) -> Result<TaskView, CoreError> {
+        self.request(now, id, Event::Cancel { task_id: id })
+    }
+
+    /// The owner's decision for a blocked task.
+    pub fn decide(
+        &mut self,
+        now: Millis,
+        id: TaskId,
+        decision: Decision,
+    ) -> Result<TaskView, CoreError> {
+        self.request(
+            now,
+            id,
+            Event::Decide {
+                task_id: id,
+                decision,
+            },
+        )
+    }
+
+    fn request(&mut self, now: Millis, id: TaskId, event: Event) -> Result<TaskView, CoreError> {
+        if self.orchestrator.task(id).is_none() {
+            return Err(CoreError::NotFound);
+        }
+        let effects = self.apply(now, event)?;
+        if let Some(error) = effects.into_iter().find_map(|effect| match effect {
+            Effect::Refused { error } => Some(error),
+            _ => None,
+        }) {
+            return Err(CoreError::Refused(error));
+        }
+        self.orchestrator
+            .task(id)
+            .map(TaskView::of)
+            .ok_or(CoreError::NotFound)
+    }
+
+    /// Lets time pass: the orchestrator's timers, when one is due, and the fake device.
+    pub fn tick(&mut self, now: Millis) -> Result<(), CoreError> {
+        if self.orchestrator.next_wakeup().is_some_and(|at| at <= now) {
+            self.apply(now, Event::Tick)?;
+        }
+        if let Some(fake) = self.fake.as_mut() {
+            for event in fake.act(now, &self.orchestrator) {
+                self.apply(now, event)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Every task, oldest first.
+    pub fn tasks(&self) -> Vec<TaskView> {
+        let mut tasks: Vec<&Task> = self.orchestrator.tasks().collect();
+        tasks.sort_by_key(|task| task.seq);
+        tasks.into_iter().map(TaskView::of).collect()
+    }
+
+    pub fn task(&self, id: TaskId) -> Option<TaskView> {
+        self.orchestrator.task(id).map(TaskView::of)
+    }
+
+    /// The stored log entries with a number above `seq`, without the raw inputs.
+    pub fn entries_after(&self, seq: i64, limit: u32) -> Result<Vec<LogEntry>, CoreError> {
+        Ok(self
+            .db
+            .events_after_without(seq, INPUT, limit)?
+            .into_iter()
+            .map(entry_of)
+            .collect())
+    }
+
+    /// The log entries made since this was last called, in order.
+    pub fn take_new_entries(&mut self) -> Vec<LogEntry> {
+        std::mem::take(&mut self.fresh)
+    }
+
+    pub fn orchestrator(&self) -> &Orchestrator {
+        &self.orchestrator
+    }
+
+    pub fn database(&self) -> &Database {
+        &self.db
+    }
+
+    /// Builds an orchestrator from nothing but the stored inputs. It must come out equal to the
+    /// one in memory: that is the check that the log is complete.
+    pub fn replay(&self) -> Result<Orchestrator, CoreError> {
+        let mut replayed = Orchestrator::new(self.config.clone());
+        let mut after = 0;
+        loop {
+            let rows = self.db.events_after(after, 1_000)?;
+            let Some(last) = rows.last() else { break };
+            after = last.seq;
+            for row in rows.iter().filter(|row| row.kind == INPUT) {
+                let event: Event = serde_json::from_str(&row.body)
+                    .map_err(|_| CoreError::Corrupt(format!("log entry {}", row.seq)))?;
+                replayed.handle(row.at, event);
+            }
+        }
+        Ok(replayed)
+    }
+
+    /// Stores the event, lets the orchestrator answer it, and stores what the answer changed,
+    /// all as one write. Only then is anything sent to a device.
+    fn apply(&mut self, now: Millis, event: Event) -> Result<Vec<Effect>, CoreError> {
+        if let Some(why) = &self.stopped {
+            return Err(CoreError::Stopped(why.clone()));
+        }
+        let body = serde_json::to_string(&event)
+            .map_err(|_| CoreError::Corrupt("an event could not be written".to_string()))?;
+        let about = task_of_event(&event).map(|id| id.to_string());
+        let report = match &event {
+            Event::Result { report, .. } => Some(report.clone()),
+            _ => None,
+        };
+        let effects = self.orchestrator.handle(now, event);
+
+        // Which tasks differ from what is stored. A task in a final state never changes again.
+        let mut touched: BTreeSet<TaskId> = BTreeSet::new();
+        for effect in &effects {
+            if let Effect::StateChanged { task_id, .. } | Effect::Offer { task_id, .. } = effect {
+                touched.insert(*task_id);
+            }
+        }
+        let mut changed: Vec<(TaskId, TaskRow, bool)> = Vec::new();
+        for task in self.orchestrator.tasks() {
+            let id = task.envelope.task_id;
+            let stored = self.written.get(&id);
+            if stored.is_some_and(|(_, final_state)| *final_state) && !touched.contains(&id) {
+                continue;
+            }
+            let runtime = serde_json::to_string(task)
+                .map_err(|_| CoreError::Corrupt("a task could not be written".to_string()))?;
+            if stored.is_none_or(|(text, _)| *text != runtime) {
+                changed.push((id, row_of(task, runtime)?, task.state.is_terminal()));
+            }
+        }
+
+        let written = self.db.write(|w| {
+            w.append_event(now, INPUT, about.as_deref(), &body)?;
+            // Tasks first: an attempt row refers to its task.
+            for (_, row, _) in &changed {
+                w.put_task(row)?;
+            }
+            let mut entries = Vec::new();
+            for effect in &effects {
+                store_effect(w, now, effect, report.as_ref(), &mut entries)?;
+            }
+            Ok(entries)
+        });
+        let entries = match written {
+            Ok(entries) => entries,
+            Err(error) => {
+                // Memory is now ahead of the disk. Nothing more is done until a restart reads
+                // the disk again.
+                self.stopped = Some(format!("A write to the database failed: {error}."));
+                return Err(error.into());
+            }
+        };
+        for (id, row, final_state) in changed {
+            self.written.insert(id, (row.runtime, final_state));
+        }
+        self.fresh.extend(entries);
+        if let Some(fake) = self.fake.as_mut() {
+            for effect in &effects {
+                fake.receive(effect);
+            }
+        }
+        Ok(effects)
+    }
+}
+
+/// Writes what one effect means for the log and for the record of tries.
+fn store_effect(
+    w: &Writer<'_>,
+    now: Millis,
+    effect: &Effect,
+    report: Option<&ResultReport>,
+    entries: &mut Vec<LogEntry>,
+) -> Result<(), geeg_storage::StorageError> {
+    let mut log = |kind: &str, task_id: Option<TaskId>| -> Result<(), geeg_storage::StorageError> {
+        let body = serde_json::to_value(effect).unwrap_or(serde_json::Value::Null);
+        let seq = w.append_event(
+            now,
+            kind,
+            task_id.map(|id| id.to_string()).as_deref(),
+            &body.to_string(),
+        )?;
+        entries.push(LogEntry {
+            seq,
+            at: now,
+            kind: kind.to_string(),
+            task_id,
+            body,
+        });
+        Ok(())
+    };
+    match effect {
+        Effect::StateChanged {
+            task_id,
+            to,
+            attempt,
+            cause,
+            error,
+            ..
+        } => {
+            log(TASK, Some(*task_id))?;
+            let id = task_id.to_string();
+            if *to == State::Running && *cause == Cause::Claimed {
+                w.claim_attempt(&id, *attempt, now)?;
+            }
+            // A try that ends without a result ends here. One that ends with a result is
+            // closed when the result is recorded.
+            let ends_the_try = matches!(
+                cause,
+                Cause::Declined
+                    | Cause::OfferUnclaimed
+                    | Cause::LeaseExpired
+                    | Cause::Canceled
+                    | Cause::ParentEnded
+                    | Cause::DeadlinePassed
+                    | Cause::ApprovalDenied
+                    | Cause::ApprovalExpired
+            );
+            if ends_the_try && *attempt > 0 {
+                let code = error.as_ref().map(|e| e.code.as_str());
+                let message = error.as_ref().map(|e| e.message.as_str());
+                w.end_attempt(&id, *attempt, now, &name_of(cause), code, message, None)?;
+            }
+        }
+        Effect::Offer {
+            device_id,
+            task_id,
+            attempt,
+            lease_id,
+            ..
+        } => {
+            log(OUTPUT, Some(*task_id))?;
+            w.start_attempt(
+                &task_id.to_string(),
+                *attempt,
+                device_id.as_str(),
+                &lease_id.to_string(),
+                now,
+            )?;
+        }
+        Effect::ResultRecorded {
+            task_id,
+            attempt,
+            disposition,
+            ..
+        } => {
+            log(OUTPUT, Some(*task_id))?;
+            if matches!(
+                disposition,
+                Disposition::Settled | Disposition::AttemptFailed
+            ) && let Some(report) = report
+            {
+                let outcome = if report.outcome == Outcome::Succeeded {
+                    "succeeded"
+                } else {
+                    "failed"
+                };
+                let code = report.error.as_ref().map(|e| e.code.as_str());
+                let message = report.error.as_ref().map(|e| e.message.as_str());
+                let result = serde_json::to_string(report).ok();
+                w.end_attempt(
+                    &task_id.to_string(),
+                    *attempt,
+                    now,
+                    outcome,
+                    code,
+                    message,
+                    result.as_deref(),
+                )?;
+            }
+        }
+        Effect::CancelSent { task_id, .. } | Effect::ClaimRefused { task_id, .. } => {
+            log(OUTPUT, Some(*task_id))?
+        }
+        Effect::DeviceChanged { .. } => log(OUTPUT, None)?,
+        Effect::Accepted { .. } | Effect::Refused { .. } | Effect::HeartbeatAck { .. } => {}
+    }
+    Ok(())
+}
