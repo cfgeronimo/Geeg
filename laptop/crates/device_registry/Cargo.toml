@@ -16,5 +16,8 @@ getrandom = { workspace = true }
 p256 = { workspace = true }
 uuid = { workspace = true }
 
+[dev-dependencies]
+serde_json = { workspace = true }
+
 [lints]
 workspace = true

@@ -14,9 +14,8 @@ sha2 = { workspace = true }
 hmac = { workspace = true }
 # No default features: the validator must not be able to fetch a schema from the network or a file.
 jsonschema = { version = "=0.66.1", default-features = false }
+base64 = { workspace = true }
 
-[dev-dependencies]
-base64 = "0.23.1"
 
 [lints]
 workspace = true

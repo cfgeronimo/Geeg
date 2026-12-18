@@ -124,6 +124,22 @@ Every later connection:
 The session token is 32 random bytes. It authorises artifact requests (section 11) and stops
 working when the WebSocket closes. It is an auth header, so it is never logged.
 
+The bytes the phone signs, in this order:
+
+| Part | Bytes |
+|---|---|
+| The ASCII text `geeg-proof-v1` | 13 |
+| A zero byte | 1 |
+| The challenge | 32 |
+| The fingerprint of the laptop's certificate | 32 |
+| The `device_id`, as its ASCII text | 32 |
+| The version the laptop chose, as an unsigned big-endian number | 4 |
+
+Every part has a fixed length, so two different inputs never give the same bytes. The public
+key the laptop stored at pairing is accepted in one form only: DER SubjectPublicKeyInfo with the
+point uncompressed, 91 bytes. A fixed value, with a signature made by OpenSSL, is in
+`protocol/v1/examples/proof-vectors.json`.
+
 ## 5. Capability manifest
 
 A device describes itself in its manifest. It sends the manifest at pairing and at the start of
@@ -157,6 +173,12 @@ unpaired. It gets no tasks.
 
 A task names what it needs as a list of requirements, each a capability name with an optional
 minimum, such as free storage of 500 MB. It can also list capabilities a device must not have.
+
+The names the laptop takes from a manifest: `shell`, `termux`, `termux_api`, `shizuku`,
+`display`, and the kinds of network, `wifi`, `ethernet`, `cellular` and `mesh`, each present or
+not; and with a size, `cores`, `memory_mb` and `storage_total_mb`. A capability the device says
+it lacks is not listed at all. `storage_free_mb` comes from the heartbeat, and is used for
+routing from Gate 4. A bridge takes no offers, whatever its manifest says about tasks at once.
 
 ## 6. Heartbeat
 

@@ -1,8 +1,7 @@
 //! The Rust form of the protocol's shared values: ids, task states, errors and the task envelope
 //! (`docs/PROTOCOL.md`, sections 7 and 13). Each type writes JSON that its schema accepts.
 //!
-//! The message types for sessions, pairing and transport arrive with the code that sends them, at
-//! Gates 3 and 4.
+//! The message types for sessions, pairing, heartbeats and approvals are in `messages`.
 
 use std::fmt;
 
