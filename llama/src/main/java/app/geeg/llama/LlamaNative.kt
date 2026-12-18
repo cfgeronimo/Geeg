@@ -19,6 +19,8 @@ internal object LlamaNative {
     external fun chatGrammar(handle: Long, roles: Array<String>, texts: Array<String>, maxTokens: Int, grammar: String): ByteArray
 
     external fun lastTokens(handle: Long): IntArray
+    external fun saveStart(handle: Long, path: String): Int
+    external fun loadStart(handle: Long, path: String): Int
     external fun cancel(handle: Long)
     external fun free(handle: Long)
 }
@@ -96,6 +98,22 @@ class LlamaModel private constructor(private var handle: Long) : AutoCloseable {
     private fun recordTokens() {
         runCatching { LlamaNative.lastTokens(handle) }.getOrNull()?.takeIf { it.size == 3 }
             ?.let { PhoneTokens.record(PhoneTokens.Count(it[0], it[1], it[2])) }
+    }
+
+    /**
+     * Writes what was read of the last conversation's start to [path], for [loadStart] after the app
+     * starts again. Returns the tokens written, -1 when the file is still good enough, 0 when it could
+     * not be written. Like [chat], never while another call into this model runs.
+     */
+    fun saveStart(path: String): Int {
+        check(handle != 0L) { "model is closed" }
+        return LlamaNative.saveStart(handle, path)
+    }
+
+    /** Takes the start in [path] (see [saveStart]) as already read. Returns its tokens, 0 when there is none to use. */
+    fun loadStart(path: String): Int {
+        check(handle != 0L) { "model is closed" }
+        return LlamaNative.loadStart(handle, path)
     }
 
     fun cancel() {

@@ -717,7 +717,9 @@ applies once cfg switches Laptop hand-off on in Geegee's Settings.
     "cancel everything".
   - *Result:* "what did you find", "read me the result", "give me the rest", "let's hear it".
   - *Hand off, named:* "have the laptop …", "ask the laptop to …", "… on the laptop", "in the background, …".
-    Even a question goes when cfg names the laptop for it.
+    Even a question goes when cfg names the laptop for it. "My laptop" and "your computer" name it too ("have my
+    laptop …", "do that on my laptop"); "a laptop" never does, and neither does "… on my laptop" at the end of a
+    sentence ("the screen flickers on my laptop" is talk about a laptop).
   - *Hand off, by its verb:* a request that starts (after "can you", "please", "hey Geegee", "I need you to") with
     research, look into, dig into, investigate, put together, draft, write up, build, code, refactor, debug, analyse,
     compare, summarise, plan, design, outline, work on, figure out, come up with, brainstorm; or with make / write /
@@ -770,10 +772,13 @@ applies once cfg switches Laptop hand-off on in Geegee's Settings.
   - When the window starts anew, or a new call's system prompt ends in other notes, the saved reading is used as
     far as the two prompts begin the same way and the rest is dropped (`geeg_llama.cpp`, for every use of the
     phone's model). Before, such a start read everything again: 10 to 23 s.
-  Ten recorded questions in a row after these: the first words came 0.5 to 1.5 s after the question was heard, for
-  every turn but the first, also right after the window started anew (0.5 s). The first answer of a call still
-  waits for the model to load (13 s) and read its system prompt (about 25 s, while the greeting plays): about
-  40 s from opening the app.
+  - Geegee keeps what the model read of its system prompt in a file between starts of the app (`PhoneStart`,
+    11 MB in the app's cache, written in 30 ms): most of that prompt is the same every time, so after a restart
+    only its last part is read (196 of 880 tokens).
+  Recorded questions after these: the first words came 0.5 to 2 s after the question was heard, for every turn
+  but the first, also right after the window started anew (0.5 s). After opening the app the model was ready in
+  17.5 s (11.5 s to load, 6 s to read; it was 35 to 39 s), and a first question asked by then got its first words
+  after 2.8 s (it was 18 to 22 s).
   On its own, a job the phone does itself goes to the model with the order to answer in that reply
   (`DotPrompt.DO_NOW`): left alone it said "I'll look into it" and stopped. Geegee starts on the Piper voice (first
   sound after 0.3 to 1 s; Kokoro 3 to 12 s).

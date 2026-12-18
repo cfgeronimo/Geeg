@@ -67,6 +67,23 @@ class ConductorTest {
     }
 
     @Test
+    fun myLaptopAndYourComputerNameItAsWellAsTheLaptop() {
+        assertEquals(Intent.Delegate("research the best e-bikes", named = true), Conductor.intent("have my laptop research the best e-bikes"))
+        assertEquals(Intent.Delegate("draft a plan for the garden", named = true), Conductor.intent("Ask your computer to draft a plan for the garden."))
+        assertEquals(Intent.Redo, Conductor.intent("do that on my laptop"))
+        assertEquals(Intent.Redo, Conductor.intent("send it to your computer"))
+        assertEquals(Intent.Status, Conductor.intent("what's your computer working on"))
+    }
+
+    @Test
+    fun aLaptopIsAnyLaptopAndNeverNamesThisOne() {
+        assertEquals(Intent.Chat, Conductor.intent("get a laptop for my son"))
+        assertEquals(Intent.Chat, Conductor.intent("is it bad to eat on a laptop"))
+        // Nor does talking about cfg's own laptop make a job of it.
+        assertEquals(Intent.Chat, Conductor.intent("the screen flickers on my laptop"))
+    }
+
+    @Test
     fun aTaskVerbAtTheStartIsHandedOffAndPoliteWordsAreDropped() {
         assertEquals(Intent.Delegate("Research the best e-bikes under 2000 dollars"), Conductor.intent("Research the best e-bikes under 2000 dollars"))
         assertEquals(Intent.Delegate("look into why my Wi-Fi keeps dropping"), Conductor.intent("can you look into why my Wi-Fi keeps dropping?"))

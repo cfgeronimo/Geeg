@@ -72,7 +72,9 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     /** Fixed commands: the laptop app when linked, otherwise the old hub. */
     val commandRunner = app.geeg.commands.CommandRunner { command -> laptopCommands.named(command) ?: hubRunner.run(command) }
 
-    private val phoneEngine = LlamaEngine()
+    // Geegee keeps what the phone's model read of its system prompt between starts (PhoneStart): the
+    // first answer after opening the app waited about 25 s for that reading.
+    private val phoneEngine = LlamaEngine(startDir = if (Geegee.ON) File(appContext.cacheDir, "phone-model") else null)
     private val onPhoneClient by lazy {
         OnPhoneClient(phoneEngine, phoneModels, system = { withoutLaptop(mindLayer.system(it)) }, warmSystem = { withoutLaptop(mindLayer.system(it, takeDue = false)) })
     }

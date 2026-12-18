@@ -72,7 +72,8 @@ class PhoneCallBrain(
         app.geeg.local.PhoneWarm.stop()
         val file = modelFile() ?: return
         val start = System.nanoTime()
-        runCatching { engine.warmUp(file, listOf("system" to system(emptyList()).first(), "user" to "hi")) }
+        // Kept on the phone's storage where the engine can: the next start of the app reads less.
+        runCatching { engine.warmUpAndKeep(file, listOf("system" to system(emptyList()).first(), "user" to "hi")) }
             .onSuccess { CallLog.info("brain: warm after ${CallLog.since(start)} ms") }
             .onFailure { CallLog.problem("brain warm-up failed", it) }
     }

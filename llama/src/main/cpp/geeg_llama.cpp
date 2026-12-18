@@ -4,6 +4,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -30,6 +33,9 @@ struct Session {
         std::vector<uint8_t> state;
     };
     Snap snaps[2];
+    // The tokens of the chat's start that is in a file (saveStart, loadStart), to tell when the
+    // file is still good enough.
+    std::vector<llama_token> filed;
     // Token counts of the last answer (for the token reports, cfg Dec 16): the whole prompt, how
     // much of it came from a saved start, and how many tokens were written.
     std::atomic<int32_t> lastPrompt{0};
@@ -158,6 +164,24 @@ constexpr int32_t PREFIX_CHUNK = 128;
 
 // A common start shorter than this is not worth taking from the saved memory (about 1 s of reading).
 constexpr size_t MIN_REUSE = 48;
+
+// A start file: this line, the token count (int32), the size of the memory (uint64), its checksum
+// (uint64), the tokens, the memory.
+constexpr char START_MAGIC[8] = {'G', 'E', 'E', 'G', 'S', 'T', '1', '\n'};
+constexpr long START_HEADER = sizeof(START_MAGIC) + sizeof(int32_t) + 2 * sizeof(uint64_t);
+
+// Tells a file that was cut short or damaged from a whole one (FNV-1a over 8 bytes at a time).
+uint64_t checksum(const uint8_t * data, size_t size) {
+    uint64_t h = 1469598103934665603ULL;
+    size_t i = 0;
+    for (; i + 8 <= size; i += 8) {
+        uint64_t word;
+        memcpy(&word, data + i, 8);
+        h = (h ^ word) * 1099511628211ULL;
+    }
+    for (; i < size; ++i) h = (h ^ data[i]) * 1099511628211ULL;
+    return h;
+}
 
 // Length of the longest prefix of [text] that does not end inside a UTF-8 character.
 size_t completeUtf8(const std::string & text) {
@@ -396,6 +420,79 @@ Java_app_geeg_llama_LlamaNative_lastTokens(JNIEnv * env, jobject, jlong handle) 
     jintArray out = env->NewIntArray(3);
     env->SetIntArrayRegion(out, 0, 3, values);
     return out;
+}
+
+// Writes the chat's saved start (the memory after the beginning of the last conversation) to [path],
+// so that after the app starts again the model need not read its system prompt from the first token:
+// about 25 s on the N30. Returns the tokens written; -1 when the file already begins like this start
+// for four fifths of it (then reading the rest costs less than writing it all again); 0 when it
+// could not be written. Call it only while no answer is being written.
+extern "C" JNIEXPORT jint JNICALL
+Java_app_geeg_llama_LlamaNative_saveStart(JNIEnv * env, jobject, jlong handle, jstring path) {
+    auto * s = reinterpret_cast<Session *>(handle);
+    const Session::Snap & snap = s->snaps[0];
+    if (snap.tokens.empty() || snap.state.empty()) return 0;
+    size_t same = 0;
+    const size_t most = std::min(s->filed.size(), snap.tokens.size());
+    while (same < most && s->filed[same] == snap.tokens[same]) ++same;
+    if (same * 5 >= snap.tokens.size() * 4) return -1;
+
+    const std::string file = toStdString(env, path);
+    const std::string tmp = file + ".tmp";
+    FILE * out = fopen(tmp.c_str(), "wb");
+    if (out == nullptr) return 0;
+    const auto count = static_cast<int32_t>(snap.tokens.size());
+    const uint64_t size = snap.state.size();
+    const uint64_t sum = checksum(snap.state.data(), snap.state.size());
+    bool ok = fwrite(START_MAGIC, 1, sizeof(START_MAGIC), out) == sizeof(START_MAGIC) &&
+              fwrite(&count, sizeof(count), 1, out) == 1 && fwrite(&size, sizeof(size), 1, out) == 1 &&
+              fwrite(&sum, sizeof(sum), 1, out) == 1 &&
+              fwrite(snap.tokens.data(), sizeof(llama_token), snap.tokens.size(), out) == snap.tokens.size() &&
+              fwrite(snap.state.data(), 1, snap.state.size(), out) == snap.state.size();
+    ok = fclose(out) == 0 && ok;
+    // Under its own name only when it is whole.
+    if (!ok || rename(tmp.c_str(), file.c_str()) != 0) {
+        remove(tmp.c_str());
+        return 0;
+    }
+    s->filed = snap.tokens;
+    return count;
+}
+
+// Takes the start written by saveStart as the chat's saved start. Returns its tokens, or 0 when
+// there is no such file or it is not whole. The memory is only used as far as a prompt begins with
+// the same tokens, and only if the model accepts it (generate).
+extern "C" JNIEXPORT jint JNICALL
+Java_app_geeg_llama_LlamaNative_loadStart(JNIEnv * env, jobject, jlong handle, jstring path) {
+    auto * s = reinterpret_cast<Session *>(handle);
+    FILE * in = fopen(toStdString(env, path).c_str(), "rb");
+    if (in == nullptr) return 0;
+    char magic[sizeof(START_MAGIC)];
+    int32_t count = 0;
+    uint64_t size = 0;
+    uint64_t sum = 0;
+    Session::Snap snap;
+    bool ok = fseek(in, 0, SEEK_END) == 0;
+    const long total = ok ? ftell(in) : -1;
+    ok = ok && total > START_HEADER && fseek(in, 0, SEEK_SET) == 0 &&
+         fread(magic, 1, sizeof(magic), in) == sizeof(magic) && memcmp(magic, START_MAGIC, sizeof(magic)) == 0 &&
+         fread(&count, sizeof(count), 1, in) == 1 && fread(&size, sizeof(size), 1, in) == 1 &&
+         fread(&sum, sizeof(sum), 1, in) == 1 &&
+         count > 0 && count < static_cast<int32_t>(llama_n_ctx(s->ctx)) && size > 0 &&
+         // Exactly as long as its own first lines say: nothing is taken from a file that was cut short.
+         static_cast<uint64_t>(total) == START_HEADER + static_cast<uint64_t>(count) * sizeof(llama_token) + size;
+    if (ok) {
+        snap.tokens.resize(count);
+        snap.state.resize(size);
+        ok = fread(snap.tokens.data(), sizeof(llama_token), snap.tokens.size(), in) == snap.tokens.size() &&
+             fread(snap.state.data(), 1, snap.state.size(), in) == snap.state.size() &&
+             checksum(snap.state.data(), snap.state.size()) == sum;
+    }
+    fclose(in);
+    if (!ok) return 0;
+    s->filed = snap.tokens;
+    s->snaps[0] = std::move(snap);
+    return count;
 }
 
 extern "C" JNIEXPORT void JNICALL

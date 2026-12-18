@@ -36,6 +36,12 @@ fun interface LocalEngine {
      * begins the same way starts sooner. Does nothing where an engine cannot do that.
      */
     suspend fun warmUp(model: File, messages: List<Pair<String, String>>) = Unit
+
+    /**
+     * As [warmUp], and an engine that can keeps what it read on the phone's storage, so the next
+     * start of the app has less to read (see [PhoneStart]).
+     */
+    suspend fun warmUpAndKeep(model: File, messages: List<Pair<String, String>>) = warmUp(model, messages)
 }
 
 /**
@@ -46,6 +52,8 @@ class LlamaEngine(
     private val contextTokens: Int = CONTEXT_TOKENS,
     private val threads: Int = THREADS,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** Where what was read of a conversation's start is kept between starts of the app ([PhoneStart]); null = nowhere. */
+    private val startDir: File? = null,
 ) : LocalEngine {
     private val lock = Mutex()
     private var loaded: Pair<File, LlamaModel>? = null
@@ -67,6 +75,45 @@ class LlamaEngine(
 
     override suspend fun warmUp(model: File, messages: List<Pair<String, String>>) {
         withModel(model) { llama -> llama.chat(messages.map { it.first }, messages.map { it.second }, 0) }
+    }
+
+    override suspend fun warmUpAndKeep(model: File, messages: List<Pair<String, String>>) {
+        withModel(model) { llama ->
+            llama.chat(messages.map { it.first }, messages.map { it.second }, 0).also { keepStart(model, llama) }
+        }
+    }
+
+    /** Writes what [llama] just read to its start file, unless the file still fits; older files go. */
+    private fun keepStart(model: File, llama: LlamaModel) {
+        val dir = startDir ?: return
+        val kept = PhoneStart.file(dir, model, contextTokens)
+        val start = System.nanoTime()
+        val tokens = runCatching {
+            dir.mkdirs()
+            llama.saveStart(kept.absolutePath)
+        }.getOrDefault(0)
+        if (tokens > 0) PhoneStart.stale(dir, kept).forEach { it.delete() }
+        note(
+            when {
+                tokens > 0 -> "start kept: $tokens tokens, ${kept.length() / 1_000_000} MB, ${(System.nanoTime() - start) / 1_000_000} ms"
+                tokens < 0 -> "start kept: the file still fits"
+                else -> "start not kept"
+            },
+        )
+    }
+
+    /** After loading: what this model read of its system prompt before the app last stopped, if it was kept. */
+    private fun takeStart(model: File, llama: LlamaModel) {
+        val kept = PhoneStart.file(startDir ?: return, model, contextTokens)
+        if (!kept.isFile) return
+        val start = System.nanoTime()
+        val tokens = runCatching { llama.loadStart(kept.absolutePath) }.getOrDefault(0)
+        if (tokens <= 0) kept.delete()
+        note("start taken: $tokens tokens, ${kept.length() / 1_000_000} MB, ${(System.nanoTime() - start) / 1_000_000} ms")
+    }
+
+    private fun note(text: String) {
+        runCatching { android.util.Log.i("GeegCall", text) }
     }
 
     private suspend fun withModel(model: File, block: (LlamaModel) -> String): String =
@@ -100,6 +147,7 @@ class LlamaEngine(
         runCatching {
             android.util.Log.i("GeegCall", "model ${file.name} loaded in ${(System.nanoTime() - start) / 1_000_000} ms")
         }
+        takeStart(file, llama)
         loaded = file to llama
         return llama
     }

@@ -66,6 +66,9 @@ object Conductor {
     private fun rx(pattern: String) = Regex(pattern, RegexOption.IGNORE_CASE)
 
     private const val MACHINE = "(?:laptop|computer|pc|desktop|swarm)"
+
+    /** "the laptop", "my laptop", "your computer". Not "a laptop": that is any laptop, as in "get a laptop for my son". */
+    private const val THE = "(?:the|my|your)"
     private const val WORK =
         "(?:job|task|research|report|build|work|search|draft|plan|summary|comparison|analysis|code|app|script|write-?up|list|spreadsheet|document|doc)s?"
     private const val THAT = "(?:that|it|this)(?: one)?"
@@ -75,14 +78,15 @@ object Conductor {
     private val POLITE = rx("""^(?:(?:can|could|would|will) you (?:please |go ahead and |just )?|i (?:need|want|would like|'d like) you to |go ahead and |go |help me )""")
 
     private val REDO = listOf(
-        rx("""^(?:do|run|try|handle) $THAT (?:on|with) the $MACHINE$"""),
-        rx("""^(?:have|get|ask|tell|let) the $MACHINE(?: to)? (?:do|handle|take|try|run) $THAT$"""),
-        rx("""^(?:hand|pass) $THAT (?:off|over)(?: to the $MACHINE)?$"""),
-        rx("""^send $THAT to the $MACHINE$"""),
+        rx("""^(?:do|run|try|handle) $THAT (?:on|with) $THE $MACHINE$"""),
+        rx("""^(?:have|get|ask|tell|let) $THE $MACHINE(?: to)? (?:do|handle|take|try|run) $THAT$"""),
+        rx("""^(?:hand|pass) $THAT (?:off|over)(?: to $THE $MACHINE)?$"""),
+        rx("""^send $THAT to $THE $MACHINE$"""),
         rx("""^delegate $THAT$"""),
     )
 
-    private val TO_LAPTOP = rx("""^(?:have|get|ask|tell|let) the $MACHINE(?: to)? (.+)$""")
+    private val TO_LAPTOP = rx("""^(?:have|get|ask|tell|let) $THE $MACHINE(?: to)? (.+)$""")
+    // Only "the": "the screen flickers on my laptop" talks about a laptop, it is not work for this one.
     private val ON_LAPTOP = rx("""^(.+?),? (?:on|using) the $MACHINE$""")
     private val BACKGROUND_FIRST = rx("""^in the background,? (.+)$""")
     private val BACKGROUND_LAST = rx("""^(.+?),? in the background$""")
@@ -92,7 +96,7 @@ object Conductor {
 
     private val STATUS = listOf(
         rx("""^what(?:'s| is| are) you working on(?: (?:right )?now)?$"""),
-        rx("""^what(?:'s| is) the $MACHINE (?:working on|doing|up to)(?: (?:right )?now)?$"""),
+        rx("""^what(?:'s| is) $THE $MACHINE (?:working on|doing|up to)(?: (?:right )?now)?$"""),
         rx("""^(?:any|got any|is there any) (?:updates?|progress)(?: (?:on|about|with) .+)?$"""),
         rx("""^(?:what(?:'s| is) (?:the|your) )?status(?: update| report)?(?: (?:on|of) .+)?$"""),
         rx("""^what(?:'s| is) on your plate$"""),
@@ -120,7 +124,7 @@ object Conductor {
     private val EVERYTHING = rx("""\b(?:everything|all)\b""")
 
     private val RESULT = listOf(
-        rx("""^what did (?:you|it|the $MACHINE) (?:find|find out|come up with|get|say|learn|turn up)$"""),
+        rx("""^what did (?:you|it|$THE $MACHINE) (?:find|find out|come up with|get|say|learn|turn up)$"""),
         rx("""^(?:read|tell|give|show) (?:me )?(?:it|that|the (?:results?|report|answer|rest|whole thing|findings|full (?:version|answer|report)))(?: out)?(?: to me)?$"""),
         rx("""^what(?:'s| is| was) the (?:result|answer|verdict)$"""),
         rx("""^let'?s hear it$"""),
@@ -128,9 +132,9 @@ object Conductor {
 
     private val JUST_ANSWER = listOf(
         rx("""^(?:(?:no|nope|nah)[, ]+)?(?:just )?(?:answer|tell me)(?: it| that| me)?(?: yourself| now| here| directly)?$"""),
-        rx("""^(?:(?:no|nope|nah)[, ]+)?(?:don'?t|do not) (?:send|hand|give|pass) $THAT (?:to the $MACHINE|off|over)$"""),
+        rx("""^(?:(?:no|nope|nah)[, ]+)?(?:don'?t|do not) (?:send|hand|give|pass) $THAT (?:to $THE $MACHINE|off|over)$"""),
         rx("""^(?:(?:no|nope|nah)[, ]+)?(?:just )?you (?:do|answer|handle) (?:it|that)$"""),
-        rx("""^(?:(?:no|nope|nah)[, ]+)?(?:not|don'?t use) the $MACHINE$"""),
+        rx("""^(?:(?:no|nope|nah)[, ]+)?(?:not|don'?t use) $THE $MACHINE$"""),
     )
 
     private const val VERY = "(?:really |very |so |pretty |actually )?"
