@@ -56,12 +56,11 @@ if ($listed -match "package:$([regex]::Escape($pkg))\s+uid:(\d+)") { $uid = $Mat
 if (-not $uid) { Write-Output "Could not read $pkg's uid."; exit 1 }
 Step "$pkg is uid $uid"
 
-# One start so the app makes its own folders with the right owner; then it is stopped for the copies.
-Adb shell "am start -n $main" | Out-Null
-Start-Sleep -Seconds 4
-Adb shell "am force-stop $pkg" | Out-Null
-
 if (-not $SkipFiles) {
+    # One start so the app makes its own folders with the right owner; then it is stopped for the copies.
+    Adb shell "am start -n $main" | Out-Null
+    Start-Sleep -Seconds 4
+    Adb shell "am force-stop $pkg" | Out-Null
     Step "copying the speech files and the phone's model on the phone (about 4.3 GB, a minute or two)"
     $script = @'
 set -e

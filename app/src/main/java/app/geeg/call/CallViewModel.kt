@@ -123,6 +123,10 @@ class CallViewModel(
                         idle = { sessionRef?.state?.value?.let { it.phase == CallPhase.LISTENING && !it.paused } ?: false },
                         onClipEnd = { case -> recorder?.clipEnded(case, sessionRef?.state?.value?.lines?.size ?: 0) },
                         onDone = { recorder?.close(); viewModelScope.launch { end() } },
+                        // speech-android waits up to 1.5 s of silence before it calls a sentence finished, so the
+                        // call still looks idle that long after a question; the next one must not start in that gap
+                        // (N30, Dec 18: question 2 was fed while question 1 was still being answered).
+                        settleMillis = if (_state.value.soniqo) 4_000 else 1_500,
                     )
                 }
                 val ears = if (testMic != null) {

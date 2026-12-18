@@ -28,6 +28,14 @@ object Defaults {
     /** 1.00 USD a day for each provider. */
     const val DAILY_CAP_MICROS = Usd.MICROS_PER_DOLLAR
 
+    /**
+     * The phone model a fresh install starts on. Geeg keeps the one it has always started on. Geegee
+     * starts on [app.geeg.local.PhoneModel.DEFAULT] (the one measured fastest on the N30, and the
+     * file tools/geegee-install.ps1 copies), so it can answer the first time it is opened.
+     */
+    fun phoneModelId(geegee: Boolean = app.geeg.Geegee.ON): String =
+        if (geegee) app.geeg.local.PhoneModel.DEFAULT.id else "qwen3.5-4b-abliterated"
+
     fun of(provider: Provider): ProviderSettings = when (provider) {
         Provider.CLAUDE -> ProviderSettings(
             modelId = "claude-opus-5-5",
@@ -46,7 +54,7 @@ object Defaults {
         )
         // Local models cost nothing per token. The model id picks the file (see PhoneModel).
         Provider.ON_PHONE -> ProviderSettings(
-            modelId = "qwen3.5-4b-abliterated",
+            modelId = phoneModelId(),
             pricing = Pricing(inputMicrosPerMillion = 0, outputMicrosPerMillion = 0),
             dailyCapMicros = DAILY_CAP_MICROS,
         )

@@ -13,6 +13,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
 
@@ -25,7 +27,23 @@ class SherpaMouth(models: CallModels, wantKokoro: Boolean = false) : Mouth {
     private val tts: OfflineTts
     private val speakerId: Int
     private val track: AudioTrack
-    private val stopped = AtomicBoolean(false)
+
+    /**
+     * One utterance at a time in the native voice. A sentence being generated cannot be interrupted
+     * until its next piece of audio is ready (seconds, with Kokoro), and a second one started
+     * meanwhile crashed the app (N30, Dec 18: SIGSEGV when a new turn's first sentence was generated
+     * while the cancelled turn's was still being made). The next utterance waits here instead.
+     */
+    private val generating = Mutex()
+
+    /**
+     * The stop flag of every utterance that has been asked for and not finished. [stop] cuts these
+     * and never a later one: one shared flag was reset by the next [say], so a cut-off sentence that
+     * was still being generated came out after all.
+     */
+    private val live = java.util.concurrent.ConcurrentHashMap.newKeySet<AtomicBoolean>()
+
+    @Volatile private var released = false
 
     /** Frames written since the track was last flushed; the play head counts the same way. */
     @Volatile private var written = 0L
@@ -83,32 +101,41 @@ class SherpaMouth(models: CallModels, wantKokoro: Boolean = false) : Mouth {
     }
 
     override suspend fun say(text: String) {
-        stopped.set(false)
-        withContext(Dispatchers.Default) {
-            track.play()
-            val start = System.nanoTime()
-            var first = true
-            val onSamples = nativeSamplesCallback { samples ->
-                if (stopped.get()) {
-                    0
-                } else {
-                    if (first) {
-                        first = false
-                        CallLog.info("voice: first audio after ${CallLog.since(start)} ms for ${text.length} chars")
+        val cut = AtomicBoolean(false)
+        live += cut
+        try {
+            withContext(Dispatchers.Default) {
+                // Waiting here is cancellable: a turn cancelled while it waits never reaches the native voice.
+                generating.withLock {
+                    if (cut.get() || released) return@withLock
+                    track.play()
+                    val start = System.nanoTime()
+                    var first = true
+                    val onSamples = nativeSamplesCallback { samples ->
+                        if (cut.get() || released) {
+                            0
+                        } else {
+                            if (first) {
+                                first = false
+                                CallLog.info("voice: first audio after ${CallLog.since(start)} ms for ${text.length} chars")
+                            }
+                            track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
+                            written += samples.size
+                            1
+                        }
                     }
-                    track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
-                    written += samples.size
-                    1
+                    tts.generateWithCallback(text, sid = speakerId, speed = 1.05f, callback = onSamples)
+                    // Wait until the written audio has actually been played.
+                    while (coroutineContext.isActive && !cut.get() && (track.playbackHeadPosition.toLong() and 0xFFFFFFFFL) < written) delay(20)
                 }
             }
-            tts.generateWithCallback(text, sid = speakerId, speed = 1.05f, callback = onSamples)
-            // Wait until the written audio has actually been played.
-            while (coroutineContext.isActive && !stopped.get() && (track.playbackHeadPosition.toLong() and 0xFFFFFFFFL) < written) delay(20)
+        } finally {
+            live -= cut
         }
     }
 
     override fun stop() {
-        stopped.set(true)
+        live.forEach { it.set(true) }
         runCatching {
             track.pause()
             track.flush()
@@ -118,8 +145,17 @@ class SherpaMouth(models: CallModels, wantKokoro: Boolean = false) : Mouth {
 
     fun release() {
         stop()
-        track.release()
-        tts.release()
+        released = true
+        // A sentence still being generated is let finish first (it stops at its next piece of audio):
+        // freeing the voice under it crashes. Off the caller's thread, which is the screen's.
+        kotlin.concurrent.thread(name = "geeg-voice-release", isDaemon = true) {
+            kotlinx.coroutines.runBlocking {
+                generating.withLock {
+                    runCatching { track.release() }
+                    runCatching { tts.release() }
+                }
+            }
+        }
     }
 
     private companion object {

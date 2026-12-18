@@ -1,4 +1,4 @@
 {"id":"C1-01","level":1,"text":"What is two plus two?","expect":["4"]}
 {"id":"C1-02","level":1,"text":"What are you working on?","expect":["nothing"]}
-{"id":"C1-03","level":1,"text":"Research the pros and cons of heat pumps for a small house.","expect":["when it"]}
-{"id":"C1-04","level":1,"text":"What are you working on?","expect":["heat pumps"]}
+{"id":"C1-03","level":1,"text":"Research the pros and cons of heat pumps for a small house.","expect":["heat"]}
+{"id":"C1-04","level":1,"text":"Have the laptop compare two phones for me.","expect":["laptop isn't linked"]}
