@@ -45,6 +45,12 @@ fun interface CallBrain {
 
     /** Gets ready to answer (loads the model, reads the call prompt) while cfg starts talking. */
     suspend fun warmUp() = Unit
+
+    /**
+     * Reads the call so far ([history]) while nobody is talking, so the next answer starts sooner.
+     * It is stopped (cancelled) when cfg talks again. Does nothing unless a brain can do that.
+     */
+    suspend fun readAhead(history: List<ChatMessage>) = Unit
 }
 
 enum class CallPhase { LISTENING, THINKING, SPEAKING }
@@ -93,6 +99,9 @@ class CallSession(
 
     private var turn: Job? = null
 
+    /** The brain reading the call so far while nobody talks (see [readAhead]). */
+    @Volatile private var ahead: Job? = null
+
     fun start(): Job = scope.launch {
         greeting?.let { hello ->
             synchronized(answer) { answer.setLength(0); answer.append(hello) }
@@ -107,7 +116,7 @@ class CallSession(
                         lines = (it.lines + ChatMessage(ChatMessage.Role.ASSISTANT, hello)).takeLast(MAX_LINES),
                     )
                 }
-            }.also { hi -> hi.invokeOnCompletion { cause -> if (cause == null) sayNews() } }
+            }.also { hi -> hi.invokeOnCompletion { cause -> if (cause == null) free() } }
         }
         try {
             ears.hear().collect(::onHeard)
@@ -160,6 +169,7 @@ class CallSession(
         val s = _state.value
         if (s.paused || s.phase != CallPhase.LISTENING || turn?.isActive == true) return
         val (line, kept) = synchronized(news) { news.removeFirstOrNull() } ?: return
+        ahead?.cancel()
         // In the history before it is spoken: if cfg talks over it, his line still comes after it.
         remember(ChatMessage(ChatMessage.Role.ASSISTANT, kept))
         synchronized(answer) { answer.setLength(0); answer.append(line) } // so its echo never counts as cfg
@@ -169,7 +179,34 @@ class CallSession(
         turn = scope.launch {
             mouth.say(line)
             _state.update { it.copy(phase = CallPhase.LISTENING) }
-        }.also { said -> said.invokeOnCompletion { cause -> if (cause == null) sayNews() } }
+        }.also { said -> said.invokeOnCompletion { cause -> if (cause == null) free() } }
+    }
+
+    /** Geeg finished talking: news that waited is said; with none, the brain reads ahead. */
+    private fun free() {
+        sayNews()
+        readAhead()
+    }
+
+    /**
+     * While nobody talks the brain may read the call so far, so its next answer starts sooner
+     * (N30, Dec 18: 3 to 5 s of reading the last exchange before each answer). Stopped as soon as
+     * cfg talks, Geeg has news to say, or the call is paused.
+     */
+    private fun readAhead() {
+        val s = _state.value
+        if (s.paused || s.phase != CallPhase.LISTENING || turn?.isActive == true) return
+        ahead?.cancel()
+        ahead = scope.launch {
+            try {
+                brain.readAhead(history)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Only a head start is lost; the next turn reads what it needs itself.
+                CallLog.problem("reading ahead failed", e)
+            }
+        }
     }
 
     /** Asks the last thing cfg said again, after a turn failed. */
@@ -233,6 +270,7 @@ class CallSession(
     }
 
     private fun bargeIn() {
+        ahead?.cancel()
         turn?.cancel()
         turn = null
         mouth.stop()
@@ -240,6 +278,7 @@ class CallSession(
     }
 
     private fun startTurn(text: String, alreadyRemembered: Boolean = false) {
+        ahead?.cancel()
         if (!alreadyRemembered && GOODBYE.matches(text.trim().lowercase())) {
             remember(ChatMessage(ChatMessage.Role.USER, text))
             _state.update { it.copy(phase = CallPhase.SPEAKING, heard = text, said = BYE) }
@@ -334,7 +373,7 @@ class CallSession(
                 val said = synchronized(spoken) { spoken.toString().trim() }
                 if (said.isNotEmpty()) remember(ChatMessage(ChatMessage.Role.ASSISTANT, said))
             }
-        }.also { answered -> answered.invokeOnCompletion { cause -> if (cause == null) sayNews() } }
+        }.also { answered -> answered.invokeOnCompletion { cause -> if (cause == null) free() } }
     }
 
     /** cfg's line that is on screen and in the history but not yet in the shared conversation. */

@@ -12,6 +12,10 @@ import kotlinx.coroutines.CancellationException
  */
 class DotCallBrain(
     private val inner: CallBrain,
+    /** Which lines of the call the model gets (see [CallWindow]); all of them unless given. */
+    private val window: (List<ChatMessage>) -> List<ChatMessage> = { it },
+    /** True when the model may read the call ahead between turns ([readAhead]); off unless given. */
+    private val readsAhead: () -> Boolean = { false },
     private val before: suspend (List<ChatMessage>) -> Turn,
 ) : CallBrain {
 
@@ -28,10 +32,11 @@ class DotCallBrain(
             is Turn.Lead -> {
                 val lead = turn.text.trimEnd() + " "
                 onText(lead)
-                lead + inner.reply(turn.doNow?.let { doNow(history, it) } ?: history, onText)
+                val seen = window(history)
+                lead + inner.reply(turn.doNow?.let { doNow(seen, it) } ?: seen, onText)
             }
-            is Turn.Own -> inner.reply(doNow(history, turn.task), onText)
-            Turn.Pass -> inner.reply(history, onText)
+            is Turn.Own -> inner.reply(doNow(window(history), turn.task), onText)
+            Turn.Pass -> inner.reply(window(history), onText)
         }
     }
 
@@ -45,4 +50,15 @@ class DotCallBrain(
     }
 
     override suspend fun warmUp() = inner.warmUp()
+
+    /**
+     * Between turns the model reads the lines its next turn will get: this call and one more line of
+     * cfg's, not known yet. The window is asked with a stand-in for it, so a window that is full jumps
+     * now, while nobody waits, and the turn itself starts on the same line.
+     */
+    override suspend fun readAhead(history: List<ChatMessage>) {
+        if (!readsAhead()) return
+        val next = window(history + ChatMessage(ChatMessage.Role.USER, app.geeg.local.PhoneWarm.NEXT))
+        inner.readAhead(next.dropLast(1))
+    }
 }

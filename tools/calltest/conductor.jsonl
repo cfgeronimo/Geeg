@@ -2,3 +2,9 @@
 {"id":"C1-02","level":1,"text":"What are you working on?","expect":["nothing"]}
 {"id":"C1-03","level":1,"text":"Research the pros and cons of heat pumps for a small house.","expect":["heat"]}
 {"id":"C1-04","level":1,"text":"Have the laptop compare two phones for me.","expect":["laptop isn't linked"]}
+{"id":"C2-01","level":2,"text":"What color do you get when you mix blue and yellow?","expect":["green"]}
+{"id":"C2-02","level":2,"text":"What is the largest planet in our solar system?","expect":["jupiter"]}
+{"id":"C2-03","level":2,"text":"What could I cook tonight with rice and eggs?","expect":["rice"]}
+{"id":"C2-04","level":2,"text":"Give me a quick tip for sleeping better.","expect":["sleep"]}
+{"id":"C2-05","level":2,"text":"What was the name of that planet again?","expect":["jupiter"]}
+{"id":"C2-06","level":2,"text":"What is the opposite of hot?","expect":["cold"]}

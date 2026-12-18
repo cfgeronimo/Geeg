@@ -12,6 +12,7 @@ import app.geeg.keys.KeystoreCipher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.sync.withLock
 import app.geeg.keys.SecretCipher
 import app.geeg.providers.ChatGptClient
 import app.geeg.providers.ClaudeClient
@@ -485,8 +486,30 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
 
     private val phoneCallBrain = PhoneCallBrain(
         phoneEngine, phoneModels, settingsStore, router,
-        system = { withoutLaptop(mindLayer.system(it, if (conductorOn) app.geeg.dot.DotPrompt.call(laptopLinked) else app.geeg.call.CALL_RULES)) },
+        system = { history ->
+            if (!conductorOn) {
+                mindLayer.system(history, app.geeg.call.CALL_RULES)
+            } else {
+                // One fixed system message for the whole call, notes included: read once while the greeting
+                // plays, instead of a few hundred tokens of notes before every answer (see CallNotes).
+                // Under a lock: the warm-up and the first reading ahead may both ask, and two sets of
+                // notes would mean two different prompts.
+                callNotesLock.withLock {
+                    callNotes.current() ?: callNotes.keep(
+                        withoutLaptop(
+                            mindLayer.system(
+                                conversation.current.value.map { it.message }.takeLast(app.geeg.dot.CallWindow.MAX),
+                                app.geeg.dot.DotPrompt.call(laptopLinked),
+                                takeDue = false,
+                            ),
+                        ),
+                    )
+                }
+            }
+        },
         lookingFurther = { mindLayer.lookingFurther },
+        // With the conductor on the call's window keeps its start still and needs room to grow (CallWindow).
+        maxTurns = { if (conductorOn) app.geeg.dot.CallWindow.MAX else 10 },
         direct = { history ->
             // With the conductor on, memory and the tools were already asked in dotTurn.
             if (conductorOn) null
@@ -497,8 +520,23 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
         },
     )
 
+    private val callNotes = app.geeg.dot.CallNotes()
+    private val callNotesLock = kotlinx.coroutines.sync.Mutex()
+    @Volatile private var callWindow = app.geeg.dot.CallWindow()
+
+    /** A call is starting: with the conductor on, its prompt gets fresh notes and a window that starts anew. */
+    fun callBegins() {
+        callNotes.newCall()
+        callWindow = app.geeg.dot.CallWindow()
+    }
+
     /** The call's brain. With the conductor off every turn passes straight to the phone's model, as before. */
-    val callBrain: app.geeg.call.CallBrain = app.geeg.dot.DotCallBrain(phoneCallBrain) { history ->
+    val callBrain: app.geeg.call.CallBrain = app.geeg.dot.DotCallBrain(
+        phoneCallBrain,
+        window = { history -> if (conductorOn) callWindow.of(history) else history },
+        // Between turns the phone's model reads the call so far, so its next answer starts sooner.
+        readsAhead = { conductorOn },
+    ) { history ->
         if (conductorOn) dotTurn(history, onScreen = false) else app.geeg.dot.Turn.Pass
     }
 

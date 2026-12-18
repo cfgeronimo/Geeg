@@ -99,6 +99,7 @@ class CallViewModel(
             return
         }
         update { copy(starting = true, problem = null) }
+        container.callBegins()
         job = viewModelScope.launch {
             try {
                 val models = container.callModels

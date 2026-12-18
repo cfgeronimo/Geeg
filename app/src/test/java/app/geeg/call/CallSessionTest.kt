@@ -56,6 +56,95 @@ class CallSessionTest {
         assertTrue(job.isCompleted)
     }
 
+    /** Answers every turn with one sentence and notes each reading ahead; [hold] keeps a reading going until it is stopped. */
+    private class ReadingBrain(private val hold: Boolean = false, private val fail: Boolean = false) : CallBrain {
+        val read = mutableListOf<List<ChatMessage>>()
+        var stopped = 0
+
+        override suspend fun reply(history: List<ChatMessage>, onText: (String) -> Unit): String {
+            onText("It is noon.")
+            return "It is noon."
+        }
+
+        override suspend fun readAhead(history: List<ChatMessage>) {
+            read += history
+            if (fail) throw IllegalStateException("The conversation is too long for the on-phone model")
+            if (hold) try { awaitCancellation() } finally { stopped++ }
+        }
+    }
+
+    @Test
+    fun onceAnAnswerIsSpokenTheBrainReadsTheCallSoFarForTheNextOne() = runTest {
+        val brain = ReadingBrain()
+        val call = session(backgroundScope, brain)
+        call.start()
+        runCurrent()
+        heard.emit(Heard.Final("what time is it"))
+        runCurrent()
+
+        assertEquals(
+            listOf(
+                listOf(
+                    ChatMessage(ChatMessage.Role.USER, "what time is it"),
+                    ChatMessage(ChatMessage.Role.ASSISTANT, "It is noon."),
+                ),
+            ),
+            brain.read,
+        )
+    }
+
+    @Test
+    fun cfgTalkingAgainStopsTheReadingAhead() = runTest {
+        val brain = ReadingBrain(hold = true)
+        val call = session(backgroundScope, brain)
+        call.start()
+        runCurrent()
+        heard.emit(Heard.Final("what time is it"))
+        runCurrent()
+        assertEquals(1, brain.read.size)
+        assertEquals(0, brain.stopped)
+
+        heard.emit(Heard.Final("and in tokyo"))
+        runCurrent()
+
+        // The first reading gave way to the new turn; after its answer the call is read again.
+        assertEquals(1, brain.stopped)
+        assertEquals(2, brain.read.size)
+        assertEquals(4, brain.read.last().size)
+    }
+
+    @Test
+    fun aReadingAheadThatFailsNeverCostsTheCall() = runTest {
+        val brain = ReadingBrain(fail = true)
+        val call = session(backgroundScope, brain)
+        call.start()
+        runCurrent()
+        heard.emit(Heard.Final("what time is it"))
+        runCurrent()
+        heard.emit(Heard.Final("and in tokyo"))
+        runCurrent()
+
+        assertEquals(listOf("It is noon.", "It is noon."), said)
+        assertEquals(CallPhase.LISTENING, call.state.value.phase)
+    }
+
+    @Test
+    fun afterTheGreetingTheBrainReadsTheLinesTheCallStartsWith() = runTest {
+        val brain = ReadingBrain()
+        val earlier = listOf(
+            ChatMessage(ChatMessage.Role.USER, "remind me what we said about the trip"),
+            ChatMessage(ChatMessage.Role.ASSISTANT, "You wanted to leave on Friday."),
+        )
+        val call = CallSession(
+            ears = { heard }, mouth = mouth, commands = { CommandResult.Done("") }, scope = backgroundScope,
+            brain = brain, seed = earlier, greeting = "Hey.",
+        )
+        call.start()
+        runCurrent()
+
+        assertEquals(listOf(earlier), brain.read)
+    }
+
     @Test
     fun answersSentenceBySentenceAndRemembersTheTurn() = runTest {
         val call = session(backgroundScope) { _, onText ->

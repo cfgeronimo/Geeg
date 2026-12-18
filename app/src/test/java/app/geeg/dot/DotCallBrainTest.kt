@@ -74,6 +74,19 @@ class DotCallBrainTest {
     }
 
     @Test
+    fun theModelGetsTheLinesTheWindowPicksAndTheConductorStillSeesThemAll() = runTest {
+        var modelSaw: List<ChatMessage>? = null
+        var conductorSaw: List<ChatMessage>? = null
+        val model = CallBrain { history, _ -> modelSaw = history; "ok" }
+        val long = (0..12).map { ChatMessage(if (it % 2 == 0) ChatMessage.Role.USER else ChatMessage.Role.ASSISTANT, "line $it") }
+
+        DotCallBrain(model, window = { it.takeLast(3) }) { conductorSaw = it; Turn.Pass }.reply(long) {}
+
+        assertEquals(long, conductorSaw)
+        assertEquals(long.takeLast(3), modelSaw)
+    }
+
+    @Test
     fun aTurnTheConductorPassesGoesToTheModelUntouched() = runTest {
         val (whole, pieces) = turn(Turn.Pass)
         assertEquals("Here's my take.", whole)
@@ -91,6 +104,36 @@ class DotCallBrainTest {
     fun aConductorThatBreaksNeverCostsTheTurn() = runTest {
         val whole = DotCallBrain(model) { throw IllegalStateException("store unreadable") }.reply(history) {}
         assertEquals("Here's my take.", whole)
+    }
+
+    private class Reader : CallBrain {
+        var read: List<ChatMessage>? = null
+        override suspend fun reply(history: List<ChatMessage>, onText: (String) -> Unit) = ""
+        override suspend fun readAhead(history: List<ChatMessage>) {
+            read = history
+        }
+    }
+
+    @Test
+    fun betweenTurnsTheModelReadsTheCallAsTheNextTurnWillSeeIt() = runTest {
+        // N30, Dec 18: each answer began with 3 to 5 s of reading the last exchange. Read while cfg thinks.
+        val model = Reader()
+        var windowSaw: List<ChatMessage>? = null
+        val soFar = (0..5).map { ChatMessage(if (it % 2 == 0) ChatMessage.Role.USER else ChatMessage.Role.ASSISTANT, "line $it") }
+
+        DotCallBrain(model, window = { windowSaw = it; it.takeLast(3) }, readsAhead = { true }) { Turn.Pass }.readAhead(soFar)
+
+        // The window is asked as on the next turn, with one more line of cfg's; the model reads what is in front of it.
+        assertEquals(soFar, windowSaw!!.dropLast(1))
+        assertEquals(ChatMessage.Role.USER, windowSaw!!.last().role)
+        assertEquals(soFar.takeLast(2), model.read)
+    }
+
+    @Test
+    fun nothingIsReadAheadUnlessItIsSwitchedOn() = runTest {
+        val model = Reader()
+        DotCallBrain(model) { Turn.Pass }.readAhead(history)
+        assertEquals(null, model.read)
     }
 
     @Test

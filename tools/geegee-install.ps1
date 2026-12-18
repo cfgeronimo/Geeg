@@ -90,6 +90,9 @@ P=/data/data/app.geeg/shared_prefs/geeg_call.xml
 if [ -f "$P" ]; then
   mkdir -p /data/data/app.geegee/shared_prefs
   cp "$P" /data/data/app.geegee/shared_prefs/geeg_call.xml
+  # Geegee starts on the quick voice: on the N30 (Dec 18) Piper's first sound came after 0.3 to 1 s,
+  # Kokoro's after 3 to 12 s, before every reply. "Nicer voice" in Geegee's menu switches Kokoro back on.
+  sed -i 's/name="kokoro_voice" value="true"/name="kokoro_voice" value="false"/' /data/data/app.geegee/shared_prefs/geeg_call.xml
   chown "$ID":"$ID" /data/data/app.geegee/shared_prefs /data/data/app.geegee/shared_prefs/geeg_call.xml
   chmod 771 /data/data/app.geegee/shared_prefs
   chmod 660 /data/data/app.geegee/shared_prefs/geeg_call.xml

@@ -156,6 +156,9 @@ int32_t prefixTokens(const llama_model * model, const std::vector<llama_chat_mes
 // Tokens read per step before the newest message; a cancel is seen between steps (about 2 s each on the N30).
 constexpr int32_t PREFIX_CHUNK = 128;
 
+// A common start shorter than this is not worth taking from the saved memory (about 1 s of reading).
+constexpr size_t MIN_REUSE = 48;
+
 // Length of the longest prefix of [text] that does not end inside a UTF-8 character.
 size_t completeUtf8(const std::string & text) {
     size_t end = text.size();
@@ -259,13 +262,28 @@ static jbyteArray generate(JNIEnv * env, jlong handle, jobjectArray roles, jobje
         }
     }
 
-    // Start from the saved memory when this conversation begins with what it read last time.
+    // Start from the saved memory as far as this conversation begins like the one it was read from:
+    // all of it when only new turns were added, and the common start when the lines after it changed.
+    // That happens when a call's window of lines starts anew (app.geeg.dot.CallWindow) and when a
+    // new call's system prompt ends in other notes: N30, Dec 18, such a start read 942 tokens again
+    // (10 to 23 s before the first word) though the first 874, the system prompt, were the same.
+    // What was read past the common start is dropped from the memory.
     int32_t start = 0;
     Session::Snap & slot = s->snaps[grammar != nullptr ? 1 : 0];
     const auto & snap = slot.tokens;
-    if (!snap.empty() && snap.size() < tokens.size() && std::equal(snap.begin(), snap.end(), tokens.begin())) {
-        if (llama_state_seq_set_data(s->ctx, slot.state.data(), slot.state.size(), 0) > 0) {
-            start = static_cast<int32_t>(snap.size());
+    // One token at least is left to read, so there is something to answer from.
+    const size_t most = tokens.empty() ? 0 : std::min(snap.size(), tokens.size() - 1);
+    size_t same = 0;
+    while (same < most && snap[same] == tokens[same]) ++same;
+    if (same >= MIN_REUSE || (same > 0 && same == snap.size())) {
+        const bool whole = same == snap.size();
+        if (llama_state_seq_set_data(s->ctx, slot.state.data(), slot.state.size(), 0) > 0 &&
+            (whole || llama_memory_seq_rm(memory, 0, static_cast<llama_pos>(same), -1))) {
+            start = static_cast<int32_t>(same);
+            if (!whole) {
+                __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "starting from the first %d of %d saved tokens", start,
+                                    static_cast<int32_t>(snap.size()));
+            }
         } else {
             llama_memory_clear(memory, true);
         }

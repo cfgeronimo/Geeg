@@ -37,6 +37,11 @@ class PhoneCallBrain(
     private val direct: suspend (List<ChatMessage>) -> String? = { null },
     /** True when the system messages just built hold a deeper look at memory. */
     private val lookingFurther: () -> Boolean = { false },
+    /**
+     * How many of the newest lines go into the prompt. Ten unless the caller keeps the prompt's start
+     * still itself (app.geeg.dot.CallWindow), which needs room to grow.
+     */
+    private val maxTurns: () -> Int = { MAX_TURNS },
 ) : CallBrain {
 
     override suspend fun reply(history: List<ChatMessage>, onText: (String) -> Unit): String {
@@ -45,12 +50,7 @@ class PhoneCallBrain(
         val file = modelFile() ?: return fallback(history).also(onText)
         val messages = system(history)
         val lead = if (lookingFurther()) LOOK_FURTHER_LEAD.also(onText) else ""
-        val prompt = app.geeg.local.PhonePrompt.build(
-            messages,
-            history.takeLast(MAX_TURNS).map { message ->
-                (if (message.role == ChatMessage.Role.USER) "user" else "assistant") to message.text
-            },
-        )
+        val prompt = prompt(messages, history, maxTurns())
         val start = System.nanoTime()
         var first = true
         return try {
@@ -77,6 +77,23 @@ class PhoneCallBrain(
             .onFailure { CallLog.problem("brain warm-up failed", it) }
     }
 
+    /**
+     * Reads [history] as the start of the next turn's prompt, with a stand-in for cfg's next line. The
+     * engine keeps what it read, so that turn only has cfg's new line left to read before it answers.
+     */
+    override suspend fun readAhead(history: List<ChatMessage>) {
+        val file = modelFile() ?: return
+        val start = System.nanoTime()
+        try {
+            engine.warmUp(file, ahead(system(history), history, maxTurns()))
+            CallLog.info("brain: read ahead in ${CallLog.since(start)} ms")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: IllegalStateException) {
+            CallLog.problem("brain: reading ahead failed", e)
+        }
+    }
+
     private suspend fun modelFile() = files.fileFor(PhoneModel.byId(settings.get(Provider.ON_PHONE).modelId))
 
     private suspend fun fallback(history: List<ChatMessage>): String =
@@ -86,8 +103,21 @@ class PhoneCallBrain(
             is RouteResult.AllFailed -> "No model could answer just now."
         }
 
-    private companion object {
-        const val MAX_ANSWER_TOKENS = 200
-        const val MAX_TURNS = 10
+    companion object {
+        private const val MAX_ANSWER_TOKENS = 200
+        private const val MAX_TURNS = 10
+
+        /** The prompt for a turn: the system messages, then the newest [maxTurns] lines of [history]. */
+        internal fun prompt(system: List<String>, history: List<ChatMessage>, maxTurns: Int): List<Pair<String, String>> =
+            app.geeg.local.PhonePrompt.build(
+                system,
+                history.takeLast(maxTurns).map { message ->
+                    (if (message.role == ChatMessage.Role.USER) "user" else "assistant") to message.text
+                },
+            )
+
+        /** What can be read before cfg's next line is known. */
+        internal fun ahead(system: List<String>, history: List<ChatMessage>, maxTurns: Int): List<Pair<String, String>> =
+            prompt(system, history + ChatMessage(ChatMessage.Role.USER, app.geeg.local.PhoneWarm.NEXT), maxTurns)
     }
 }

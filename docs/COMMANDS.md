@@ -758,6 +758,25 @@ applies once cfg switches Laptop hand-off on in Geegee's Settings.
   (it leans in when listening, looks about when thinking, bounces when speaking, carries a moon per open job), the
   thread underneath, a composer at the bottom. A call runs on this same screen; cfg can type during it; ending the
   call does not stop the laptop's work. **Listen when the app opens** (`listenOnOpen`) starts a call at once.
+- **Speed in a call** (N30, Dec 18, recorded questions): the phone's model reuses what it read last turn only as
+  far as the new prompt starts with the same text. At first every turn read the whole prompt again (1,101 tokens,
+  0 reused, 22 s before the first word). What changed, with the conductor on:
+  - The call sent its last ten lines, so the prompt began one exchange later each turn, and the notes ("keep in
+    mind") were made anew each turn. Now the call's window keeps its first line and only grows (`CallWindow`: up to
+    18 lines or 6,000 characters in front of the newest line, then it starts anew a few lines from the end), and
+    the notes are made once when the call starts and are part of its one fixed system message (`CallNotes`).
+  - Between turns the model reads the call so far (`CallBrain.readAhead`, started when Geegee stops talking and
+    stopped when cfg talks). When cfg has finished only his new line is left to read.
+  - When the window starts anew, or a new call's system prompt ends in other notes, the saved reading is used as
+    far as the two prompts begin the same way and the rest is dropped (`geeg_llama.cpp`, for every use of the
+    phone's model). Before, such a start read everything again: 10 to 23 s.
+  Ten recorded questions in a row after these: the first words came 0.5 to 1.5 s after the question was heard, for
+  every turn but the first, also right after the window started anew (0.5 s). The first answer of a call still
+  waits for the model to load (13 s) and read its system prompt (about 25 s, while the greeting plays): about
+  40 s from opening the app.
+  On its own, a job the phone does itself goes to the model with the order to answer in that reply
+  (`DotPrompt.DO_NOW`): left alone it said "I'll look into it" and stopped. Geegee starts on the Piper voice (first
+  sound after 0.3 to 1 s; Kokoro 3 to 12 s).
 - **Not built:** work that starts or repeats by itself (the plan pauses scheduled tasks), a computer of its own
   beyond the laptop app, more than one agent, away from home. Geegee has its own memory and never syncs it: the Geeg
   app stays the memory master (rule 4).
