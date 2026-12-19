@@ -16,7 +16,7 @@ real phone is listed as not run in `docs/GATE4_REPORT.md`.
 
 | Made at | Decision | Why | Cost if it is wrong |
 |---|---|---|---|
-| Setup | Each gate is merged into the local `main` once its full check passes; nothing is pushed | The owner said yes to pushing Gates 2 and 3 only, and the repository is public | One `git push` in the morning |
+| Setup | Each gate stays on its own branch, made from the branch of the gate before it. Nothing is merged into `main` and nothing is pushed | `docs/PHASE2_SPEC.md`, "Working rules", and ADR 0010: nothing goes into `main` or out of the laptop without the owner's yes, which was given for Gates 2 and 3 only | One fast-forward of `main`, and one push, when the owner says so |
 | Protocol | The orchestrator's result report, outcome and decline reason are the protocol's message types | One definition: the stored JSON is unchanged and the two cannot drift apart | None |
 | Protocol | `packet_of` is the one function that builds a packet; it copies the listed fields and nothing else, and an agent task has none | `docs/PROTOCOL.md`, section 7; a test plants a marker in every other field and finds none | None |
 | Protocol | The proof's bytes moved from the device registry to the protocol crate | The worker builds on the protocol crate alone, with no laptop code | None |
