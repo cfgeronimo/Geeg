@@ -22,8 +22,22 @@ console window (it takes the same options).
 `ghq run --demo` runs every agent on a scripted stand-in with a small task now and then, for
 watching the building without any phone.
 
-Options: `--catalog DIR`, `--data DIR`, `--bind ADDR`, `--hour-ms N` (real ms per building hour).
+Options: `--catalog DIR`, `--data DIR`, `--memory DIR`, `--bind ADDR`, `--hour-ms N` (real ms per building hour).
 Set `GHQ_TOKEN` to require `Authorization: Bearer <token>` on every POST.
+
+## The laptop install (one folder on D)
+
+```
+D:\Geeg\GHQ\
+  app\source\   the code (this branch, only ghq\ checked out) and its build
+  app\bin\      ghq.exe, ghqw.exe, ghq-args.txt (the folders below, read by ghqw)
+  settings\     agents, life.json (economy, world), places  (--catalog)
+  data\         offices, vitals, world, building, places built, sports.json  (--data)
+  memory\       each agent's record: its memory  (--memory)
+```
+
+Start it with `app\bin\ghqw.exe` (no console window), then open http://127.0.0.1:8790/.
+Geeg's own folders are not touched.
 
 ## Send it work
 

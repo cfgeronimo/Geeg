@@ -239,6 +239,13 @@ impl Records {
         }
     }
 
+    /// Records kept in a folder of their own (`--memory DIR`).
+    pub fn at(dir: &Path) -> Records {
+        Records {
+            dir: dir.to_path_buf(),
+        }
+    }
+
     fn path(&self, agent: &str) -> PathBuf {
         self.dir.join(agent).join("record.json")
     }

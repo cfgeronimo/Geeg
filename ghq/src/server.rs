@@ -387,7 +387,7 @@ impl App {
         let _ = world.save(&self.data_dir.join("world.json"));
         for a in self.hq.agents() {
             let rec = a.record.lock().expect("record").clone();
-            let _ = crate::profile::Records::new(&self.data_dir).save(&a.id(), &rec);
+            let _ = crate::profile::Records::at(&self.hq.memory_dir()).save(&a.id(), &rec);
         }
     }
 

@@ -9,7 +9,8 @@
 //!
 //! options:
 //!   --catalog DIR      agent manifests (default: catalog)
-//!   --data DIR         offices, records, layout changes (default: data)
+//!   --data DIR         offices, vitals, world, layout changes (default: data)
+//!   --memory DIR       each agent's record, its memory (default: DATA/agents)
 //!   --bind ADDR        console address (default: 127.0.0.1:8790)
 //!   --hour-ms N        real milliseconds per building hour (default: 150000, a 1-hour day)
 //!   --demo             every agent uses a scripted stand-in and gets a small task now and then
@@ -150,6 +151,7 @@ fn run(args: &[String], catalog_dir: &Path, data_dir: &Path) -> i32 {
     };
     let clock = system_clock();
     let mut config = HqConfig::new(data_dir.to_path_buf());
+    config.memory_dir = arg(args, "--memory").map(PathBuf::from);
     if demo {
         config.power.start_gap_ms = 2_000;
     }

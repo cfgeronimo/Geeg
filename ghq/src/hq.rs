@@ -306,9 +306,18 @@ pub struct HqConfig {
     pub max_handoff_depth: u8,
     /// Ended tasks kept for reading back.
     pub keep_tasks: usize,
+    /// Where each agent's record (its memory) is kept; `data_dir/agents` when unset.
+    pub memory_dir: Option<PathBuf>,
 }
 
 impl HqConfig {
+    /// The folder of the agents' records.
+    pub fn memory_dir(&self) -> PathBuf {
+        self.memory_dir
+            .clone()
+            .unwrap_or_else(|| self.data_dir.join("agents"))
+    }
+
     pub fn new(data_dir: PathBuf) -> HqConfig {
         HqConfig {
             data_dir,
@@ -316,6 +325,7 @@ impl HqConfig {
             approval_timeout: Duration::from_secs(15 * 60),
             max_handoff_depth: 2,
             keep_tasks: 500,
+            memory_dir: None,
         }
     }
 }
@@ -371,6 +381,11 @@ pub struct Hq {
 }
 
 impl Hq {
+    /// Where the agents' records (their memory) are kept.
+    pub fn memory_dir(&self) -> PathBuf {
+        self.config.memory_dir()
+    }
+
     /// Opens every agent's office and starts its thread. `manifests` pairs each agent with the
     /// file it came from, so a model swap can be written back to it.
     pub fn start(
@@ -387,7 +402,7 @@ impl Hq {
         let approvals = Approvals::new(clock.clone(), config.approval_timeout);
         let power = Arc::new(PowerGate::new(config.power.clone(), clock.clone()));
         let handoffs = Arc::new(Mutex::new(Vec::new()));
-        let records = Arc::new(Records::new(&config.data_dir));
+        let records = Arc::new(Records::at(&config.memory_dir()));
         let ended = Arc::new(Mutex::new(Vec::new()));
         let choices = Arc::new(Mutex::new(Vec::new()));
         let mut handles = Vec::new();
