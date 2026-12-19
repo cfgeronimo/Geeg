@@ -89,6 +89,11 @@ pub struct FeedRules {
     pub leagues: Vec<String>,
     pub weather: bool,
     pub cities: Vec<City>,
+    /// The owner's YouTube Data API key file for the TV (his step; light version: captions
+    /// only, a real video plays only when the owner opens an agent's TV in the console).
+    pub youtube_key: Option<AuthFile>,
+    /// What the TV searches for, once a real day. No sports or news.
+    pub tv_topics: Vec<String>,
 }
 
 impl Default for FeedRules {
@@ -128,6 +133,17 @@ impl Default for FeedRules {
                 c("Miami", 25.76, -80.19),
                 c("Seattle", 47.61, -122.33),
             ],
+            youtube_key: None,
+            tv_topics: [
+                "cooking at home",
+                "nature documentary",
+                "science explained",
+                "woodworking",
+                "travel walk",
+                "music performance",
+            ]
+            .map(String::from)
+            .to_vec(),
         }
     }
 }
@@ -270,7 +286,8 @@ pub fn parse_alpaca(v: &Value) -> BTreeMap<String, f64> {
     out
 }
 
-fn key_from(file: &Option<AuthFile>) -> Option<String> {
+/// Reads a key from its file at call time. The key is never logged or kept.
+pub fn key_from(file: &Option<AuthFile>) -> Option<String> {
     let f = file.as_ref()?;
     let text = std::fs::read_to_string(&f.path).ok()?;
     let v: Value = serde_json::from_str(&text).ok()?;

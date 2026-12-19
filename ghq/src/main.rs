@@ -7,6 +7,8 @@
 //! ghq economy              simulate 120 building days of the economy at several workloads
 //! ghq toolshape [--apply]  10 prompts, both tool-call ways, on each phone; --apply keeps the
 //!                          better way in each agent's settings file
+//! ghq window [--bind ADDR] open the console in its own app window (Edge, no address bar);
+//!                          the desktop shortcut is not changed
 //! ghq [run] [options]      start the building and its console
 //!
 //! options:
@@ -129,12 +131,46 @@ fn main() {
         }
         "toolshape" => toolshape(&catalog_dir, args.iter().any(|a| a == "--apply")),
         "run" => run(&args, &catalog_dir, &data_dir),
+        "window" => window(&arg(&args, "--bind").unwrap_or_else(|| "127.0.0.1:8790".into())),
         other => {
-            eprintln!("unknown command {other}; try init, check, actions, economy or run");
+            eprintln!("unknown command {other}; try init, check, actions, economy, window or run");
             2
         }
     };
     std::process::exit(code);
+}
+
+/// Opens the console in its own window (clean list item 20): Edge's app mode on Windows, the
+/// default browser elsewhere. No console window shows, and the desktop shortcut is untouched.
+fn window(bind: &str) -> i32 {
+    let url = format!("http://{bind}/");
+    #[cfg(windows)]
+    let r = {
+        use std::os::windows::process::CommandExt;
+        let edge = [
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        ]
+        .into_iter()
+        .find(|p| Path::new(p).exists());
+        match edge {
+            Some(e) => std::process::Command::new(e)
+                .arg(format!("--app={url}"))
+                .arg("--window-size=1500,900")
+                .creation_flags(0x0800_0000)
+                .spawn(),
+            None => std::process::Command::new("explorer").arg(&url).spawn(),
+        }
+    };
+    #[cfg(not(windows))]
+    let r = std::process::Command::new("xdg-open").arg(&url).spawn();
+    match r {
+        Ok(_) => 0,
+        Err(e) => {
+            eprintln!("could not open a window: {e}; open {url} in a browser");
+            1
+        }
+    }
 }
 
 /// Tries both ways of asking for tools on each local model, one phone at a time, and with

@@ -39,6 +39,13 @@ D:\Geeg\GHQ\
 Start it with `app\bin\ghqw.exe` (no console window), then open http://127.0.0.1:8790/.
 Geeg's own folders are not touched.
 
+## Its own window, Geeg's live view and art
+
+- `ghq window` opens the console in its own Edge app window. The desktop shortcut is not changed.
+- `http://127.0.0.1:8790/embed` is the building alone, read-only, for Geeg's laptop app.
+- Drop PNG art into `art/` (sizes in `art/README.md`); the console uses it instead of its own drawing.
+- Walk the building as the manager with the arrow keys or WASD; M finds you.
+
 ## Send it work
 
 ```

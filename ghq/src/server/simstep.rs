@@ -113,14 +113,75 @@ impl App {
             let app = std::sync::Arc::downgrade(self);
             let every = Duration::from_secs(self.rules.feed.every_minutes.max(1) * 60);
             std::thread::spawn(move || {
+                let mut tv_day = None;
                 loop {
                     let Some(app) = app.upgrade() else { return };
-                    let snap = crate::feed::fetch(&app.rules.feed, real_now());
+                    let now = real_now();
+                    let snap = crate::feed::fetch(&app.rules.feed, now);
                     let _ = app.feed.lock().expect("feed").record(&snap);
+                    // The TV: once a real day, if the owner's key file is there.
+                    if tv_day != Some(now / 86_400_000) {
+                        tv_day = Some(now / 86_400_000);
+                        app.refresh_tv(now);
+                    }
                     drop(app);
                     std::thread::sleep(every);
                 }
             });
+        }
+    }
+
+    /// Fills the TV's list from YouTube (videos more than 8 days old, no sports or news), when
+    /// the owner's key file is there. Only titles and caption lines are kept.
+    pub(super) fn refresh_tv(&self, now: u64) {
+        let Some(key) = crate::feed::key_from(&self.rules.feed.youtube_key) else {
+            return;
+        };
+        let topics = &self.rules.feed.tv_topics;
+        if topics.is_empty() {
+            return;
+        }
+        let day = (now / 86_400_000) as usize;
+        let mut found = Vec::new();
+        for i in 0..2 {
+            let q = &topics[(day + i) % topics.len()];
+            match crate::social::youtube_search(&key, q, now) {
+                Ok(v) => found.extend(v),
+                Err(e) => {
+                    self.log_event("", "tv", &format!("the TV could not fetch: {e}"), None);
+                    break;
+                }
+            }
+        }
+        if found.is_empty() {
+            return;
+        }
+        let mut sim = self.sim.lock().expect("sim");
+        let v = &mut sim.social.videos;
+        for f in found {
+            if !v.iter().any(|x| x.id == f.id) {
+                v.push(f);
+            }
+        }
+        let extra = v.len().saturating_sub(80);
+        v.drain(..extra);
+    }
+
+    /// What an agent's TV shows now (item 29): a video picked for today, with its captions. The
+    /// console plays the real video only when the owner opens that TV.
+    pub(super) fn tv_view(&self, agent: &str) -> Value {
+        let day = (self.clock)() / (self.ms_per_hour * 24);
+        let sim = self.sim.lock().expect("sim");
+        match sim
+            .social
+            .pick_video(crate::world::seed(&format!("{agent}{day}")))
+        {
+            Some(v) => {
+                json!({"video": v, "embed": format!("https://www.youtube-nocookie.com/embed/{}", v.id)})
+            }
+            None => {
+                json!({"video": null, "why": "no videos yet: the TV needs the owner's YouTube key file (feed.youtube_key in life.json)"})
+            }
         }
     }
 

@@ -91,6 +91,9 @@
   .panel { position: absolute; left: 12px; bottom: 12px; width: 460px; display: none; max-height: 80%; overflow-y: auto; }
   .panel h3 { font-size: 12px; color: var(--mute); margin: 14px 0 6px; text-transform: uppercase; letter-spacing: .06em; }
   .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+  /* /embed: GHQ as a live window inside Geeg (item 53): the building only, nothing to change. */
+  body.embed #app { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+  body.embed header, body.embed #roster, body.embed #mini, body.embed #approvals, body.embed #drawer { display: none !important; }
 </style>
 </head>
 <body>
@@ -168,6 +171,8 @@
 </div>
 <script>
 "use strict";
+const EMBED = location.pathname === "/embed";
+if (EMBED) document.body.classList.add("embed");
 const T = 24;                         // pixels per tile at zoom 1
 let layout = null, decor = [], state = null, prevState = null, stateAt = 0, prevAt = 0;
 let selected = null;                  // {type:'agent'|'object'|'place', id}
@@ -809,8 +814,17 @@ async function refreshDrawer() {
           + `<h3>What happened here</h3><div class="feed">${evs.slice(-30).reverse().map((e) => `<div class="e"><span class="k">${esc(e.kind)}</span> ${esc(e.preview)}<div class="p">${esc(e.purpose)}</div></div>`).join("") || '<span class="hint">Nothing yet.</span>'}</div>`;
       }
     }
+    if (o.kind === "tv") {
+      const viewer = o.place.startsWith("room-") ? o.place.slice(5) : (state.agents.find((a) => a.walker?.target === o.id)?.id || state.agents[0].id);
+      const tv = await api(`/api/tv/${viewer}`).catch(() => null);
+      real += tv?.video ? `<h3>On the TV today</h3><div style="font-size:13px"><b>${esc(tv.video.title)}</b> <span class="hint">${esc(tv.video.published.slice(0, 10))}</span></div>
+        <div class="tl">${tv.video.captions.slice(0, 6).map((c) => `<div>${esc(c)}</div>`).join("")}</div>
+        <div class="row" style="margin-top:6px"><button id="tvPlay">Play it here</button><span class="hint">Agents only read the captions; the video plays just for you.</span></div><div id="tvFrame"></div>`
+        : `<h3>On the TV today</h3><div class="hint">${esc(tv?.why || "Nothing yet.")}</div>`;
+      if (tv?.video) setTimeout(() => { const b = $("tvPlay"); if (b) b.onclick = () => { $("tvFrame").innerHTML = `<iframe width="100%" height="220" src="${esc(tv.embed)}?autoplay=1" title="${esc(tv.video.title)}" allow="autoplay; encrypted-media" allowfullscreen style="border:0;border-radius:8px;margin-top:6px"></iframe>`; }; }, 0);
+    }
     d.innerHTML = `<div class="row" style="justify-content:space-between"><h2>${esc(o.kind.replace(/_/g, " "))}</h2><button onclick="select(null)">Close</button></div>
-      <div class="kv"><div>Place</div><div>${esc(placeName(o.place))}</div><div>For</div><div>${o.uses.type === "station" ? "a real station: " + esc(o.uses.tools.join(", ")) : esc(o.uses.action)}</div><div>Used by</div><div>${esc(users.join(", ") || "nobody")}</div></div>
+      <div class="kv"><div>Place</div><div>${esc(placeName(o.place))}</div>${STATION_ROLE[o.kind] ? `<div>Station</div><div>${esc(STATION_ROLE[o.kind])}</div>` : ""}<div>For</div><div>${o.uses.type === "station" ? "a real station: " + esc(o.uses.tools.join(", ")) : esc(o.uses.action)}</div><div>Used by</div><div>${esc(users.join(", ") || "nobody")}</div></div>
       ${real}
       <h3>Send someone here</h3><div class="row"><select id="visitWho">${state.agents.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("")}</select><button data-visit="${esc(o.id)}">Go for 10 minutes</button></div>
       ${editMode ? `<h3>Customize</h3><p class="hint">Drag it on the map to move it.</p>${o.uses.type === "routine" ? `<button data-remove="${esc(o.id)}">Take it out</button>` : '<p class="hint">Stations stay, so every office keeps every tool.</p>'}` : ""}`;
@@ -826,6 +840,13 @@ async function refreshDrawer() {
 let pendingAdd = null;
 // The clean list parts of an agent: job, skills, choices with reasons, journal, money, canvas,
 // hobby, posts. Phone-thinking parts stay marked unproven until real calls run.
+// Item 4: after a model switch, the old and new model side by side, from the choices each made.
+function modelsSideBySide(made) {
+  const by = {};
+  for (const x of made) { const k = x.model || "no call"; const b = (by[k] ||= { n: 0, def: 0, why: 0 }); b.n++; if (x.default) b.def++; if (x.why && !x.default) b.why++; }
+  const ms = Object.keys(by); if (ms.length < 2) return "";
+  return `<table class="t" style="margin-top:6px"><tr><td>Model</td><td>choices · with a reason · defaults</td></tr>${ms.map((k) => `<tr><td>${esc(k)}</td><td>${by[k].n} · ${by[k].why} · ${by[k].def}</td></tr>`).join("")}</table>`;
+}
 function simPart(m, id) {
   if (!m) return "";
   const acct = m.account || {};
@@ -833,6 +854,7 @@ function simPart(m, id) {
     <div>Skills</div><div>${Object.entries(m.skills || {}).map(([k, v]) => `${esc(k)} ${v.level.toFixed(1)}`).join(" · ") || "none yet"}</div>
     <div>Hobby</div><div>${esc(m.hobby || "")}</div>${m.sick ? `<div>Health</div><div class="warn">sick</div>` : ""}${m.groggy ? `<div>Sleep</div><div class="warn">slept badly</div>` : ""}</div>
     <h3>Choices and why</h3><div class="tl">${(m.made || []).map((x) => `<div><b>${esc(x.kind)} · ${when(x.at_ms)}${x.default ? " · default, no call" : ""}</b>${esc(x.picked)}${x.why ? ` — “${esc(x.why)}”` : ""}${x.model ? ` <span class="hint">${esc(x.model)}</span>` : ""}</div>`).join("") || '<span class="hint">No choices made yet.</span>'}</div>
+    ${modelsSideBySide(m.made || [])}
     <div class="row" style="margin-top:6px"><button data-speed="${esc(id)}" title="A 30-second speed test sets this agent's daily call budget">Run speed test</button></div>
     <h3>Journal</h3><div class="tl">${(m.journal || []).map(([day, text]) => `<div><b>day ${day}</b>${esc(text)}</div>`).join("") || '<span class="hint">No entries yet.</span>'}</div>
     <h3>Bank</h3><div class="kv"><div>Savings</div><div>${(acct.savings || 0).toFixed(0)}</div><div>Loan</div><div>${(acct.loan || 0).toFixed(0)}</div><div>Credit</div><div>${(acct.credit || 600).toFixed(0)}</div><div>Rent owed</div><div>${(acct.rent_owed || 0).toFixed(0)}${acct.evicted ? ' <span class="warn">on the couch</span>' : ""}</div>
@@ -893,6 +915,7 @@ map.addEventListener("wheel", (ev) => {
   cam.x = mx - (mx - cam.x) * nz / cam.z; cam.y = my - (my - cam.y) * nz / cam.z; cam.z = nz;
 }, { passive: false });
 async function pick(ev) {
+  if (EMBED) return;
   const p = toTile(ev), w = toWorld(ev);
   if (pendingAdd) {
     const add = { ...pendingAdd, x: Math.floor(p.x), y: Math.floor(p.y) }; pendingAdd = null;

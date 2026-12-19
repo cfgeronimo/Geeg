@@ -770,12 +770,36 @@ fn art_files(dir: &std::path::Path) -> Vec<String> {
     out
 }
 
+/// A page on this same machine (Geeg's laptop app showing GHQ as a live window, item 53) may
+/// read GHQ's answers; nothing else may, and nobody may change anything this way.
+fn local_origin(req: &Request) -> Option<String> {
+    if *req.method() != Method::Get {
+        return None;
+    }
+    let o = req
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Origin"))?
+        .value
+        .as_str()
+        .to_owned();
+    let rest = o
+        .strip_prefix("http://127.0.0.1:")
+        .or_else(|| o.strip_prefix("http://localhost:"))?;
+    rest.chars().all(|c| c.is_ascii_digit()).then_some(o)
+}
+
 fn respond(req: Request, code: u16, body: &Value) {
     let text = body.to_string();
-    let resp = Response::from_string(text)
+    let mut resp = Response::from_string(text)
         .with_status_code(code)
         .with_header(Header::from_bytes("Content-Type", "application/json").expect("header"))
         .with_header(Header::from_bytes("Cache-Control", "no-store").expect("header"));
+    if let Some(o) = local_origin(&req) {
+        resp = resp.with_header(
+            Header::from_bytes("Access-Control-Allow-Origin", o.as_bytes()).expect("header"),
+        );
+    }
     let _ = req.respond(resp);
 }
 
@@ -981,7 +1005,7 @@ impl App {
             return error(req, 401, "this GHQ needs its token on every change");
         }
         match (&method, parts.as_slice()) {
-            (Method::Get, [""]) | (Method::Get, ["index.html"]) => {
+            (Method::Get, [""]) | (Method::Get, ["index.html"]) | (Method::Get, ["embed"]) => {
                 let resp = Response::from_string(CONSOLE).with_header(
                     Header::from_bytes("Content-Type", "text/html; charset=utf-8").expect("header"),
                 );
@@ -1273,6 +1297,12 @@ impl App {
                 None => error(req, 404, "no such clip"),
             },
             (Method::Get, ["api", "sim"]) => respond(req, 200, &self.sim_view()),
+            (Method::Get, ["api", "tv", agent]) => {
+                if self.hq.agent(agent).is_none() {
+                    return error(req, 404, "no such agent");
+                }
+                respond(req, 200, &self.tv_view(agent))
+            }
             (Method::Get, ["api", "market"]) => respond(req, 200, &self.market_json()),
             (Method::Get, ["api", "manager"]) => respond(req, 200, &self.manager_view()),
             (Method::Get, ["api", "dials"]) => {

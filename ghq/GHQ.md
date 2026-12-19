@@ -443,3 +443,91 @@ per call; every number is in `catalog/life.json`.
     `--apply` keeps the way that is right more often in that agent's settings (a tie keeps the
     current way).
 
+
+## 23. The clean list (54 items)
+
+The owner's clean list (Dec 19) built in seven stages. "Proven" means a test or the demo ran it.
+"Unproven on phones" means the piece is built and works with stand-ins, but needs all 8 agents
+making real phone calls before it counts. "Owner's step" means an account, key or switch only
+the owner can do. Agents are never told about the safety net, the loopholes or the week-behind
+clock: no prompt mentions them.
+
+**Rules (1–10).** Menus: at most 6 numbered options, prompts cut to 300 words, a one-line answer
+of a number and why, parsed by number then by words (`choice.rs`; proven). Geeg first: before
+any phone call GHQ checks the owner's pause file and the phone's `/slots`; a busy phone skips the
+call and the agent keeps its routine, tasks wait up to 30 minutes (proven with stand-ins;
+unproven on phones). Choice points every 3 of the agent's own waking hours (proven; the reasons
+are unproven on phones). Model switch per agent in its page, with the old and new model side by
+side from the choices each made (pick: a side-by-side table rather than re-asking old prompts,
+so no extra phone calls). Talks keep their reserved calls. Closed world: only GHQ's feed, TV
+captions, own accounts. Every dial is the owner's, in the **Manager** panel (`data/dials.json`).
+Economy re-run: section 12. Clocks: 1 building day is 60 real minutes; real data is recorded
+every 15 minutes to `data/feed/` and the market reads it 7 days late (`feed_delay_days`).
+Budget: 40 calls per agent a day by default, set from a 30-second speed test (tokens a second x
+8, 16 to 60); when short, cut in this order: board games, canvas and hobbies, captions, posts,
+money (default hold), then other choices and talks; journal, tasks and checks are never cut.
+
+**Look (11–21).** The console is isometric, flat semi-realistic shapes in three tones, drawn in
+depth order (people walk behind counters). Detail and frame rate follow the laptop: auto picks
+low (20 frames a second, smaller floor, no glows) on 4 cores or less, else high (30); the owner
+can force either; nothing is drawn while the page is hidden. Characters are six layers (skin,
+body, outfit, face, hair, accessory) with colours, edited in **Looks** and kept in
+`data/looks.json`. The owner walks the building as "cfg · manager" with the arrow keys or WASD
+(M finds him); he changes nothing by walking. Agents wear letters A to H. Stations: terminal
+coding, computer writing, bookshelf research, whiteboard design, the new data desk data. The
+palette is Geeg's own (warm dark, clay accent). Every office and room starts the same; a bought
+piece is placed by the agent's own pick of five spots (pick: staying put is the default). More
+life: steam, fish, plants, TV glow, arcade, ripples, a "!" over broken things. `ghq window`
+opens the console in its own Edge app window; the desktop shortcut is not changed (it waits for
+the owner's yes). Art drop-ins: `art/` (see `art/README.md`), tinted in the app; placeholders
+only show sizes.
+
+**Space (22–24).** One agent per seat; others queue two tiles back and say what they wait for.
+Furniture is solid: paths go round it (checked first: in 1.0 agents walked through furniture;
+fixed and tested). Agents face what they use; counters are used from the front.
+
+**Daily life (25–33).** Journal at the agent's own 22:00. Canvas (16x16 paintings), board games
+(four in a row and 5x5 chess, moves picked from a legal-move menu), hobbies. Skills fade after 3
+unused days. Distractions tempt at choice points. TV: one video a day per TV from YouTube, more
+than 8 days old, safe search strict, no sports (17) or news (25); agents read captions only; the
+owner can play it in the TV's page (owner's step: the YouTube key file, `feed.youtube_key` in
+`life.json`). Lobby board posts, rumors (true 60%; only the owner sees which). Sunday vote, the
+leader's house rule (quiet library stops chatter and talks there). Deals and scams. Tasks done in
+the world count towards jobs and skills.
+
+**Pressures (34–39).** Weekly rent on each agent's own day, to the fund. Breakdowns (an agent
+fixes it for 6 coins from the fund, or a contractor after a day for 15). Bad sleep (fewer than 6
+of 7 night hours asleep makes it groggy, 25% slower). Surprises: sick days, bills. Promotions
+every 12 good tasks (pay +10% a level). Going broke: coins, savings, a loan, then furniture sold
+newest first; still short, it sleeps on the common room couch and pays only back rent; never
+deleted.
+
+**Money (40–48).** One market a week behind: stocks and crypto (Alpaca, owner's key file),
+games with lines (ESPN, recorded), weather bets (Open-Meteo), fantasy picks; a made-up news line
+for each move. Poker on Fridays, a lottery on Saturdays, investing in each other with dividends.
+Bank: savings, loans, credit score. Tax to the fund on gains and winnings. Hidden safety net:
+a 3-coin food stipend when an agent cannot buy a meal, caps on bets and loans. Coins and what is
+due are in every money menu. Hidden loopholes (coffee glitch, fountain coins, lucky seven, early
+rent), each with a switch and weekly cap; the owner sees every find. The market shows "closed"
+until a week of real data is recorded; the demo uses a made-up one.
+
+**Watching (49).** One event log (`data/events.jsonl`) seen as **Feed**, **Dashboard** (each
+agent's day by kind, and calls used of its budget), **Board**, **Clips** and **Replay** (checked
+first: before this the console had no unified feed). Clips are flagged by score, cooldown and a
+daily cap, play in the console, and save as WebM for posting by hand.
+
+**Social and clips (50–52).** Instagram, TikTok and YouTube accounts per agent, labeled AI,
+plumbing only: posts are queued and handled one at a time by one shared browser that sleeps
+until needed; nothing goes out while the owner's switch for that account is off, and posts are
+written to `data/social-export/` for hand posting (TikTok always). No automated likes or
+follows. The agent chooses to clip and post and writes its own words; a quiet rules check can
+block a post (links, handles, real money, the owner) but never rewrites it. Owner's steps: the
+24 accounts and their switches.
+
+**Geeg bridge (53–54).** GHQ's side only: `/embed` shows the building alone, read-only, and
+GHQ's read answers may be read by a page on this machine (`127.0.0.1` or `localhost`), so Geeg's
+laptop app can show GHQ as a live window. Geeg's own files are not touched. Item 54 (Geeg should
+feel like a video game) guided the look and the manager walk.
+
+**Not picked:** lived-in traces, day/night light, city windows, newspaper, token cost panel,
+needs-you flag, profile kits.
