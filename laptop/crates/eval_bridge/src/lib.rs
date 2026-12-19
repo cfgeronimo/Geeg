@@ -139,7 +139,10 @@ pub fn run(request: RunRequest) -> Result<Outcome, RunError> {
     }
     // A deterministic run reads no key. For the others, a key from the store wins over the
     // environment: the sidecar reads the first line of its input only when the variable is unset.
-    let key = request.key.as_ref().filter(|_| request.kind != "deterministic");
+    let key = request
+        .key
+        .as_ref()
+        .filter(|_| request.kind != "deterministic");
     if key.is_some() {
         command.env_remove("ANTHROPIC_API_KEY");
     }
