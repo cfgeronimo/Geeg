@@ -10,7 +10,7 @@ use geeg_protocol::types::{Action, ArtifactPolicy, ErrorCode, Inputs, LeaseId, T
 use geeg_worker::identity::Identity;
 use geeg_worker::platform::{Fixed, Platform, heat_level};
 use geeg_worker::runner::{self, Job, inside};
-use geeg_worker::session::{Beats, renewed_until};
+use geeg_worker::session::{Beats, refusal_error, renewed_until};
 use geeg_worker::store::{Done, Ledger, State};
 use p256::ecdsa::signature::Verifier;
 use p256::ecdsa::{Signature, VerifyingKey};
@@ -477,4 +477,19 @@ fn a_late_answer_never_shortens_a_lease() {
     // heartbeat of 1 s would make it 31 s, and does not.
     assert_eq!(renewed_until(41_000, 1_000, 30_000), 41_000);
     assert_eq!(renewed_until(41_000, 21_000, 30_000), 51_000);
+}
+#[test]
+fn a_damaged_upload_may_be_tried_again_and_one_too_large_may_not() {
+    // Found by the tester (s07, s09): every refusal was reported as final.
+    let damaged = refusal_error(409, "artifact_hash_mismatch", "out.txt");
+    assert_eq!(damaged.code, ErrorCode::ArtifactHashMismatch);
+    assert!(damaged.retryable);
+    assert!(refusal_error(0, "changed", "out.txt").retryable, "the file changed while it went");
+    assert!(refusal_error(503, "internal", "out.txt").retryable, "refused for now");
+    let large = refusal_error(413, "artifact_too_large", "out.txt");
+    assert_eq!(large.code, ErrorCode::ArtifactTooLarge);
+    assert!(!large.retryable);
+    let blocked = refusal_error(400, "bad_message", "out.txt");
+    assert_eq!(blocked.code, ErrorCode::PolicyBlocked);
+    assert!(!blocked.retryable);
 }

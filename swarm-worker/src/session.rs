@@ -90,6 +90,25 @@ impl Beats {
     }
 }
 
+/// What a result says when the laptop refused one of its files. A file that arrived damaged, or
+/// that changed on the phone while it went, may be made again by another try, as may anything the
+/// laptop refused for now (503); one too large, or refused for good, may not (found by the
+/// tester, `s07` and `s09`).
+pub fn refusal_error(status: u16, code: &str, name: &str) -> ProtocolError {
+    let (code, retryable) = match (status, code) {
+        (_, "artifact_too_large") => (ErrorCode::ArtifactTooLarge, false),
+        (_, "artifact_hash_mismatch" | "changed") => (ErrorCode::ArtifactHashMismatch, true),
+        (503, _) => (ErrorCode::Internal, true),
+        _ => (ErrorCode::PolicyBlocked, false),
+    };
+    ProtocolError {
+        code,
+        message: format!("The laptop refused the file {name}."),
+        retryable,
+        diagnostics_ref: None,
+    }
+}
+
 /// Until when a lease holds after a renewal that answers a heartbeat sent at `sent_at`. A late
 /// answer to an older heartbeat never shortens it.
 pub fn renewed_until(current: u64, sent_at: u64, lease_ms: u64) -> u64 {
@@ -1108,17 +1127,8 @@ impl Worker {
                     .await
                 {
                     Ok(()) => {}
-                    Err(TransferError::Refused { code, .. }) => {
-                        refused = Some(ProtocolError {
-                            code: if code == "artifact_too_large" {
-                                ErrorCode::ArtifactTooLarge
-                            } else {
-                                ErrorCode::PolicyBlocked
-                            },
-                            message: format!("The laptop refused the file {}.", artifact.name),
-                            retryable: false,
-                            diagnostics_ref: None,
-                        });
+                    Err(TransferError::Refused { status, code }) => {
+                        refused = Some(refusal_error(status, &code, &artifact.name));
                     }
                     // The connection failed: the result tries again in a while.
                     Err(TransferError::Failed(_)) => {
