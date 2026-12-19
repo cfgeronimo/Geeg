@@ -112,3 +112,20 @@ fn the_folder_the_owner_chooses_must_be_the_testers_and_is_remembered() {
     choose_tester_folder(&data, &tester).unwrap();
     assert_eq!(tester_folder(&data), Some(tester));
 }
+
+#[test]
+fn a_report_cut_through_a_character_keeps_what_came_before_it() {
+    let tester = tester();
+    // Three bytes a character: the cut at 256 KiB falls inside one.
+    run(
+        &tester,
+        "euros",
+        &summary("2026-12-18T13:00:00Z"),
+        Some(&"€".repeat(100_000)),
+    );
+    let view = tester_runs(Some(&tester));
+    let report = view.runs[0].report.as_ref().expect("the report is shown");
+    assert!(view.runs[0].report_cut);
+    assert_eq!(report.len(), 256 * 1024 - 1);
+    assert!(report.chars().all(|c| c == '€'));
+}

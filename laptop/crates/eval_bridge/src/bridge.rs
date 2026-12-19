@@ -11,7 +11,7 @@
 //! Anything else is answered with `{"op":"error","message":..}`. Every ledger event is written to
 //! the run's budget journal as it happens.
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -64,6 +64,9 @@ impl Default for Heard {
     }
 }
 
+/// The longest line the sidecar may send. A longer one ends the run.
+pub const MAX_LINE: usize = 1024 * 1024;
+
 /// Serves the sidecar until it says it is done or its output ends.
 pub fn serve(
     sidecar_out: impl BufRead,
@@ -74,28 +77,54 @@ pub fn serve(
     serve_heard(sidecar_out, sidecar_in, ledger, journal, &Heard::new())
 }
 
-/// As [`serve`], noting in `heard` each time the sidecar says something.
+/// As [`serve`], noting in `heard` each time the sidecar shows it is working: any line but a
+/// `progress` line that repeats the last one, which is what a sidecar whose work has hung still
+/// sends.
 pub fn serve_heard(
-    sidecar_out: impl BufRead,
+    mut sidecar_out: impl BufRead,
     mut sidecar_in: impl Write,
     ledger: &mut Ledger,
     mut journal: impl Write,
     heard: &Heard,
 ) -> std::io::Result<Outcome> {
     let mut summary = None;
-    for line in sidecar_out.lines() {
-        let line = line?;
-        heard.now();
+    let mut last_done: Option<Value> = None;
+    let mut bytes = Vec::new();
+    loop {
+        bytes.clear();
+        let read = (&mut sidecar_out)
+            .take(MAX_LINE as u64 + 1)
+            .read_until(b'\n', &mut bytes)?;
+        if read == 0 {
+            break;
+        }
+        if bytes.len() > MAX_LINE {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "the tester sent a line longer than 1 MiB",
+            ));
+        }
+        let line = String::from_utf8_lossy(&bytes);
         if line.trim().is_empty() {
             continue;
         }
+        let parsed = serde_json::from_str::<Value>(line.trim_end());
+        let repeat = matches!(&parsed, Ok(message)
+            if message.get("op").and_then(Value::as_str) == Some("progress")
+                && message.get("done").cloned() == last_done);
+        if !repeat {
+            heard.now();
+        }
         let before = ledger.events().len();
-        let answer = match serde_json::from_str::<Value>(&line) {
+        let answer = match parsed {
             Err(_) => Some(json!({ "op": "error", "message": "a line that is not JSON" })),
             Ok(message) => match message.get("op").and_then(Value::as_str) {
                 Some("reserve") => Some(reserve(ledger, &message)),
                 Some("settle") => Some(settle(ledger, &message)),
-                Some("progress") => None,
+                Some("progress") => {
+                    last_done = message.get("done").cloned();
+                    None
+                }
                 Some("done") => {
                     summary = Some(message.get("summary").cloned().unwrap_or(Value::Null));
                     None

@@ -15,7 +15,7 @@ pub use agents::{
     GrantRow, McpServerRow, MemoryRow, RunRow, RunStepRow, SpawnRow, SpendRow, ToolCallRow,
 };
 pub use artifacts::{ArtifactError, ArtifactStore, Held, MAX_READ, sha256_hex};
-pub use exchange::{EXPORTED_TABLES, ExportRow};
+pub use exchange::{Distrusted, EXPORTED_TABLES, ExportRow, IMPORTED_SETTING};
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -1366,6 +1366,13 @@ impl Writer<'_> {
                 params![key, value, at],
             )
             .map_err(sqlite("store a setting"))?;
+        Ok(())
+    }
+
+    pub fn remove_setting(&self, key: &str) -> Result<(), StorageError> {
+        self.conn
+            .execute("DELETE FROM settings WHERE key = ?1", params![key])
+            .map_err(sqlite("remove a setting"))?;
         Ok(())
     }
 }

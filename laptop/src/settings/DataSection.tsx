@@ -22,6 +22,13 @@ type Step =
   | { at: "import"; info: ExportInfo }
   | { at: "restarting" };
 
+/** A sentence about files the database named but the disk no longer had, or nothing when there were none. */
+function missingFiles(missing: number | undefined, made: "backup" | "export"): string {
+  if (!missing) return "";
+  const files = count(missing, "file", "files");
+  return ` ${files} named in the database ${missing === 1 ? "was" : "were"} missing from the disk when the ${made} was made, so ${missing === 1 ? "it is" : "they are"} not in it.`;
+}
+
 /** An export's tables and their rows: "devices 2, log 1,100, tasks 40". */
 function tablesOf(tables: Record<string, number>): string {
   const entries = Object.entries(tables).filter(([, rows]) => typeof rows === "number");
@@ -98,7 +105,7 @@ export function DataSection({ api, onFailure }: Props) {
     if (folder === null) return;
     const made = await busyWith("backup", "Making the backup…", () => api.makeBackup(folder));
     if (made === null) return;
-    setNotice(`Backup made in ${made.folder}: ${count(made.files, "file", "files")}, ${sizeOf(made.bytes)}.`);
+    setNotice(`Backup made in ${made.folder}: ${count(made.files, "file", "files")}, ${sizeOf(made.bytes)}.${missingFiles(made.missing_artifacts?.length, "backup")}`);
     rest("backup");
   }
 
@@ -107,7 +114,7 @@ export function DataSection({ api, onFailure }: Props) {
     if (folder === null) return;
     const made = await busyWith("export", "Writing the export…", () => api.writeExport(folder));
     if (made === null) return;
-    setNotice(`Export written in ${made.folder}: ${count(made.rows, "row", "rows")} and ${count(made.artifacts, "file", "files")}.`);
+    setNotice(`Export written in ${made.folder}: ${count(made.rows, "row", "rows")} and ${count(made.artifacts, "file", "files")}.${missingFiles(made.missing_artifacts?.length, "export")}`);
     rest("export");
   }
 
@@ -217,7 +224,8 @@ export function DataSection({ api, onFailure }: Props) {
         >
           <p>
             The app starts again with what the backup holds. What it holds now is moved to a folder named replaced-… inside its data folder, not deleted. Phones
-            paired since the backup must be paired again.
+            paired since the backup must be paired again, and phones unpaired since the backup are trusted again: unpair them again on the Devices page.
+            {missingFiles(step.info.missing_artifacts, "backup")}
           </p>
           <dl className="facts">
             <dt>Folder</dt>
@@ -237,7 +245,11 @@ export function DataSection({ api, onFailure }: Props) {
           }}
         >
           <p>
-            {`${count(step.info.rows, "row", "rows")} and ${count(step.info.artifacts, "file", "files")} go into a new database with a new key. The app starts again; what it holds now is moved aside, not deleted. Phones paired with another Windows profile must be paired again.`}
+            {`${count(step.info.rows, "row", "rows")} and ${count(step.info.artifacts, "file", "files")} go into a new database with a new key. The app starts again; what it holds now is moved aside, not deleted.${missingFiles(step.info.missing_artifacts, "export")}`}
+          </p>
+          <p>
+            Import only an export you made yourself. Nothing in it acts for you: tasks that had not ended are canceled, every phone must be paired again, grants are
+            withdrawn, MCP servers are switched off and tools go back to their default classes.
           </p>
           <dl className="facts">
             <dt>Folder</dt>

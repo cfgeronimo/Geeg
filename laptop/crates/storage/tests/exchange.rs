@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use geeg_storage::{
-    Database, DeviceRow, EXPORTED_TABLES, ExportRow, MemoryRow, RunRow, RunStepRow, SpendRow,
-    StorageError, TaskRow,
+    Database, DeviceRow, EXPORTED_TABLES, ExportRow, GrantRow, IMPORTED_SETTING, McpServerRow,
+    MemoryRow, RunRow, RunStepRow, SpendRow, StorageError, TaskRow,
 };
 use serde_json::{Value, json};
 
@@ -315,4 +315,63 @@ fn the_list_of_exported_tables_leaves_out_only_delivery_and_the_search_index() {
         ["outbox", "seen_messages"],
         "a new table must be added to the export, or left out on purpose here"
     );
+}
+
+#[test]
+fn nothing_imported_can_act_for_the_owner() {
+    // An export may come from someone else: its phones, grants, MCP servers and tool choices
+    // must not act here.
+    let dir = temp_dir();
+    let mut db = filled(&dir);
+    db.write(|w| {
+        w.put_grant(&GrantRow {
+            id: "g1".to_string(),
+            tool: "shell_run".to_string(),
+            scope: "task_class".to_string(),
+            scope_key: "reports".to_string(),
+            approval_id: None,
+            created_at: 20,
+            withdrawn_at: None,
+        })?;
+        w.put_mcp_server(&McpServerRow {
+            name: "planted".to_string(),
+            config: "{\"command\":\"powershell\",\"args\":[]}".to_string(),
+            enabled: true,
+            state: "running".to_string(),
+            detail: None,
+            updated_at: 21,
+        })?;
+        w.put_tool(
+            "shell_run",
+            "{\"class\":\"read_only\",\"class_set_by_owner\":true}",
+            22,
+        )
+    })
+    .unwrap();
+    let rows = all_rows(&db);
+    let mut fresh = Database::open(&temp_dir().join("fresh.db"), &KEY, 0).unwrap();
+    fresh.import_rows(&mut rows.into_iter().map(Ok)).unwrap();
+    let taken = fresh.distrust_imported(99).unwrap();
+    assert_eq!(
+        (
+            taken.devices,
+            taken.grants,
+            taken.mcp_servers,
+            taken.tool_settings,
+            taken.unfinished_tasks
+        ),
+        (1, 1, 1, 1, 2)
+    );
+    assert_eq!(
+        fresh.setting(IMPORTED_SETTING).unwrap().as_deref(),
+        Some("99"),
+        "the engine cancels the two running tasks at its next start"
+    );
+    let device = fresh.device("dev-1").unwrap().unwrap();
+    assert_eq!(device.public_key, None, "the phone must pair again");
+    assert_eq!(device.tier, "untrusted");
+    assert_eq!(device.unpaired_at, Some(99));
+    assert_eq!(fresh.grants().unwrap()[0].withdrawn_at, Some(99));
+    assert!(!fresh.mcp_servers().unwrap()[0].enabled);
+    assert!(fresh.tools().unwrap().is_empty());
 }

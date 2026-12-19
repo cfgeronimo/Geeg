@@ -834,16 +834,113 @@ fn an_export_imported_into_a_new_folder_brings_back_everything_and_holds_no_secr
             .skip(1)
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
+        // What an import does not trust is compared apart, and so is the note it leaves for the
+        // engine's next start.
+        let distrusted = ["devices", "grants", "mcp_servers", "tools"];
+        let is_note = |row: &Value| {
+            row["table"] == "settings" && row["row"]["key"] == geeg_storage::IMPORTED_SETTING
+        };
+        let kept = |rows: &[Value]| -> Vec<Value> {
+            rows.iter()
+                .filter(|row| !distrusted.contains(&row["table"].as_str().unwrap()))
+                .filter(|row| !is_note(row))
+                .cloned()
+                .collect()
+        };
         assert_eq!(
-            back, exported,
+            kept(&back),
+            kept(&exported),
             "the imported rows differ from the exported ones"
         );
+        assert!(back.iter().any(is_note), "the note for the next start");
+        for row in back.iter().filter(|row| row["table"] == "devices") {
+            assert!(row["row"]["public_key"].is_null(), "{row}");
+            assert_eq!(row["row"]["tier"], "untrusted");
+        }
+        assert!(
+            back.iter()
+                .filter(|row| row["table"] == "grants")
+                .all(|row| !row["row"]["withdrawn_at"].is_null())
+        );
+        assert!(back.iter().all(|row| row["table"] != "tools"));
     }
+    let notes = replaced.distrusted.join("; ");
+    assert!(notes.contains("2 phone(s) must be paired again"), "{notes}");
+    assert!(notes.contains("1 grant(s) were withdrawn"), "{notes}");
     let (runtime, _clock) = reopen(&fresh, &Dpapi);
     let imported = runtime.call(|engine, _| snapshot(engine));
+    for part in ["artifacts", "memory"] {
+        assert_eq!(
+            imported[part], at_export_now[part],
+            "the import differs from what was exported in its {part}"
+        );
+    }
+    // Every task comes back. One that had ended is as it was; one that had not was canceled
+    // before anything could route or resume it, so nothing imported goes on by itself.
+    let ended = ["succeeded", "failed", "canceled", "expired"];
+    let (went, came) = (
+        at_export_now["tasks"].as_array().unwrap(),
+        imported["tasks"].as_array().unwrap(),
+    );
+    assert_eq!(came.len(), went.len());
+    let mut unfinished = 0;
+    for task in went {
+        let back = came
+            .iter()
+            .find(|back| back["id"] == task["id"])
+            .expect("every task comes back");
+        if ended.contains(&task["state"].as_str().unwrap()) {
+            assert_eq!(back["state"], task["state"], "{back}");
+        } else {
+            unfinished += 1;
+            assert_eq!(back["state"], "canceled", "{back}");
+        }
+    }
+    assert!(
+        unfinished >= 6,
+        "the built folder has a task in every state"
+    );
+    assert!(
+        notes.contains(&format!("{unfinished} unfinished task(s) were canceled")),
+        "{notes}"
+    );
+    assert_eq!(imported["approvals"], json!([]), "no approval waits");
+    let runs = imported["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), at_export_now["runs"].as_array().unwrap().len());
+    assert!(
+        runs.iter().all(|run| run["status"]["state"] != "running"),
+        "no run goes on: {runs:?}"
+    );
+    // The phones are there, to be paired again; the grants are there, withdrawn.
+    let ids_of = |value: &Value| -> Vec<Value> {
+        value
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].clone())
+            .collect()
+    };
     assert_eq!(
-        imported, at_export_now,
-        "the import differs from what was exported"
+        ids_of(&imported["devices"]),
+        ids_of(&at_export_now["devices"])
+    );
+    assert!(
+        imported["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|device| device["unpaired"] == true)
+    );
+    assert_eq!(
+        ids_of(&imported["grants"]),
+        ids_of(&at_export_now["grants"])
+    );
+    assert!(
+        imported["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|grant| !grant["withdrawn_at"].is_null())
     );
     assert!(states(&at_export).len() == 10 && ids.agent_done != ids.agent_waiting);
 }
@@ -862,6 +959,7 @@ fn a_staged_restore_is_carried_out_once_at_the_next_start() {
         &dir,
         &Staged::Restore {
             folder: PathBuf::from(&made.folder),
+            checked: None,
         },
         &Dpapi,
     )
@@ -880,11 +978,143 @@ fn a_staged_restore_is_carried_out_once_at_the_next_start() {
         stage(
             &dir,
             &Staged::Import {
-                folder: not_an_export
+                folder: not_an_export,
+                checked: None,
             },
             &Dpapi
         )
         .is_err()
     );
     assert!(take_staged(&dir, &Dpapi, T0 + 9_000_002).is_none());
+}
+
+#[test]
+fn a_backup_changed_after_it_was_staged_is_not_restored() {
+    let (dir, _, _) = built(&Dpapi);
+    let backups = temp_dir();
+    let (runtime, _clock) = reopen(&dir, &Dpapi);
+    let made = runtime
+        .call(|engine, now| engine.begin_backup(now, &backups))
+        .unwrap()
+        .finish()
+        .unwrap();
+    let folder = PathBuf::from(&made.folder);
+    stage(
+        &dir,
+        &Staged::Restore {
+            folder: folder.clone(),
+            checked: None,
+        },
+        &Dpapi,
+    )
+    .unwrap();
+    drop(runtime);
+    // The manifest is rewritten after the check: same files, another text.
+    let manifest = std::fs::read_to_string(folder.join("backup.json")).unwrap();
+    std::fs::write(folder.join("backup.json"), format!("{manifest}\n")).unwrap();
+    // The note is used once, so it goes; nothing else in the folder may change.
+    let mut before = files_under(&dir);
+    before.retain(|path| path.file_name() != Some(std::ffi::OsStr::new("staged.json")));
+    let refused = take_staged(&dir, &Dpapi, T0 + 9_000_000).expect("a restore was staged");
+    assert!(
+        matches!(refused, Err(CoreError::BadRequest(why)) if why.contains("changed after it was checked"))
+    );
+    assert_eq!(files_under(&dir), before, "nothing was swapped");
+    assert!(
+        take_staged(&dir, &Dpapi, T0 + 9_000_001).is_none(),
+        "it is reported once"
+    );
+}
+
+#[test]
+fn a_swap_cut_off_halfway_is_undone_at_the_next_start() {
+    // As a restore leaves the folder when the laptop loses power between two moves: the old
+    // database is aside, the new one is in place, and the old key is still here.
+    let dir = temp_dir();
+    let (aside, staging) = (dir.join("replaced-x"), dir.join("restoring-x"));
+    std::fs::create_dir_all(&aside).unwrap();
+    std::fs::create_dir_all(&staging).unwrap();
+    std::fs::write(aside.join("geeg-harness.db"), "old database").unwrap();
+    std::fs::write(dir.join("geeg-harness.db"), "new database").unwrap();
+    std::fs::write(dir.join("geeg-harness.key"), "old key").unwrap();
+    std::fs::write(staging.join("geeg-harness.key"), "new key").unwrap();
+    let journal = json!({
+        "kind": "restore", "from": "D:\\Backups\\b", "staging": staging, "aside": aside,
+        "moving_out": ["geeg-harness.db", "geeg-harness.key"],
+        "moving_in": ["geeg-harness.db", "geeg-harness.key"],
+    });
+    std::fs::write(dir.join("replacing.json"), journal.to_string()).unwrap();
+    let undone = take_staged(&dir, &Dpapi, T0).expect("a cut-off swap is found");
+    assert!(matches!(undone, Err(CoreError::BadRequest(why)) if why.contains("has been undone")));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("geeg-harness.db")).unwrap(),
+        "old database"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("geeg-harness.key")).unwrap(),
+        "old key"
+    );
+    assert_eq!(
+        std::fs::read_to_string(staging.join("geeg-harness.db")).unwrap(),
+        "new database"
+    );
+    assert!(!dir.join("replacing.json").exists());
+    assert!(take_staged(&dir, &Dpapi, T0).is_none(), "it is undone once");
+}
+
+#[test]
+fn an_artifact_missing_from_the_disk_is_named_and_stops_nothing() {
+    let (dir, at_backup, _) = built(&Dpapi);
+    let sha = at_backup["artifacts"][0]["sha256"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    std::fs::remove_file(dir.join("artifacts").join("complete").join(&sha)).unwrap();
+    let out = temp_dir();
+    let (runtime, _clock) = reopen(&dir, &Dpapi);
+    let backup = runtime
+        .call(|engine, now| engine.begin_backup(now, &out))
+        .unwrap()
+        .finish()
+        .unwrap();
+    assert_eq!(backup.missing_artifacts, std::slice::from_ref(&sha));
+    assert_eq!(
+        check_backup(Path::new(&backup.folder), &Dpapi)
+            .unwrap()
+            .missing_artifacts,
+        1
+    );
+    let export = runtime
+        .call(|engine, now| engine.begin_export(now, &out))
+        .unwrap()
+        .finish()
+        .unwrap();
+    assert_eq!(export.missing_artifacts, [sha]);
+    let info = check_export(Path::new(&export.folder)).unwrap();
+    assert_eq!((info.artifacts, info.missing_artifacts), (0, 1));
+    drop(runtime);
+    let fresh = temp_dir();
+    import_export(&fresh, Path::new(&export.folder), &Dpapi, T0 + 7_200_000).unwrap();
+}
+
+#[test]
+fn a_swap_that_cannot_be_undone_keeps_the_data_folder_shut() {
+    let (dir, _, _) = built(&Dpapi);
+    std::fs::write(dir.join("replacing.json"), "not a journal").unwrap();
+    let before = files_under(&dir);
+    let refused = take_staged(&dir, &Dpapi, T0 + 9_000_000).expect("the journal is seen");
+    assert!(matches!(refused, Err(CoreError::BadRequest(why)) if why.contains("cannot be read")));
+    assert_eq!(files_under(&dir), before, "nothing was moved");
+    // No engine opens the folder, so none makes a key or a database beside half-moved files.
+    let opened = Engine::open(
+        &Paths::in_dir(&dir),
+        &Dpapi,
+        Options::default(),
+        T0 + 9_000_001,
+    );
+    assert!(
+        matches!(opened, Err(CoreError::BadRequest(why)) if why.contains("replacing.json")),
+        "the folder was opened"
+    );
+    assert_eq!(files_under(&dir), before);
 }

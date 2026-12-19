@@ -17,6 +17,8 @@ use base64::engine::general_purpose::STANDARD;
 use rusqlite::types::{Value as Sql, ValueRef};
 use serde_json::{Map, Value, json};
 
+use rusqlite::params;
+
 use crate::{Database, StorageError, io, sqlite};
 
 /// The tables an export holds, parents before the rows that refer to them.
@@ -44,6 +46,21 @@ pub const EXPORTED_TABLES: &[&str] = &[
     "mcp_servers",
     "tools",
 ];
+
+/// The setting an import leaves for the engine's next start: every task that has not ended is
+/// then canceled, before anything is routed, so nothing imported goes on by itself.
+pub const IMPORTED_SETTING: &str = "import.cancel_unfinished";
+
+/// What [`Database::distrust_imported`] took away, by kind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Distrusted {
+    pub devices: u64,
+    pub grants: u64,
+    pub mcp_servers: u64,
+    pub tool_settings: u64,
+    /// Tasks that had not ended. The engine cancels them when it next starts.
+    pub unfinished_tasks: u64,
+}
 
 /// One row as an export holds it: column name to value. A blob is `{"base64": "..."}`.
 pub type ExportRow = Map<String, Value>;
@@ -154,6 +171,66 @@ impl Database {
             }
         }
         Ok(())
+    }
+
+    /// Writes what the write-ahead log holds into the database file, so the file alone is the
+    /// whole database.
+    pub fn checkpoint(&self) -> Result<(), StorageError> {
+        self.conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+            .map_err(sqlite("fold the log into the database file"))
+    }
+
+    /// Takes away the trust that rows from an export would carry: an export may come from
+    /// someone else, and none of it may act for the owner. Its phones must be paired again (they
+    /// would not trust this laptop's certificate anyway), its grants are withdrawn, its MCP
+    /// servers are switched off, and the owner's choices about tools go back to the defaults.
+    /// The tasks that had not ended are left for the engine to cancel at its next start, through
+    /// its log ([`IMPORTED_SETTING`]).
+    pub fn distrust_imported(&mut self, now: i64) -> Result<Distrusted, StorageError> {
+        let what = "take away the trust of imported rows";
+        self.write(|w| {
+            let devices = w
+                .conn
+                .execute(
+                    "UPDATE devices SET public_key = NULL, tier = 'untrusted', unpaired_at = ?1 \
+                     WHERE unpaired_at IS NULL",
+                    params![now],
+                )
+                .map_err(sqlite(what))?;
+            let grants = w
+                .conn
+                .execute(
+                    "UPDATE grants SET withdrawn_at = ?1 WHERE withdrawn_at IS NULL",
+                    params![now],
+                )
+                .map_err(sqlite(what))?;
+            let mcp_servers = w
+                .conn
+                .execute("UPDATE mcp_servers SET enabled = 0 WHERE enabled <> 0", [])
+                .map_err(sqlite(what))?;
+            let tool_settings = w
+                .conn
+                .execute("DELETE FROM tools", [])
+                .map_err(sqlite(what))?;
+            let unfinished_tasks: i64 = w
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM tasks \
+                     WHERE state NOT IN ('succeeded', 'failed', 'canceled', 'expired')",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(sqlite(what))?;
+            w.put_setting(IMPORTED_SETTING, &now.to_string(), now)?;
+            Ok(Distrusted {
+                devices: devices as u64,
+                grants: grants as u64,
+                mcp_servers: mcp_servers as u64,
+                tool_settings: tool_settings as u64,
+                unfinished_tasks: unfinished_tasks as u64,
+            })
+        })
     }
 
     /// True when no exported table holds a row: a database made a moment ago.

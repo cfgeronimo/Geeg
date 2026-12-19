@@ -59,8 +59,14 @@ pub fn data_check_export(folder: &str) -> Result<ExportInfo, UiError> {
 pub fn data_stage(data_dir: &Path, bring: Bring, folder: &str) -> Result<(), UiError> {
     let folder = folder_of(folder)?;
     let staged = match bring {
-        Bring::Restore => Staged::Restore { folder },
-        Bring::Import => Staged::Import { folder },
+        Bring::Restore => Staged::Restore {
+            folder,
+            checked: None,
+        },
+        Bring::Import => Staged::Import {
+            folder,
+            checked: None,
+        },
     };
     Ok(stage(data_dir, &staged, &geeg_secrets::Dpapi)?)
 }

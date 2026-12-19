@@ -94,14 +94,13 @@ impl Beats {
 }
 
 /// What a result says when the laptop refused one of its files. A file that arrived damaged, or
-/// that changed on the phone while it went, may be made again by another try, as may anything the
-/// laptop refused for now (503); one too large, or refused for good, may not (found by the
-/// tester, `s07` and `s09`).
-pub fn refusal_error(status: u16, code: &str, name: &str) -> ProtocolError {
-    let (code, retryable) = match (status, code) {
-        (_, "artifact_too_large") => (ErrorCode::ArtifactTooLarge, false),
-        (_, "artifact_hash_mismatch" | "changed") => (ErrorCode::ArtifactHashMismatch, true),
-        (503, _) => (ErrorCode::Internal, true),
+/// that changed on the phone while it went, may be made again by another try; one too large, or
+/// refused for good, may not (found by the tester, `s07` and `s09`). What the laptop refuses for
+/// now (503) never comes here: the transfer itself is tried again later.
+pub fn refusal_error(code: &str, name: &str) -> ProtocolError {
+    let (code, retryable) = match code {
+        "artifact_too_large" => (ErrorCode::ArtifactTooLarge, false),
+        "artifact_hash_mismatch" | "changed" => (ErrorCode::ArtifactHashMismatch, true),
         _ => (ErrorCode::PolicyBlocked, false),
     };
     ProtocolError {
@@ -1130,8 +1129,8 @@ impl Worker {
                     .await
                 {
                     Ok(()) => {}
-                    Err(TransferError::Refused { status, code }) => {
-                        refused = Some(refusal_error(status, &code, &artifact.name));
+                    Err(TransferError::Refused { code, .. }) => {
+                        refused = Some(refusal_error(&code, &artifact.name));
                     }
                     // The connection failed: the result tries again in a while.
                     Err(TransferError::Failed(_)) => {

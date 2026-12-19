@@ -1427,6 +1427,24 @@ impl Engine {
         );
     }
 
+    /// The runs that had not ended when the data was imported, each with its checkpoint ended as
+    /// a canceled run's is.
+    pub(crate) fn runs_ended_by_import(&self) -> Result<Vec<(RunRow, String)>, CoreError> {
+        let mut ended = Vec::new();
+        for row in self.db.runs_open()? {
+            let corrupt = || CoreError::Corrupt(format!("run {}", row.id));
+            let mut run: RunState = serde_json::from_str(&row.checkpoint).map_err(|_| corrupt())?;
+            run.status = RunStatus::Failed {
+                code: "canceled".to_string(),
+                message: "The task was canceled when the data was imported.".to_string(),
+                retryable: false,
+            };
+            let checkpoint = serde_json::to_string(&run).map_err(|_| corrupt())?;
+            ended.push((row, checkpoint));
+        }
+        Ok(ended)
+    }
+
     /// Writes a run's state and the step it just did, in one write.
     pub(crate) fn agent_checkpoint(
         &mut self,

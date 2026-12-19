@@ -359,6 +359,9 @@ pub enum Event {
     Tick,
     /// The laptop started again. Every live lease gets one fresh full term.
     Restarted,
+    /// The data came from an export. Every task that has not ended is canceled, so nothing
+    /// imported goes on by itself.
+    Imported,
 }
 
 /// Why a task changed state.

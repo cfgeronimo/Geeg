@@ -163,6 +163,7 @@ impl Orchestrator {
             }
             Event::Tick => {}
             Event::Restarted => self.restarted(now),
+            Event::Imported => self.imported(now, &mut out),
         }
         self.advance(now, &mut out);
         out
@@ -323,6 +324,25 @@ impl Orchestrator {
             };
             self.next_seq += 1;
             self.tasks.insert(task_id, task);
+        }
+    }
+
+    fn imported(&mut self, now: Millis, out: &mut Vec<Effect>) {
+        let open: Vec<TaskId> = self
+            .tasks
+            .values()
+            .filter(|task| !task.state.is_terminal())
+            .map(|task| task.envelope.task_id)
+            .collect();
+        for id in open {
+            // A subagent's task ends with its parent's, so it may have ended by now.
+            if self
+                .tasks
+                .get(&id)
+                .is_some_and(|task| !task.state.is_terminal())
+            {
+                self.finish(now, id, State::Canceled, Cause::Canceled, None, out);
+            }
         }
     }
 

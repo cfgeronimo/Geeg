@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-pub use bridge::{Heard, Outcome, serve, serve_heard};
+pub use bridge::{Heard, MAX_LINE, Outcome, serve, serve_heard};
 pub use ledger::{CAP_MICROS, Ledger, LedgerEvent};
 
 /// What one run of the tester is.
@@ -97,6 +97,16 @@ pub fn run(request: RunRequest) -> Result<Outcome, RunError> {
     ) {
         return Err(RunError::BadRequest(format!(
             "{} is not a kind of run",
+            request.kind
+        )));
+    }
+    // A graded or optimize run needs a key, from the store or the environment: without one the
+    // sidecar would wait for a key line that never comes.
+    let key_in_environment =
+        std::env::var("ANTHROPIC_API_KEY").is_ok_and(|key| !key.trim().is_empty());
+    if request.kind != "deterministic" && request.key.is_none() && !key_in_environment {
+        return Err(RunError::BadRequest(format!(
+            "a {} run needs the Anthropic key: set ANTHROPIC_API_KEY, or pass --key-store with the app's providers folder",
             request.kind
         )));
     }

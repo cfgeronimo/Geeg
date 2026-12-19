@@ -132,6 +132,7 @@ describe("restore and import", () => {
     expect(dialog.getByRole("heading", { name: title })).toBeInTheDocument();
     expect(dialog.getByText(/What it holds now is moved to a folder named replaced-… inside its data folder, not deleted/)).toBeInTheDocument();
     expect(dialog.getByText(/Phones paired since the backup must be paired again/)).toBeInTheDocument();
+    expect(dialog.getByText(/phones unpaired since the backup are trusted again: unpair them again on the Devices page/)).toBeInTheDocument();
     expect(dialog.getByText("12 files, 3.3 MB")).toBeInTheDocument();
     expect(dialog.getByRole("button", { name: "Cancel" })).toHaveFocus();
     await user.keyboard("{Escape}");
@@ -161,7 +162,12 @@ describe("restore and import", () => {
     const dialog = within(await screen.findByRole("dialog", { name: title }));
     expect(
       dialog.getByText(
-        "1,234 rows and 5 files go into a new database with a new key. The app starts again; what it holds now is moved aside, not deleted. Phones paired with another Windows profile must be paired again.",
+        "1,234 rows and 5 files go into a new database with a new key. The app starts again; what it holds now is moved aside, not deleted.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      dialog.getByText(
+        "Import only an export you made yourself. Nothing in it acts for you: tasks that had not ended are canceled, every phone must be paired again, grants are withdrawn, MCP servers are switched off and tools go back to their default classes.",
       ),
     ).toBeInTheDocument();
     expect(dialog.getByText("devices 2, log 1,100, memory 12, tasks 120")).toBeInTheDocument();
@@ -171,6 +177,30 @@ describe("restore and import", () => {
     expect(api.importExport).toHaveBeenCalledWith("D:\\Exports\\geeg");
     expect(await section.findByText("Restarting…")).toBeInTheDocument();
     for (const name of BUTTONS) expect(section.getByRole("button", { name })).toBeDisabled();
+  });
+
+  test("files missing from the disk are named after a backup and before a restore or an import", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi();
+    api.picked = "D:\\Backups\\geeg";
+    vi.mocked(api.makeBackup).mockResolvedValueOnce(made({ folder: "D:\\Backups\\geeg", missing_artifacts: ["a".repeat(64)] }));
+    vi.mocked(api.checkBackup).mockResolvedValue(backupInfo({ folder: "D:\\Backups\\geeg", missing_artifacts: 2 }));
+    vi.mocked(api.checkExport).mockResolvedValue(exportInfo({ folder: "D:\\Backups\\geeg", missing_artifacts: 1 }));
+    const section = await dataSection(api);
+
+    await user.click(section.getByRole("button", { name: "Make a backup…" }));
+    expect(await section.findByRole("status")).toHaveTextContent(
+      "Backup made in D:\\Backups\\geeg: 12 files, 3.3 MB. 1 file named in the database was missing from the disk when the backup was made, so it is not in it.",
+    );
+
+    await user.click(section.getByRole("button", { name: "Restore a backup…" }));
+    const restore = within(await screen.findByRole("dialog"));
+    expect(restore.getByText(/2 files named in the database were missing from the disk when the backup was made, so they are not in it\./)).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    await user.click(section.getByRole("button", { name: "Import an export…" }));
+    const importing = within(await screen.findByRole("dialog"));
+    expect(importing.getByText(/1 file named in the database was missing from the disk when the export was made, so it is not in it\./)).toBeInTheDocument();
   });
 
   test("a restore the core refuses says why, and the section is usable again", async () => {

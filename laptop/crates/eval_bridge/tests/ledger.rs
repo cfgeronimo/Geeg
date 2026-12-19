@@ -178,3 +178,72 @@ fn a_progress_line_gets_no_answer_and_shows_the_sidecar_is_alive() {
     );
     assert_eq!(outcome.summary, Some(json!({})));
 }
+
+/// A sidecar's output that arrives in parts, each after a wait.
+struct Slow {
+    parts: Vec<(Duration, Vec<u8>)>,
+}
+
+impl std::io::Read for Slow {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.parts.is_empty() {
+            return Ok(0);
+        }
+        let (wait, mut bytes) = self.parts.remove(0);
+        std::thread::sleep(wait);
+        let n = bytes.len().min(buf.len());
+        buf[..n].copy_from_slice(&bytes[..n]);
+        if n < bytes.len() {
+            self.parts.insert(0, (Duration::ZERO, bytes.split_off(n)));
+        }
+        Ok(n)
+    }
+}
+
+fn heard_after(first: &str, second: &str) -> Duration {
+    let slow = Slow {
+        parts: vec![
+            (Duration::ZERO, format!("{first}\n").into_bytes()),
+            (
+                Duration::from_millis(80),
+                format!("{second}\n").into_bytes(),
+            ),
+        ],
+    };
+    let heard = Heard::new();
+    let mut ledger = Ledger::new(CAP_MICROS);
+    serve_heard(
+        std::io::BufReader::new(slow),
+        Vec::new(),
+        &mut ledger,
+        Vec::new(),
+        &heard,
+    )
+    .unwrap();
+    heard.silent_for()
+}
+
+#[test]
+fn a_progress_line_that_repeats_the_last_one_is_not_a_sign_of_life() {
+    // A sidecar whose work hung can still repeat its last progress line: the bridge must end it.
+    let step = r#"{"op":"progress","done":1,"of":20}"#;
+    assert!(
+        heard_after(step, step) >= Duration::from_millis(70),
+        "a repeat does not count"
+    );
+    let next = r#"{"op":"progress","done":2,"of":20}"#;
+    assert!(
+        heard_after(step, next) < Duration::from_millis(40),
+        "a step forward counts"
+    );
+}
+#[test]
+fn a_line_longer_than_the_limit_ends_the_run() {
+    let long = format!(
+        "{{\"op\":\"progress\",\"pad\":\"{}\"}}\n",
+        "x".repeat(geeg_eval_bridge::MAX_LINE)
+    );
+    let mut ledger = Ledger::new(CAP_MICROS);
+    let ended = serve(Cursor::new(long), Vec::new(), &mut ledger, Vec::new());
+    assert!(ended.is_err());
+}

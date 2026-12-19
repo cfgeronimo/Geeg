@@ -100,7 +100,8 @@ Backup, export and restart (Gate 7):
   it keeps it, restorable only under this Windows account; an export is plain text of every task,
   run, log entry, memory entry and device, with no key, for the day the Windows profile is lost.
   Restoring a backup or importing an export starts the app again; what it held is moved to a
-  `replaced-<time>` folder in its data folder, never deleted.
+  `replaced-<time>` folder in its data folder, never deleted. Nothing imported acts for you:
+  phones pair again, grants are withdrawn, MCP servers are off, unfinished tasks are canceled.
 - Killing the app, not closing it, loses nothing: a test kills a copy of the app with a task in
   each of the ten states, two agent runs, phones and memory, and finds all of it again.
 - `scripts\e2e\uicheck.mjs` checks the nine screens by keyboard, at 100 and 150 percent, against

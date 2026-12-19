@@ -149,10 +149,16 @@ As built at Gate 7 (ADR 0018):
 - An export is a folder `geeg-harness-export-<UTC time>`: `export.jsonl`, a header line with the
   counts of each table's rows and the artifacts' names, then one line for each row, redacted once
   more; and the artifacts. The delivery tables and the search index are left out.
-- A restore or an import is checked, staged in `staged.json`, and carried out when the app starts
-  again, before the database opens. What it replaces is moved to `replaced-<UTC time>` in the
-  data folder, never deleted. An import makes a new database with a new key; the certificate and
-  the providers' keys stay.
+- A restore or an import is checked, staged in `staged.json` with the SHA-256 of what was
+  checked, and carried out when the app starts again, with the data folder's lock held, before
+  the database opens. What it replaces is moved to `replaced-<UTC time>` in the data folder, never
+  deleted. The swap is written down first in `replacing.json`, and one cut off is undone at the
+  next start.
+- An import makes a new database with a new key; the certificate and the providers' keys stay.
+  Nothing imported acts for the owner: its phones must be paired again, its grants are withdrawn,
+  its MCP servers are switched off, the tools go back to their default classes, and every task
+  that had not ended is canceled.
+- An artifact missing from the disk does not stop a backup or an export: it is named as missing.
 
 ## 6. A task's life
 

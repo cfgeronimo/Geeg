@@ -17,7 +17,8 @@ use std::sync::Arc;
 
 use geeg_secrets::{Protector, load_or_create_key};
 use geeg_storage::{
-    ArtifactError, ArtifactStore, Database, EventRow, StorageError, TaskRow, Writer,
+    ArtifactError, ArtifactStore, Database, EventRow, IMPORTED_SETTING, StorageError, TaskRow,
+    Writer,
 };
 use geeg_telemetry::{EventFile, Redactor};
 use serde::Serialize;
@@ -218,6 +219,7 @@ fn actor_of(event: &Event) -> String {
         | Event::ApprovalResolved { .. }
         | Event::Tick
         | Event::Restarted => "system".to_string(),
+        Event::Imported => "import".to_string(),
     }
 }
 
@@ -299,6 +301,16 @@ impl Engine {
         now: Millis,
     ) -> Result<Engine, CoreError> {
         let lock = lock_folder(&paths.lock_file)?;
+        // A restore or an import was cut off and could not be undone. Opening now would make a
+        // new key, or an empty database, beside files that are half moved.
+        if let Some(dir) = paths.database.parent()
+            && dir.join(crate::backup::JOURNAL_FILE).exists()
+        {
+            return Err(CoreError::BadRequest(format!(
+                "A restore or an import was cut off and could not be undone, so the data folder is not opened. {} in it names where each file went.",
+                crate::backup::JOURNAL_FILE
+            )));
+        }
         let key = load_or_create_key(&paths.key_file, protector)?;
         let mut db = Database::open(&paths.database, key.expose(), now)?;
         drop(key);
@@ -334,13 +346,15 @@ impl Engine {
             .then(|| FakeDevice::new(options.config.heartbeat_ms));
         let agent_settings = Engine::load_agent_settings(&db)?;
         let tool_defs = Engine::load_tools(&db)?;
+        // The data was just imported from an export: nothing in it goes on by itself.
+        let imported = db.setting(IMPORTED_SETTING)?.is_some();
         let mut agents = options
             .agents
             .as_ref()
             .map(|setup| Agents::new(setup, options.config.heartbeat_ms));
         // The runs that held a lease when the app stopped go on, from their last step, once the
         // runtime can carry their threads.
-        if let Some(agents) = agents.as_mut() {
+        if !imported && let Some(agents) = agents.as_mut() {
             for task in &tasks {
                 let held = task.lease.as_ref().filter(|lease| {
                     lease.device_id == *agents.id()
@@ -405,6 +419,27 @@ impl Engine {
             json!({ "tasks": task_count, "fake_device": engine.fake.is_some() }),
         );
 
+        // After an import every task that had not ended is canceled, in one event and before
+        // anything is routed, and the runs of those tasks end as a canceled run ends.
+        if imported {
+            let ended = engine.runs_ended_by_import()?;
+            engine.apply_with(now, Event::Imported, |w| {
+                for (row, checkpoint) in &ended {
+                    w.update_run(
+                        &row.id,
+                        "failed",
+                        checkpoint,
+                        row.turns,
+                        row.input_tokens,
+                        row.output_tokens,
+                        row.cost_micros,
+                        now,
+                        Some(now),
+                    )?;
+                }
+                w.remove_setting(IMPORTED_SETTING)
+            })?;
+        }
         engine.apply(now, Event::Restarted)?;
         if let Some(device) = engine.fake.as_ref().map(|fake| fake.info().clone()) {
             engine.apply(now, Event::DeviceSeen { device })?;

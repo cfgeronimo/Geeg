@@ -493,21 +493,17 @@ fn a_late_answer_never_shortens_a_lease() {
 #[test]
 fn a_damaged_upload_may_be_tried_again_and_one_too_large_may_not() {
     // Found by the tester (s07, s09): every refusal was reported as final.
-    let damaged = refusal_error(409, "artifact_hash_mismatch", "out.txt");
+    let damaged = refusal_error("artifact_hash_mismatch", "out.txt");
     assert_eq!(damaged.code, ErrorCode::ArtifactHashMismatch);
     assert!(damaged.retryable);
     assert!(
-        refusal_error(0, "changed", "out.txt").retryable,
+        refusal_error("changed", "out.txt").retryable,
         "the file changed while it went"
     );
-    assert!(
-        refusal_error(503, "internal", "out.txt").retryable,
-        "refused for now"
-    );
-    let large = refusal_error(413, "artifact_too_large", "out.txt");
+    let large = refusal_error("artifact_too_large", "out.txt");
     assert_eq!(large.code, ErrorCode::ArtifactTooLarge);
     assert!(!large.retryable);
-    let blocked = refusal_error(400, "bad_message", "out.txt");
+    let blocked = refusal_error("bad_message", "out.txt");
     assert_eq!(blocked.code, ErrorCode::PolicyBlocked);
     assert!(!blocked.retryable);
 }

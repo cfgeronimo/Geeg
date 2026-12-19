@@ -114,8 +114,16 @@ fn gateway(keys: &ProviderKeys) -> Result<Arc<dyn ModelGateway>, String> {
 /// What a restore or an import did, in the owner's words.
 fn replaced_notice(done: &geeg_core::Replaced) -> String {
     if done.kind == "import" {
+        let distrusted = if done.distrusted.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " Nothing from it acts for you: {}.",
+                done.distrusted.join(", ")
+            )
+        };
         format!(
-            "Imported the export in {} into a new database with a new key. What the app held before is in {}. Phones paired with another Windows profile must be paired again.",
+            "Imported the export in {} into a new database with a new key. What the app held before is in {}.{distrusted}",
             done.from, done.moved_aside_to
         )
     } else {
@@ -130,9 +138,12 @@ fn replaced_notice(done: &geeg_core::Replaced) -> String {
 /// cannot start, the app still opens and says why. A restore or an import the owner asked for is
 /// carried out first, before the database is opened (ADR 0018).
 fn start_core(dir: &Path) -> AppState {
-    // After a restart the old process may still hold the folder for a moment.
-    geeg_core::wait_for_folder(dir, Duration::from_secs(15));
+    // A restore or an import waits for this start: the app was just started again for it, and
+    // the old process may still hold the folder for a moment. Without one, nothing waits.
     let replaced = geeg_core::take_staged(dir, &geeg_secrets::Dpapi, now_ms());
+    if replaced.is_some() {
+        geeg_core::wait_for_folder(dir, Duration::from_secs(15));
+    }
     let fake_device = cfg!(debug_assertions);
     let keys = ProviderKeys::new(&dir.join("providers"), Arc::new(geeg_secrets::Dpapi));
     // Without a model interface the app still runs; agent tasks then find no device.

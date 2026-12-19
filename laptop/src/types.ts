@@ -137,6 +137,8 @@ export interface Made {
   /** The rows of an export. Zero for a backup. */
   rows: number;
   artifacts: number;
+  /** Files the database names that were not on the disk, or were damaged, when it was made. They are not in it. */
+  missing_artifacts?: string[];
 }
 
 /** A backup the core has checked, before the owner decides to restore it. */
@@ -147,6 +149,8 @@ export interface BackupInfo {
   files: number;
   bytes: number;
   artifacts: number;
+  /** Files that were missing from the disk when the backup was made. */
+  missing_artifacts?: number;
 }
 
 /** An export the core has checked, before the owner decides to import it. */
@@ -157,6 +161,8 @@ export interface ExportInfo {
   rows: number;
   tables: Record<string, number>;
   artifacts: number;
+  /** Files that were missing from the disk when the export was written. */
+  missing_artifacts?: number;
 }
 
 /** A phone that is or was paired. */

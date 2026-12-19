@@ -17,6 +17,8 @@ const SUMMARY_MAX: u64 = 2 * 1024 * 1024;
 const REPORT_MAX: u64 = 256 * 1024;
 /// The file in the data folder that remembers the folder the owner chose.
 const CHOSEN: &str = "tester-folder.txt";
+/// The most runs the dashboard reads: the newest ones.
+const RUNS_SHOWN: usize = 200;
 
 /// One run, as the dashboard shows it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -48,8 +50,9 @@ pub fn is_tester_folder(folder: &Path) -> bool {
     folder.join("geeg_tester").join("__init__.py").is_file()
 }
 
-/// The tester's folder: the one the owner chose, else `GEEG_TESTER_DIR`, else the `tester` folder
-/// of the repository the app was built in, found from where the program is.
+/// The tester's folder: the one the owner chose, else `GEEG_TESTER_DIR`, else, in a debug build
+/// only, the `tester` folder of the repository the app was built in, found from where the program
+/// is. A release build does not look in the folders above it, where anyone could put a folder.
 pub fn tester_folder(data_dir: &Path) -> Option<PathBuf> {
     if let Ok(text) = fs::read_to_string(data_dir.join(CHOSEN)) {
         let chosen = PathBuf::from(text.trim());
@@ -61,6 +64,9 @@ pub fn tester_folder(data_dir: &Path) -> Option<PathBuf> {
         && is_tester_folder(&named)
     {
         return Some(named);
+    }
+    if !cfg!(debug_assertions) {
+        return None;
     }
     let program = std::env::current_exe().ok()?;
     program
@@ -82,11 +88,20 @@ pub fn choose_tester_folder(data_dir: &Path, folder: &Path) -> Result<(), String
         .map_err(|error| format!("The choice could not be kept: {}.", error.kind()))
 }
 
+/// The start of a text file, at most `max` bytes, cut at a whole character.
 fn read_capped(path: &Path, max: u64) -> Option<(String, bool)> {
     let file = fs::File::open(path).ok()?;
     let total = file.metadata().ok()?.len();
-    let mut text = String::new();
-    file.take(max).read_to_string(&mut text).ok()?;
+    let mut bytes = Vec::new();
+    file.take(max).read_to_end(&mut bytes).ok()?;
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(text) => text.to_string(),
+        // A cut through a character keeps what came before it; anything else is not text.
+        Err(error) if error.error_len().is_none() => {
+            String::from_utf8_lossy(&bytes[..error.valid_up_to()]).into_owned()
+        }
+        Err(_) => return None,
+    };
     Some((text, total > max))
 }
 
@@ -104,7 +119,13 @@ pub fn tester_runs(folder: Option<&Path>) -> TesterView {
     let mut runs = Vec::new();
     let mut unreadable = Vec::new();
     if let Ok(entries) = fs::read_dir(folder.join("runs")) {
-        for entry in entries.filter_map(Result::ok) {
+        // The newest folders only: a tester folder may hold many runs.
+        let mut entries: Vec<fs::DirEntry> = entries.filter_map(Result::ok).collect();
+        entries.sort_by_key(|entry| {
+            std::cmp::Reverse(entry.metadata().and_then(|meta| meta.modified()).ok())
+        });
+        entries.truncate(RUNS_SHOWN);
+        for entry in entries {
             let run = entry.path();
             let summary_path = run.join("summary.json");
             if !summary_path.is_file() {
