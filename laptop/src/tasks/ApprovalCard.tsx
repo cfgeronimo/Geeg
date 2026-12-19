@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import type { Api } from "../api";
-import { when } from "../lib/labels";
-import { type ApprovalDecision, type ApprovalView, type TaskView, messageOf } from "../types";
+import { ApprovalRequest, askTitle } from "../approvals/ApprovalRequest";
+import { already, answeredText, isMine, sendAnswer } from "../approvals/answer";
+import { type ApprovalDecision, type ApprovalScope, type ApprovalView, type TaskView, messageOf } from "../types";
 
 interface Props {
   api: Api;
@@ -9,20 +10,14 @@ interface Props {
   onChanged: (task: TaskView) => void;
   /** Called with what the core answered when the answer was refused. */
   onFailure: (failure: unknown) => void;
-  /** Called with words for the owner when the answer came too late to count. */
+  /** Called with words for the owner: when the answer came too late to count, or made a grant. */
   onNotice: (text: string) => void;
 }
 
-/** What had already been decided, when the owner's answer here came second. */
-function already(result: ApprovalView): string {
-  if (result.state === "expired") return "This request had already expired. Your answer changed nothing.";
-  const where = result.answered_by === "n30" ? "on the phone" : "on this laptop";
-  return `This request was already ${result.state} ${where}. Your answer changed nothing.`;
-}
-
 /**
- * What a waiting task wants to run, with the owner's two answers. The same request is on the
- * owner's phone; whichever screen answers first decides, and the other then shows that.
+ * What a waiting task wants to run, with the owner's answers. The same request is on the owner's
+ * phone; whichever screen answers first decides, and the other then shows that. An agent task's
+ * request can also be approved for the rest of its run, or for every run of its task class.
  */
 export function ApprovalCard({ api, task, onChanged, onFailure, onNotice }: Props) {
   const [request, setRequest] = useState<ApprovalView | null>(null);
@@ -44,16 +39,16 @@ export function ApprovalCard({ api, task, onChanged, onFailure, onNotice }: Prop
     };
   }, [api, task.id, task.updated_at]);
 
-  async function answer(decision: ApprovalDecision) {
+  async function answer(decision: ApprovalDecision, scope: ApprovalScope) {
     if (!request) return;
     setBusy(true);
     setProblem(null);
     try {
       // The first answer wins, from either screen. The core answers with what is stored, which
       // is another answer when the phone was first.
-      const result = await api.answerApproval(request.id, decision);
-      const mine = result.answered_by === "laptop" && result.state === (decision === "approve" ? "approved" : "denied");
-      if (!mine) onNotice(already(result));
+      const result = await sendAnswer(api, request, decision, scope);
+      if (!isMine(result, decision)) onNotice(already(result));
+      else if (decision === "approve" && scope !== "once") onNotice(answeredText(request, decision, scope, task.task_class));
       onChanged(await api.getTask(task.id));
     } catch (failure) {
       setProblem(messageOf(failure));
@@ -72,42 +67,15 @@ export function ApprovalCard({ api, task, onChanged, onFailure, onNotice }: Prop
   }
   return (
     <section className="note approval" aria-label="Approval request">
-      <p className="approval-title">This task asks to run a tool that changes things.</p>
-      <dl className="facts">
-        <dt>Tool</dt>
-        <dd className="mono">{request.tool}</dd>
-        <dt>With</dt>
-        <dd>
-          <pre className="mono approval-arguments">{JSON.stringify(request.arguments, null, 2)}</pre>
-        </dd>
-        {request.warnings.length > 0 ? (
-          <>
-            <dt>Be aware</dt>
-            <dd>
-              <ul>
-                {request.warnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
-                ))}
-              </ul>
-            </dd>
-          </>
-        ) : null}
-        <dt>Answer by</dt>
-        <dd>{when(request.expires_at)}. After that it counts as denied.</dd>
-      </dl>
-      {problem ? (
-        <p className="problem" role="alert">
-          {problem}
-        </p>
-      ) : null}
-      <div className="actions">
-        <button type="button" className="primary" disabled={busy} onClick={() => void answer("approve")}>
-          Approve once
-        </button>
-        <button type="button" className="danger" disabled={busy} onClick={() => void answer("deny")}>
-          Deny
-        </button>
-      </div>
+      <p className="approval-title">{askTitle(request)}</p>
+      <ApprovalRequest
+        request={request}
+        task={task}
+        reach={task.kind === "agent"}
+        busy={busy}
+        problem={problem}
+        onAnswer={(decision, scope) => void answer(decision, scope)}
+      />
     </section>
   );
 }

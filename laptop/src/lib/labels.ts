@@ -1,4 +1,17 @@
-import type { DeviceView, TaskState, TaskView } from "../types";
+import type {
+  DeviceView,
+  Effort,
+  McpServerView,
+  MemoryScope,
+  Provider,
+  Role,
+  RoleSetting,
+  RunStatus,
+  TaskState,
+  TaskView,
+  ToolCallState,
+  ToolClass,
+} from "../types";
 
 export const STATE_LABEL: Record<TaskState, string> = {
   created: "Created",
@@ -82,4 +95,131 @@ export function sizeOf(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** The time of day only, to the second: enough within one run. */
+export function clock(ms: number): string {
+  return when(ms).slice(11);
+}
+
+/** A whole number with thousands marked: 120,000. */
+export function number(n: number): string {
+  return n.toLocaleString("en-US");
+}
+
+/** "1 tool", "3 tools". */
+export function count(n: number, one: string, many: string): string {
+  return `${number(n)} ${n === 1 ? one : many}`;
+}
+
+/** Text from the core as a sentence: a capital first, and a full stop at the end. */
+export function sentence(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed === "") return "";
+  const first = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+  return /[.!?]$/.test(first) ? first : `${first}.`;
+}
+
+// Gate 5: agent runs and their tools.
+
+export const CLASS_LABEL: Record<ToolClass, string> = {
+  read_only: "Reads only",
+  side_effect: "Changes things",
+};
+
+export const CALL_STATE_LABEL: Record<ToolCallState, string> = {
+  asked: "Waiting for you",
+  running: "Running",
+  done: "Done",
+  failed: "Failed",
+  denied: "Denied",
+  off: "Tool off",
+  interrupted: "Interrupted",
+};
+
+export const RUN_STATE_LABEL: Record<RunStatus["state"], string> = {
+  running: "Running",
+  done: "Done",
+  failed: "Failed",
+};
+
+export const PROVIDER_LABEL: Record<Provider, string> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  deepseek: "DeepSeek",
+};
+
+/** A provider's name as the owner knows it, also for one the screen does not know yet. */
+export function providerLabel(name: string): string {
+  return name in PROVIDER_LABEL ? PROVIDER_LABEL[name as Provider] : name;
+}
+
+export const EFFORT_LABEL: Record<Effort, string> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+};
+
+/** An effort as the owner reads it, or "None" for a model without one. */
+export function effortLabel(effort: string | null | undefined): string {
+  if (!effort) return "None";
+  return effort in EFFORT_LABEL ? EFFORT_LABEL[effort as Effort] : effort;
+}
+
+export const ROLE_LABEL: Record<Role, string> = {
+  planner: "Planner",
+  agent: "Agent",
+  subagent: "Subagent",
+  compactor: "Compactor",
+};
+
+export const ROLE_ABOUT: Record<Role, string> = {
+  planner: "Writes a run's first todo list",
+  agent: "Runs an agent task",
+  subagent: "Runs a task an agent hands on",
+  compactor: "Summarizes a run that grew too long",
+};
+
+/** What a role uses when the owner has not set it (ADR 0009). */
+export const ROLE_DEFAULT: Record<Role, RoleSetting> = {
+  planner: { provider: "anthropic", model: "claude-opus-5-5", effort: "high", max_tokens: 16_000 },
+  agent: { provider: "anthropic", model: "claude-sonnet-5-5", effort: "medium", max_tokens: 16_000 },
+  subagent: { provider: "anthropic", model: "claude-sonnet-5-5", effort: "medium", max_tokens: 16_000 },
+  compactor: { provider: "anthropic", model: "claude-haiku-5-5", effort: "low", max_tokens: 8_000 },
+};
+
+/** A role's setting in a few words: "claude-opus-5-5, high, 16,000 tokens". */
+export function roleSummary(setting: RoleSetting): string {
+  return `${setting.model}, ${effortLabel(setting.effort).toLowerCase()}, ${number(setting.max_tokens)} tokens`;
+}
+
+export const MCP_STATE_LABEL: Record<McpServerView["state"], string> = {
+  starting: "Starting",
+  running: "Running",
+  refused: "Refused",
+  failed: "Failed",
+  stopped: "Stopped",
+};
+
+/** What a memory entry applies to, in words. */
+export function memoryScopeOf(scope: MemoryScope, key: string): string {
+  if (scope === "global") return "Every run";
+  return scope === "workspace" ? `Workspace ${key}` : `Task class ${key}`;
+}
+
+/** The rule the core keeps for a task class: up to 64 letters, digits, -, _ and . */
+export function taskClassProblem(text: string): string | null {
+  const trimmed = text.trim();
+  if (trimmed === "") return null;
+  return trimmed.length <= 64 && /^[A-Za-z0-9._-]+$/.test(trimmed) ? null : "A task class is up to 64 letters, digits, -, _ and . with no spaces.";
+}
+
+/** A whole number of at least `least`, as the owner typed it, or null. Commas are allowed. */
+export function wholeOf(text: string, least: number): number | null {
+  const clean = text.trim().replace(/[,_\s]/g, "");
+  if (!/^\d{1,12}$/.test(clean)) return null;
+  const value = Number(clean);
+  return Number.isSafeInteger(value) && value >= least ? value : null;
 }

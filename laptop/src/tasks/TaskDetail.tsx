@@ -3,6 +3,7 @@ import type { Api } from "../api";
 import { STATE_LABEL, isOpen, shortId, sizeOf, when } from "../lib/labels";
 import { type ArtifactView, type Decision, type DeviceView, type LedgerView, type ProgressView, type TaskView, messageOf } from "../types";
 import { Overlay } from "../ui/Overlay";
+import { AgentRun } from "./AgentRun";
 import { ApprovalCard } from "./ApprovalCard";
 
 interface Props {
@@ -12,6 +13,8 @@ interface Props {
   /** Called with what the core answered when an action was refused. */
   onFailure: (failure: unknown) => void;
   onClose: () => void;
+  /** How often an agent task's run is asked again while it goes on, in milliseconds. At most a second. */
+  pollMs?: number;
 }
 
 /** The device that holds a task, by the name the owner knows it under. */
@@ -23,7 +26,7 @@ function holderOf(id: string | null, devices: DeviceView[]): string {
 }
 
 /** One task, in a panel beside the board, with what the owner can do about it. */
-export function TaskDetail({ api, task, onChanged, onFailure, onClose }: Props) {
+export function TaskDetail({ api, task, onChanged, onFailure, onClose, pollMs = 1000 }: Props) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -95,7 +98,7 @@ export function TaskDetail({ api, task, onChanged, onFailure, onClose }: Props) 
   const decide = (decision: Decision) => act(() => api.decide(task.id, decision));
 
   return (
-    <Overlay label="Task" className="panel" onClose={onClose}>
+    <Overlay label="Task" className={task.kind === "agent" ? "panel panel-wide" : "panel"} onClose={onClose}>
       <header className="panel-head">
         <span className={`state-tag state-${task.state}`}>{STATE_LABEL[task.state]}</span>
         <button type="button" className="quiet" ref={close} onClick={onClose} data-autofocus>
@@ -209,6 +212,7 @@ export function TaskDetail({ api, task, onChanged, onFailure, onClose }: Props) 
           ) : null}
         </section>
       ) : null}
+      {task.kind === "agent" ? <AgentRun api={api} task={task} pollMs={pollMs} /> : null}
       <dl className="facts">
         {task.error ? (
           <>

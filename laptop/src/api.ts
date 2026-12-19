@@ -1,20 +1,34 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  AgentSettings,
   AppStatus,
   ApprovalDecision,
+  ApprovalScope,
   ApprovalView,
   ArtifactView,
+  AuditView,
   Created,
   Decision,
   DeviceView,
+  GrantView,
   LedgerView,
   ListenerStatus,
   LogEntry,
+  McpServerConfig,
+  McpServerView,
+  MemoryInput,
+  MemoryView,
   NewTask,
   PairTier,
   PairingView,
   ProgressView,
+  Provider,
+  ProviderKeyView,
+  RunView,
+  SpendView,
   TaskView,
+  ToolClass,
+  ToolView,
 } from "./types";
 
 /** Everything the screen may ask the core for. Tests pass a stand-in. */
@@ -48,7 +62,39 @@ export interface Api {
   cancelPairing(): Promise<void>;
   /** The approval requests nobody has answered yet. */
   listApprovals(): Promise<ApprovalView[]>;
-  answerApproval(id: string, decision: ApprovalDecision): Promise<ApprovalView>;
+  /** Answers a request. Without a scope the core takes it as once. */
+  answerApproval(id: string, decision: ApprovalDecision, scope?: ApprovalScope): Promise<ApprovalView>;
+
+  // Gate 5: agent runs and their tools.
+  /** The newest run of an agent task, or null while it has none. */
+  getRun(taskId: string): Promise<RunView | null>;
+  listTools(): Promise<ToolView[]>;
+  /** Sets a tool's class and resolves to the tools as they are afterwards. */
+  setToolClass(name: string, toolClass: ToolClass): Promise<ToolView[]>;
+  setToolEnabled(name: string, enabled: boolean): Promise<ToolView[]>;
+  listGrants(): Promise<GrantView[]>;
+  /** Withdraws a grant and resolves to the grants as they are afterwards. */
+  withdrawGrant(id: string): Promise<GrantView[]>;
+  listMcpServers(): Promise<McpServerView[]>;
+  /** Adds a server, or replaces the one with its name, and starts it. */
+  addMcpServer(config: McpServerConfig): Promise<McpServerView[]>;
+  removeMcpServer(name: string): Promise<McpServerView[]>;
+  listMemory(): Promise<MemoryView[]>;
+  /** Writes a memory entry: a new one without an id, else the one with that id. */
+  putMemory(entry: MemoryInput): Promise<MemoryView>;
+  deleteMemory(id: string): Promise<void>;
+  agentSettings(): Promise<AgentSettings>;
+  setAgentSettings(settings: AgentSettings): Promise<AgentSettings>;
+  spendToday(): Promise<SpendView>;
+  /** The audit log, newest first. The core sends 500 rows when no limit is given. */
+  listAudit(limit?: number): Promise<AuditView[]>;
+  /** What the laptop holds of each provider's key. Never the key itself. */
+  providerKeys(): Promise<ProviderKeyView[]>;
+  /** The core reads the key from the clipboard, keeps it, and empties the clipboard. */
+  keyFromClipboard(provider: Provider): Promise<ProviderKeyView[]>;
+  /** The core reads the key from the provider's environment variable and keeps it. */
+  keyFromEnv(provider: Provider): Promise<ProviderKeyView[]>;
+  forgetKey(provider: Provider): Promise<ProviderKeyView[]>;
 }
 
 export const tauriApi: Api = {
@@ -78,5 +124,27 @@ export const tauriApi: Api = {
   confirmPairing: () => invoke<PairingView>("pairing_confirm"),
   cancelPairing: () => invoke<void>("pairing_cancel"),
   listApprovals: () => invoke<ApprovalView[]>("approval_list"),
-  answerApproval: (id, decision) => invoke<ApprovalView>("approval_answer", { id, decision }),
+  answerApproval: (id, decision, scope) => invoke<ApprovalView>("approval_answer", scope ? { id, decision, scope } : { id, decision }),
+  getRun: (id) => invoke<RunView | null>("run_get", { id }),
+  listTools: () => invoke<ToolView[]>("tools_list"),
+  setToolClass: (name, toolClass) => invoke<ToolView[]>("tool_set_class", { name, class: toolClass }),
+  setToolEnabled: (name, enabled) => invoke<ToolView[]>("tool_set_enabled", { name, enabled }),
+  listGrants: () => invoke<GrantView[]>("grants_list"),
+  withdrawGrant: (id) => invoke<GrantView[]>("grant_withdraw", { id }),
+  listMcpServers: () => invoke<McpServerView[]>("mcp_list"),
+  addMcpServer: (config) => invoke<McpServerView[]>("mcp_add", { config }),
+  removeMcpServer: (name) => invoke<McpServerView[]>("mcp_remove", { name }),
+  listMemory: () => invoke<MemoryView[]>("memory_list"),
+  putMemory: (entry) => invoke<MemoryView>("memory_put", { entry }),
+  deleteMemory: async (id) => {
+    await invoke<null>("memory_delete", { id });
+  },
+  agentSettings: () => invoke<AgentSettings>("agent_settings_get"),
+  setAgentSettings: (settings) => invoke<AgentSettings>("agent_settings_set", { settings }),
+  spendToday: () => invoke<SpendView>("spend_today"),
+  listAudit: (limit) => invoke<AuditView[]>("audit_list", limit === undefined ? {} : { limit }),
+  providerKeys: () => invoke<ProviderKeyView[]>("provider_keys"),
+  keyFromClipboard: (provider) => invoke<ProviderKeyView[]>("provider_key_from_clipboard", { provider }),
+  keyFromEnv: (provider) => invoke<ProviderKeyView[]>("provider_key_from_env", { provider }),
+  forgetKey: (provider) => invoke<ProviderKeyView[]>("provider_key_remove", { provider }),
 };

@@ -64,7 +64,8 @@ ul {
 
 button,
 input,
-textarea {
+textarea,
+select {
   font: inherit;
   color: inherit;
 }
@@ -995,4 +996,524 @@ table.tasks.compact td {
   background: var(--bg);
   color: var(--text);
   border-color: var(--accent);
+}
+
+/* Gate 5: agent runs, approvals, tools, the audit log and the settings. */
+select {
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: var(--bg);
+}
+
+select.field {
+  height: 30px;
+  padding: 0 6px;
+}
+
+.cell-select {
+  height: 24px;
+  padding: 0 4px;
+}
+
+.cell-check {
+  accent-color: var(--accent);
+}
+
+/* A label after the field before it, or after that field's hint, starts a new group. */
+.field-hint + .field-label,
+.field-error + .field-label,
+.field + .field-label {
+  margin-top: 12px;
+}
+
+.kind-choice {
+  margin-bottom: 12px;
+}
+
+.kind-choice .views {
+  display: inline-flex;
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.dialog.tall {
+  top: 6%;
+  max-height: 88vh;
+  overflow-y: auto;
+}
+
+.page-scroll {
+  overflow-y: auto;
+}
+
+.focus-target:focus-visible {
+  outline: none;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.text-good {
+  color: var(--good);
+}
+
+.text-warn {
+  color: var(--warn);
+}
+
+.nav-count {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--warn);
+  border-radius: 2px;
+  color: var(--warn);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A page made of sections, each a panel with a heading, a line about it, and a table or a list. */
+.section {
+  flex: none;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--raised);
+}
+
+.section-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.section-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.section-about {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.section-problem,
+.page-problem {
+  margin: 8px 12px;
+}
+
+.page-problem {
+  margin: 0;
+}
+
+.section table.tasks th {
+  position: static;
+}
+
+.tasks td.wrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.section .tasks td,
+.audit-table td {
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+.cell-strong {
+  font-weight: 600;
+}
+
+.cell-note {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.cell-note-inline {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.cell-problem {
+  display: block;
+  margin-top: 2px;
+  color: var(--bad);
+  font-size: 12px;
+}
+
+.cell-edit.wide {
+  min-width: 30ch;
+}
+
+/* The buttons of a row, at its end. In a narrow window they wrap instead of widening the table. */
+.cell-actions {
+  text-align: right;
+}
+
+.cell-actions > button {
+  margin: 2px 0;
+}
+
+.cell-actions > button + button {
+  margin-left: 6px;
+}
+
+.cell-entry {
+  width: 40%;
+}
+
+.memory-body {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.toolbar-end {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--line);
+}
+
+.form-grid .span-2,
+.form-title {
+  grid-column: 1 / -1;
+}
+
+.form-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.form-grid .actions,
+.form-grid .problem {
+  margin-top: 0;
+}
+
+.settings-facts {
+  grid-template-columns: 180px 1fr;
+  margin: 0;
+  padding: 0 12px;
+  border-top: 0;
+}
+
+.settings-facts dt,
+.settings-facts dd {
+  padding: 6px 0;
+}
+
+.settings-facts dd:last-of-type,
+.settings-facts dt:last-of-type {
+  border-bottom: 0;
+}
+
+.tag {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.tag.class-side_effect {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.mcp-state {
+  font-weight: 600;
+}
+
+.mcp-state.state-running {
+  color: var(--good);
+}
+
+.mcp-state.state-refused,
+.mcp-state.state-failed {
+  color: var(--bad);
+}
+
+.mcp-state.state-starting {
+  color: var(--accent);
+}
+
+.mcp-state.state-stopped {
+  color: var(--muted);
+}
+
+/* The queue of approvals: one request after another, each with its answers. */
+.request {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.request:last-child {
+  border-bottom: 0;
+}
+
+.request-title {
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.request .facts {
+  margin-top: 0;
+}
+
+.actions.wrap {
+  flex-wrap: wrap;
+}
+
+/* The run of an agent task, in a wider task panel. */
+.panel.panel-wide {
+  width: min(760px, 100vw);
+}
+
+.run {
+  margin: 12px 0;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.run-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.run-state {
+  font-weight: 600;
+}
+
+.run-state.run-running {
+  color: var(--accent);
+}
+
+.run-state.run-done {
+  color: var(--good);
+}
+
+.run-state.run-failed {
+  color: var(--bad);
+}
+
+.run-failed p + p {
+  margin-top: 4px;
+}
+
+.run .facts {
+  margin-top: 8px;
+}
+
+h4.section-title {
+  margin-top: 14px;
+}
+
+.live-text {
+  max-height: 220px;
+}
+
+.todo,
+.timeline,
+.step-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.todo-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.todo-box {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 1px;
+}
+
+.todo-item.done .todo-box {
+  border-color: var(--good);
+  background: var(--good);
+}
+
+.todo-item.done .todo-text {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.timeline > li {
+  padding: 6px 0 8px 10px;
+  border-left: 2px solid var(--line-strong);
+}
+
+.timeline > li + li {
+  margin-top: 2px;
+}
+
+.call-head,
+.step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.call-tool {
+  font-weight: 600;
+}
+
+.call-state {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.call-state.state-done {
+  color: var(--good);
+}
+
+.call-state.state-failed,
+.call-state.state-denied {
+  color: var(--bad);
+}
+
+.call-state.state-asked {
+  color: var(--warn);
+}
+
+.call-state.state-running {
+  color: var(--accent);
+}
+
+.call-time {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.call-line {
+  margin-top: 4px;
+}
+
+.call-warnings {
+  margin-top: 4px;
+  color: var(--warn);
+}
+
+.block-label {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+pre.block {
+  max-height: 240px;
+  margin: 2px 0 0;
+  padding: 6px 8px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font: 12px/1.4 Consolas, "Cascadia Mono", monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+pre.block.bad {
+  border-color: var(--bad);
+}
+
+button.more {
+  height: 22px;
+  margin-top: 2px;
+  padding: 0 6px;
+}
+
+.step-item {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.step-kind {
+  font-weight: 600;
+}
+
+.step-text {
+  margin-top: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.step-note {
+  margin-top: 4px;
+  color: var(--warn);
+}
+
+.thinking {
+  margin-top: 4px;
+}
+
+.thinking > summary {
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.memory-given > li {
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.memory-title {
+  font-weight: 600;
+}
+
+.audit-detail {
+  max-width: 480px;
+  color: var(--muted);
+  font: 12px/1.4 Consolas, "Cascadia Mono", monospace;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

@@ -55,6 +55,14 @@ export interface NewTask {
   command?: string;
   /** Files the task must bring back, by their names in its folder. */
   collect?: string[];
+  /** "agent" for a goal the agent works on with its tools; "work", when left out, for a command a device runs. */
+  kind?: "agent" | "work";
+  /** The kind of task, in the owner's words. Runs of one class share a folder, memory and grants. "manual" when left out. */
+  task_class?: string;
+  /** What an agent task may spend, in US dollars, before the owner is asked. */
+  budget_usd?: number;
+  /** The most model calls an agent task may make. */
+  max_turns?: number;
 }
 
 /** A file a task made or was given. */
@@ -182,7 +190,7 @@ export interface ApprovalView {
   arguments: Record<string, unknown>;
   warnings: string[];
   state: "pending" | "approved" | "denied" | "expired";
-  scope: "once" | "session" | "task_class" | null;
+  scope: ApprovalScope | null;
   answered_by: "laptop" | "n30" | "nobody" | null;
   answered_by_device: string | null;
   created_at: number;
@@ -191,6 +199,289 @@ export interface ApprovalView {
 }
 
 export type ApprovalDecision = "approve" | "deny";
+
+/**
+ * How far an approval reaches: this one call, every call of the tool in the same run, or every
+ * run of the task's class. The core takes a missing scope as once.
+ */
+export type ApprovalScope = "once" | "session" | "task_class";
+
+// Gate 5: agent runs and their tools (laptop/crates/core/src/runs.rs and
+// laptop/src-tauri/src/agent_commands.rs). Times are UTC epoch milliseconds; money is whole
+// micro-dollars, 1_000_000 to the dollar.
+
+export type ToolClass = "read_only" | "side_effect";
+
+export const PROVIDERS = ["anthropic", "openai", "deepseek"] as const;
+export type Provider = (typeof PROVIDERS)[number];
+
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORTS)[number];
+
+export const ROLES = ["planner", "agent", "subagent", "compactor"] as const;
+export type Role = (typeof ROLES)[number];
+
+export interface TodoItem {
+  text: string;
+  done: boolean;
+}
+
+/** Tokens of one model call, as the provider counts them. */
+export interface Usage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+}
+
+export type RunStatus =
+  | { state: "running" }
+  | { state: "done"; summary: string }
+  | { state: "failed"; code: string; message: string; retryable: boolean };
+
+/** Why a model's reply ended. */
+export interface Stop {
+  kind: "end_turn" | "tool_use" | "max_tokens" | "refusal" | "context_full" | "other";
+  category?: string;
+  explanation?: string;
+  reason?: string;
+}
+
+export interface PlanStep {
+  model: string;
+  default: boolean;
+  todo: TodoItem[];
+  usage: Usage;
+}
+
+export interface ModelStep {
+  turn: number;
+  model: string;
+  text: string;
+  thinking: string[];
+  tool_calls: { id: string; name: string; input: unknown }[];
+  stop: Stop;
+  usage: Usage;
+}
+
+export interface ToolStep {
+  call_id: string;
+  tool: string;
+  is_error: boolean;
+  result: string;
+}
+
+export interface CompactionStep {
+  model: string;
+  default: boolean;
+  replaced_messages: number;
+  summary: string;
+  usage: Usage;
+}
+
+/** One step of a run, by kind. */
+export type StepView =
+  | { step: number; at: number; kind: "plan"; body: PlanStep }
+  | { step: number; at: number; kind: "model"; body: ModelStep }
+  | { step: number; at: number; kind: "tool"; body: ToolStep }
+  | { step: number; at: number; kind: "tools"; body: { results: number } }
+  | { step: number; at: number; kind: "compaction"; body: CompactionStep }
+  | { step: number; at: number; kind: "end"; body: { status: RunStatus } };
+
+export type ToolCallState = "asked" | "running" | "done" | "failed" | "denied" | "off" | "interrupted";
+
+/** One tool call of a run. A tool named spend_<provider> is the owner's leave to spend past a cap, not a tool the model calls. */
+export interface ToolCallView {
+  id: string;
+  call_id: string;
+  tool: string;
+  class: ToolClass;
+  arguments: unknown;
+  warnings: string[];
+  state: ToolCallState;
+  approval_id: string | null;
+  grant_id: string | null;
+  result: string | null;
+  is_error: boolean;
+  created_at: number;
+  started_at: number | null;
+  ended_at: number | null;
+}
+
+export type MemoryScope = "global" | "workspace" | "task_class";
+
+/** A note runs are given at their start. */
+export interface MemoryView {
+  id: string;
+  scope: MemoryScope;
+  scope_key: string;
+  title: string;
+  body: string;
+  source_run_id: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+/** A memory entry as the screen sends it. Without an id it is a new one. */
+export interface MemoryInput {
+  id?: string;
+  scope: MemoryScope;
+  scope_key: string;
+  title: string;
+  body: string;
+}
+
+/** The newest run of an agent task. */
+export interface RunView {
+  run_id: string;
+  task_id: string;
+  attempt: number;
+  role: "agent" | "subagent";
+  provider: string;
+  model: string;
+  effort: string | null;
+  /** The role had no setting of the owner's, so the run used the default. */
+  setting_was_default: boolean;
+  prompt_version: string;
+  settings_hash: string;
+  depth: number;
+  workspace: string;
+  status: RunStatus;
+  turns: number;
+  max_turns: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_micros: number;
+  budget_micros: number | null;
+  todo: TodoItem[];
+  compactions: number;
+  memory: MemoryView[];
+  steps: StepView[];
+  tool_calls: ToolCallView[];
+  /** The text of the reply that is arriving now. */
+  live_text: string;
+  started_at: number;
+  updated_at: number;
+  ended_at: number | null;
+}
+
+/** A tool of the registry. */
+export interface ToolView {
+  name: string;
+  description: string;
+  class: ToolClass;
+  class_set_by_owner: boolean;
+  enabled: boolean;
+  /** "builtin", or the name of the MCP server that offers it. */
+  source: string;
+  /** What the server says. Recorded, not trusted. */
+  server_says_read_only: boolean;
+}
+
+/** A standing grant: a tool runs without asking, in one run or in every run of a task class. */
+export interface GrantView {
+  id: string;
+  tool: string;
+  scope: "session" | "task_class";
+  /** The run's id, or the task class. */
+  scope_key: string;
+  approval_id: string | null;
+  created_at: number;
+  withdrawn_at: number | null;
+}
+
+/** How an MCP server is started, and the exact version it must report. */
+export interface McpServerConfig {
+  name: string;
+  command: string;
+  args: string[];
+  pinned_version: string;
+}
+
+export interface McpServerView extends McpServerConfig {
+  enabled: boolean;
+  /** "refused": the server reported another version than its pin and was not started. */
+  state: "starting" | "running" | "refused" | "failed" | "stopped";
+  detail: string | null;
+  tools: string[];
+}
+
+/** The model a role uses. */
+export interface RoleSetting {
+  provider: Provider;
+  model: string;
+  effort?: Effort;
+  max_tokens: number;
+}
+
+export interface LongPrompt {
+  over_tokens: number;
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+}
+
+/** A model's prices, in micro-dollars per million tokens. */
+export interface Price {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  long_prompt?: LongPrompt;
+}
+
+export interface PriceTable {
+  /** The date the prices were read, as YYYY-MM-DD. */
+  read_on: string;
+  source: string;
+  models: Record<string, Price>;
+}
+
+/** The settings of agent runs. The core keeps them as one setting. */
+export interface AgentSettings {
+  /** The roles the owner set. A role left out uses its default. */
+  roles: Partial<Record<Role, RoleSetting>>;
+  prices: PriceTable;
+  /** Micro-dollars a provider may cost in a day before the owner is asked. */
+  daily_caps: Partial<Record<Provider, number>>;
+  max_turns: number;
+  compact_at_tokens: number;
+  /** A folder for the runs of a task class. */
+  workspaces: Record<string, string>;
+  max_runs: number;
+}
+
+/** What the providers cost today, on the laptop's own date, against their caps. */
+export interface SpendView {
+  day: string;
+  today_micros: Partial<Record<string, number>>;
+  caps_micros: Partial<Record<string, number>>;
+}
+
+/** One row of the audit log. */
+export interface AuditView {
+  seq: number;
+  at: number;
+  actor: string;
+  action: string;
+  subject: string | null;
+  detail: unknown;
+}
+
+/** What the settings show of a provider. Never the key. */
+export interface ProviderKeyView {
+  provider: Provider;
+  label: string;
+  /** The one host its key is sent to. */
+  host: string;
+  has_key: boolean;
+  /** Whether the laptop has a client for it yet. */
+  has_client: boolean;
+  /** The variable a key may be taken from, and whether it is set. */
+  env_var: string;
+  env_present: boolean;
+}
 
 /** An error from the core: a code to act on and a message that is safe to show. */
 export interface UiError {

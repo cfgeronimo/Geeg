@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Api } from "./api";
+import { ApprovalsPage } from "./approvals/ApprovalsPage";
+import { AuditPage } from "./audit/AuditPage";
 import { DevicesPage } from "./devices/DevicesPage";
 import { PairPage } from "./devices/PairPage";
 import { PATHS, type Route, useRoute } from "./lib/route";
 import { type Command, CommandPalette } from "./palette/CommandPalette";
+import { SettingsPage } from "./settings/SettingsPage";
 import { Board } from "./tasks/Board";
 import { NewTaskDialog } from "./tasks/NewTaskDialog";
 import { TaskDetail } from "./tasks/TaskDetail";
 import { TaskTable } from "./tasks/TaskTable";
 import { useTasks } from "./tasks/useTasks";
+import { ToolsPage } from "./tools/ToolsPage";
 import { codeOf } from "./types";
 
 type Over = { kind: "palette" } | { kind: "new" } | { kind: "task"; id: string } | null;
@@ -21,8 +25,15 @@ function isTyping(target: EventTarget | null): boolean {
 /** The pages the header leads to. Pairing is reached from the devices. */
 const NAV: { to: Route; label: string }[] = [
   { to: "tasks", label: "Tasks" },
+  { to: "approvals", label: "Approvals" },
   { to: "devices", label: "Devices" },
+  { to: "tools", label: "Tools" },
+  { to: "audit", label: "Audit log" },
+  { to: "settings", label: "Settings" },
 ];
+
+/** Pages longer than the window, which scroll as a whole. The others scroll inside their frame. */
+const SCROLLING: ReadonlySet<Route> = new Set(["approvals", "tools", "settings"]);
 
 export function App({ api, pollMs = 2000 }: { api: Api; pollMs?: number }) {
   const { phase, error, status, tasks, upsert, reload } = useTasks(api);
@@ -32,6 +43,7 @@ export function App({ api, pollMs = 2000 }: { api: Api; pollMs?: number }) {
   const [over, setOver] = useState<Over>(null);
   const search = useRef<HTMLInputElement>(null);
   const deviceSearch = useRef<HTMLInputElement>(null);
+  const auditSearch = useRef<HTMLInputElement>(null);
   // The palette's "Search tasks" may be run from another page, where the field does not exist
   // yet. The wish is kept and granted once the tasks are on the screen.
   const [searchWanted, setSearchWanted] = useState(0);
@@ -59,7 +71,7 @@ export function App({ api, pollMs = 2000 }: { api: Api; pollMs?: number }) {
         setOver({ kind: "new" });
       } else if (event.key === "/" && route !== "pair") {
         event.preventDefault();
-        (route === "devices" ? deviceSearch : search).current?.focus();
+        (route === "devices" ? deviceSearch : route === "audit" ? auditSearch : search).current?.focus();
       }
     }
     window.addEventListener("keydown", onKey);
@@ -93,8 +105,12 @@ export function App({ api, pollMs = 2000 }: { api: Api; pollMs?: number }) {
           setView("list");
         },
       },
+      { id: "approvals", label: "Show the approvals", run: () => go("approvals") },
       { id: "devices", label: "Show the devices", run: () => go("devices") },
       { id: "pair", label: "Pair a device", run: () => go("pair") },
+      { id: "tools", label: "Show the tools", run: () => go("tools") },
+      { id: "audit", label: "Show the audit log", run: () => go("audit") },
+      { id: "settings", label: "Show the settings", run: () => go("settings") },
       {
         id: "search",
         label: "Search tasks",
@@ -112,6 +128,8 @@ export function App({ api, pollMs = 2000 }: { api: Api; pollMs?: number }) {
   const words = query.trim().toLowerCase();
   const shown = words === "" ? tasks : tasks.filter((task) => task.goal.toLowerCase().includes(words) || task.id.startsWith(words));
   const open = over?.kind === "task" ? tasks.find((task) => task.id === over.id) : undefined;
+  // A task that waits for an answer is in needs_approval until it gets one, from either screen.
+  const waiting = tasks.filter((task) => task.state === "needs_approval").length;
 
   return (
     <div className="shell">
@@ -144,6 +162,12 @@ export function App({ api, pollMs = 2000 }: { api: Api; pollMs?: number }) {
                   }}
                 >
                   {label}
+                  {to === "approvals" && waiting > 0 ? (
+                    <span className="nav-count">
+                      {waiting}
+                      <span className="hidden"> waiting</span>
+                    </span>
+                  ) : null}
                 </a>
               );
             })}
@@ -154,9 +178,15 @@ export function App({ api, pollMs = 2000 }: { api: Api; pollMs?: number }) {
         </button>
       </header>
 
-      <main className={route === "pair" ? "page page-narrow" : "page"} id="main" tabIndex={-1}>
+      <main className={route === "pair" ? "page page-narrow" : SCROLLING.has(route) ? "page page-scroll" : "page"} id="main" tabIndex={-1}>
         {route === "devices" ? <DevicesPage api={api} pollMs={pollMs} onPair={() => go("pair")} search={deviceSearch} onFailure={onFailure} /> : null}
         {route === "pair" ? <PairPage api={api} pollMs={pollMs} onDone={() => go("devices")} onFailure={onFailure} /> : null}
+        {route === "approvals" ? (
+          <ApprovalsPage api={api} pollMs={pollMs} tasks={tasks} onOpenTask={(id) => setOver({ kind: "task", id })} onFailure={onFailure} />
+        ) : null}
+        {route === "tools" ? <ToolsPage api={api} pollMs={pollMs} onFailure={onFailure} /> : null}
+        {route === "audit" ? <AuditPage api={api} search={auditSearch} /> : null}
+        {route === "settings" ? <SettingsPage api={api} pollMs={pollMs} onFailure={onFailure} /> : null}
         {route === "tasks" ? (
           <>
             <div className="page-head">
@@ -254,7 +284,7 @@ export function App({ api, pollMs = 2000 }: { api: Api; pollMs?: number }) {
           }}
         />
       ) : null}
-      {open ? <TaskDetail api={api} task={open} onChanged={upsert} onFailure={onFailure} onClose={() => setOver(null)} /> : null}
+      {open ? <TaskDetail api={api} task={open} onChanged={upsert} onFailure={onFailure} onClose={() => setOver(null)} pollMs={Math.min(pollMs, 1000)} /> : null}
     </div>
   );
 }

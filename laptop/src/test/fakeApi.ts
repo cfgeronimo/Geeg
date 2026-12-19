@@ -1,20 +1,45 @@
 import { vi } from "vitest";
 import type { Api } from "../api";
 import type {
+  AgentSettings,
   AppStatus,
+  ApprovalScope,
   ApprovalView,
   ArtifactView,
+  AuditView,
   DeviceView,
+  GrantView,
   LedgerView,
   ListenerStatus,
   LogEntry,
+  McpServerConfig,
+  McpServerView,
+  MemoryInput,
+  MemoryView,
   NewTask,
   PairingView,
   ProgressView,
+  Provider,
+  ProviderKeyView,
+  RunView,
+  SpendView,
   TaskView,
+  ToolCallView,
+  ToolClass,
+  ToolView,
 } from "../types";
 
 let nextId = 1;
+
+/** A copy, as a value that crossed from the core would be. */
+function copy<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/** An id in the core's shape. Its first eight characters, which the screen shows, differ for each number. */
+function uuid(prefix: string, n: number): string {
+  return `${prefix}${String(n).padStart(6, "0")}-0000-4000-8000-${String(n).padStart(12, "0")}`;
+}
 
 /** A task for a test, with every field the core sends. */
 export function task(overrides: Partial<TaskView> = {}): TaskView {
@@ -99,6 +124,178 @@ export function approval(taskId: string, overrides: Partial<ApprovalView> = {}):
   };
 }
 
+/** An agent run for a test, with every field the core sends. It is running and has done nothing yet. */
+export function run(taskId: string, overrides: Partial<RunView> = {}): RunView {
+  const n = nextId++;
+  return {
+    run_id: uuid("7a", n),
+    task_id: taskId,
+    attempt: 1,
+    role: "agent",
+    provider: "anthropic",
+    model: "claude-sonnet-5-5",
+    effort: "medium",
+    setting_was_default: true,
+    prompt_version: "agent-2026-12-18",
+    settings_hash: "5e77e1a9b3c4d2f0",
+    depth: 0,
+    workspace: "C:\\Users\\owner\\AppData\\Roaming\\geeg-harness\\workspaces\\manual",
+    status: { state: "running" },
+    turns: 0,
+    max_turns: 40,
+    input_tokens: 0,
+    output_tokens: 0,
+    cost_micros: 0,
+    budget_micros: null,
+    todo: [],
+    compactions: 0,
+    memory: [],
+    steps: [],
+    tool_calls: [],
+    live_text: "",
+    started_at: 1_800_000_000_000,
+    updated_at: 1_800_000_000_000,
+    ended_at: null,
+    ...overrides,
+  };
+}
+
+/** One tool call of a run, for a test. */
+export function toolCall(overrides: Partial<ToolCallView> = {}): ToolCallView {
+  const n = nextId++;
+  return {
+    id: uuid("7c", n),
+    call_id: `toolu_${n}`,
+    tool: "shell_run",
+    class: "side_effect",
+    arguments: { command: "ls" },
+    warnings: [],
+    state: "done",
+    approval_id: null,
+    grant_id: null,
+    result: "",
+    is_error: false,
+    created_at: 1_800_000_001_000,
+    started_at: 1_800_000_001_000,
+    ended_at: 1_800_000_002_000,
+    ...overrides,
+  };
+}
+
+/** A tool of the registry, for a test. */
+export function tool(overrides: Partial<ToolView> = {}): ToolView {
+  return {
+    name: "shell_run",
+    description: "Runs a command in the run's workspace.",
+    class: "side_effect",
+    class_set_by_owner: false,
+    enabled: true,
+    source: "builtin",
+    server_says_read_only: false,
+    ...overrides,
+  };
+}
+
+/** A standing grant, for a test. */
+export function grant(overrides: Partial<GrantView> = {}): GrantView {
+  const n = nextId++;
+  return {
+    id: uuid("76", n),
+    tool: "shell_run",
+    scope: "task_class",
+    scope_key: "reports",
+    approval_id: null,
+    created_at: 1_800_000_000_000,
+    withdrawn_at: null,
+    ...overrides,
+  };
+}
+
+/** An MCP server, for a test. */
+export function mcpServer(overrides: Partial<McpServerView> = {}): McpServerView {
+  return {
+    name: "files",
+    command: "npx",
+    args: ["-y", "@example/files-server"],
+    pinned_version: "1.4.2",
+    enabled: true,
+    state: "running",
+    detail: "2 tools",
+    tools: ["mcp__files__read", "mcp__files__list"],
+    ...overrides,
+  };
+}
+
+/** A memory entry, for a test. */
+export function memoryEntry(overrides: Partial<MemoryView> = {}): MemoryView {
+  const n = nextId++;
+  return {
+    id: uuid("7e", n),
+    scope: "global",
+    scope_key: "",
+    title: `Note ${n}`,
+    body: "Use ripgrep, not grep.",
+    source_run_id: null,
+    created_at: 1_800_000_000_000,
+    updated_at: 1_800_000_000_000,
+    ...overrides,
+  };
+}
+
+/** A row of the audit log, for a test. */
+export function auditEntry(overrides: Partial<AuditView> = {}): AuditView {
+  const n = nextId++;
+  return {
+    seq: n,
+    at: 1_800_000_000_000 + n,
+    actor: "owner",
+    action: "task.create",
+    subject: null,
+    detail: {},
+    ...overrides,
+  };
+}
+
+/** The settings as the core starts with them. */
+export function agentSettings(overrides: Partial<AgentSettings> = {}): AgentSettings {
+  const usd = (dollars: number) => Math.round(dollars * 1_000_000);
+  return {
+    roles: {},
+    prices: {
+      read_on: "2026-12-18",
+      source: "https://platform.claude.com/docs/en/about-claude/pricing",
+      models: {
+        "claude-opus-5-5": { input: usd(4), output: usd(20), cache_read: usd(0.2), cache_write: usd(5) },
+        "claude-sonnet-5-5": { input: usd(2), output: usd(10), cache_read: usd(0.1), cache_write: usd(2.5) },
+        "claude-haiku-5-5": {
+          input: usd(0.1),
+          output: usd(0.5),
+          cache_read: usd(0.01),
+          cache_write: usd(0.125),
+          long_prompt: { over_tokens: 100_000, input: usd(0.5), output: usd(2.5), cache_read: usd(0.05), cache_write: usd(0.625) },
+        },
+      },
+    },
+    daily_caps: { anthropic: 1_000_000 },
+    max_turns: 40,
+    compact_at_tokens: 120_000,
+    workspaces: {},
+    max_runs: 2,
+    ...overrides,
+  };
+}
+
+const KEYS: Record<Provider, Omit<ProviderKeyView, "has_key" | "env_present">> = {
+  anthropic: { provider: "anthropic", label: "Anthropic", host: "api.anthropic.com", has_client: true, env_var: "ANTHROPIC_API_KEY" },
+  openai: { provider: "openai", label: "OpenAI", host: "api.openai.com", has_client: false, env_var: "OPENAI_API_KEY" },
+  deepseek: { provider: "deepseek", label: "DeepSeek", host: "api.deepseek.com", has_client: false, env_var: "DEEPSEEK_API_KEY" },
+};
+
+/** What the laptop holds of each provider's key: nothing, at first. */
+export function providerKeys(overrides: Partial<Record<Provider, Partial<ProviderKeyView>>> = {}): ProviderKeyView[] {
+  return (Object.keys(KEYS) as Provider[]).map((provider) => ({ ...KEYS[provider], has_key: false, env_present: false, ...overrides[provider] }));
+}
+
 export type FakeApi = Api & {
   /** Changes a task as the core would, and says so on the session log. */
   change(id: string, patch: Partial<TaskView>): void;
@@ -115,6 +312,17 @@ export type FakeApi = Api & {
   progress: Record<string, ProgressView[]>;
   /** The last task asked for. */
   created: NewTask[];
+  /** The newest run of each agent task, by task id. */
+  runs: Record<string, RunView | null>;
+  tools: ToolView[];
+  grants: GrantView[];
+  mcp: McpServerView[];
+  memory: MemoryView[];
+  settings: AgentSettings;
+  spend: SpendView;
+  /** Newest first, as the core keeps it. */
+  audit: AuditView[];
+  keys: ProviderKeyView[];
 };
 
 /** A stand-in for the core that keeps tasks in memory. */
@@ -133,6 +341,15 @@ export function fakeApi(initial: TaskView[] = [], status: Partial<AppStatus> = {
     ledger: {},
     progress: {},
     created: [],
+    runs: {},
+    tools: [],
+    grants: [],
+    mcp: [],
+    memory: [],
+    settings: agentSettings(),
+    spend: { day: "2026-12-18", today_micros: { anthropic: 0, openai: 0, deepseek: 0 }, caps_micros: { anthropic: 1_000_000, openai: 1_000_000, deepseek: 1_000_000 } },
+    audit: [],
+    keys: providerKeys(),
     taskArtifacts: vi.fn(async (id: string) => api.artifacts[id] ?? []),
     taskLedger: vi.fn(async (id: string) => api.ledger[id] ?? []),
     taskProgress: vi.fn(async (id: string) => api.progress[id] ?? []),
@@ -173,22 +390,104 @@ export function fakeApi(initial: TaskView[] = [], status: Partial<AppStatus> = {
       api.pairing = null;
     }),
     listApprovals: vi.fn(async () => api.approvals.filter((a) => a.state === "pending")),
-    answerApproval: vi.fn(async (id: string, decision: "approve" | "deny") => {
+    answerApproval: vi.fn(async (id: string, decision: "approve" | "deny", scope?: ApprovalScope) => {
       const found = api.approvals.find((a) => a.id === id);
       if (!found) throw { code: "not_found", message: "There is no such approval request." };
       if (found.state === "pending") {
         const answered: ApprovalView = {
           ...found,
           state: decision === "approve" ? "approved" : "denied",
-          scope: "once",
+          scope: scope ?? "once",
           answered_by: "laptop",
           resolved_at: found.created_at + 1,
         };
         api.approvals = api.approvals.map((a) => (a.id === id ? answered : a));
+        // An answer for the run or the task class stands as a grant, as in the core.
+        if (decision === "approve" && (scope === "session" || scope === "task_class")) {
+          const key = scope === "session" ? (api.runs[found.task_id]?.run_id ?? "") : (tasks.get(found.task_id)?.task_class ?? "manual");
+          api.grants = [...api.grants, grant({ tool: found.tool, scope, scope_key: key, approval_id: found.id })];
+        }
         api.change(found.task_id, { state: decision === "approve" ? "running" : "failed" });
         return answered;
       }
       return found;
+    }),
+    getRun: vi.fn(async (id: string) => api.runs[id] ?? null),
+    listTools: vi.fn(async () => [...api.tools]),
+    setToolClass: vi.fn(async (name: string, toolClass: ToolClass) => {
+      if (!api.tools.some((t) => t.name === name)) throw { code: "not_found", message: "There is no such tool." };
+      api.tools = api.tools.map((t) => (t.name === name ? { ...t, class: toolClass, class_set_by_owner: true } : t));
+      return [...api.tools];
+    }),
+    setToolEnabled: vi.fn(async (name: string, enabled: boolean) => {
+      if (!api.tools.some((t) => t.name === name)) throw { code: "not_found", message: "There is no such tool." };
+      api.tools = api.tools.map((t) => (t.name === name ? { ...t, enabled } : t));
+      return [...api.tools];
+    }),
+    listGrants: vi.fn(async () => [...api.grants]),
+    withdrawGrant: vi.fn(async (id: string) => {
+      if (!api.grants.some((g) => g.id === id && g.withdrawn_at === null)) throw { code: "not_found", message: "There is no such grant." };
+      api.grants = api.grants.map((g) => (g.id === id ? { ...g, withdrawn_at: 1_800_000_500_000 } : g));
+      return [...api.grants];
+    }),
+    listMcpServers: vi.fn(async () => [...api.mcp]),
+    addMcpServer: vi.fn(async (config: McpServerConfig) => {
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(config.name)) throw { code: "bad_request", message: "A server's name is letters, digits, _ and -." };
+      if (config.command.trim() === "" || config.pinned_version.trim() === "") {
+        throw { code: "bad_request", message: "A server needs a command and the exact version it must be." };
+      }
+      const added: McpServerView = { ...config, enabled: true, state: "starting", detail: null, tools: [] };
+      api.mcp = [...api.mcp.filter((s) => s.name !== config.name), added];
+      return [...api.mcp];
+    }),
+    removeMcpServer: vi.fn(async (name: string) => {
+      if (!api.mcp.some((s) => s.name === name)) throw { code: "not_found", message: "There is no such server." };
+      api.mcp = api.mcp.filter((s) => s.name !== name);
+      api.tools = api.tools.filter((t) => t.source !== name);
+      return [...api.mcp];
+    }),
+    listMemory: vi.fn(async () => [...api.memory]),
+    putMemory: vi.fn(async (entry: MemoryInput) => {
+      if (entry.title.trim() === "" || entry.body.trim() === "") throw { code: "bad_request", message: "An entry needs a title and a body." };
+      const before = entry.id ? api.memory.find((m) => m.id === entry.id) : undefined;
+      if (entry.id && !before) throw { code: "not_found", message: "There is no such entry." };
+      const kept = memoryEntry({
+        ...(before ?? {}),
+        scope: entry.scope,
+        scope_key: entry.scope === "global" ? "" : entry.scope_key.trim(),
+        title: entry.title.trim(),
+        body: entry.body.trim(),
+        updated_at: 1_800_000_600_000,
+      });
+      api.memory = before ? api.memory.map((m) => (m.id === before.id ? kept : m)) : [...api.memory, kept];
+      return kept;
+    }),
+    deleteMemory: vi.fn(async (id: string) => {
+      if (!api.memory.some((m) => m.id === id)) throw { code: "not_found", message: "There is no such entry." };
+      api.memory = api.memory.filter((m) => m.id !== id);
+    }),
+    agentSettings: vi.fn(async () => copy(api.settings)),
+    setAgentSettings: vi.fn(async (settings: AgentSettings) => {
+      if (settings.max_runs < 1 || settings.max_turns < 1) throw { code: "bad_request", message: "Runs at once and model calls per run are at least 1." };
+      api.settings = copy(settings);
+      return copy(api.settings);
+    }),
+    spendToday: vi.fn(async () => copy(api.spend)),
+    listAudit: vi.fn(async (limit?: number) => api.audit.slice(0, limit ?? 500)),
+    providerKeys: vi.fn(async () => api.keys.map((k) => ({ ...k }))),
+    keyFromClipboard: vi.fn(async (provider: Provider) => {
+      api.keys = api.keys.map((k) => (k.provider === provider ? { ...k, has_key: true } : k));
+      return api.keys.map((k) => ({ ...k }));
+    }),
+    keyFromEnv: vi.fn(async (provider: Provider) => {
+      const found = api.keys.find((k) => k.provider === provider);
+      if (!found?.env_present) throw { code: "bad_request", message: `${found?.env_var ?? "The variable"} is not set.` };
+      api.keys = api.keys.map((k) => (k.provider === provider ? { ...k, has_key: true } : k));
+      return api.keys.map((k) => ({ ...k }));
+    }),
+    forgetKey: vi.fn(async (provider: Provider) => {
+      api.keys = api.keys.map((k) => (k.provider === provider ? { ...k, has_key: false } : k));
+      return api.keys.map((k) => ({ ...k }));
     }),
     status: vi.fn(async () => ({ ready: true, message: null, version: "0.1.0", fake_device: false, last_seq: 100, ...status })),
     listTasks: vi.fn(async () => [...tasks.values()]),
@@ -205,6 +504,8 @@ export function fakeApi(initial: TaskView[] = [], status: Partial<AppStatus> = {
         idempotent: request.idempotent ?? true,
         priority: request.priority ?? 0,
         sensitivity: request.worker ? "work" : "personal",
+        kind: request.kind ?? "work",
+        task_class: request.task_class?.trim() || "manual",
       });
       tasks.set(created.id, created);
       return { task: created, duplicate: false };

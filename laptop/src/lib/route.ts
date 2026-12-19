@@ -1,19 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 
 /** The pages of the app. Each has its own address after the "#", so a reload stays on it. */
-export type Route = "tasks" | "devices" | "pair";
+export type Route = "tasks" | "approvals" | "devices" | "pair" | "tools" | "audit" | "settings";
 
 export const PATHS: Record<Route, string> = {
   tasks: "#/tasks",
+  approvals: "#/approvals",
   devices: "#/devices",
   pair: "#/devices/pair",
+  tools: "#/tools",
+  audit: "#/audit",
+  settings: "#/settings",
 };
 
 function read(): Route {
   const hash = window.location.hash;
-  if (hash === PATHS.pair) return "pair";
-  if (hash === PATHS.devices) return "devices";
-  return "tasks";
+  const found = (Object.keys(PATHS) as Route[]).find((route) => PATHS[route] === hash);
+  return found ?? "tasks";
 }
 
 /** The page that is shown, and a way to go to another. Back and forward work as in a browser. */
