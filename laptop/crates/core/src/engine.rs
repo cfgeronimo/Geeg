@@ -1,4 +1,4 @@
-﻿//! The loop itself: one event at a time, stored before anything is done about it.
+//! The loop itself: one event at a time, stored before anything is done about it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
@@ -10,8 +10,8 @@ use geeg_orchestrator::{
 };
 use geeg_protocol::schema::{self, Schema};
 use geeg_protocol::types::{
-    Action, ArtifactPolicy, DeviceId, Envelope, Inputs, Millis, Origin, Requirement, Sensitivity,
-    State, TaskId, TaskKind,
+    Action, ArtifactPolicy, Budget, DeviceId, Envelope, Inputs, Millis, Origin, Requirement,
+    Sensitivity, State, TaskId, TaskKind,
 };
 use std::sync::Arc;
 
@@ -24,10 +24,13 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::agents::{AgentSetup, Agents, Live};
 use crate::approvals::{ApprovalView, push_notes};
 use crate::fake::{Act, FakeDevice};
 use crate::links::{Devices, state_message};
+use crate::runs::AgentSettings;
 use crate::view::{CoreError, LogEntry, NewTask, TaskView};
+use geeg_tool_registry::ToolDef;
 
 /// The kind of a log row that holds an event as it came in. These rows are what a replay reads.
 const INPUT: &str = "in";
@@ -71,6 +74,8 @@ pub struct Options {
     pub approval_ms: Millis,
     /// The largest artifact the laptop takes (`docs/PROTOCOL.md`, section 11).
     pub artifact_limit_bytes: u64,
+    /// The agent runtime, with the model interface it calls. `None` runs no agent task.
+    pub agents: Option<AgentSetup>,
 }
 
 impl Default for Options {
@@ -84,6 +89,7 @@ impl Default for Options {
             },
             approval_ms: 15 * 60 * 1_000,
             artifact_limit_bytes: 256 * 1024 * 1024,
+            agents: None,
         }
     }
 }
@@ -145,6 +151,13 @@ pub struct Engine {
     pub(crate) artifact_limit: u64,
     /// When progress was last kept for each task, so that a chatty phone fills nothing.
     pub(crate) progress_kept_at: BTreeMap<TaskId, Millis>,
+    /// The agent runtime, as a device of the laptop.
+    pub(crate) agents: Option<Agents>,
+    pub(crate) agent_settings: AgentSettings,
+    /// The tool registry: the built-in tools and the MCP servers' tools, with their classes.
+    pub(crate) tool_defs: BTreeMap<String, ToolDef>,
+    /// The app's data folder.
+    pub(crate) data_dir: PathBuf,
     /// The artifacts each phone completed lately, with when and how large, for the hourly limit.
     pub(crate) uploads: BTreeMap<DeviceId, Vec<(Millis, u64)>>,
     /// When unfinished uploads were last swept.
@@ -317,9 +330,38 @@ impl Engine {
         let fake = options
             .fake_device
             .then(|| FakeDevice::new(options.config.heartbeat_ms));
+        let agent_settings = Engine::load_agent_settings(&db)?;
+        let tool_defs = Engine::load_tools(&db)?;
+        let mut agents = options
+            .agents
+            .as_ref()
+            .map(|setup| Agents::new(setup, options.config.heartbeat_ms));
+        // The runs that held a lease when the app stopped go on, from their last step, once the
+        // runtime can carry their threads.
+        if let Some(agents) = agents.as_mut() {
+            for task in &tasks {
+                let held = task.lease.as_ref().filter(|lease| {
+                    lease.device_id == *agents.id()
+                        && lease.claimed
+                        && matches!(task.state, State::Running | State::NeedsApproval)
+                });
+                if let Some(lease) = held {
+                    agents.live.insert(
+                        task.envelope.task_id,
+                        Live {
+                            attempt: lease.attempt,
+                            lease_id: lease.id,
+                            cancel: Default::default(),
+                            started: false,
+                        },
+                    );
+                }
+            }
+        }
         let known = fake
             .iter()
             .map(|device| device.info().clone())
+            .chain(agents.iter().map(|agents| agents.info.clone()))
             .chain(devices.seen_before())
             .collect();
         let orchestrator = Orchestrator::restore(options.config.clone(), tasks, known);
@@ -330,6 +372,13 @@ impl Engine {
             orchestrator,
             config: options.config,
             fake,
+            agents,
+            agent_settings,
+            tool_defs,
+            data_dir: paths
+                .database
+                .parent()
+                .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
             devices,
             approvals,
             approval_ms: options.approval_ms,
@@ -355,6 +404,9 @@ impl Engine {
 
         engine.apply(now, Event::Restarted)?;
         if let Some(device) = engine.fake.as_ref().map(|fake| fake.info().clone()) {
+            engine.apply(now, Event::DeviceSeen { device })?;
+        }
+        if let Some(device) = engine.agents.as_ref().map(|agents| agents.info.clone()) {
             engine.apply(now, Event::DeviceSeen { device })?;
         }
         Ok(engine)
@@ -413,6 +465,41 @@ impl Engine {
             max_bytes: None,
             required_names: collect,
         });
+        // An agent task is a goal for the agent runtime: no command, no files of its own.
+        let kind = request.kind.unwrap_or(TaskKind::Work);
+        let agent = kind == TaskKind::Agent;
+        if agent && (command.is_some() || artifact_policy.is_some()) {
+            return Err(CoreError::BadRequest(
+                "An agent task has a goal only: the agent decides what to run.".to_string(),
+            ));
+        }
+        let task_class = match request.task_class.as_deref().map(str::trim) {
+            None | Some("") => "manual".to_string(),
+            Some(class)
+                if class.len() <= 64
+                    && class
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) =>
+            {
+                class.to_string()
+            }
+            Some(_) => {
+                return Err(CoreError::BadRequest(
+                    "A task class is up to 64 letters, digits, -, _ and .".to_string(),
+                ));
+            }
+        };
+        let budget =
+            (agent && (request.budget_usd.is_some() || request.max_turns.is_some())).then(|| {
+                Budget {
+                    max_micro_dollars: request
+                        .budget_usd
+                        .filter(|usd| usd.is_finite() && *usd > 0.0)
+                        .map(|usd| (usd * 1_000_000.0).ceil() as u64),
+                    max_turns: request.max_turns.filter(|turns| *turns > 0),
+                    max_seconds: None,
+                }
+            });
         let envelope = Envelope {
             task_id: TaskId(Uuid::new_v4()),
             idempotency_key: request.idempotency_key,
@@ -421,8 +508,8 @@ impl Engine {
             parent_task_id: None,
             correlation_id: None,
             depends_on: Vec::new(),
-            kind: TaskKind::Work,
-            task_class: "manual".to_string(),
+            kind,
+            task_class,
             // The owner's own words. They go to a worker phone only when the owner says so.
             sensitivity: if request.worker {
                 Sensitivity::Work
@@ -430,19 +517,21 @@ impl Engine {
                 Sensitivity::Personal
             },
             goal,
-            inputs: Some(inputs),
+            inputs: (!agent).then_some(inputs),
             constraints: Vec::new(),
-            required_capabilities: vec![Requirement::named("shell")],
+            required_capabilities: vec![Requirement::named(if agent { "agent" } else { "shell" })],
             forbidden_capabilities: Vec::new(),
             priority: request.priority.unwrap_or(0),
             deadline_s: request.deadline_s,
             created_at: now,
-            budget: None,
+            budget,
             approval_policy: None,
             artifact_policy,
             lease: None,
             retry: None,
-            idempotent: request.idempotent.unwrap_or(true),
+            // A run with side effects must not start again by itself (`docs/ARCHITECTURE.md`,
+            // section 19): the owner decides.
+            idempotent: request.idempotent.unwrap_or(!agent),
         };
         let as_json = serde_json::to_value(&envelope)
             .map_err(|_| CoreError::BadRequest("The task could not be read.".to_string()))?;
@@ -533,6 +622,9 @@ impl Engine {
             if let Some(device) = self.fake.as_ref().map(|fake| fake.info().clone()) {
                 self.apply(now, Event::DeviceSeen { device })?;
             }
+            if let Some(device) = self.agents.as_ref().map(|agents| agents.info.clone()) {
+                self.apply(now, Event::DeviceSeen { device })?;
+            }
         }
         if self.orchestrator.next_wakeup().is_some_and(|at| at <= now) {
             self.apply(now, Event::Tick)?;
@@ -555,6 +647,7 @@ impl Engine {
                 }
             }
         }
+        self.tick_agents(now)?;
         Ok(())
     }
 
@@ -773,6 +866,11 @@ impl Engine {
         if let Some(fake) = self.fake.as_mut() {
             for effect in &effects {
                 fake.receive(effect);
+            }
+        }
+        if let Some(agents) = self.agents.as_mut() {
+            for effect in &effects {
+                agents.receive(effect);
             }
         }
         for withdrawal in &withdrawn {

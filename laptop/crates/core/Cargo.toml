@@ -13,6 +13,9 @@ geeg-device-registry = { path = "../device_registry" }
 geeg-storage = { path = "../storage" }
 geeg-secrets = { path = "../secrets" }
 geeg-telemetry = { path = "../telemetry" }
+geeg-model-gateway = { path = "../model_gateway" }
+geeg-tool-registry = { path = "../tool_registry" }
+geeg-agent-runtime = { path = "../agent_runtime" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }

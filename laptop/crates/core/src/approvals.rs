@@ -495,6 +495,8 @@ impl Engine {
         }
         self.approvals.remove(&id);
         self.notify(&notes);
+        // An answer for the session or a task class stands for later calls too.
+        self.grant_from_answer(now, &done);
         self.emit(
             now,
             "approval.resolved",

@@ -6,18 +6,26 @@
 //! clock. [`Runtime`] puts an engine behind a lock and on a one-second tick, and hands new log
 //! entries to whoever follows.
 
+mod agents;
 mod approvals;
 mod engine;
 mod fake;
 mod links;
+mod runs;
 mod runtime;
 mod view;
 mod work;
 
+pub use agents::AgentSetup;
+
 pub use approvals::{ApprovalAsk, ApprovalState, ApprovalView};
 pub use engine::{Created, Engine, Options, Paths};
 pub use links::{LinkId, Opened, Outgoing, Push, Reply};
-pub use runtime::{LinkSink, Runtime, Sink};
+pub use runs::{
+    AgentSettings, GrantView, McpServerView, MemoryView, RunView, SpendView, StepView,
+    ToolCallView, ToolView,
+};
+pub use runtime::{CoreHandle, LinkSink, Runtime, Sink};
 pub use view::{
     ArtifactGrant, ArtifactOp, ArtifactView, CoreError, DeviceView, ErrorView, LateResultView,
     LedgerView, LogEntry, NewTask, PairingStage, PairingView, TaskView,

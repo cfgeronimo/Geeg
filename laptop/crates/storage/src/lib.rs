@@ -1,4 +1,4 @@
-﻿//! The encrypted database and its migrations (`docs/ARCHITECTURE.md`, section 5, and ADR 0007).
+//! The encrypted database and its migrations (`docs/ARCHITECTURE.md`, section 5, and ADR 0007).
 //!
 //! One SQLite file, encrypted with SQLCipher under a raw 32-byte key. Only this crate opens it.
 //! Schema changes are numbered migrations that are compiled in, only go forward, and each run in
@@ -6,8 +6,12 @@
 //!
 //! The artifact store is in [`artifacts`]. Backup and export arrive at Gate 7.
 
+mod agents;
 mod artifacts;
 
+pub use agents::{
+    GrantRow, McpServerRow, MemoryRow, RunRow, RunStepRow, SpawnRow, SpendRow, ToolCallRow,
+};
 pub use artifacts::{ArtifactError, ArtifactStore, Held, MAX_READ, sha256_hex};
 
 use std::collections::BTreeMap;
@@ -50,6 +54,11 @@ pub const MIGRATIONS: &[Migration] = &[
         level: 3,
         name: "artifacts",
         sql: include_str!("../migrations/0003_artifacts.sql"),
+    },
+    Migration {
+        level: 4,
+        name: "agents",
+        sql: include_str!("../migrations/0004_agents.sql"),
     },
 ];
 

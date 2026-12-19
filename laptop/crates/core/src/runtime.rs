@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -82,6 +82,37 @@ pub struct Runtime {
     ticker: Mutex<Option<JoinHandle<()>>>,
 }
 
+/// A way back into the engine for work that runs on threads of its own, such as an agent run.
+/// It does not keep the runtime alive: once the runtime is gone, every call answers `None`.
+#[derive(Clone)]
+pub struct CoreHandle {
+    shared: Weak<Shared>,
+}
+
+impl CoreHandle {
+    /// Runs one piece of work on the engine, as [`Runtime::call`] does.
+    pub fn call<T>(&self, work: impl FnOnce(&mut Engine, Millis) -> T) -> Option<T> {
+        let shared = self.shared.upgrade()?;
+        let mut inner = shared.lock();
+        let now = (shared.clock)();
+        let value = work(&mut inner.engine, now);
+        inner.publish();
+        Some(value)
+    }
+
+    /// The runtime's clock.
+    pub fn now(&self) -> Option<Millis> {
+        self.shared.upgrade().map(|shared| (shared.clock)())
+    }
+
+    /// Whether the runtime still runs.
+    pub fn alive(&self) -> bool {
+        self.shared
+            .upgrade()
+            .is_some_and(|shared| !shared.stopping.load(Ordering::SeqCst))
+    }
+}
+
 impl Runtime {
     /// Wraps an engine. Nothing ticks until [`Runtime::start_ticker`] is called.
     pub fn new(engine: Engine, clock: impl Fn() -> Millis + Send + Sync + 'static) -> Runtime {
@@ -97,9 +128,22 @@ impl Runtime {
             stopping: AtomicBool::new(false),
             wake: (Mutex::new(()), Condvar::new()),
         };
+        let shared = Arc::new(shared);
+        // Work on threads of its own, such as agent runs, comes back in through this.
+        let handle = CoreHandle {
+            shared: Arc::downgrade(&shared),
+        };
+        shared.lock().engine.attach(handle);
         Runtime {
-            shared: Arc::new(shared),
+            shared,
             ticker: Mutex::new(None),
+        }
+    }
+
+    /// A handle to the engine for work on other threads.
+    pub fn handle(&self) -> CoreHandle {
+        CoreHandle {
+            shared: Arc::downgrade(&self.shared),
         }
     }
 
@@ -245,6 +289,8 @@ impl Runtime {
     /// Stops the ticker and waits for it. Calls still work afterwards; nothing ticks.
     pub fn shutdown(&self) {
         self.shared.stopping.store(true, Ordering::SeqCst);
+        // Agent runs stop at their next step; their state is in the database.
+        self.shared.lock().engine.stop_agents();
         self.shared.wake.1.notify_all();
         let handle = self
             .ticker

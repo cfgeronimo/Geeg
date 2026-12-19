@@ -1675,12 +1675,15 @@ name = "geeg-core"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "geeg-agent-runtime",
  "geeg-device-registry",
+ "geeg-model-gateway",
  "geeg-orchestrator",
  "geeg-protocol",
  "geeg-secrets",
  "geeg-storage",
  "geeg-telemetry",
+ "geeg-tool-registry",
  "getrandom 0.4.4",
  "p256",
  "rusqlite",

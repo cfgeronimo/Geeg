@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// A task the owner asks for from the laptop.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct NewTask {
     /// What is wanted, in words.
     pub goal: String,
@@ -38,6 +38,20 @@ pub struct NewTask {
     /// Files the task must produce, by their names in its folder. Each comes back as an artifact.
     #[serde(default)]
     pub collect: Vec<String>,
+    /// `agent` for a goal the agent runtime works on with its tools; `work`, when left out, for
+    /// a command a device runs.
+    #[serde(default)]
+    pub kind: Option<TaskKind>,
+    /// The kind of task, in the owner's words. Runs of one class share a workspace, memory and
+    /// grants. `manual` when left out.
+    #[serde(default)]
+    pub task_class: Option<String>,
+    /// What an agent task may spend, in US dollars, before the owner is asked.
+    #[serde(default)]
+    pub budget_usd: Option<f64>,
+    /// The most model calls an agent task may make.
+    #[serde(default)]
+    pub max_turns: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
