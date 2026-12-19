@@ -7,9 +7,11 @@
 pub mod hq;
 pub mod model;
 pub mod office;
+pub mod profile;
 pub mod sandbox;
 pub mod screen;
 pub mod spec;
 pub mod tools;
 pub mod workspace;
+pub mod building;
 pub mod catalog;

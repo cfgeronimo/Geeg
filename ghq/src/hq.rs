@@ -17,6 +17,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{ModelPort, ToolCall};
+use crate::profile::{Record, Records};
 use crate::office::{Approver, Board, Clock, Office, Outcome, SharedBoard, Status, TaskPacket};
 use crate::sandbox;
 use crate::screen::{EventKind, Movement, Screen, preview};
@@ -258,6 +259,8 @@ pub struct AgentHandle {
     busy: Arc<AtomicUsize>,
     sender: Mutex<Sender<Command>>,
     manifest: Option<PathBuf>,
+    /// The agent's life record, for its character page.
+    pub record: Mutex<Record>,
 }
 
 impl AgentHandle {
@@ -356,16 +359,20 @@ impl Hq {
         let approvals = Approvals::new(clock.clone(), config.approval_timeout);
         let power = Arc::new(PowerGate::new(config.power.clone(), clock.clone()));
         let handoffs = Arc::new(Mutex::new(Vec::new()));
+        let records = Arc::new(Records::new(&config.data_dir));
         let mut handles = Vec::new();
         for (spec, manifest) in agents {
             let root = config.data_dir.join("offices").join(&spec.id);
             let ws = Workspace::open(&root, spec.workspace)?;
             let screen = Screen::open(&ws.private_dir(), spec.screen.live_events, spec.screen.preview_chars)?;
             let model = factory.build(&spec.id, &spec.model);
-            let board = Board::new(screen, model.info().label);
+            let model_label = model.info().label;
+            let board = Board::new(screen, model_label.clone());
             let sb = sandbox::for_spec(spec.sandbox);
             let office = Office::new(spec.clone(), ws.clone(), model, sb, board.clone(), clock.clone());
             let (tx, rx) = channel();
+            let mut record = records.load(&spec.id);
+            record.model_plugged(clock(), &model_label);
             let handle = Arc::new(AgentHandle {
                 spec: Arc::new(Mutex::new(spec)),
                 board,
@@ -374,6 +381,7 @@ impl Hq {
                 busy: Arc::new(AtomicUsize::new(0)),
                 sender: Mutex::new(tx),
                 manifest,
+                record: Mutex::new(record),
             });
             spawn_office(
                 office,
@@ -384,6 +392,7 @@ impl Hq {
                 power.clone(),
                 factory.clone(),
                 handoffs.clone(),
+                records.clone(),
             );
             handles.push(handle);
         }
@@ -579,6 +588,7 @@ fn spawn_office(
     power: Arc<PowerGate>,
     factory: Arc<dyn ModelFactory>,
     handoffs: Arc<Mutex<Vec<TaskPacket>>>,
+    records: Arc<Records>,
 ) {
     let name = format!("office-{}", office.spec().id);
     let (err_shared, err_handle) = (shared.clone(), handle.clone());
@@ -590,7 +600,10 @@ fn spawn_office(
                     let id = office.spec().id.clone();
                     let model = factory.build(&id, &binding);
                     office.set_binding(binding);
-                    office.plug(model, &why);
+                    let label = office.plug(model, &why);
+                    let mut rec = handle.record.lock().expect("record");
+                    rec.model_plugged((shared.clock)(), &label);
+                    let _ = records.save(&id, &rec);
                 }
                 Command::Task(packet) => {
                     handle.busy.fetch_add(1, Ordering::SeqCst);
@@ -620,6 +633,13 @@ fn spawn_office(
                         p.source = format!("handoff:{}", office.spec().id);
                     }
                     handoffs.lock().expect("handoffs").extend(sent);
+                    {
+                        let spec = office.spec();
+                        let clean = outcome.status == Status::Succeeded && outcome.turns <= 3;
+                        let mut rec = handle.record.lock().expect("record");
+                        rec.task_ended(&outcome, &spec.specialties, clean);
+                        let _ = records.save(&spec.id, &rec);
+                    }
                     shared.update(&packet.id, |r| {
                         r.state = TaskState::Ended;
                         r.outcome = Some(outcome);

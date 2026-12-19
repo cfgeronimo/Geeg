@@ -1,0 +1,176 @@
+//! Tests for the building (walking, stations, routines) and the character record.
+
+use ghq::building::*;
+use ghq::office::{Activity, Outcome, Status};
+use ghq::model::Usage;
+use ghq::profile::*;
+
+fn agents() -> Vec<(String, String)> {
+    ghq::catalog::default_rooms()
+        .into_iter()
+        .map(|a| (a.id, a.name))
+        .collect()
+}
+
+#[test]
+fn every_agent_has_an_office_a_room_and_all_stations() {
+    let layout = Layout::new(&agents());
+    for (id, _) in agents() {
+        let office = format!("office-{id}");
+        assert!(layout.place(&office).is_some());
+        assert!(layout.place(&format!("room-{id}")).is_some());
+        for (kind, _) in STATIONS {
+            assert!(
+                layout.objects.iter().any(|o| o.place == office && o.kind == *kind),
+                "{office} lacks {kind}"
+            );
+        }
+    }
+    for shared in ["gym", "library", "break-room", "cafeteria", "courtyard"] {
+        assert!(layout.objects.iter().any(|o| o.place == shared), "{shared} is empty");
+    }
+}
+
+#[test]
+fn offices_are_arranged_differently() {
+    let layout = Layout::new(&agents());
+    let spots = |id: &str| -> Vec<(i32, i32)> {
+        let place = layout.place(&format!("office-{id}")).unwrap();
+        layout
+            .objects
+            .iter()
+            .filter(|o| o.place == place.id)
+            .map(|o| (o.x - place.x0, o.y - place.y0))
+            .collect()
+    };
+    assert_ne!(spots("forge"), spots("study"));
+}
+
+#[test]
+fn every_object_can_be_reached_from_every_door() {
+    let layout = Layout::new(&agents());
+    let start = layout.place("office-forge").unwrap().door;
+    for o in &layout.objects {
+        let path = layout.path(start, (o.x, o.y));
+        assert!(path.is_some(), "{} cannot be reached", o.id);
+        // No step jumps: each is one tile from the last.
+        let mut at = start;
+        for step in path.unwrap() {
+            assert_eq!((step.0 - at.0).abs() + (step.1 - at.1).abs(), 1);
+            at = step;
+        }
+    }
+}
+
+#[test]
+fn a_task_sends_the_agent_walking_to_its_office_station() {
+    let mut b = Building::new(&agents(), 60_000);
+    let idle = vec![
+        Signal {
+            has_work: false,
+            activity: Activity::Idle
+        };
+        9
+    ];
+    b.step(0, 0.1, &idle);
+    let mut sig = idle.clone();
+    sig[1] = Signal {
+        has_work: true,
+        activity: Activity::Typing,
+    };
+    let start = (b.walkers[1].x, b.walkers[1].y);
+    b.step(100, 0.1, &sig);
+    assert!(b.walkers[1].walking);
+    assert_eq!(b.walkers[1].doing, "heads to the office");
+    // A tenth of a second moves at most 0.6 tiles: no jumping.
+    let moved = ((b.walkers[1].x - start.0).powi(2) + (b.walkers[1].y - start.1).powi(2)).sqrt();
+    assert!(moved <= WALK_SPEED * 0.1 + 0.01);
+    for t in 0..400 {
+        b.step(200 + t * 100, 0.1, &sig);
+    }
+    let w = &b.walkers[1];
+    assert!(!w.walking);
+    assert_eq!(w.place, "office-forge");
+    assert_eq!(w.target.as_deref(), Some("office-forge/computer"));
+    assert_eq!(w.doing, "types at the computer");
+}
+
+#[test]
+fn idle_agents_follow_their_routine_and_some_stay_on_duty() {
+    let b = Building::new(&agents(), 60_000);
+    let idle = vec![
+        Signal {
+            has_work: false,
+            activity: Activity::Idle
+        };
+        9
+    ];
+    for hour in 0..24u64 {
+        let duty = b.on_duty(hour * 60_000, &idle);
+        assert!(duty.iter().filter(|d| **d).count() >= 2, "hour {hour}");
+    }
+    assert_eq!(Building::routine_at(6).0, PlaceKind::Gym);
+    assert_eq!(Building::routine_at(23).0, PlaceKind::Room);
+}
+
+fn outcome(status: Status, turns: u32, at: u64) -> Outcome {
+    Outcome {
+        task: "t".into(),
+        room: "forge".into(),
+        model: "m".into(),
+        status,
+        summary: "did it".into(),
+        artifacts: vec![],
+        turns,
+        usage: Usage {
+            input_tokens: 100,
+            output_tokens: 20,
+            cached_tokens: 0,
+            estimated: true,
+        },
+        started_ms: at,
+        ended_ms: at,
+        handoffs: vec![],
+    }
+}
+
+#[test]
+fn the_record_grows_and_the_mood_follows_it() {
+    let mut r = Record::default();
+    let calm = |now| MoodInputs {
+        working: false,
+        waiting_for_owner: false,
+        now_ms: now,
+    };
+    assert_eq!(mood(&r, &calm(0)).0, Mood::Curious);
+    let skills = vec!["coding".to_owned()];
+    for i in 0..3 {
+        r.task_ended(&outcome(Status::Succeeded, 2, i * 1000), &skills, true);
+    }
+    assert_eq!(mood(&r, &calm(5000)).0, Mood::Proud);
+    assert_eq!(r.skill["coding"], 3);
+    assert_eq!(r.xp(), 45);
+    r.task_ended(&outcome(Status::Succeeded, 2, 6000), &skills, true);
+    assert_eq!(r.level(), 2);
+    assert!(r.history.iter().any(|e| e.kind == "level_up"));
+    for i in 0..2 {
+        r.task_ended(&outcome(Status::Failed, 5, 7000 + i), &skills, false);
+    }
+    assert_eq!(mood(&r, &calm(8000)).0, Mood::Frustrated);
+    // Heavy work in the last hour makes it tired; an hour later it has passed.
+    r.task_ended(&outcome(Status::Succeeded, 60, 9000), &skills, false);
+    assert_eq!(mood(&r, &calm(9000)).0, Mood::Tired);
+    assert_ne!(mood(&r, &calm(9000 + 3_600_001)).0, Mood::Tired);
+}
+
+#[test]
+fn records_last_across_restarts() {
+    let dir = std::env::temp_dir().join(format!("ghq-records-{}", std::process::id()));
+    let records = Records::new(&dir);
+    let mut r = records.load("forge");
+    r.task_ended(&outcome(Status::Succeeded, 1, 1), &["coding".into()], true);
+    r.model_plugged(2, "openai_compatible:default");
+    records.save("forge", &r).unwrap();
+    assert_eq!(records.load("forge"), r);
+    let _ = std::fs::remove_dir_all(dir);
+}
