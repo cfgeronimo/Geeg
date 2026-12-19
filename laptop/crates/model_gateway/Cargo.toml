@@ -1,0 +1,26 @@
+[package]
+name = "geeg-model-gateway"
+description = "The one interface for model calls: neutral types, prices, a fake model, and the Anthropic client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+geeg-secrets = { path = "../secrets" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+rustls = { workspace = true }
+# Anthropic's official Rust SDK, a public beta, so pinned exactly (ADR 0009, point 8). Its default
+# features are off: no Managed Agents, no `log` bridge (nothing it logs may reach a log), and TLS
+# through rustls with the ring provider that the rest of the workspace already uses.
+anthropic = { version = "=0.3.0", default-features = false, features = ["rustls-no-provider"] }
+
+[dev-dependencies]
+# The SDK's own test double for the HTTP client: the real SDK code runs, and nothing leaves the laptop.
+anthropic = { version = "=0.3.0", default-features = false, features = ["rustls-no-provider", "test-util"] }
+
+[lints]
+workspace = true
