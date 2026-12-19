@@ -73,19 +73,34 @@ impl Laptop {
 
     /// With other limits than the listener's own, so a test need not wait ten seconds.
     pub fn start_with(limits: Limits) -> Laptop {
-        Laptop::start_limited(temp_dir(), Arc::new(InMemoryProtector::new()), limits)
+        Laptop::start_limited(temp_dir(), Arc::new(InMemoryProtector::new()), limits, true)
     }
 
     pub fn start_in(dir: PathBuf, protector: Arc<InMemoryProtector>) -> Laptop {
-        Laptop::start_limited(dir, protector, Limits::default())
+        Laptop::start_limited(dir, protector, Limits::default(), true)
     }
 
-    fn start_limited(dir: PathBuf, protector: Arc<InMemoryProtector>, limits: Limits) -> Laptop {
+    /// Without the built-in fake device, so that only phones run tasks.
+    pub fn start_bare() -> Laptop {
+        Laptop::start_limited(
+            temp_dir(),
+            Arc::new(InMemoryProtector::new()),
+            Limits::default(),
+            false,
+        )
+    }
+
+    fn start_limited(
+        dir: PathBuf,
+        protector: Arc<InMemoryProtector>,
+        limits: Limits,
+        fake_device: bool,
+    ) -> Laptop {
         let engine = Engine::open(
             &Paths::in_dir(&dir),
             protector.as_ref(),
             Options {
-                fake_device: true,
+                fake_device,
                 ..Options::default()
             },
             now_ms(),
@@ -293,11 +308,12 @@ impl Wire {
     }
 }
 
-/// A phone's identity.
+/// A phone's identity, and the program it runs: the bridge, or a worker.
 pub struct Phone {
     pub key: SigningKey,
     pub public_key: Vec<u8>,
     pub id: DeviceId,
+    pub program: &'static str,
 }
 
 impl Phone {
@@ -314,6 +330,23 @@ impl Phone {
             key,
             public_key,
             id,
+            program: "bridge",
+        }
+    }
+
+    /// A worker phone, paired as a worker.
+    pub fn worker(seed: u8) -> Phone {
+        Phone {
+            program: "worker",
+            ..Phone::new(seed)
+        }
+    }
+
+    fn tier(&self) -> WireTier {
+        if self.program == "worker" {
+            WireTier::Worker
+        } else {
+            WireTier::Personal
         }
     }
 
@@ -324,11 +357,11 @@ impl Phone {
             "model": "CPH2513",
             "android_version": "14",
             "sdk_int": 34,
-            "program": "bridge",
+            "program": self.program,
             "app_version": "0.1.0",
             "key_storage": "keystore",
-            "capabilities": { "shell": false, "display": { "present": true }, "network": ["wifi"] },
-            "limits": { "concurrent_tasks": 0, "max_artifact_bytes": 1000000 }
+            "capabilities": { "shell": self.program == "worker", "display": { "present": true }, "network": ["wifi"] },
+            "limits": { "concurrent_tasks": if self.program == "worker" { 1 } else { 0 }, "max_artifact_bytes": 1000000 }
         })
     }
 
@@ -337,7 +370,7 @@ impl Phone {
         let pin = laptop.pin();
         let code = laptop
             .core
-            .call(|engine, now| engine.open_pairing(now, WireTier::Personal))
+            .call(|engine, now| engine.open_pairing(now, self.tier()))
             .unwrap()
             .code;
         let mut wire = Wire::connect(laptop.address(), pin).await.unwrap();
@@ -385,7 +418,7 @@ impl Phone {
         let mut wire = Wire::connect(laptop.address(), pin).await.unwrap();
         wire.send(
             "hello",
-            json!({ "device_id": self.id.as_str(), "versions": [1], "program": "bridge", "program_version": "0.1.0" }),
+            json!({ "device_id": self.id.as_str(), "versions": [1], "program": self.program, "program_version": "0.1.0" }),
         )
         .await;
         let challenge: Challenge = wire.until(Kind::Challenge).await.0.body_as().unwrap();

@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 geeg-protocol = { path = "../protocol" }
 geeg-core = { path = "../core" }
+geeg-storage = { path = "../storage" }
+http-body-util = "=0.1.5"
 geeg-secrets = { path = "../secrets" }
 tokio = { workspace = true }
 rustls = { workspace = true }

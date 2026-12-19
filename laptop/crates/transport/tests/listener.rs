@@ -427,6 +427,7 @@ fn connections_that_say_nothing_do_not_keep_phones_out() {
     let laptop = Laptop::start_with(Limits {
         slow: Duration::from_millis(400),
         connections: 3,
+        ..Limits::default()
     });
     run(async {
         // Three connections finish the TLS handshake and then say nothing.

@@ -6,8 +6,13 @@
 //! goes back out.
 
 use std::net::{Ipv4Addr, SocketAddr};
+use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
+
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use axum::Router;
 use axum::extract::State;
@@ -38,13 +43,15 @@ const SLOW: Duration = Duration::from_secs(10);
 /// What the listener allows a connection before it knows who is on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-    /// A connection has this long for the TLS handshake, and this long again to ask for its
-    /// WebSocket. One that is slower is closed, so that connections which say nothing cannot
-    /// hold every place and keep the phones out.
+    /// A connection has this long for the TLS handshake, and may then be silent this long at
+    /// most before it is closed, so that connections which say nothing cannot hold every place
+    /// and keep the phones out. A WebSocket, once open, is the core's to watch.
     pub slow: Duration,
     /// The most connections at once: this many that have not asked for a WebSocket yet, and
     /// this many WebSockets. One owner has a handful of phones.
     pub connections: usize,
+    /// The longest one request may take, an artifact's transfer included.
+    pub request: Duration,
 }
 
 impl Default for Limits {
@@ -52,6 +59,7 @@ impl Default for Limits {
         Limits {
             slow: SLOW,
             connections: 64,
+            request: crate::artifacts::REQUEST_MAX,
         }
     }
 }
@@ -138,10 +146,17 @@ impl Listener {
         let (stop, stopping) = watch::channel(false);
         let app = Router::new()
             .route(SESSION_PATH, get(upgrade))
+            .route(
+                crate::artifacts::ARTIFACT_PATH,
+                get(crate::artifacts::get)
+                    .head(crate::artifacts::head)
+                    .put(crate::artifacts::put),
+            )
             .with_state(Shared {
                 core,
                 stopping: stopping.clone(),
                 room: Arc::new(Semaphore::new(limits.connections)),
+                slow: limits.slow,
             });
         let socket = {
             let _inside = runtime.enter();
@@ -187,11 +202,65 @@ impl Drop for Listener {
 }
 
 #[derive(Clone)]
-struct Shared {
-    core: Arc<Runtime>,
+pub(crate) struct Shared {
+    pub(crate) core: Arc<Runtime>,
     stopping: watch::Receiver<bool>,
     /// Room for WebSocket connections that are open.
     room: Arc<Semaphore>,
+    /// How long a part of an artifact may keep the laptop waiting.
+    pub(crate) slow: Duration,
+}
+
+/// A connection that notes when bytes last moved on it, either way.
+struct Watched<S> {
+    inner: S,
+    /// Milliseconds since `since` when bytes last moved.
+    last: Arc<AtomicU64>,
+    since: Instant,
+}
+
+impl<S> Watched<S> {
+    fn touch(&self) {
+        let elapsed = u64::try_from(self.since.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.last.store(elapsed, Ordering::Relaxed);
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Watched<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let polled = Pin::new(&mut self.inner).poll_read(cx, buf);
+        if matches!(polled, Poll::Ready(Ok(()))) && buf.filled().len() > before {
+            self.touch();
+        }
+        polled
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        data: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let polled = Pin::new(&mut self.inner).poll_write(cx, data);
+        if matches!(polled, Poll::Ready(Ok(written)) if written > 0) {
+            self.touch();
+        }
+        polled
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
 }
 
 async fn accept(
@@ -224,7 +293,8 @@ async fn accept(
     }
 }
 
-/// One TCP connection: the TLS handshake, then HTTP, which a phone upgrades to a WebSocket.
+/// One TCP connection: the TLS handshake, then HTTP: one request, an artifact's transfer, or
+/// the request for a WebSocket.
 async fn serve(
     stream: TcpStream,
     tls: TlsAcceptor,
@@ -236,20 +306,43 @@ async fn serve(
     let Ok(Ok(stream)) = tokio::time::timeout(limits.slow, tls.accept(stream)).await else {
         return;
     };
+    let last = Arc::new(AtomicU64::new(0));
+    let since = Instant::now();
+    let watched = Watched {
+        inner: stream,
+        last: last.clone(),
+        since,
+    };
     let service = hyper::service::service_fn(move |request: hyper::Request<Incoming>| {
         app.clone().call(request)
     });
     let connection = hyper::server::conn::http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(limits.slow)
-        .serve_connection(TokioIo::new(stream), service)
+        .keep_alive(false)
+        .serve_connection(TokioIo::new(watched), service)
         .with_upgrades();
-    // This ends when the phone has its WebSocket, which then lives on by itself. A phone asks
-    // for it at once; whoever is still here after the time allowed is closed, and gives its
-    // place back.
-    tokio::select! {
-        _ = tokio::time::timeout(limits.slow, connection) => {}
-        _ = stopping.changed() => {}
+    tokio::pin!(connection);
+    // This ends when the phone has its WebSocket, which then lives on by itself, or when its one
+    // request is answered. A connection on which nothing moves for the time allowed is closed
+    // and gives its place back; so is a request that takes longer than any should.
+    let deadline = tokio::time::sleep(limits.request);
+    tokio::pin!(deadline);
+    let look = (limits.slow / 4).max(Duration::from_millis(10));
+    loop {
+        tokio::select! {
+            _ = &mut connection => break,
+            _ = stopping.changed() => break,
+            _ = &mut deadline => break,
+            _ = tokio::time::sleep(look) => {
+                let quiet = since
+                    .elapsed()
+                    .saturating_sub(Duration::from_millis(last.load(Ordering::Relaxed)));
+                if quiet >= limits.slow {
+                    break;
+                }
+            }
+        }
     }
 }
 

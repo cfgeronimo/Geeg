@@ -1,14 +1,16 @@
 //! The TLS listener and its certificate (`docs/ARCHITECTURE.md`, section 11; ADR 0008).
 //!
-//! The transport carries frames and decides nothing: every message of a phone goes to the core
-//! as text, and what the core answers goes back. Artifact transfer and discovery arrive at
-//! later gates.
+//! The transport carries frames and bytes and decides nothing: every message of a phone goes to
+//! the core as text, and what the core answers goes back. Artifacts travel over HTTPS on the same
+//! port, once the core has said who may send or fetch which. Discovery arrives later.
 
+mod artifacts;
 mod identity;
 mod listener;
 
 use std::fmt;
 
+pub use artifacts::{ARTIFACT_PATH, REQUEST_MAX};
 pub use identity::Identity;
 pub use listener::{Bind, DEFAULT_PORT, Limits, Listener, SESSION_PATH};
 
