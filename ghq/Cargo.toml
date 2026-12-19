@@ -1,0 +1,22 @@
+# GHQ: a standalone program beside Geeg, where each agent has an office to work in and a room of its
+# own. It has its own Cargo workspace, so it builds and changes without touching Geeg's files.
+[workspace]
+
+[package]
+name = "ghq"
+description = "GHQ: a building where each agent has an office with its model, tools, workspace and screen"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
