@@ -10,7 +10,8 @@ The worker follows the real worker program (`swarm-worker/src/session.rs` and `r
   (`offer.repeat`); an offer it is running, or holds a result for, is ignored;
 - it counts a lease from the moment it sent the heartbeat whose acknowledgement renewed it (from
   the claim, for a lease just taken), and stops the task when the count runs out (`lease.lost`).
-  It honours only the acknowledgement of its latest heartbeat;
+  It honours the acknowledgement of any of its eight latest heartbeats, counted from when that
+  heartbeat was sent, and a late one never shortens a lease (Gate 7, after the baseline's `s11`);
 - it sends a heartbeat every interval, or every third of its shortest lease, whichever is
   shorter (at least 0.5 s), and gives a connection up when it has heard nothing for 2.5
   heartbeat intervals. It connects again after 5 s, doubling up to 300 s while that fails;
@@ -18,7 +19,8 @@ The worker follows the real worker program (`swarm-worker/src/session.rs` and `r
   past it the task is stopped and reported failed with `deadline_exceeded`;
 - a task with input files is refused at once with `bad_message` (it cannot fetch them yet);
 - a result's files are uploaded first (HEAD, then PUT from the bytes the laptop holds), then the
-  result is sent. A refused file makes the result failed: `artifact_too_large`, or
+  result is sent. A refused file makes the result failed: `artifact_too_large`, not retryable;
+  `artifact_hash_mismatch`, retryable (Gate 7, after the baseline's `s07` and `s09`); or
   `policy_blocked` for any other refusal, not retryable. A broken transfer is tried again 10 s
   later. A result answered with a retryable error is sent again 5 s later; any other answer
   ends it (`settled`);
@@ -113,7 +115,7 @@ class SimDevice:
         self.connecting = False
         self.retry_wait = RETRY_FIRST_MS
         self.heard_at = 0
-        self.beat: tuple[str, int] | None = None
+        self.beats: list[tuple[str, int]] = []
         self.msg_counter = 0
         self.overrides: dict[str, Any] = {}
         self.beats_held_until = 0
@@ -214,7 +216,7 @@ class SimDevice:
         self.session = True
         self.retry_wait = RETRY_FIRST_MS
         self.heard_at = self.dev_now()
-        self.beat = None
+        self.beats = []
         self.arm_dead_check()
         self.after_session_up()
         self.beat_token += 1
@@ -229,7 +231,7 @@ class SimDevice:
             return
         self.session = False
         self.connecting = False
-        self.beat = None
+        self.beats = []
         self.after_session_lost(reason)
         if self.alive:
             self.sim.at(self.later(RETRY_FIRST_MS), self.try_connect, order=3)
@@ -275,7 +277,7 @@ class SimDevice:
             msg_id = self.new_msg_id()
             body = {"msg_id": msg_id, "leases": self.leases_held(), "free_slots": self.free_slots()}
             body.update(self.status())
-            self.beat = (msg_id, self.dev_now())
+            self.beats = (self.beats + [(msg_id, self.dev_now())])[-8:]
             self.send("heartbeat", body)
         self.sim.at(self.later(self.beat_interval()), self.heartbeat_tick, token, order=4, background=True)
 
@@ -442,8 +444,9 @@ class Worker(SimDevice):
         elif kind == "cancel":
             self.stop_task(body["task_id"], "task.cancel")
         elif kind == "heartbeat_ack":
-            if self.beat is not None and body.get("re") == self.beat[0]:
-                self.renewed(body, self.beat[1])
+            sent = next((at for beat_id, at in self.beats if beat_id == body.get("re")), None)
+            if sent is not None:
+                self.renewed(body, sent)
         elif kind == "ack":
             self.settled(body["re"])
         elif kind == "ledger_ack":
@@ -484,7 +487,7 @@ class Worker(SimDevice):
             lease = self.leases.get(lease_id)
             if lease is not None:
                 # Counted from when the heartbeat was sent: the worker gives up first.
-                lease["valid_until"] = sent_at + lease["lease_ms"]
+                lease["valid_until"] = max(lease["valid_until"], sent_at + lease["lease_ms"])
                 self.watch_lease(lease_id)
         for lease_id in ack.get("abandon", []):
             lease = self.leases.pop(lease_id, None)
@@ -847,10 +850,11 @@ class Worker(SimDevice):
         code = body.get("code")
         if code in ("artifact_too_large", "artifact_hash_mismatch", "policy_blocked", "not_paired"):
             # The laptop refused the file: the result says so, and leaves the file out.
+            mapped = code if code in ("artifact_too_large", "artifact_hash_mismatch") else "policy_blocked"
             pending["refused"] = {
-                "code": "artifact_too_large" if code == "artifact_too_large" else "policy_blocked",
+                "code": mapped,
                 "message": f"The laptop refused the file {artifact['name']}.",
-                "retryable": False,
+                "retryable": mapped == "artifact_hash_mismatch",
             }
             pending["index"] += 1
             self.upload_next(pending)

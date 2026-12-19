@@ -20,7 +20,7 @@ Who decides what:
   - connections: a device that signs in is `device_seen`, a closed connection is `device_gone`;
   - heartbeats: `heartbeat` is applied first and `device_status` after it, only when the status
     changed (free storage rounded down to 64 MB), as `links.rs::on_heartbeat` does. A heartbeat's
-    `shizuku_running` is not forwarded: the orchestrator's status has no such field;
+    `shizuku_running` goes with the rest, and routing holds back work that needs Shizuku;
   - results (`work.rs::on_result`): a repeat of a stored message is answered `ack` from the
     record; a body that fails its schema is refused as `bad_message` and changes nothing; a result
     under the current lease (or the lease in doubt of a blocked task) settles nothing until every
@@ -587,9 +587,10 @@ class LaptopShim:
         if body.get("storage_free_mb") is not None:
             status["storage_free_mb"] = body["storage_free_mb"] // STORAGE_STEP_MB * STORAGE_STEP_MB
         status["free_slots"] = body["free_slots"]
+        # Whether Shizuku runs goes to routing with the rest (Gate 7, after the baseline's s13).
+        if body.get("shizuku_running") is not None:
+            status["shizuku_running"] = body["shizuku_running"]
         reported = dict(status)
-        if "shizuku_running" in body:
-            reported["shizuku_running"] = body["shizuku_running"]
         sim.trace.add(sim.now, "heartbeat", device_id=device.device_id, op="beat", leases=body["leases"], status=reported)
         effects = self.apply({"event": "heartbeat", "device_id": device.device_id, "leases": body["leases"]})
         ack = next((effect for effect in effects if effect["effect"] == "heartbeat_ack"), {"renewed": [], "abandon": []})

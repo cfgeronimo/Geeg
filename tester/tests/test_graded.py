@@ -44,18 +44,32 @@ class QuotingJudge:
                 "usage": {"input_tokens": len(prompt) // 4, "output_tokens": 120}}
 
 
+def with_an_impossible_scenario(folder: Path) -> Path:
+    """The set's first scenario, and a copy of s08 (two of eight parts fail, by design) held to a
+    bound no run can meet: its failed parts give tier 3 something to judge, and it fails a check on
+    every seed, whatever the system does."""
+    lines = SCENARIOS.read_text(encoding="utf-8").splitlines()
+    fan_out = next(json.loads(line) for line in lines if json.loads(line)["id"].startswith("s08"))
+    impossible = dict(fan_out, id="s99-impossible", title="Partial failure, held to an impossible bound")
+    impossible["invariants"] = [{"check": "attempts_at_most", "args": {"task": "job", "max": 0}}]
+    path = folder / "v1-and-one.jsonl"
+    path.write_text(lines[0] + "\n" + json.dumps(impossible) + "\n", encoding="utf-8")
+    return path
+
+
 class Graded(unittest.TestCase):
     def run_graded(self, ledger: LocalLedger, only: list[str]) -> tuple[dict[str, Any], QuotingJudge, Path, str]:
         simhost = need_simhost(self)
         client = QuotingJudge()
         wrapper = ModelWrapper(ledger, client=client, env={})
         folder = tempfile.mkdtemp()
+        scenarios = with_an_impossible_scenario(Path(folder))
         out = Path(folder) / "out"
         stream = io.StringIO()
         protocol = runner.Protocol(stream)
         try:
             with mock.patch.object(runner, "log"):
-                summary = runner.run_graded(runner.Options(kind="graded", scenarios=SCENARIOS, out=out, simhost=simhost, seeds=2, only=only),
+                summary = runner.run_graded(runner.Options(kind="graded", scenarios=scenarios, out=out, simhost=simhost, seeds=2, only=only),
                                             protocol, wrapper, ledger)
         finally:
             protocol.close()
@@ -63,16 +77,16 @@ class Graded(unittest.TestCase):
 
     def test_judges_are_asked_through_the_ledger_and_their_verdicts_are_kept(self) -> None:
         ledger = LocalLedger()
-        summary, client, out, stdout = self.run_graded(ledger, ["s01", "s13"])
+        summary, client, out, stdout = self.run_graded(ledger, ["s01", "s99"])
         self.assertEqual(summary["kind"], "graded")
         self.assertEqual(summary["judged"]["runs"], 2, summary["judged"])
         self.assertEqual(summary["judged"]["invalid"], 0)
-        # s01 ends with nothing failed, so tier 3 has nothing to judge: 2 tier 4 calls; s13: 1 tier 3 and 2 tier 4.
+        # s01 ends with nothing failed, so tier 3 has nothing to judge: 2 tier 4 calls; s99: 1 tier 3 and 2 tier 4.
         self.assertEqual(len(client.calls), 5)
         self.assertEqual([call["model"] for call in client.calls].count("claude-haiku-5-5"), 1)
         self.assertGreater(ledger.spent, 0)
         self.assertEqual(summary["spent_micros"], ledger.spent)
-        # s13 fails a check while the judge said pass: a missed failure, counted apart from false alarms.
+        # s99 fails a check while the judge said pass: a missed failure, counted apart from false alarms.
         self.assertEqual(summary["judged"]["missed_failures"], 1)
         self.assertEqual(summary["judged"]["false_alarms"], 0)
         footer = json.loads((out / "traces" / "s01-happy-path" / "seed-1.jsonl").read_text(encoding="ascii").splitlines()[-1])["footer"]

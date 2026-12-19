@@ -418,6 +418,7 @@ fn run(seed: u64, steps: usize) -> (Orchestrator, Observer) {
                         thermal_level: rng.chance(60).then(|| rng.below(6) as u32),
                         storage_free_mb: rng.chance(50).then(|| rng.below(10_000)),
                         free_slots: rng.chance(60).then(|| rng.below(3) as u32),
+                        shizuku_running: rng.chance(30).then(|| rng.chance(50)),
                     },
                 }
             }

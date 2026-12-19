@@ -53,7 +53,9 @@ class TheSet(unittest.TestCase):
     def test_the_digest_ignores_line_ends(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             crlf = Path(folder) / "v9.jsonl"
-            crlf.write_bytes(SCENARIOS.read_bytes().replace(b"\n", b"\r\n"))
+            # From the text as written (git may have given the file either line end).
+            lf = SCENARIOS.read_bytes().replace(b"\r\n", b"\n")
+            crlf.write_bytes(lf.replace(b"\n", b"\r\n"))
             self.assertEqual(set_digest(crlf), set_digest(SCENARIOS))
 
 
