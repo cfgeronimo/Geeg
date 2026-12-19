@@ -1,8 +1,7 @@
-//! The frame, and the message bodies the laptop reads and writes at Gate 3: sessions, pairing,
-//! heartbeats, submissions, approvals and the snapshot (`docs/PROTOCOL.md`, sections 2 to 10
-//! and 14). Each type writes JSON that its schema accepts.
-//!
-//! The worker's messages (offer, claim, result, the ledger) get their types at Gate 4.
+//! The frame, and every message body of version 1: sessions, pairing, heartbeats, submissions,
+//! the worker's messages (offer, claim, decline, progress, result, cancel, the ledger),
+//! approvals and the snapshot (`docs/PROTOCOL.md`, sections 2 to 14). Each type writes JSON that
+//! its schema accepts.
 
 use std::fmt;
 
@@ -15,9 +14,9 @@ use uuid::Uuid;
 
 use crate::schema::{Invalid, validate_frame};
 use crate::types::{
-    ApprovalPolicy, ArtifactPolicy, Budget, Constraint, DeviceId, Envelope, Inputs, LeaseId,
-    LeaseSpec, Millis, Origin, ProtocolError, Requirement, RetrySpec, Sensitivity, State, TaskId,
-    TaskKind,
+    ApprovalPolicy, ArtifactPolicy, ArtifactRef, Budget, Constraint, DeviceId, Envelope, Inputs,
+    LeaseId, LeaseSpec, Millis, Origin, ProtocolError, Requirement, RetrySpec, Sensitivity, State,
+    TaskId, TaskKind,
 };
 
 /// The version of the protocol this code speaks.
@@ -631,6 +630,183 @@ pub struct TaskStateBody {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
     pub updated_at: Millis,
+}
+
+// ---- running a task on a device ----
+
+/// What a worker receives about a task. [`packet_of`] builds it, and nothing else does.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Packet {
+    pub task_id: TaskId,
+    /// Always `work`: an agent task runs only on the laptop.
+    pub kind: TaskKind,
+    pub task_class: String,
+    pub goal: String,
+    pub inputs: Inputs,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub constraints: Vec<Constraint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<Budget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_policy: Option<ArtifactPolicy>,
+    pub idempotent: bool,
+    /// Seconds left before the task's deadline, on the laptop's clock. `None` without a deadline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_s: Option<u64>,
+}
+
+/// The packet for a task, at the time `now` on the laptop's clock. It copies only the listed
+/// fields of the envelope (`docs/PROTOCOL.md`, section 7): never who sent the task, its key, its
+/// place in a larger job, its routing or anything else the laptop keeps. `None` for a task that
+/// is not `work`, or that says nothing about what to do.
+pub fn packet_of(envelope: &Envelope, now: Millis) -> Option<Packet> {
+    if envelope.kind != TaskKind::Work {
+        return None;
+    }
+    let inputs = envelope.inputs.clone()?;
+    let remaining_s = envelope.deadline_s.map(|seconds| {
+        let length = Millis::try_from(seconds)
+            .unwrap_or(Millis::MAX)
+            .saturating_mul(1_000);
+        let left = envelope
+            .created_at
+            .saturating_add(length)
+            .saturating_sub(now)
+            .max(0);
+        // Part of a second left counts as none.
+        u64::try_from(left / 1_000).unwrap_or(0)
+    });
+    Some(Packet {
+        task_id: envelope.task_id,
+        kind: TaskKind::Work,
+        task_class: envelope.task_class.clone(),
+        goal: envelope.goal.clone(),
+        inputs,
+        constraints: envelope.constraints.clone(),
+        budget: envelope.budget.clone(),
+        artifact_policy: envelope.artifact_policy.clone(),
+        idempotent: envelope.idempotent,
+        remaining_s,
+    })
+}
+
+/// `task.offer`: the packet, the attempt and a lease.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TaskOffer {
+    pub task_id: TaskId,
+    pub attempt: u32,
+    pub lease_id: LeaseId,
+    pub lease_ms: u64,
+    pub packet: Packet,
+}
+
+/// `task.claim`: the device has started the task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskClaim {
+    pub task_id: TaskId,
+    pub attempt: u32,
+    pub lease_id: LeaseId,
+}
+
+/// Why a device will not take an offer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeclineReason {
+    Busy,
+    Battery,
+    Heat,
+    Capability,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskDecline {
+    pub task_id: TaskId,
+    pub attempt: u32,
+    pub lease_id: LeaseId,
+    pub reason: DeclineReason,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// `task.progress`: a short note, and output so far.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskProgress {
+    pub task_id: TaskId,
+    pub attempt: u32,
+    pub lease_id: LeaseId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Succeeded,
+    Failed,
+}
+
+/// `task.result`: how an attempt ended, under the lease it ran under.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TaskResult {
+    pub task_id: TaskId,
+    pub attempt: u32,
+    pub lease_id: LeaseId,
+    pub outcome: Outcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    pub summary: String,
+    #[serde(default)]
+    pub artifacts: Vec<ArtifactRef>,
+    pub run_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ProtocolError>,
+}
+
+/// `task.cancel`: stop this task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskCancel {
+    pub task_id: TaskId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+// ---- the action ledger ----
+
+/// One action a worker took, as its ledger file holds it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LedgerEntry {
+    pub seq: u64,
+    pub task_id: TaskId,
+    pub attempt: u32,
+    pub action: String,
+    pub target: String,
+    pub duration_ms: u64,
+    pub ok: bool,
+    /// The phone's own time. Information only.
+    pub at: Millis,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LedgerAppend {
+    pub entries: Vec<LedgerEntry>,
+}
+
+/// Every entry up to this number is stored on the laptop.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LedgerAck {
+    pub up_to_seq: u64,
+}
+
+// ---- artifacts ----
+
+/// The answer to `HEAD` and `PUT` on an artifact: how many bytes the receiver holds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactStatus {
+    pub sha256: String,
+    pub received_bytes: u64,
+    pub complete: bool,
 }
 
 // ---- approvals ----

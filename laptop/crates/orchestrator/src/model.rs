@@ -2,9 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use geeg_protocol::types::{
-    ArtifactRef, DeviceId, Envelope, LeaseId, Millis, ProtocolError, State, TaskId,
-};
+use geeg_protocol::types::{DeviceId, Envelope, LeaseId, Millis, ProtocolError, State, TaskId};
 use serde::{Deserialize, Serialize};
 
 /// The orchestrator's settings. Every number is a default from `docs/ARCHITECTURE.md`, section 8.
@@ -86,29 +84,9 @@ pub struct Lease {
     pub claimed: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Outcome {
-    Succeeded,
-    Failed,
-}
-
-/// What a device reports when an attempt ends.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ResultReport {
-    pub task_id: TaskId,
-    pub attempt: u32,
-    pub lease_id: LeaseId,
-    pub outcome: Outcome,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exit_code: Option<i32>,
-    pub summary: String,
-    #[serde(default)]
-    pub artifacts: Vec<ArtifactRef>,
-    pub run_ms: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<ProtocolError>,
-}
+/// How an attempt ended, and what a device reports when it does: the `task.result` message
+/// itself, so the two can never drift apart.
+pub use geeg_protocol::messages::{Outcome, TaskResult as ResultReport};
 
 /// A report the orchestrator kept, with who sent it and when it arrived.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -149,14 +127,7 @@ pub struct Task {
 }
 
 /// Why a device will not take an offer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DeclineReason {
-    Busy,
-    Battery,
-    Heat,
-    Capability,
-}
+pub use geeg_protocol::messages::DeclineReason;
 
 /// What the owner decides for a blocked task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
