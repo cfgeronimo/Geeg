@@ -762,7 +762,10 @@ applies once cfg switches Laptop hand-off on in Geegee's Settings.
   call does not stop the laptop's work. **Listen when the app opens** (`listenOnOpen`) starts a call at once.
   Nothing in the thread is cut short (cfg, Dec 18: "scale the chatbox for larger text boxes so things don't get
   cut off"): a result is shown whole in its card (only one longer than 40 lines stops there, with "Show all of
-  it" under it) and is read from its top when it is taller than the screen; Geegee's lines take the whole row and
+  it" under it) and is read from its top when it is taller than the screen. Until that day a job done on the
+  phone had no card in the thread at all (`DotThread` took only "t12" and "j7" for a job's link, not "p" and a
+  time), which is what cfg saw as cut off: the two spoken sentences, "The rest is on screen", and a button.
+  Also: Geegee's lines take the whole row and
   cfg's 86% of it; the line under the name has two lines and nearly the full width; a job's name is shown up to
   90 characters (said aloud it stays at 48); a question card shows twelve lines; the box cfg types in grows to
   eight lines. The thread starts below the header's real height, so a second status line covers nothing.
@@ -893,12 +896,14 @@ use, every service with its key, its models and a test, the no-account switch an
     or by saying so) is asked first, with the model he chose for it; when it cannot answer, the free ones
     take over. A service without a key is skipped. One that is out of its allowance rests as long as it
     says (Retry-After), ten minutes when it does not; on a gateway only that model rests. A refused key is
-    not tried again until the key changes. A model that is gone, or that the key does not cover, gives way
-    to the service's next one.
-  - *Two things that made free models answer with nothing* (found Dec 18 on Kilo's models): they think
-    before they write and that counts against the token limit, so an answer that stopped at its limit with
-    no text is asked for once more with room (6,000), and no request goes out with less than 800; and a
-    model that refuses "temperature" or "max_tokens" is asked once more without them.
+    not tried again until the key changes. A model that is gone, that the key does not cover, or that is
+    overloaded just then (a 5xx answer) gives way to the service's next one.
+  - *What made free models answer with nothing, or with half an answer* (found Dec 18 on Kilo's models):
+    they think before they write and that counts against the token limit. An answer that stopped at its
+    limit, with nothing written or in the middle of a sentence, is asked for once more with room (6,000);
+    if that fails, what there was of it is kept. No request goes out with less than 800, and a write-up
+    gets 6,000 from the start. A model that refuses "temperature" or "max_tokens" is asked once more
+    without them.
   - *Its pages* (Geegee's menu, Brain): one tap swaps the service in use; each service's page has its
     allowance, what it does with what is sent, its key (kept encrypted, never shown again), "Test it" (one
     small live question) and every model it lists right now, with a box to find one.
@@ -965,8 +970,21 @@ use, every service with its key, its models and a test, the no-account switch an
     "unauthorized" (Google: "Please pass a valid API key"), so the addresses are right; the model names for
     Google, Groq, Cohere, Z.ai, Cloudflare and DeepSeek are from their own pages and could not be listed
     without a key. Claude's request and answer shapes are tested against the documented ones only.
-  - The build is on the N30 (installed 3:22 PM, not opened). Its pages were looked at as drawn on the laptop
-    at the N30's size (`DotShots`), not on the phone, and nothing new was spoken to it.
+- **On the N30, Dec 18, afternoon** (typed, no call; while the phone lay untouched, under the laptop's job lock):
+  - The Brain page and Kilo's page opened; "Test it" answered in 1.9 s; Kilo's models were listed.
+  - "which brain are you using": "It's on automatic ... Right now that starts with Kilo. Talking stays with the
+    phone's own model." "next model": "Now on Kilo, model nvidia/nemotron-3-ultra-550b-a55b:free." "set the
+    brain to automatic" went back.
+  - "find me the best budget phone under 200 dollars" was done in 53 s (plan 7 s, write-up 37 s). Two things
+    were wrong on the screen and are fixed: the result's card was not in the thread at all, only the two spoken
+    sentences and an "Open the result" button (the thread took only laptop job links for a job's; a phone job is
+    "p" and a time), and the write-up itself stopped in the middle of a sentence ("... unlocking via O") at its
+    2,400-token limit. With the fix installed the same result showed whole under its line, sources and "Written
+    by nvidia/nemotron-3-ultra-550b-a55b:free at Kilo" included. The longer limit was checked from the laptop
+    against the real service (an answer that stopped at 800 was asked for again and came back whole, 76 s),
+    not yet on the phone with a new job. That check also met a model answering 503 for a minute, which then
+    failed the whole job; now the service's next model is asked.
+  - Nothing was spoken to it this time, and no task inside another app was run.
 - **Remove:** switch `agent` off; delete `app.geeg.agent`, its rules in `ToolRules`, its lines in `PhoneTools`,
   `AppContainer` and `DotConductor`, and the Brain page.
 - **Tests:** `AppAskTest`, `AgentRulesTest`, `AgentToolsTest`, `MusicPickTest`, `YouTubeTest`, `WebSearchLiteTest`,

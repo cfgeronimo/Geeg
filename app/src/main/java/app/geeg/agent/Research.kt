@@ -95,7 +95,8 @@ class Researcher(
             "Sources:" + sources.mapIndexed { i, s -> "\n\n[${i + 1}] ${s.title} — ${s.url}\n${s.text}" }.joinToString(""),
             fromWeb = true,
         )
-        val reply = brain.ask(purpose, listOfNotNull(BrainMessage("system", system), BrainMessage("user", body), pages), maxTokens = 2_400) as? BrainReply.Text
+        // Room for a model that thinks before it writes: with 2,400 a write-up came back cut off in the middle of a sentence (N30, Dec 18).
+        val reply = brain.ask(purpose, listOfNotNull(BrainMessage("system", system), BrainMessage("user", body), pages), maxTokens = WRITE_TOKENS) as? BrainReply.Text
             ?: return null
         return report(reply, sources, found)
     }
@@ -134,6 +135,9 @@ class Researcher(
         private const val PER_HOST = 2
         private const val PAGE_CHARS = 6_000
         private const val MIN_PAGE_CHARS = 200
+
+        /** The most a write-up may take, the model's own thinking included. How long the answer is, the prompt says. */
+        private const val WRITE_TOKENS = 6_000
 
         private val SKIP_HOSTS = setOf("youtube.com", "youtu.be", "facebook.com", "instagram.com", "tiktok.com", "pinterest.com", "x.com", "twitter.com")
 

@@ -75,6 +75,15 @@ class CloudBrainLiveCheck {
             }
             assertTrue(reply.toString(), reply is BrainReply.Text)
         }
+        // A long answer under a small limit: it is asked for again with room rather than handed over cut off.
+        val long = brain().ask(
+            Purpose.REASON,
+            listOf(BrainMessage("user", "Explain in about 400 words how a phone's bootloader is unlocked and what the risks are. End with the single word DONE.")),
+            maxTokens = 800,
+        )
+        println("LIVE ask long: " + ((long as? BrainReply.Text)?.text?.takeLast(120)?.replace('\n', ' ') ?: long.toString()))
+        assertTrue(long is BrainReply.Text)
+
         // cfg's pick with a model of his own, on the same service.
         val picked = brain(BrainChoice(BrainProvider.KILO, "stealth/glyph-cluster")).ask(Purpose.REASON, messages)
         println("LIVE ask picked: $picked".take(300))

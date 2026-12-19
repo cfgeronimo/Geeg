@@ -79,6 +79,20 @@ class DotThreadTest {
     }
 
     @Test
+    fun aJobDoneOnThePhoneCarriesItsResultUnderItsLineToo() {
+        // cfg, Dec 18: "so things don't get cut off". A phone job's line said "The rest is on screen" and showed only a button.
+        val job = DotJob("p1797637849123", "find me the best budget phone under 200 dollars", DotJob.State.DONE, text = "The Moto G (2026), and why.", startedAt = at(18, 8, 0))
+        val got = rows(
+            listOf(theirs("Done: find me the best budget phone under 200 dollars. The Moto G. The rest is on screen.\n[Open the result](geeg://job/p1797637849123)", at(18, 8, 5), Channel.TASK)),
+            jobs = listOf(job),
+        )
+        assertEquals(Row.Theirs(1, "Done: find me the best budget phone under 200 dollars. The Moto G. The rest is on screen.", job), got.last())
+        // Every id the conductor gives a phone job is taken: "p" and the clock.
+        val id = "p" + System.currentTimeMillis()
+        assertEquals(id, DotThread.jobLink("x\n[Open the result](geeg://job/$id)").second)
+    }
+
+    @Test
     fun aLinkToAJobThePhoneNoLongerKeepsIsJustTheLine() {
         val got = rows(listOf(theirs("Done: an old one.\n[Open the result](geeg://job/t3)", at(18, 8, 5), Channel.TASK)))
         assertEquals(Row.Theirs(1, "Done: an old one.", null), got.last())

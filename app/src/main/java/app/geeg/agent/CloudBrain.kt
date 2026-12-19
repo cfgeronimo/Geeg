@@ -111,9 +111,13 @@ class CloudBrain(
         val notAllowed = got.code == NOT_ALLOWED || got.code == BAD_KEY && provider.keyless
         // A gateway's free models each have their own allowance: this one rests, its next one is asked.
         val thisModelSpent = got.code == TOO_MANY && provider.mixed
+        // "Overloaded" and its like are about the one model: the service's next one is usually fine (Kilo, Dec 18:
+        // one model answered 503 for a minute while the others answered).
+        val modelDown = got.code in 500..599
         val words = when {
             notAllowed -> "does not allow $model here"
             thisModelSpent -> "is out of its allowance for $model"
+            modelDown -> "could not answer with $model just now (${got.code})"
             got.code == BAD_KEY -> "refused its key"
             // The service no longer has this model, or will not take the request for it.
             got.code in NOT_THIS_MODEL -> "no longer takes $model"
@@ -126,7 +130,7 @@ class CloudBrain(
         val rest = got.retryAfterSeconds?.let { (it * 1000).coerceIn(MIN_REST_MS, MAX_REST_MS) } ?: REST_MS
         return when {
             thisModelSpent -> false.also { modelRestingUntil[provider.name + " " + model] = now() + rest }
-            notAllowed || got.code in NOT_THIS_MODEL -> false
+            notAllowed || modelDown || got.code in NOT_THIS_MODEL -> false
             got.code == BAD_KEY -> true.also { refused += provider }
             got.code in SPENT -> true.also { restingUntil[provider] = now() + rest }
             else -> true
@@ -206,21 +210,29 @@ class CloudBrain(
         if (ACCOUNT in provider.baseUrl && ':' !in key) return Got.Status(BAD_KEY, null)
         var room = maxOf(maxTokens, MIN_TOKENS)
         var lean = false
+        // An answer that stopped at its limit, kept in case asking again does not go better.
+        var cutShort: Got.Text? = null
         repeat(3) {
             val reply = http.send(base(provider, key) + "/chat/completions", headers(provider, key), BrainWire.request(model, messages, room, lean))
             when {
                 reply.code == 200 -> {
-                    BrainWire.answer(reply.body)?.let { return Got.Text(it, BrainWire.servedBy(reply.body)?.takeIf { served -> served != model }) }
-                    // A model that thinks first spent its whole limit on that (N30, Dec 18: "200 but empty"): once more, with room.
-                    if (!BrainWire.ranOut(reply.body) || room >= ROOMY) return Got.Empty
+                    val text = BrainWire.answer(reply.body)?.let { Got.Text(it, BrainWire.servedBy(reply.body)?.takeIf { served -> served != model }) }
+                    val ranOut = BrainWire.ranOut(reply.body)
+                    if (text != null && !ranOut) return text
+                    // A model that thinks first spent its limit on that: nothing written (N30, Dec 18: "200 but empty"),
+                    // or an answer that stops in the middle of a sentence (the same day: "... unlocking via O").
+                    // Once more, with room; what there was of the answer is better than nothing if that fails.
+                    if (!ranOut || room >= ROOMY) return text ?: cutShort ?: Got.Empty
+                    cutShort = text ?: cutShort
+                    note("brain: ${provider.label}, $model: stopped at its limit of $room, asking again with $ROOMY")
                     room = ROOMY
                 }
                 // It refuses a setting it has no use for: once more without.
                 reply.code == 400 && !lean && BrainWire.wantsLean(reply.body) -> lean = true
-                else -> return Got.Status(reply.code, reply.retryAfterSeconds)
+                else -> return cutShort ?: Got.Status(reply.code, reply.retryAfterSeconds)
             }
         }
-        return Got.Empty
+        return cutShort ?: Got.Empty
     }
 
     private suspend fun claude(provider: BrainProvider, key: String, model: String, purpose: Purpose, messages: List<BrainMessage>): Got {

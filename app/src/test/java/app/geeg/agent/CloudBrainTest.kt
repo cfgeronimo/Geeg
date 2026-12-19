@@ -157,6 +157,33 @@ class CloudBrainTest {
     }
 
     @Test
+    fun anAnswerThatStoppedInTheMiddleIsAskedForAgainWithRoom() = runTest {
+        // N30, Dec 18: a write-up ended "OnePlus phones historically allow bootloader unlocking via O".
+        answers = {
+            if (""""max_tokens":2400""" in it.body) ok("OnePlus phones historically allow bootloader unlocking via O", finish = "length")
+            else ok("OnePlus phones historically allow bootloader unlocking via their own tool.")
+        }
+        val reply = brain().ask(Purpose.REASON, ask, maxTokens = 2_400) as BrainReply.Text
+        assertEquals("OnePlus phones historically allow bootloader unlocking via their own tool.", reply.text)
+        assertEquals(2, sent.size)
+        assertTrue(""""max_tokens":6000""" in sent[1].body)
+        assertTrue(notes.toString(), notes.any { "stopped at its limit of 2400, asking again with 6000" in it })
+    }
+
+    @Test
+    fun whenAskingAgainFailsWhatThereWasOfTheAnswerIsKept() = runTest {
+        answers = {
+            if (""""max_tokens":2400""" in it.body) ok("The first half of the answer", finish = "length") else HttpReply(429, "{}")
+        }
+        val brain = brain()
+        assertEquals("The first half of the answer", (brain.ask(Purpose.REASON, ask, maxTokens = 2_400) as BrainReply.Text).text)
+        // And one that is still cut with all the room there is, is what there is.
+        answers = { ok("Still not finished", finish = "length") }
+        assertEquals("Still not finished", (brain().ask(Purpose.REASON, ask, maxTokens = 2_400) as BrainReply.Text).text)
+        assertEquals(""""max_tokens":6000""", Regex(""""max_tokens":\d+""").find(sent.last().body)?.value)
+    }
+
+    @Test
     fun aVerySmallLimitIsRaisedBeforeItIsEverSent() = runTest {
         brain().ask(Purpose.QUICK, ask, maxTokens = 220)
         assertTrue(sent.last().body, """"max_tokens":800""" in sent.last().body)
@@ -303,6 +330,28 @@ class CloudBrainTest {
         // It has no list of its models to ask for.
         assertNull(brain.models(BrainProvider.CLOUDFLARE))
         assertTrue(asked.isEmpty())
+    }
+
+    @Test
+    fun aModelThatIsOverloadedGivesWayToTheServicesNextOne() = runTest {
+        // Kilo, Dec 18: cfg's pick answered 503 for a minute while the gateway's other models were fine, and the job failed.
+        keys.clear()
+        keylessAllowed = true
+        picked = BrainChoice(BrainProvider.KILO, "stealth/glyph-cluster")
+        answers = { if (it.model == "stealth/glyph-cluster") HttpReply(503, """{"error":"upstream"}""") else ok("from its next model") }
+        val brain = brain()
+        val reply = brain.ask(Purpose.REASON, ask) as BrainReply.Text
+        assertEquals(BrainProvider.KILO.label, reply.provider)
+        assertEquals(BrainProvider.KILO.models.getValue(Purpose.REASON).first { it != "stealth/glyph-cluster" }, reply.model)
+        assertEquals("answered", brain.health(BrainProvider.KILO)?.words)
+        // The same for a service with a key: Google's first model overloaded, its second answers.
+        keys[BrainProvider.GOOGLE] = "g-key"
+        picked = null
+        val first = BrainProvider.GOOGLE.models.getValue(Purpose.REASON)[0]
+        answers = { if (it.model == first) HttpReply(529, "{}") else ok("its second") }
+        val second = brain().ask(Purpose.REASON, ask) as BrainReply.Text
+        assertEquals("Google", second.provider)
+        assertEquals(BrainProvider.GOOGLE.models.getValue(Purpose.REASON)[1], second.model)
     }
 
     @Test

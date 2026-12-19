@@ -48,7 +48,12 @@ object DotThread {
     /** A gap this long between two lines gets a time of its own. */
     private const val GAP_MS = 30 * 60 * 1000L
 
-    private val JOB_LINK = Regex("""\n?\[[^\]]*]\(geeg://job/([tj]\d{1,12})\)""")
+    /**
+     * A line's link to its job. A laptop job is "t12" or "j7"; a job done on the phone is "p" and the time it
+     * started in milliseconds. The phone's were not taken for a job's at first (N30, Dec 18): their line showed
+     * the two spoken sentences and an "Open the result" button, and the result itself nowhere in the thread.
+     */
+    private val JOB_LINK = Regex("""\n?\[[^\]]*]\(geeg://job/([tjp]\d{1,16})\)""")
 
     /** [text] without its link to a laptop job, and that job's id when there is one. */
     fun jobLink(text: String): Pair<String, String?> {
