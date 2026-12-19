@@ -27,6 +27,7 @@ import type {
   RunView,
   SpendView,
   TaskView,
+  TesterView,
   ToolClass,
   ToolView,
 } from "./types";
@@ -95,6 +96,15 @@ export interface Api {
   /** The core reads the key from the provider's environment variable and keeps it. */
   keyFromEnv(provider: Provider): Promise<ProviderKeyView[]>;
   forgetKey(provider: Provider): Promise<ProviderKeyView[]>;
+
+  // Gate 6: the tester.
+  /** The tester's runs, newest first, read from its folder. */
+  testerRuns(): Promise<TesterView>;
+  /**
+   * The core opens the system's folder picker. Resolves to the view unchanged when the owner
+   * cancels; rejects with bad_request when the chosen folder is not the tester's.
+   */
+  chooseTesterFolder(): Promise<TesterView>;
 }
 
 export const tauriApi: Api = {
@@ -147,4 +157,6 @@ export const tauriApi: Api = {
   keyFromClipboard: (provider) => invoke<ProviderKeyView[]>("provider_key_from_clipboard", { provider }),
   keyFromEnv: (provider) => invoke<ProviderKeyView[]>("provider_key_from_env", { provider }),
   forgetKey: (provider) => invoke<ProviderKeyView[]>("provider_key_remove", { provider }),
+  testerRuns: () => invoke<TesterView>("tester_runs"),
+  chooseTesterFolder: () => invoke<TesterView>("tester_choose_folder"),
 };

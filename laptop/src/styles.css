@@ -1517,3 +1517,121 @@ button.more {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+/* Gate 6: the tester's runs. */
+.tester-folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.selectable {
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+
+.how-to-run {
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.clickable-row {
+  cursor: pointer;
+}
+
+.runs-table tbody tr:focus-within {
+  background: var(--raised);
+}
+
+.unreadable {
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.unreadable ul {
+  margin-top: 4px;
+}
+
+.run-heading {
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.run-meta {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.run-meta .mono {
+  color: var(--text);
+}
+
+.proposals-note {
+  margin: 0 0 6px;
+}
+
+.proposals {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.proposal {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.proposal-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.proposal-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.proposal-facts {
+  margin-top: 6px;
+}
+
+.tag.verdict-recommended {
+  border-color: var(--good);
+  color: var(--good);
+}
+
+.tag.verdict-rejected,
+.tag.verdict-refused {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.diff-add {
+  color: var(--good);
+}
+
+.diff-del {
+  color: var(--bad);
+}
+
+.diff-head {
+  color: var(--muted);
+}
+
+pre.block.report {
+  max-height: 420px;
+}
+
+.folder-path {
+  padding: 4px 0 12px;
+}

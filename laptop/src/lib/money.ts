@@ -10,6 +10,13 @@ export function usd(micros: number): string {
   return `${sign}$${plain(whole)}`;
 }
 
+/** Micro-dollars with all six places, as the tester's ledger counts them: "$0.012300". */
+export function usdExact(micros: number): string {
+  const sign = micros < 0 ? "-" : "";
+  const whole = Math.trunc(Math.abs(micros));
+  return `${sign}$${Math.floor(whole / MICROS).toLocaleString("en-US")}.${String(whole % MICROS).padStart(6, "0")}`;
+}
+
 /** The same amount without the dollar sign, for a field that edits it: "2.50". */
 export function dollarsText(micros: number): string {
   return plain(Math.trunc(Math.abs(micros))).replace(/,/g, "");

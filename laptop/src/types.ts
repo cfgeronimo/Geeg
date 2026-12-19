@@ -483,6 +483,57 @@ export interface ProviderKeyView {
   env_present: boolean;
 }
 
+// Gate 6: the tester's runs, read from the run folders under tester/ of the repository.
+
+/** The tester's runs, newest first, and where they were read from. */
+export interface TesterView {
+  /** The tester's folder, or null while it is not known. */
+  folder: string | null;
+  runs: TesterRunView[];
+  /** "run-folder-name: why", for each run whose summary could not be read. */
+  unreadable: string[];
+  /** A sentence on starting a run from a terminal. Shown as it is. */
+  how_to_run: string;
+}
+
+export interface TesterRunView {
+  /** The run's own folder. */
+  folder: string;
+  /**
+   * summary.json as the tester wrote it. Any field of it may be missing or of another type, so the
+   * screen reads it only through lib/tester.ts. The shape it should have is TesterSummary.
+   */
+  summary: unknown;
+  /** The start of report.md: text, never HTML. */
+  report: string | null;
+  /** The report was longer than what is shown. */
+  report_cut: boolean;
+}
+
+/** summary.json as the tester documents it (format geeg-tester-summary, version 1). */
+export interface TesterSummary {
+  format: "geeg-tester-summary";
+  version: number;
+  run_id: string;
+  kind: "deterministic" | "graded" | "optimize";
+  /** ISO 8601 times. */
+  started_at: string;
+  ended_at: string;
+  scenario_set: { name: string; version: string | number };
+  config_hash: string;
+  seeds: number[];
+  /** Micro-dollars. The cap of one run is 1,000,000. */
+  spent_micros: number;
+  cap_micros: number;
+  /** The cap stopped the run. */
+  refused: boolean;
+  metrics: Record<string, number | null>;
+  scenarios: { id: string; title: string; runs: number; passed: number; failed_checks: string[] }[];
+  /** The baseline run's values, by the same metric names. */
+  baseline: Record<string, number | null> | null;
+  proposals: { title: string; diff: string; reason: string; risk: string; verdict?: string; reasons?: string[] }[];
+}
+
 /** An error from the core: a code to act on and a message that is safe to show. */
 export interface UiError {
   code: string;

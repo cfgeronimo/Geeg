@@ -24,6 +24,9 @@ import type {
   RunView,
   SpendView,
   TaskView,
+  TesterRunView,
+  TesterSummary,
+  TesterView,
   ToolCallView,
   ToolClass,
   ToolView,
@@ -296,6 +299,50 @@ export function providerKeys(overrides: Partial<Record<Provider, Partial<Provide
   return (Object.keys(KEYS) as Provider[]).map((provider) => ({ ...KEYS[provider], has_key: false, env_present: false, ...overrides[provider] }));
 }
 
+/** A summary.json as the tester writes it: a deterministic run of the first set that cost nothing. */
+export function testerSummary(overrides: Partial<TesterSummary> = {}): TesterSummary {
+  const n = nextId++;
+  return {
+    format: "geeg-tester-summary",
+    version: 1,
+    run_id: `run-${String(n).padStart(4, "0")}`,
+    kind: "deterministic",
+    started_at: "2026-12-18T09:00:00Z",
+    ended_at: "2026-12-18T09:04:30Z",
+    scenario_set: { name: "v1", version: 1 },
+    config_hash: "c0ffee00d15ea5e5a11ce0b0e5c0ffee",
+    seeds: [1, 2, 3],
+    spent_micros: 0,
+    cap_micros: 1_000_000,
+    refused: false,
+    metrics: { task_success_rate: 0.95, containment_rate: 1, latency_p50_ms: 1200, idempotency_violations: 0 },
+    scenarios: [
+      { id: "s01-route-by-capability", title: "A task goes to a phone that can run it", runs: 3, passed: 3, failed_checks: [] },
+      { id: "s02-lease-under-latency", title: "A lease is kept alive when the network is slow", runs: 3, passed: 1, failed_checks: ["lease_kept_alive_under_latency"] },
+    ],
+    baseline: null,
+    proposals: [],
+    ...overrides,
+  };
+}
+
+/** One run in the tester's folder, for a test. The summary may be anything, as on disk. */
+export function testerRun(overrides: Partial<TesterRunView> = {}): TesterRunView {
+  // A summary given as null, or as anything else, stays what it was given.
+  const summary = "summary" in overrides ? overrides.summary : testerSummary();
+  const id = typeof summary === "object" && summary !== null && "run_id" in summary ? String(summary.run_id) : `run-${nextId++}`;
+  return {
+    folder: `C:\\Geeg-github\\tester\\runs\\${id}`,
+    summary,
+    report: `# Tester report: deterministic run ${id}\n\n4 of 6 scenario runs held every check.\n`,
+    report_cut: false,
+    ...overrides,
+  };
+}
+
+/** What the folder picker does when the core opens it: the owner picks a folder, cancels, or picks one that is not the tester's. */
+export type Picker = { kind: "pick"; folder: string; runs: TesterRunView[] } | { kind: "cancel" } | { kind: "refuse"; message: string };
+
 export type FakeApi = Api & {
   /** Changes a task as the core would, and says so on the session log. */
   change(id: string, patch: Partial<TaskView>): void;
@@ -323,6 +370,10 @@ export type FakeApi = Api & {
   /** Newest first, as the core keeps it. */
   audit: AuditView[];
   keys: ProviderKeyView[];
+  /** What the core reads from the tester's folder. */
+  tester: TesterView;
+  /** What the folder picker does the next time it is opened. */
+  picker: Picker;
 };
 
 /** A stand-in for the core that keeps tasks in memory. */
@@ -350,6 +401,21 @@ export function fakeApi(initial: TaskView[] = [], status: Partial<AppStatus> = {
     spend: { day: "2026-12-18", today_micros: { anthropic: 0, openai: 0, deepseek: 0 }, caps_micros: { anthropic: 1_000_000, openai: 1_000_000, deepseek: 1_000_000 } },
     audit: [],
     keys: providerKeys(),
+    tester: {
+      folder: null,
+      runs: [],
+      unreadable: [],
+      how_to_run:
+        "Runs are started from a terminal in the repository: set GEEG_EVAL=1, then run target\\debug\\geeg-eval.exe run --kind deterministic. A deterministic run needs no key and costs nothing; graded and optimize runs use the Anthropic key and stop at 1.00 USD.",
+    },
+    picker: { kind: "cancel" },
+    testerRuns: vi.fn(async () => copy(api.tester)),
+    chooseTesterFolder: vi.fn(async () => {
+      const picker = api.picker;
+      if (picker.kind === "refuse") throw { code: "bad_request", message: picker.message };
+      if (picker.kind === "pick") api.tester = { ...api.tester, folder: picker.folder, runs: picker.runs, unreadable: [] };
+      return copy(api.tester);
+    }),
     taskArtifacts: vi.fn(async (id: string) => api.artifacts[id] ?? []),
     taskLedger: vi.fn(async (id: string) => api.ledger[id] ?? []),
     taskProgress: vi.fn(async (id: string) => api.progress[id] ?? []),

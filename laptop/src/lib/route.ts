@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 /** The pages of the app. Each has its own address after the "#", so a reload stays on it. */
-export type Route = "tasks" | "approvals" | "devices" | "pair" | "tools" | "audit" | "settings";
+export type Route = "tasks" | "approvals" | "devices" | "pair" | "tools" | "audit" | "tester" | "settings";
 
 export const PATHS: Record<Route, string> = {
   tasks: "#/tasks",
@@ -10,6 +10,7 @@ export const PATHS: Record<Route, string> = {
   pair: "#/devices/pair",
   tools: "#/tools",
   audit: "#/audit",
+  tester: "#/tester",
   settings: "#/settings",
 };
 

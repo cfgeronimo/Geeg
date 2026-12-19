@@ -12,6 +12,7 @@ import { NewTaskDialog } from "./tasks/NewTaskDialog";
 import { TaskDetail } from "./tasks/TaskDetail";
 import { TaskTable } from "./tasks/TaskTable";
 import { useTasks } from "./tasks/useTasks";
+import { TesterPage } from "./tester/TesterPage";
 import { ToolsPage } from "./tools/ToolsPage";
 import { codeOf } from "./types";
 
@@ -29,6 +30,7 @@ const NAV: { to: Route; label: string }[] = [
   { to: "devices", label: "Devices" },
   { to: "tools", label: "Tools" },
   { to: "audit", label: "Audit log" },
+  { to: "tester", label: "Tester" },
   { to: "settings", label: "Settings" },
 ];
 
@@ -44,6 +46,8 @@ export function App({ api, pollMs = 2000 }: { api: Api; pollMs?: number }) {
   const search = useRef<HTMLInputElement>(null);
   const deviceSearch = useRef<HTMLInputElement>(null);
   const auditSearch = useRef<HTMLInputElement>(null);
+  // The palette's "read the tester's runs again" reaches the tester page through this count.
+  const [testerRound, setTesterRound] = useState(0);
   // The palette's "Search tasks" may be run from another page, where the field does not exist
   // yet. The wish is kept and granted once the tasks are on the screen.
   const [searchWanted, setSearchWanted] = useState(0);
@@ -110,6 +114,15 @@ export function App({ api, pollMs = 2000 }: { api: Api; pollMs?: number }) {
       { id: "pair", label: "Pair a device", run: () => go("pair") },
       { id: "tools", label: "Show the tools", run: () => go("tools") },
       { id: "audit", label: "Show the audit log", run: () => go("audit") },
+      { id: "tester", label: "Show the tester", run: () => go("tester") },
+      {
+        id: "tester-reload",
+        label: "Read the tester's runs again",
+        run: () => {
+          go("tester");
+          setTesterRound((n) => n + 1);
+        },
+      },
       { id: "settings", label: "Show the settings", run: () => go("settings") },
       {
         id: "search",
@@ -186,6 +199,7 @@ export function App({ api, pollMs = 2000 }: { api: Api; pollMs?: number }) {
         ) : null}
         {route === "tools" ? <ToolsPage api={api} pollMs={pollMs} onFailure={onFailure} /> : null}
         {route === "audit" ? <AuditPage api={api} search={auditSearch} /> : null}
+        {route === "tester" ? <TesterPage api={api} round={testerRound} onFailure={onFailure} /> : null}
         {route === "settings" ? <SettingsPage api={api} pollMs={pollMs} onFailure={onFailure} /> : null}
         {route === "tasks" ? (
           <>
