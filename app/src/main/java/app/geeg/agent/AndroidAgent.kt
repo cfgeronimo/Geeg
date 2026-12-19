@@ -68,6 +68,9 @@ class PrefsMusicChoice(context: Context) : MusicChoice {
 /** Fetches a page with the given headers. Pages over [MAX_BYTES] are cut; a failed fetch is null. */
 class OkPageHttp : PageHttp {
     private val client = OkHttpClient.Builder()
+        // The public web only: nothing inside cfg's home network is ever read for a job.
+        .dns(PublicDns())
+        .addNetworkInterceptor(PublicOnly)
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .callTimeout(25, TimeUnit.SECONDS)
@@ -227,6 +230,16 @@ class BrainSetup(
         file.delete()
         if (HomeLink.parse(key) == null) return@withContext false
         runCatching { keys.set(name(provider), app.geeg.keys.ApiKey(key.trim())) }.isSuccess
+    }
+
+    /**
+     * The laptop said where it is on the home network today, in a signed answer over a way that still worked
+     * (the cable, say): when that is not what the link has, the link moves with it. True when it moved.
+     */
+    suspend fun moveHome(provider: BrainProvider, addresses: List<String>): Boolean = withContext(Dispatchers.IO) {
+        if (!provider.home) return@withContext false
+        val moved = key(provider)?.let(HomeLink::parse)?.movedTo(addresses) ?: return@withContext false
+        runCatching { keys.set(name(provider), app.geeg.keys.ApiKey(moved.key)) }.isSuccess
     }
 
     /** Where the laptop of a linked home service is ("192.168.1.30:8780"), for its page; never the token. */

@@ -172,6 +172,12 @@ Step 5 needs all four. Step 6 needs step 5 and cfg's yes.
   steps back at 85% of the week, or of a model's own limit, so builds keep their share. The Geeg
   Laptop app is not changed. Set up and linked with `tools\geegee-claude-link.ps1`; written up in
   docs/COMMANDS.md section 22.
+- **Geegee 1.0 (cfg, Dec 18: "Let's get 1.0 done with all the changes YOU deem necessary and then
+  push"):** version 1.0.0, tagged `geegee-v1.0.0`, branch pushed. What it is, what went in last and
+  what it does not have yet are in docs/GEEGEE.md. Changes made for it: times said in words for alarms
+  and timers (COMMANDS.md section 23), research reads the public web only, the Claude plan's link
+  follows the laptop's address, the thread's header, the version in the menu, a backup of Geegee's own
+  data before an install.
 - **If it fails:** switch `agent` off in Geegee's Settings; everything is as in step 1d.
 - **Not part of it:** paying (always cfg's own yes); the farm run.
 

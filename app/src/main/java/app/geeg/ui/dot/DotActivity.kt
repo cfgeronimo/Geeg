@@ -309,6 +309,16 @@ fun DotMenu(
                 )
             }
         }
+        // Which build this is, read from the installed app itself, so it is what the phone really runs.
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val version = androidx.compose.runtime.remember {
+            runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
+        }
+        if (!version.isNullOrBlank()) {
+            Spacer(Modifier.height(28.dp))
+            Text("Geegee $version", color = DotColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
+        }
+        Spacer(Modifier.height(24.dp))
     }
 }
 

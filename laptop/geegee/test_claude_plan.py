@@ -339,6 +339,10 @@ class WebTest(unittest.TestCase):
         status, body, _, _, _ = self.call("GET", "/v1/status")
         self.assertTrue(body["installed"])
         self.assertIn("line", body)
+        # Where the laptop is today, so a phone with an older address can follow it: none, or address:port.
+        self.assertIsInstance(body["addresses"], list)
+        for a in body["addresses"]:
+            self.assertRegex(a, "^[0-9.]+:%d$" % self.port)
 
     def test_a_refusal_says_why_and_when_to_come_back(self):
         self.plan.rest(cp.EVERY, 900, "Your Claude plan's usage is at 90% this week, so Geegee leaves the rest to your builds for now.")

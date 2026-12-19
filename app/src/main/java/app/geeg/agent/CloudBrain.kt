@@ -195,17 +195,22 @@ class CloudBrain(
         return BrainModels.offered(provider, BrainModels.parse(reply.body))
     }
 
+    /** What a service at home says about itself, and where its laptop is on the home network today. */
+    data class HomeStatus(val line: String?, val addresses: List<String>)
+
     /**
-     * What a service at home says about itself right now ("Signed in with your Claude plan. This week's
-     * usage is at 58%."); null when the laptop cannot be reached or it is not linked. Nothing is asked of Claude.
+     * How a service at home is right now ("Signed in with your Claude plan. This week's usage is at 58%.");
+     * null when the laptop cannot be reached or it is not linked. Nothing is asked of Claude.
      */
-    suspend fun homeLine(provider: BrainProvider): String? {
+    suspend fun homeStatus(provider: BrainProvider): HomeStatus? {
         if (!provider.home) return null
         val key = keyOf(provider) ?: return null
         val reply = call(provider, key, "/status", null)
         note("brain status: ${provider.label}: ${if (reply.code == 0) "no answer" else reply.code.toString()}")
-        return if (reply.code == 200) BrainWire.line(reply.body) else null
+        return if (reply.code == 200) HomeStatus(BrainWire.line(reply.body), BrainWire.addresses(reply.body)) else null
     }
+
+    suspend fun homeLine(provider: BrainProvider): String? = homeStatus(provider)?.line
 
     /** One request to [provider]: at its own address with its key, or over the link to cfg's laptop. */
     private suspend fun call(provider: BrainProvider, key: String, path: String, body: String?): HttpReply =

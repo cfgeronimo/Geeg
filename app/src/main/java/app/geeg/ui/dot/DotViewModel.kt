@@ -108,7 +108,10 @@ class DotViewModel(
         if (!provider.home || provider in _brainLive.value.looking) return
         _brainLive.update { it.copy(looking = it.looking + provider) }
         viewModelScope.launch {
-            val line = runCatching { brain.homeLine(provider) }.getOrNull()
+            val status = runCatching { brain.homeStatus(provider) }.getOrNull()
+            // The router may have given the laptop another address: the link follows what the laptop says.
+            if (status != null) runCatching { brainSetup?.moveHome(provider, status.addresses) }
+            val line = status?.line
             val at = runCatching { brainSetup?.homeAddresses(provider) }.getOrNull().orEmpty()
             _brainLive.update {
                 it.copy(looking = it.looking - provider, homeLine = it.homeLine + (provider to (line ?: BrainLive.NOT_REACHED)), homeAt = it.homeAt + (provider to at))

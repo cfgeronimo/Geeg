@@ -166,6 +166,13 @@ android {
 androidComponents {
     onVariants(selector().withBuildType("geegee")) { variant ->
         variant.applicationId.set("app.geegee")
+        // Geegee has releases of its own. 1.0.0 is the first one cfg called done (Dec 18, 2026); the
+        // number shows at the foot of its menu. Raise the code with every release, or the phone
+        // takes the new build for an old one.
+        variant.outputs.forEach { output ->
+            output.versionName.set("1.0.0")
+            output.versionCode.set(100)
+        }
     }
 }
 

@@ -301,6 +301,10 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
             laptopLinks.importFrom(File(appContext.filesDir, "laptop_link.json"))
             // The link to cfg's Claude plan on the laptop (tools/geegee-claude-link.ps1): saved like a key, then the file goes.
             if (brainSetup.importHomeLink()) cloudBrain.forget(app.geeg.agent.BrainProvider.PLAN)
+            // Where it is linked, the link follows the laptop when the router has moved it (asked over whichever way still works).
+            runCatching {
+                cloudBrain.homeStatus(app.geeg.agent.BrainProvider.PLAN)?.let { brainSetup.moveHome(app.geeg.agent.BrainProvider.PLAN, it.addresses) }
+            }
             // Facts left for this app at install (tools/geegee-install.ps1 -Remember): kept once, then the file goes.
             File(appContext.filesDir, "remember.txt").takeIf { it.isFile }?.let { file ->
                 runCatching { app.geeg.agent.RememberFile.apply(file.readText(), memory, System.currentTimeMillis()) }

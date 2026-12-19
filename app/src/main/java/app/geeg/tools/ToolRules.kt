@@ -15,6 +15,31 @@ class ToolRules(
 
     private fun rule(p: String, build: (MatchResult) -> ToolCall?) = Rule(Regex(p, RegexOption.IGNORE_CASE), build)
 
+    /** Timers and alarms, which also take their numbers in words (the rule after them in the table). */
+    private val time: List<Rule> = listOf(
+        rule("""^(set (a |an )?)?timer (for )?(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)( called (.+))?$""") {
+            ToolCall("timer.set", mapOf("seconds" to toSeconds(it.groupValues[4], it.groupValues[5]).toString()) +
+                listOfNotNull(it.groupValues[7].takeIf(String::isNotBlank)?.let { l -> "label" to l }))
+        },
+        rule("""^(set (a |an )?)?(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?) timer$""") {
+            ToolCall("timer.set", mapOf("seconds" to toSeconds(it.groupValues[3], it.groupValues[4]).toString()))
+        },
+        // "set an alarm for 7", "wake me at 6:30 a.m.", "alarm at 8:15", "7 o'clock pm", "noon", "midnight", and a day
+        // word before or after the time ("wake me up tomorrow at 7", "7 tomorrow morning", "nine tonight").
+        // Minutes past 59 are not a time, so "6:99" falls through like any other words.
+        rule("""^(?:(?:set (?:an )?alarm|wake me(?: up)?)(?: (?:for )?$DAY)? (?:for |at )?|alarm(?: (?:for )?$DAY)? (?:for|at) )(?:(\d{1,2})(?::([0-5]\d)| o['’]? ?clock)?|(?:12 )?(noon|midday|midnight))\s*$AM_PM?(?:,? $DAY)?$""") {
+            val word = it.groupValues[5].lowercase()
+            val ampm = it.groupValues[6]
+            val h = when {
+                word.isEmpty() -> alarmHour(it.groupValues[3].toInt(), ampm, listOf(it.groupValues[1], it.groupValues[2], it.groupValues[7]))
+                ampm.isNotBlank() -> null // "noon pm" isn't a time
+                word == "midnight" -> 0
+                else -> 12
+            } ?: return@rule null
+            ToolCall("alarm.set", mapOf("hour" to h.toString(), "minute" to (it.groupValues[4].ifBlank { "0" })))
+        },
+    )
+
     private val rules: List<Rule> = listOf(
         // Time and date
         rule("""^((what('?s| is) the )?time( is it)?|what time is it)( (now|here))?\??$""") { ToolCall("time.now") },
@@ -42,16 +67,12 @@ class ToolRules(
             ToolCall("text.count", mapOf("text" to it.groupValues[2], "what" to it.groupValues[1]))
         },
         // Timers and alarms
-        rule("""^(set (a |an )?)?timer (for )?(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)( called (.+))?$""") {
-            ToolCall("timer.set", mapOf("seconds" to toSeconds(it.groupValues[4], it.groupValues[5]).toString()) +
-                listOfNotNull(it.groupValues[7].takeIf(String::isNotBlank)?.let { l -> "label" to l }))
-        },
-        rule("""^(set (a |an )?)?(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?) timer$""") {
-            ToolCall("timer.set", mapOf("seconds" to toSeconds(it.groupValues[3], it.groupValues[4]).toString()))
-        },
-        rule("""^(set (an )?alarm|wake me( up)?) (for |at )?(\d{1,2})(:(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?$""") {
-            val h = to24(it.groupValues[5].toInt(), it.groupValues[8]) ?: return@rule null
-            ToolCall("alarm.set", mapOf("hour" to h.toString(), "minute" to (it.groupValues[7].ifBlank { "0" })))
+        *time.toTypedArray(),
+        // The same in number words ("wake me up at six thirty", "timer for twenty five minutes"), which recognisers
+        // often write: the time rules run again with the words as digits. Nothing else sees the digits.
+        rule("""^.+$""") {
+            val said = NumberWords.digits(it.value)
+            if (said == it.value) null else time.firstNotNullOfOrNull { r -> r.pattern.matchEntire(said)?.let(r.build) }
         },
         rule("""^(show|list|lemme see|let me see) (my )?alarms$""") { ToolCall("alarm.show") },
         // Calculator
@@ -250,8 +271,45 @@ class ToolRules(
             }
         }
 
+        /**
+         * am or pm as written or heard: "am", "a.m.", "a.m" (clean() drops a last full stop), "a m". One group,
+         * read by to24.
+         */
+        const val AM_PM = """([ap]\.? ?m\.?)"""
+
+        /**
+         * The day words an alarm may carry. The phone's alarm rings at the next time the clock shows that hour and
+         * minute, so only "today/tonight/tomorrow" words are taken; "on Friday", "every day", "the day after
+         * tomorrow" would ring on the wrong day and are left out on purpose. One group.
+         */
+        const val DAY = """(tomorrow(?: morning| afternoon| evening| night)?|(?:this|in the) (?:morning|afternoon|evening)|tonight|at night)"""
+
+        /**
+         * The 24-hour hour of an alarm with its day words: "morning" makes 1 to 11 am, "afternoon", "evening",
+         * "night" and "tonight" make it pm; a plain "tomorrow" changes nothing. An am/pm that disagrees with them,
+         * or two that disagree with each other, is no time.
+         */
+        fun alarmHour(h: Int, ampm: String, days: List<String>): Int? {
+            val halves = days.filter(String::isNotBlank).mapNotNull { d ->
+                val day = d.lowercase()
+                when {
+                    "morning" in day -> "am"
+                    listOf("afternoon", "evening", "night").any { w -> w in day } -> "pm"
+                    else -> null
+                }
+            }.distinct()
+            val half = halves.singleOrNull() ?: return if (halves.isEmpty()) to24(h, ampm) else null
+            val said = ampm.lowercase().replace(".", "").replace(" ", "")
+            return when {
+                said.isNotEmpty() -> if (said == half) to24(h, ampm) else null
+                h in 1..11 -> to24(h, half)
+                h >= 13 && half == "am" -> null
+                else -> to24(h, "")
+            }
+        }
+
         fun to24(h: Int, ampm: String): Int? {
-            val p = ampm.lowercase().replace(".", "")
+            val p = ampm.lowercase().replace(".", "").replace(" ", "")
             return when {
                 p == "am" && h in 1..12 -> if (h == 12) 0 else h
                 p == "pm" && h in 1..12 -> if (h == 12) 12 else h + 12

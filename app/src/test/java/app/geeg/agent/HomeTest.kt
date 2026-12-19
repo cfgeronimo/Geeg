@@ -79,6 +79,31 @@ class HomeTest {
     }
 
     @Test
+    fun theLinkFollowsTheLaptopWhenTheRouterMovesIt() {
+        val link = HomeLink.parse("$token@192.168.1.30:8780")!!
+        // Nothing new, nothing at all, nothing usable: the link stays.
+        assertNull(link.movedTo(listOf("192.168.1.30:8780")))
+        assertNull(link.movedTo(emptyList()))
+        assertNull(link.movedTo(listOf("not an address", "http://example.com/x")))
+        val moved = link.movedTo(listOf(" 192.168.1.44:8780 ", "junk"))!!
+        assertEquals("$token@192.168.1.44:8780", moved.key)
+        assertEquals(listOf("127.0.0.1:8780", "192.168.1.44:8780"), moved.routes)
+        assertEquals(link, HomeLink.parse(link.key))
+    }
+
+    @Test
+    fun overWiFiTheLaptopIsAskedForUnderItsOneNameWhateverItsAddress() = runTest {
+        serve()
+        val dead = MockWebServer().apply { start() }.let { server -> server.port.also { server.shutdown() } }
+        val http = OkHomeHttp()
+        // The cable's port and the first address are dead; the second address is where the laptop is.
+        assertEquals(200, http.send("$token@localhost:$dead,localhost:${laptop.port}", "/status", null).code)
+        assertEquals("localhost:${laptop.port}", http.lastRoute())
+        // What goes out names the laptop by its one name, never by the address: that name is all the app may reach in plain HTTP.
+        assertEquals("${OkHomeHttp.HOME_HOST}:${laptop.port}", seen.last().getHeader("Host"))
+    }
+
+    @Test
     fun thePhoneSignsExactlyAsTheLaptopDoes() {
         // The same inputs through claude_plan.py's hello_proof, request_sign, reply_sign and sha.
         assertEquals("a2069d1733298112a64d4a49da7678544bf34c91b5772ed8e827a10bceacce34", HomeSign.hello(token, "nonce-nonce-nonce-1", 1797650000))

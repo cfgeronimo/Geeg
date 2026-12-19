@@ -377,6 +377,10 @@ object BrainWire {
     /** The one line a service at home says about itself ({"line": ...}). */
     fun line(body: String): String? = (root(body)?.get("line") as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
 
+    /** Where a service at home says its laptop is today ({"addresses": ["192.168.1.30:8780"]}). */
+    fun addresses(body: String): List<String> =
+        (root(body)?.get("addresses") as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.orEmpty()
+
     /** A refusal (HTTP 400) that names one of the settings [request] can leave out. */
     fun wantsLean(body: String): Boolean = LEAN.containsMatchIn(body)
 

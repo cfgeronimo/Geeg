@@ -63,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -365,7 +366,7 @@ fun DotScreen(
     val avatarSize by animateDpAsState(if (inCall) 104.dp else 76.dp, tween(260), label = "avatar")
     // The header's real height: its status line may take two lines, and the top inset differs by phone.
     var headerPx by remember { mutableIntStateOf(0) }
-    val headerHeight = if (headerPx > 0) with(LocalDensity.current) { headerPx.toDp() } - 34.dp else avatarSize + 104.dp
+    val headerHeight = if (headerPx > 0) with(LocalDensity.current) { headerPx.toDp() } - HEADER_MARGIN else avatarSize + 104.dp
 
     Box(Modifier.fillMaxSize().background(DotColors.Background)) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).imePadding()) {
@@ -425,16 +426,21 @@ private fun Header(
         Modifier
             .fillMaxWidth()
             .onSizeChanged { onHeight(it.height) }
-            .background(
-                // Solid behind the face, the name and the status line; the thread only fades in below them.
-                Brush.verticalGradient(
-                    0f to DotColors.Background,
-                    0.8f to DotColors.Background.copy(alpha = 0.97f),
-                    1f to Color.Transparent,
-                ),
-            )
+            // Solid behind the face, the name and the status line; the thread only fades in below them, in the
+            // header's own bottom margin. As a share of the height (it was "solid to 80%") the fade began above
+            // the status line on the N30, and a bubble's words showed through "Active" (Dec 18).
+            .drawBehind {
+                val fade = HEADER_FADE.toPx().coerceAtMost(size.height)
+                val solid = size.height - fade
+                drawRect(DotColors.Background, size = androidx.compose.ui.geometry.Size(size.width, solid))
+                drawRect(
+                    Brush.verticalGradient(listOf(DotColors.Background, Color.Transparent), startY = solid, endY = size.height),
+                    topLeft = androidx.compose.ui.geometry.Offset(0f, solid),
+                    size = androidx.compose.ui.geometry.Size(size.width, fade),
+                )
+            }
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 34.dp),
+            .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = HEADER_MARGIN),
     ) {
         RoundButton("Menu", onMenu, Modifier.align(Alignment.TopStart)) { MenuGlyph() }
         RoundButton(
@@ -683,6 +689,10 @@ private fun ResultCard(job: DotJob, accent: Color, onRate: (Boolean) -> Unit, on
         }
     }
 }
+
+/** The room under the header's status line, and how much of it the fade into the thread takes. */
+private val HEADER_MARGIN = 34.dp
+private val HEADER_FADE = 28.dp
 
 /** A result longer than this many lines is cut in the thread, with "Show all of it" under it. */
 private const val RESULT_LINES = 40

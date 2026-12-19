@@ -506,6 +506,12 @@ def make_handler(token: str, plan: Plan, nonces: Nonces | None = None, now=time.
             self.end_headers()
             self.wfile.write(body)
 
+        def here(self) -> list:
+            """Where this laptop is on the home network right now, for a phone whose link has an older address
+            (the router gave the laptop a new one on Dec 18). It goes out in a signed answer only."""
+            ip = lan_ip()
+            return [f"{ip}:{self.server.server_address[1]}"] if ip else []
+
         def signed(self, method: str, path: str, body: bytes) -> str | None:
             """The request's nonce when its signature is right and new; otherwise the refusal has been sent."""
             at, nonce, sign = (self.headers.get(h, "") for h in ("X-Geegee-Time", "X-Geegee-Nonce", "X-Geegee-Sign"))
@@ -534,9 +540,9 @@ def make_handler(token: str, plan: Plan, nonces: Nonces | None = None, now=time.
             if nonce is None:
                 return
             if url.path == "/v1/status":
-                return self.send(200, plan.status(), nonce)
+                return self.send(200, {**plan.status(), "addresses": self.here()}, nonce)
             return self.send(200, {"object": "list", "data": [{"id": k, "display_name": v, "object": "model"} for k, v in MODELS.items()],
-                                   "geegee": plan.status()}, nonce)
+                                   "geegee": plan.status(), "addresses": self.here()}, nonce)
 
         def do_POST(self):
             url = urllib.parse.urlsplit(self.path)

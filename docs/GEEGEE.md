@@ -1,15 +1,45 @@
 # Geegee: where everything is
 
 One page for finding things. What Geegee does and why is in [COMMANDS.md](COMMANDS.md) sections 21
-and 22; its place in the plan is [FINISH_PLAN.md](FINISH_PLAN.md) steps 1d and 1e.
+to 23; its place in the plan is [FINISH_PLAN.md](FINISH_PLAN.md) steps 1d and 1e.
 
 Geegee is package `app.geegee` on the N30. It installs beside Geeg (`app.geeg`) and never over it.
+
+## Geegee 1.0 (Dec 19, 2026)
+
+cfg, Dec 18: "Let's get 1.0 done with all the changes YOU deem necessary and then push." The version shows
+at the foot of Geegee's menu; the commit is tagged `geegee-v1.0.0`; the built app is kept on the laptop
+at `C:\Geeg\geegee\releases`.
+
+What 1.0 is:
+- **The conductor:** one full-screen thread, calls on the same screen, larger jobs with their progress
+  and their whole result in the thread (COMMANDS.md section 21).
+- **It does things:** any app, music and YouTube from ordinary speech; research on the phone with
+  sources and a page to open; tasks inside another app; "open it", and "buy it" only after a yes
+  (section 22).
+- **Its brain can be swapped** by a tap or a sentence: the model services that are still free, DeepSeek
+  and Claude with a key, and cfg's own Claude plan through Claude Code on the laptop.
+- **What it will not do:** send anything personal to a model service; read anything inside the home
+  network for a job; pay, send or delete without a yes.
+
+What went in last, for 1.0:
+- Times and lengths said in words set alarms and timers: "wake me up at seven tomorrow morning", "set an
+  alarm for quarter past eight", "a timer for half an hour" (section 23).
+- Research reads the public web only: an address inside the home network is never fetched.
+- The link to the Claude plan follows the laptop when the router gives it another address.
+- The thread no longer shows through the header behind the status line.
+
+What it does not have yet:
+- No free service that needs a key has answered on the phone: cfg has pasted no key (Menu > Brain).
+- Away from home the Claude plan cannot be reached; the free services answer.
+- Laptop hand-off and the wake word are off; opening the app starts the call.
+- An alarm for a day that is not the next one ("on Friday") sets nothing rather than the wrong day.
 
 ## On the laptop
 
 | Where | What is there |
 |---|---|
-| `C:\Projects\Geeg-geegee` | The code. A git worktree of `C:\Projects\Geeg`, branch `geegee/dot-conductor`. Local commits only. |
+| `C:\Projects\Geeg-geegee` | The code. A git worktree of `C:\Projects\Geeg`, branch `geegee/dot-conductor`, pushed to GitHub with 1.0 (not merged into main). |
 | `app\src\main\java\app\geeg\dot` | The conductor: its rules, laptop jobs, phone jobs, what it says. |
 | `app\src\main\java\app\geeg\agent` | What it does: apps, music, YouTube, research, tasks inside apps, and the brain (model services, the link to the laptop). |
 | `app\src\main\java\app\geeg\ui\dot` | Its screens: the thread, Activity, the menu, the Brain pages. |
@@ -17,10 +47,13 @@ Geegee is package `app.geegee` on the N30. It installs beside Geeg (`app.geeg`) 
 | `app\src\test\java\app\geeg\{dot,agent,ui\dot}` | Its tests. |
 | `laptop\geegee` | The laptop service that asks Claude Code on cfg's Claude plan, and its tests. |
 | `tools\geegee-build.ps1` | Tests, build and lint under the laptop's one-job lock. |
+| `tools\geegee-backup.ps1` | Copies Geegee's own data off the phone before an install (not the 3.9 GB of model and speech files). |
 | `tools\geegee-install.ps1` | Puts the build on the N30 and sets it up. |
 | `tools\geegee-claude-link.ps1` | Installs and starts the Claude plan service and links the phone to it. |
 | `tools\n30-calltest.ps1`, `tools\n30-ui.py` | Spoken checks without the microphone; taps, typing and pictures on the phone. |
 | `D:\Geeg\geegee-build` | Build output. `app_build`, `llama_build` and `llama__cxx` are where the worktree's build folders point: leave them. `probe` is scratch: pictures from phone checks, what the model services answered. |
+| `C:\Geeg\geegee\releases` | The built app of each release (`Geegee-1.0.0.apk` and its checksum). |
+| `D:\Geeg\backups\n30\geegee_*` | Copies of Geegee's own data, one per install that asked for one. |
 | `C:\Geeg\geegee` | The Claude plan service as it runs: `service\claude_plan.py` (the installed copy), `claude-plan.json` (its token and settings; never print it), `claude-plan.log` (times and counts, no text), `claude-plan.pid`. |
 | Startup folder, `Geegee Claude plan.lnk` | Starts that service hidden at logon. |
 | `%TEMP%\geegee-heavy` | Build logs and the lock wrapper's journal. Safe to empty. |
@@ -47,7 +80,8 @@ deleted the first time the app sees it.
 # tests, build, lint (waits for the laptop's lock)
 C:\Projects\Geeg-geegee\tools\geegee-build.ps1 -What 'Geegee: tests, build and lint'
 
-# onto the phone (an update keeps the files and the link)
+# a copy of its own data first, then onto the phone (an update keeps the files and the link)
+C:\Projects\Geeg-geegee\tools\geegee-backup.ps1 -Target v1.0.0
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\Projects\Geeg-geegee\tools\geegee-install.ps1 -SkipFiles -SkipLink -NoStart
 
 # the Claude plan service: how it is, set up or link again, take out

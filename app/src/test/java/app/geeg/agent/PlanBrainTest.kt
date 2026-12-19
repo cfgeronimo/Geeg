@@ -163,7 +163,7 @@ class PlanBrainTest {
         laptop = { call ->
             when (call.path) {
                 "/models" -> HttpReply(200, """{"data":[{"id":"claude-fable-5-2","display_name":"Fable 5.2"},{"id":"claude-opus-5-5","display_name":"Opus 5.5"},{"id":"claude-sonnet-5-5","display_name":"Sonnet 5.5"}]}""")
-                "/status" -> HttpReply(200, """{"ready":true,"line":"Signed in with your Claude plan. This week's usage is at 58%."}""")
+                "/status" -> HttpReply(200, """{"ready":true,"line":"Signed in with your Claude plan. This week's usage is at 58%.","addresses":["192.168.1.44:8780"]}""")
                 else -> HttpReply(404, "")
             }
         }
@@ -171,6 +171,8 @@ class PlanBrainTest {
         // Its own picks first, then the rest.
         assertEquals(listOf("claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"), brain.models(BrainProvider.PLAN)!!.map { it.id })
         assertEquals("Signed in with your Claude plan. This week's usage is at 58%.", brain.homeLine(BrainProvider.PLAN))
+        // It also says where the laptop is today, so a link with an older address can follow it.
+        assertEquals(listOf("192.168.1.44:8780"), brain.homeStatus(BrainProvider.PLAN)!!.addresses)
         assertTrue(calls.all { it.body == null })
         // Only a service on the laptop has such a line; and without the laptop there is none.
         assertNull(brain.homeLine(BrainProvider.NVIDIA))

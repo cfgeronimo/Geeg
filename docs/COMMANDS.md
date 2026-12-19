@@ -985,6 +985,12 @@ use, every service with its key, its models and a test, the no-account switch an
     not yet on the phone with a new job. That check also met a model answering 503 for a minute, which then
     failed the whole job; now the service's next model is asked.
   - Nothing was spoken to it this time, and no task inside another app was run.
+- **The public web only** (1.0): a page for a job is never fetched from inside cfg's home network, whether
+  the address is written out ("http://192.168.1.1/"), reached by a redirect, or behind a name. What is there
+  (the router's page, the laptop's Geeg app, this phone) is his, and reading it would hand it to a model
+  service. `PublicDns` refuses a name that turns into a home, private or Tailscale address; `PublicOnly`
+  checks where each connection really went before a word of the request is sent, because an address written
+  as numbers is never looked up. The first version checked names only and a test caught it.
 - **Claude on cfg's plan, through the laptop** (cfg, Dec 18: "claude login so i can use my weekly usage through
   geeg", then "Yes for everything" when told it can only go through Claude Code on the laptop):
   - **Say:** "use my Claude plan as your brain", "switch your brain to my subscription", "use the laptop as your
@@ -1021,6 +1027,12 @@ use, every service with its key, its models and a test, the no-account switch an
     thinking and code, Haiku 5.5 for quick steps, Opus 5.5 second; Fable 5.2 when he picks it. Not at home, or
     the laptop off: known within about two seconds, the free services answer, and the laptop is looked for
     again a minute later. The privacy screen runs before anything goes, as for every service.
+  - **When the router moves the laptop:** over Wi-Fi the laptop is asked for under one fixed name,
+    `geegee-laptop.local`, which is in no name service: the app itself decides which address it stands for (the
+    one in the link), so plain HTTP is allowed to that name only and a new address needs no new build. The
+    service says where the laptop is today in its signed answers, and the link moves with it: at app start and
+    whenever its page is opened, over whichever way still works (the cable, say). On Dec 18 the laptop went
+    from 192.168.1.7 to 192.168.1.30 by itself.
   - **Linking:** `tools\geegee-claude-link.ps1` on the laptop with the phone on the cable: it installs and
     starts the service and leaves the link in Geegee's own folder, where the app saves it encrypted and deletes
     the file. `-Status` says how the service is, `-Remove` takes it out again; "Unlink" on its page removes the
@@ -1054,10 +1066,40 @@ use, every service with its key, its models and a test, the no-account switch an
 - **Remove:** switch `agent` off; delete `app.geeg.agent`, its rules in `ToolRules`, its lines in `PhoneTools`,
   `AppContainer` and `DotConductor`, and the Brain page.
 - **Tests:** `AppAskTest`, `AgentRulesTest`, `AgentToolsTest`, `MusicPickTest`, `YouTubeTest`, `WebSearchLiteTest`,
-  `PrivateTest`, `CloudBrainTest`, `PlanBrainTest`, `HomeTest`, `ClaudeWireTest`, `BrainSwitchTest`, `OkBrainHttpTest`, `DotBrainTest`, `ResearcherTest`,
+  `PrivateTest`, `PublicDnsTest`, `CloudBrainTest`, `PlanBrainTest`, `HomeTest`, `ClaudeWireTest`, `BrainSwitchTest`, `OkBrainHttpTest`, `DotBrainTest`, `ResearcherTest`,
   `PagesTest`, `PhoneJobsTest`, `ScreenAgentTest`, `ScreenSightTest`, `RememberFileTest`, and the new cases in
   `ConductorTest` and `DotScreenTest`. Spoken on the N30: `tools\n30-calltest.ps1 -Set agent -Package app.geegee`
   (and `-Set research`). Two more only run when asked for: `CloudBrainLiveCheck` asks the real services from the
   laptop (`GEEGEE_LIVE=1`; a key as `GEEGEE_KEY_<NAME>` checks a keyed one), and `DotShots` draws the screens at
   the N30's size into `app\build\shots` (`GEEGEE_SHOTS=1`). `tools\n30-ui.py` taps, types and takes pictures
   on the phone itself; it takes the screen, so not while cfg is using it.
+
+## 23. Times said in words — "wake me up at seven tomorrow morning", "a timer for half an hour" (Geegee 1.0)
+
+The audit of the 0.5 commands left one gap open: "number words in the alarm rule". A recogniser often writes a
+time as it was said, and until now "wake me up at six thirty" set nothing while "wake me up at 6:30" did. Closed
+for Geegee 1.0 (cfg, Dec 18: "all the changes YOU deem necessary"), by code, no model.
+
+- **Say:** "wake me up at six thirty", "set an alarm for seven", "alarm at quarter past eight", "wake me at
+  quarter to nine", "set an alarm for 7 a.m.", "wake me up at seven o'clock", "set an alarm for noon", "wake me at
+  midnight", "wake me up at seven tomorrow morning", "set an alarm for nine tonight", "alarm for three in the
+  afternoon", "set a timer for twenty five minutes", "a timer for half an hour", "set a timer for an hour and a
+  half", "two and a half minutes".
+- **Logic:** `NumberWords.digits` turns number words into the digits the rules already read ("six thirty" to
+  "6:30", "quarter past eight" to "8:15", "twenty five" to "25", "half an hour" to "30 minutes"). `ToolRules`
+  runs it only when the timer and alarm rules found nothing, and tries only those rules on the rewritten text,
+  so every other sentence with a number word goes where it went before ("play one more song", "call the three
+  of them"). A word means exactly what its digits mean: am and pm, a bare hour on the 24-hour clock, the units.
+- **Also new in the alarm rule:** "a.m." and "p.m." with dots or a space; "o'clock"; "noon", "midday",
+  "midnight"; the opening "alarm at" or "alarm for"; minutes over 59 set nothing.
+- **Day words:** the phone's alarm always rings the next time the clock shows that time, so only words that
+  agree with that are taken: tomorrow, this or tomorrow morning, afternoon, evening, tonight, at night.
+  "Morning" makes a bare 1 to 11 am; afternoon, evening, night and tonight make it pm. A day the alarm cannot
+  keep sets nothing rather than the wrong day: "on Friday", "next week", "every day", "the day after tomorrow".
+  So does a half of the day that disagrees ("7 pm in the morning").
+- **Not taken:** a label for an alarm (the rule never had one); "N and a half seconds" (the timer counts whole
+  seconds); questions about alarms ("is my alarm set") go where they went before.
+- **Remove:** delete `tools/NumberWords.kt` and the rule after the timer and alarm rules in `ToolRules`; the
+  alarm rule's wider pattern can stay.
+- **Tests:** `SpokenNumberTimesTest` in `CommandGapsTest.kt` (12 tests: each phrase against its plain form, the
+  sentences that must not become an alarm or timer, the days that set nothing).

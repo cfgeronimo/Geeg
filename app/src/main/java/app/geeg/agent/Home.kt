@@ -1,5 +1,6 @@
 package app.geeg.agent
 
+import java.net.InetAddress
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -13,6 +14,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -36,6 +38,18 @@ data class HomeLink(val token: String, val addresses: List<String>) {
 
     /** The cable first (the laptop keeps the port open with adb reverse), then the home network. */
     val routes: List<String> get() = (listOf("127.0.0.1:" + addresses.first().substringAfterLast(':')) + addresses).distinct()
+
+    /** The link as it is saved. */
+    val key: String get() = token + "@" + addresses.joinToString(",")
+
+    /**
+     * The same link with the laptop where it says it is today (the router may give it another address);
+     * null when [now] is nothing new or nothing usable.
+     */
+    fun movedTo(now: List<String>): HomeLink? {
+        val clean = now.map { it.trim() }.filter { ADDRESS.matches(it) }.distinct()
+        return if (clean.isEmpty() || clean == addresses) null else copy(addresses = clean)
+    }
 
     override fun toString() = "HomeLink(token=•••, $addresses)"
 
@@ -87,9 +101,10 @@ object HomeSign {
 }
 
 /**
- * Reaches a home service with OkHttp. Plain HTTP, which the app allows only to the laptop's
- * addresses (network_security_config). A route is used only after the laptop there has proved it
- * holds the token; an answer whose signature is wrong is not believed.
+ * Reaches a home service with OkHttp. Plain HTTP, which the app allows only to this phone itself
+ * (the cable) and to the one name the laptop is asked for under ([HOME_HOST], network_security_config).
+ * A route is used only after the laptop there has proved it holds the token; an answer whose
+ * signature is wrong is not believed.
  */
 class OkHomeHttp(
     private val now: () -> Long = System::currentTimeMillis,
@@ -99,6 +114,8 @@ class OkHomeHttp(
 
     /** The quick look for the laptop: away from home nothing answers, and that has to be known fast. */
     private val quick = OkHttpClient.Builder()
+        // It answers where it is asked or not at all: nothing is followed to another address.
+        .followRedirects(false)
         .connectTimeout(1_500, TimeUnit.MILLISECONDS)
         .readTimeout(3, TimeUnit.SECONDS)
         .callTimeout(4, TimeUnit.SECONDS)
@@ -115,6 +132,23 @@ class OkHomeHttp(
     private val proved = ConcurrentHashMap<String, Pair<Long, Long>>()
 
     @Volatile private var lastGood: String? = null
+
+    /** Clients that ask for the laptop under its one name, one per address it may be at. */
+    private val named = ConcurrentHashMap<String, OkHttpClient>()
+
+    private fun cable(route: String) = route.startsWith("127.")
+
+    /**
+     * Over the cable the address is this phone's own. Over Wi-Fi the laptop is asked for under one fixed
+     * name whatever address the router gave it: the app allows plain HTTP to that name only, and this
+     * client alone decides which address the name stands for (the one in the link).
+     */
+    private fun url(route: String, rest: String) = if (cable(route)) "http://$route$rest" else "http://$HOME_HOST:${route.substringAfterLast(':')}$rest"
+
+    private fun client(base: OkHttpClient, route: String): OkHttpClient = if (cable(route)) base else named.getOrPut((if (base === quick) "q " else "p ") + route) {
+        val host = route.substringBeforeLast(':')
+        base.newBuilder().dns(object : Dns { override fun lookup(hostname: String): List<InetAddress> = InetAddress.getAllByName(host).toList() }).build()
+    }
 
     /** The route the last answer came over ("127.0.0.1:8780" is the cable), for the page. */
     fun lastRoute(): String? = lastGood
@@ -152,7 +186,7 @@ class OkHomeHttp(
     /** The laptop's clock minus this phone's when what answers holds the token; null otherwise. */
     private fun hello(route: String, token: String): Long? = runCatching {
         val nonce = HomeSign.nonce()
-        quick.newCall(Request.Builder().url("http://$route/v1/hello?n=$nonce").get().build()).execute().use { r ->
+        client(quick, route).newCall(Request.Builder().url(url(route, "/v1/hello?n=$nonce")).get().build()).execute().use { r ->
             if (r.code != 200) return@use null
             val json = Json.parseToJsonElement(r.body?.string().orEmpty()) as? JsonObject ?: return@use null
             val at = (json["time"] as? JsonPrimitive)?.longOrNull ?: return@use null
@@ -166,13 +200,13 @@ class OkHomeHttp(
         val method = if (body == null) "GET" else "POST"
         val at = (now() / 1000 + offset).toString()
         val nonce = HomeSign.nonce()
-        val request = Request.Builder().url("http://$route/v1$path")
+        val request = Request.Builder().url(url(route, "/v1$path"))
             .apply { if (body == null) get() else post(bytes.toRequestBody(JSON)) }
             .header("X-Geegee-Time", at)
             .header("X-Geegee-Nonce", nonce)
             .header("X-Geegee-Sign", HomeSign.request(token, method, "/v1$path", at, nonce, bytes))
             .build()
-        patient.newCall(request).execute().use { r ->
+        client(patient, route).newCall(request).execute().use { r ->
             val answer = r.body?.bytes() ?: ByteArray(0)
             val sign = r.header("X-Geegee-Sign")
             when {
@@ -185,7 +219,9 @@ class OkHomeHttp(
         }
     }.getOrNull()
 
-    private companion object {
-        val JSON = "application/json; charset=utf-8".toMediaType()
+    companion object {
+        /** The one name the laptop is asked for under on the home network. It is in no name service: the link says where it is. */
+        const val HOME_HOST = "geegee-laptop.local"
+        private val JSON = "application/json; charset=utf-8".toMediaType()
     }
 }
