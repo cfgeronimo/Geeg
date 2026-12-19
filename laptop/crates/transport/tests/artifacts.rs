@@ -1,4 +1,4 @@
-//! Artifacts over HTTPS on the listener's port, with a worker phone that holds a lease
+﻿//! Artifacts over HTTPS on the listener's port, with a worker phone that holds a lease
 //! (`docs/TEST_PLAN.md`, section 5, Gate 4: "Artifact integrity"): sending in parts, going on
 //! after a break, a wrong hash refused and audited, a size limit, a fetch checked.
 
@@ -93,9 +93,9 @@ async fn put(
     request(laptop, &head, part).await
 }
 
-async fn head(laptop: &Laptop, token: &[u8], sha: &str) -> Answer {
+async fn head(laptop: &Laptop, token: &[u8], sha: &str, task: TaskId) -> Answer {
     let head = format!(
-        "HEAD /v1/artifacts/{sha} HTTP/1.1\r\nHost: laptop\r\n{}Connection: close\r\n\r\n",
+        "HEAD /v1/artifacts/{sha}?task_id={task} HTTP/1.1\r\nHost: laptop\r\n{}Connection: close\r\n\r\n",
         auth(token)
     );
     request(laptop, &head, b"").await
@@ -179,7 +179,7 @@ fn an_artifact_goes_up_in_parts_goes_on_after_a_break_and_comes_back_whole() {
         assert_eq!(first.json()["complete"], false);
 
         // The connection broke here. The worker asks where to go on.
-        let held = head(&laptop, &token, &sha).await;
+        let held = head(&laptop, &token, &sha, offer.task_id).await;
         assert_eq!(held.status, 200);
         assert_eq!(held.header("x-geeg-received-bytes"), Some("10"));
         assert_eq!(held.header("x-geeg-complete"), Some("false"));
@@ -258,7 +258,7 @@ fn an_artifact_whose_content_is_not_its_name_is_refused_deleted_and_audited() {
         .await;
         assert_eq!(answer.status, 409);
         assert_eq!(answer.json()["code"], "artifact_hash_mismatch");
-        let held = head(&laptop, &token, &promised).await;
+        let held = head(&laptop, &token, &promised, offer.task_id).await;
         assert_eq!(held.header("x-geeg-received-bytes"), Some("0"));
         let refusals = laptop.core.call(|engine, _| {
             engine
@@ -298,7 +298,7 @@ fn an_artifact_larger_than_the_phone_may_send_is_refused_before_a_byte_is_kept()
         assert_eq!(answer.status, 413);
         assert_eq!(answer.json()["code"], "artifact_too_large");
         assert_eq!(
-            head(&laptop, &token, &sha)
+            head(&laptop, &token, &sha, offer.task_id)
                 .await
                 .header("x-geeg-received-bytes"),
             Some("0")
@@ -322,9 +322,13 @@ fn a_request_without_the_session_token_or_with_another_is_refused() {
         worker.pair(&laptop).await;
         let (_wire, welcome) = worker.sign_in(&laptop).await;
         let token = geeg_protocol::messages::decode_base64(&welcome.session_token).unwrap();
-        let idle = put(&laptop, Some(&token), &sha, None, b"x", 0, 1).await;
+        let idle = put(&laptop, Some(&token), &sha, Some(TaskId(Uuid::new_v4())), b"x", 0, 1).await;
         assert_eq!(idle.status, 403);
         assert_eq!(idle.json()["code"], "policy_blocked");
+        // An upload names its task.
+        let anonymous = put(&laptop, Some(&token), &sha, None, b"x", 0, 1).await;
+        assert_eq!(anonymous.status, 400);
+        assert_eq!(anonymous.json()["code"], "bad_message");
         // And a name that is not a hash names no file.
         let bad = put(
             &laptop,

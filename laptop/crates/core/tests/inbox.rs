@@ -1,4 +1,4 @@
-//! Tasks the N30 sends, what the laptop sends back, and what happens while the phone is away
+﻿//! Tasks the N30 sends, what the laptop sends back, and what happens while the phone is away
 //! (`docs/TEST_PLAN.md`, section 5, Gate 3: "Offline queue"; `docs/PROTOCOL.md`, sections 7
 //! and 9).
 
@@ -490,9 +490,10 @@ fn what_waits_for_a_phone_that_stays_away_is_bounded() {
     let mut phone = Phone::bridge(0x11);
     bench.pair(&mut phone, WireTier::Personal);
     bench.sign_in(&mut phone);
-    // Each of these fails at once, with no device to run it, and leaves one state to send.
+    // Each of these fails at once, with no device to run it, and leaves one state to send. They
+    // come 40 ms apart, within what a session may send in a second.
     for index in 0..560 {
-        bench.now += 1;
+        bench.now += 40;
         bench.submit(&phone, &format!("n30-{index}"), "nobody can run this");
     }
     let waiting = bench

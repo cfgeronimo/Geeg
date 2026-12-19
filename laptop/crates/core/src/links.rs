@@ -1,4 +1,4 @@
-//! Phones, as the core sees them: pairing, signing in, and every message a phone may send
+﻿//! Phones, as the core sees them: pairing, signing in, and every message a phone may send
 //! (`docs/PROTOCOL.md`, sections 3, 4, 6, 7, 9 and 14).
 //!
 //! A *link* is one connection of a phone. The transport opens a link, hands the core each frame
@@ -166,6 +166,9 @@ pub(crate) struct Known {
     pub tier: Option<WireTier>,
     /// The power group the owner put it in.
     pub group: Option<String>,
+    /// What routing was last told about it, as stored. After a restart this is restored as it
+    /// is, so the memory equals a replay of the log.
+    pub routed: Option<DeviceInfo>,
 }
 
 impl Known {
@@ -183,6 +186,7 @@ impl Known {
             manifest,
             tier,
             group,
+            routed: None,
         })
     }
 }
@@ -195,7 +199,16 @@ pub(crate) struct Session {
     pub heartbeat_at: Option<Millis>,
     /// SHA-256 of the session token. The token itself is not kept.
     pub token_hash: [u8; 32],
+    /// How many more messages the phone may send right now, and when that was last refilled.
+    pub allowance: u32,
+    pub allowance_at: Millis,
 }
+
+/// A session may send this many messages at once, and this many more each second. A phone that
+/// goes faster is told to slow down, and nothing it sent then is stored: the session log and
+/// the ledger are only ever added to.
+const FRAME_BURST: u32 = 200;
+const FRAMES_PER_SECOND: Millis = 20;
 
 /// Everything the core holds about phones.
 pub(crate) struct Devices {
@@ -221,9 +234,14 @@ impl Devices {
     pub(crate) fn load(db: &mut Database, now: Millis) -> Result<Devices, CoreError> {
         let mut known = BTreeMap::new();
         let mut groups = db.power_groups()?;
+        let mut routings = db.routings()?;
         for row in db.devices()? {
             let group = groups.remove(&row.id);
-            let device = Known::from_row(row, group)?;
+            let routed = routings
+                .remove(&row.id)
+                .and_then(|json| serde_json::from_str::<DeviceInfo>(&json).ok());
+            let mut device = Known::from_row(row, group)?;
+            device.routed = routed;
             known.insert(device.manifest.device_id.clone(), device);
         }
         let exposed = db.setting(SETTING_EXPOSED)?.is_some();
@@ -250,11 +268,13 @@ impl Devices {
             .values()
             .filter(|device| device.row.last_seen_at.is_some())
             .filter_map(|device| {
-                Some(routing_info(
-                    &device.manifest,
-                    device.tier?,
-                    device.group.clone(),
-                ))
+                let tier = device.tier?;
+                Some(
+                    device
+                        .routed
+                        .clone()
+                        .unwrap_or_else(|| routing_info(&device.manifest, tier, device.group.clone())),
+                )
             })
             .collect()
     }
@@ -275,6 +295,29 @@ impl Devices {
             .iter()
             .find(|(_, session)| session.token_hash == hash)
             .map(|(id, _)| id.clone())
+    }
+
+    /// Takes one message from a session's allowance. False when none is left.
+    pub(crate) fn spend_frame(&mut self, device_id: &DeviceId, now: Millis) -> bool {
+        let Some(session) = self.sessions.get_mut(device_id) else {
+            return true;
+        };
+        let earned = now.saturating_sub(session.allowance_at) * FRAMES_PER_SECOND / 1_000;
+        if earned > 0 {
+            // The time worth what was earned is used up; the rest counts towards the next one.
+            session.allowance_at += earned * 1_000 / FRAMES_PER_SECOND;
+            let earned = u32::try_from(earned).unwrap_or(u32::MAX);
+            session.allowance = session.allowance.saturating_add(earned);
+            if session.allowance >= FRAME_BURST {
+                session.allowance = FRAME_BURST;
+                session.allowance_at = now;
+            }
+        }
+        if session.allowance == 0 {
+            return false;
+        }
+        session.allowance -= 1;
+        true
     }
 
     pub(crate) fn set_group(&mut self, device_id: &DeviceId, group: Option<String>) {
@@ -534,6 +577,17 @@ impl Engine {
                 Err(Reply::error(Some(frame.msg_id), ErrorCode::NotPaired, NOT_PAIRED).closing())
             }
             (Link::Session { device_id }, kind) => {
+                if !self.devices.spend_frame(&device_id, now) {
+                    return Reply::one(Frame::error(
+                        Some(frame.msg_id),
+                        &ProtocolError {
+                            code: ErrorCode::Internal,
+                            message: "Too many messages. Slow down and send it again.".to_string(),
+                            retryable: true,
+                            diagnostics_ref: None,
+                        },
+                    ));
+                }
                 return self.on_session_frame(now, link, &device_id, kind, &frame);
             }
             _ => Err(Reply::error(
@@ -1022,6 +1076,7 @@ impl Engine {
                 manifest,
                 tier: Some(tier),
                 group,
+                routed: None,
             },
         );
         self.devices.sessions.insert(
@@ -1031,6 +1086,8 @@ impl Engine {
                 heartbeat: None,
                 heartbeat_at: None,
                 token_hash: Sha256::digest(token).into(),
+                allowance: FRAME_BURST,
+                allowance_at: now,
             },
         );
         self.devices.links.insert(
@@ -1213,6 +1270,7 @@ impl Engine {
                 manifest: paired.manifest,
                 tier: Some(paired.tier),
                 group,
+                routed: None,
             },
         );
         Ok(PairDone {

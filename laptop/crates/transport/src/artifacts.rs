@@ -1,4 +1,4 @@
-//! Artifacts over HTTPS on the listener's port (`docs/PROTOCOL.md`, section 11):
+﻿//! Artifacts over HTTPS on the listener's port (`docs/PROTOCOL.md`, section 11):
 //!
 //! - `HEAD /v1/artifacts/{sha256}`: how many bytes the laptop holds, in the headers
 //!   `x-geeg-received-bytes` and `x-geeg-complete`.
@@ -18,7 +18,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::Response;
 use geeg_core::{ArtifactGrant, ArtifactOp, CoreError, Runtime};
 use geeg_protocol::messages::{ArtifactStatus, decode_base64};
-use geeg_protocol::types::{ErrorCode, ProtocolError, TaskId};
+use geeg_protocol::types::{DeviceId, ErrorCode, ProtocolError, TaskId};
 use geeg_storage::{ArtifactError, ArtifactStore, Held, MAX_READ};
 use http_body_util::BodyExt;
 use uuid::Uuid;
@@ -73,6 +73,18 @@ fn refused(error: CoreError) -> Response {
     match error {
         CoreError::Refused(error) if error.code == ErrorCode::NotPaired => {
             error_response(StatusCode::UNAUTHORIZED, error.code, &error.message)
+        }
+        CoreError::Refused(error) if error.code == ErrorCode::BadMessage => {
+            error_response(StatusCode::BAD_REQUEST, error.code, &error.message)
+        }
+        // The laptop holds too much now: the same request may go through later.
+        CoreError::Refused(error) if error.retryable => {
+            let mut response =
+                error_response(StatusCode::SERVICE_UNAVAILABLE, error.code, &error.message);
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+            response
         }
         CoreError::Refused(error) => {
             error_response(StatusCode::FORBIDDEN, error.code, &error.message)
@@ -171,9 +183,11 @@ fn grant(
 pub(crate) async fn head(
     State(shared): State<Shared>,
     Path(sha256): Path<String>,
+    uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(response) = grant(&shared.core, &headers, &sha256, ArtifactOp::Head, None) {
+    let task = task_of(&uri);
+    if let Err(response) = grant(&shared.core, &headers, &sha256, ArtifactOp::Head, task) {
         return response;
     }
     let store = shared.core.artifact_store();
@@ -212,6 +226,20 @@ pub(crate) async fn put(
         Ok(granted) => granted,
         Err(response) => return response,
     };
+    let store = shared.core.artifact_store();
+    let media_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    // The same content is held already: there is nothing to send, whatever the request says.
+    // Its record is made if an earlier upload stored the file and could not record it.
+    match tokio::task::block_in_place(|| store.status(&sha256)) {
+        Ok(held) if held.complete => {
+            return record(&shared, &granted.device_id, &sha256, media_type.as_deref(), &held);
+        }
+        Ok(_) => {}
+        Err(error) => return store_failed(&error),
+    }
     let length: Option<u64> = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
@@ -245,11 +273,6 @@ pub(crate) async fn put(
             "The part's length does not match its range.",
         );
     }
-    let store = shared.core.artifact_store();
-    let media_type = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_string);
     let limit = granted.limit_bytes;
     // Refuse an artifact that is too large before its first byte, and a part that does not
     // follow what the laptop holds, before reading the body.
@@ -257,7 +280,9 @@ pub(crate) async fn put(
         return store_failed(&ArtifactError::TooLarge { limit });
     }
     match tokio::task::block_in_place(|| store.status(&sha256)) {
-        Ok(held) if held.complete => return status_response(StatusCode::OK, &held),
+        Ok(held) if held.complete => {
+            return record(&shared, &granted.device_id, &sha256, media_type.as_deref(), &held);
+        }
         Ok(held) if held.received_bytes != start => {
             return status_response(StatusCode::RANGE_NOT_SATISFIABLE, &held);
         }
@@ -271,6 +296,15 @@ pub(crate) async fn put(
     if total == 0 {
         match tokio::task::block_in_place(|| store.write(&sha256, 0, 0, limit, &[])) {
             Ok(now_held) => held = Some(now_held),
+            Err(ArtifactError::HashMismatch) => {
+                let device = granted.device_id.clone();
+                let _ = tokio::task::block_in_place(|| {
+                    shared
+                        .core
+                        .artifact_refused(&device, &sha256, "hash_mismatch")
+                });
+                return store_failed(&ArtifactError::HashMismatch);
+            }
             Err(error) => return store_failed(&error),
         }
     }
@@ -314,21 +348,31 @@ pub(crate) async fn put(
         },
     };
     if held.complete {
-        let device = granted.device_id.clone();
-        let stored = tokio::task::block_in_place(|| {
-            shared
-                .core
-                .artifact_stored(&device, &sha256, media_type.as_deref())
-        });
-        if stored.is_err() {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::Internal,
-                "The laptop could not record the artifact. Send it again later.",
-            );
-        }
+        return record(&shared, &granted.device_id, &sha256, media_type.as_deref(), &held);
     }
     status_response(StatusCode::OK, &held)
+}
+
+/// Records a complete artifact with the core, and answers with its status. Recording the same
+/// artifact again changes nothing.
+fn record(
+    shared: &Shared,
+    device: &DeviceId,
+    sha256: &str,
+    media_type: Option<&str>,
+    held: &Held,
+) -> Response {
+    let stored =
+        tokio::task::block_in_place(|| shared.core.artifact_stored(device, sha256, media_type));
+    match stored {
+        Ok(()) => status_response(StatusCode::OK, held),
+        Err(error @ CoreError::Refused(_)) => refused(error),
+        Err(_) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::Internal,
+            "The laptop could not record the artifact. Send it again later.",
+        ),
+    }
 }
 
 /// `bytes=start-end` or `bytes=start-`.

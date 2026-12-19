@@ -276,6 +276,19 @@ impl ArtifactStore {
         Ok(bytes)
     }
 
+    /// The bytes held in unfinished parts, all together. The laptop stops taking new parts when
+    /// they pass a limit, so transfers nobody finishes cannot fill the disk.
+    pub fn partial_bytes(&self) -> u64 {
+        let Ok(entries) = fs::read_dir(&self.partial) else {
+            return 0;
+        };
+        entries
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.metadata().ok())
+            .map(|meta| meta.len())
+            .fold(0u64, u64::saturating_add)
+    }
+
     /// Deletes the unfinished parts last written before `before`, and says how many. A transfer
     /// nobody finished must not stay on the disk for ever.
     pub fn sweep(&self, before: SystemTime) -> usize {

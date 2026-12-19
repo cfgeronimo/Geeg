@@ -1,4 +1,4 @@
-//! Sending and fetching artifacts over HTTPS on the laptop's port (`docs/PROTOCOL.md`,
+﻿//! Sending and fetching artifacts over HTTPS on the laptop's port (`docs/PROTOCOL.md`,
 //! section 11). Each request is one connection, trusting only the pinned certificate, and
 //! carries the session token. A transfer that breaks goes on from the byte count the laptop
 //! reports.
@@ -122,9 +122,9 @@ impl Artifacts {
     }
 
     /// How many bytes of the artifact the laptop holds, and whether it is complete.
-    pub async fn held(&self, sha256: &str) -> Result<(u64, bool), TransferError> {
+    pub async fn held(&self, task_id: TaskId, sha256: &str) -> Result<(u64, bool), TransferError> {
         let head = format!(
-            "HEAD /v1/artifacts/{sha256} HTTP/1.1\r\nHost: laptop\r\n{}Connection: close\r\n\r\n",
+            "HEAD /v1/artifacts/{sha256}?task_id={task_id} HTTP/1.1\r\nHost: laptop\r\n{}Connection: close\r\n\r\n",
             self.auth()
         );
         let answer = self.request(head, b"").await?;
@@ -156,9 +156,11 @@ impl Artifacts {
                 });
             }
         }
-        let (mut offset, complete) = self.held(sha256).await?;
+        let (mut offset, complete) = self.held(task_id, sha256).await?;
         if complete {
-            return Ok(());
+            // The laptop holds it. An empty request has it recorded for this task as well, in
+            // case an earlier upload stored the file and the laptop could not record it.
+            return self.put(task_id, sha256, 0, 0, &[]).await.map(|_| ());
         }
         if size == 0 {
             // An empty file has no part to send; it is sent as itself.

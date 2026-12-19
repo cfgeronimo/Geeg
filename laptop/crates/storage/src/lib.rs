@@ -1,4 +1,4 @@
-//! The encrypted database and its migrations (`docs/ARCHITECTURE.md`, section 5, and ADR 0007).
+﻿//! The encrypted database and its migrations (`docs/ARCHITECTURE.md`, section 5, and ADR 0007).
 //!
 //! One SQLite file, encrypted with SQLCipher under a raw 32-byte key. Only this crate opens it.
 //! Schema changes are numbered migrations that are compiled in, only go forward, and each run in
@@ -845,6 +845,19 @@ impl Database {
         rows.collect::<Result<_, _>>().map_err(sqlite(what))
     }
 
+    /// What routing was last told about each device, as JSON, by device.
+    pub fn routings(&self) -> Result<BTreeMap<String, String>, StorageError> {
+        let what = "read what routing was told about devices";
+        let mut statement = self
+            .conn
+            .prepare("SELECT id, routing FROM devices WHERE routing IS NOT NULL")
+            .map_err(sqlite(what))?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(sqlite(what))?;
+        rows.collect::<Result<_, _>>().map_err(sqlite(what))
+    }
+
     /// Whether a message with this id from this device was stored before.
     pub fn message_seen(&self, device_id: &str, msg_id: &str) -> Result<bool, StorageError> {
         self.conn
@@ -1302,6 +1315,18 @@ impl Writer<'_> {
                 params![device_id, group],
             )
             .map_err(sqlite("store a power group"))?;
+        Ok(())
+    }
+
+    /// Keeps what routing was told about a device. A device with no row, such as the built-in
+    /// fake device, is left as it is.
+    pub fn set_device_routing(&self, device_id: &str, routing: &str) -> Result<(), StorageError> {
+        self.conn
+            .execute(
+                "UPDATE devices SET routing = ?2 WHERE id = ?1",
+                params![device_id, routing],
+            )
+            .map_err(sqlite("store what routing was told about a device"))?;
         Ok(())
     }
 

@@ -57,3 +57,7 @@ END;
 -- Phones of one group start work one at a time (docs/ARCHITECTURE.md, section 7). The owner
 -- sets it; pairing again keeps it.
 ALTER TABLE devices ADD COLUMN power_group TEXT;
+
+-- What routing was last told about the device, as the JSON of the DeviceSeen event that told it.
+-- After a restart the core restores exactly this, so the memory equals a replay of the log.
+ALTER TABLE devices ADD COLUMN routing TEXT;

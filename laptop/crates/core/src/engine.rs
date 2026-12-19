@@ -1,4 +1,4 @@
-//! The loop itself: one event at a time, stored before anything is done about it.
+﻿//! The loop itself: one event at a time, stored before anything is done about it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
@@ -88,8 +88,11 @@ impl Default for Options {
     }
 }
 
-/// An unfinished artifact older than this is deleted when the core starts.
+/// An unfinished artifact older than this is deleted when the core starts, and every hour.
 const PARTIAL_KEPT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// How often unfinished artifacts are swept while the core runs.
+const SWEEP_EVERY_MS: Millis = 60 * 60 * 1_000;
 
 /// A message for a phone that must arrive. It is put in the outbox in the same write as the
 /// change it tells of, and stays there until the phone acknowledges it.
@@ -142,6 +145,10 @@ pub struct Engine {
     pub(crate) artifact_limit: u64,
     /// When progress was last kept for each task, so that a chatty phone fills nothing.
     pub(crate) progress_kept_at: BTreeMap<TaskId, Millis>,
+    /// The artifacts each phone completed lately, with when and how large, for the hourly limit.
+    pub(crate) uploads: BTreeMap<DeviceId, Vec<(Millis, u64)>>,
+    /// When unfinished uploads were last swept.
+    swept_at: Millis,
     /// Locked for as long as this engine lives. The operating system frees it if the process dies.
     _lock: File,
 }
@@ -335,6 +342,8 @@ impl Engine {
             artifacts: Arc::new(artifacts),
             artifact_limit: options.artifact_limit_bytes,
             progress_kept_at: BTreeMap::new(),
+            uploads: BTreeMap::new(),
+            swept_at: now,
             _lock: lock,
         };
         let task_count = engine.written.len();
@@ -512,6 +521,13 @@ impl Engine {
         let slept = now.saturating_sub(self.last_seen_at) > SLEEP_GAP_MS;
         self.last_seen_at = now;
         self.sweep(now);
+        // Unfinished uploads older than a day are deleted every hour, not only at a start.
+        if now.saturating_sub(self.swept_at) >= SWEEP_EVERY_MS {
+            self.swept_at = now;
+            if let Some(before) = std::time::SystemTime::now().checked_sub(PARTIAL_KEPT) {
+                self.artifacts.sweep(before);
+            }
+        }
         if slept {
             self.apply(now, Event::Restarted)?;
             if let Some(device) = self.fake.as_ref().map(|fake| fake.info().clone()) {
@@ -643,6 +659,14 @@ impl Engine {
             _ => None,
         };
         let actor = actor_of(&event);
+        // What routing is told about a device is kept with it, so a restart restores exactly
+        // what a replay of the log gives.
+        let routing = match &event {
+            Event::DeviceSeen { device } => serde_json::to_string(device)
+                .ok()
+                .map(|json| (device.id.to_string(), json)),
+            _ => None,
+        };
         // What the owner asked for, beyond what the effects already say.
         let asked = match &event {
             Event::Cancel { .. } => Some(("task.cancel", json!({}))),
@@ -701,6 +725,9 @@ impl Engine {
         let redactor = self.redactor.clone();
         let written = self.db.write(|w| {
             w.append_event(now, INPUT, about.as_deref(), &body)?;
+            if let Some((device_id, json)) = &routing {
+                w.set_device_routing(device_id, json)?;
+            }
             // Tasks first: an attempt row refers to its task.
             for (_, row, _) in &changed {
                 w.put_task(row)?;

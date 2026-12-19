@@ -686,6 +686,9 @@ impl Orchestrator {
             device.last_heartbeat_at = 0;
             device.status = None;
         }
+        // So is the wave of starts: a restored orchestrator has none, and a replay must agree.
+        self.wave = None;
+        self.recheck_at = 0;
     }
 
     // ---- time and the queue ----

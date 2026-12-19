@@ -1,4 +1,4 @@
-//! Worker phones, as the core sees them (`docs/TEST_PLAN.md`, section 5, Gate 4): offers with a
+﻿//! Worker phones, as the core sees them (`docs/TEST_PLAN.md`, section 5, Gate 4): offers with a
 //! packet, claims, declines, progress, results with artifacts, the action ledger, readings from
 //! heartbeats, cancels and the rules for artifacts. No socket is opened.
 
@@ -681,4 +681,183 @@ fn an_artifact_whose_hash_was_wrong_is_audited() {
         .unwrap();
     assert_eq!(row.actor, format!("device:{}", worker.id));
     assert!(row.detail.contains("hash_mismatch"));
+}
+
+
+// ---- what the review of Gate 4 found ----
+
+#[test]
+fn a_result_for_a_task_that_does_not_exist_stops_nothing() {
+    let (mut bench, worker) = bench_with_worker();
+    let (_, offer) = offered(&mut bench, &worker, work_task("write", "true", &[]));
+    claim(&mut bench, &worker, &offer);
+    let artifacts = uploaded(&mut bench, &worker, "out.txt", b"held already");
+    let mut body = result_body(&offer, "succeeded", artifacts);
+    body["task_id"] = json!(Uuid::new_v4());
+    let reply = bench.send(&worker, "task.result", body);
+    assert_eq!(error_code(&reply), "lease_superseded");
+    assert_eq!(bench.engine.stopped(), None, "the engine still takes work");
+    let created = bench.engine.create_task(bench.now, work_task("next", "true", &[]));
+    assert!(created.is_ok(), "{created:?}");
+}
+
+#[test]
+fn a_result_under_a_lease_that_is_not_current_attaches_nothing() {
+    let (mut bench, worker) = bench_with_worker();
+    let (id, offer) = offered(&mut bench, &worker, work_task("write", "true", &[]));
+    claim(&mut bench, &worker, &offer);
+    let artifacts = uploaded(&mut bench, &worker, "out.txt", b"not for this task");
+    let mut body = result_body(&offer, "succeeded", artifacts);
+    body["lease_id"] = json!(Uuid::new_v4());
+    let reply = bench.send(&worker, "task.result", body);
+    assert_eq!(error_code(&reply), "lease_superseded");
+    assert!(bench.engine.task_artifacts(id).unwrap().is_empty());
+    assert_eq!(bench.state(id), State::Running);
+}
+
+#[test]
+fn a_late_result_is_checked_like_a_current_one_and_its_files_may_be_sent() {
+    let (mut bench, worker) = bench_with_worker();
+    let mut task = work_task("write a report", "uname -a > report.txt", &["report.txt"]);
+    task.idempotent = Some(false);
+    let (id, offer) = offered(&mut bench, &worker, task);
+    claim(&mut bench, &worker, &offer);
+    // Succeeded, without the file it must make: a failed try, and a task that may not simply
+    // run again is blocked for the owner.
+    let reply = bench.send(&worker, "task.result", result_body(&offer, "succeeded", json!([])));
+    assert_eq!(kinds(&reply), ["ack"]);
+    assert_eq!(bench.state(id), State::Blocked);
+
+    // A late result that names a file the laptop never got is not kept.
+    let content = b"Linux 6.1\n";
+    let sha = sha256_hex(content);
+    let named = json!([{ "name": "report.txt", "sha256": sha, "size_bytes": content.len() }]);
+    let reply = bench.send(&worker, "task.result", result_body(&offer, "succeeded", named.clone()));
+    assert_eq!(error_code(&reply), "internal");
+    // The holder of the lease in doubt may send the file, for that task.
+    let grant = bench
+        .engine
+        .artifact_access(bench.now, &token(&worker), &sha, ArtifactOp::Put, Some(id));
+    assert!(grant.is_ok(), "{grant:?}");
+    uploaded(&mut bench, &worker, "report.txt", content);
+    let reply = bench.send(&worker, "task.result", result_body(&offer, "succeeded", named));
+    assert_eq!(kinds(&reply), ["ack"]);
+    bench
+        .engine
+        .decide(bench.now, id, geeg_orchestrator::Decision::AcceptLateResult)
+        .unwrap();
+    assert_eq!(bench.state(id), State::Succeeded);
+    let files = bench.engine.task_artifacts(id).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].name, "report.txt");
+    assert_eq!(bench.engine.replay().unwrap(), *bench.engine.orchestrator());
+}
+
+#[test]
+fn a_restart_after_a_wave_of_starts_keeps_the_memory_equal_to_a_replay() {
+    let (mut bench, worker) = bench_with_worker();
+    let (_, offer) = offered(&mut bench, &worker, work_task("say hello", "echo hello", &[]));
+    claim(&mut bench, &worker, &offer);
+    bench.restart(5_000);
+    assert_eq!(bench.engine.replay().unwrap(), *bench.engine.orchestrator());
+    let mut worker = worker;
+    bench.connect(&mut worker);
+    bench.sign_in(&mut worker);
+    assert_eq!(bench.engine.replay().unwrap(), *bench.engine.orchestrator());
+}
+
+#[test]
+fn an_upload_names_its_task() {
+    let (mut bench, worker) = bench_with_worker();
+    let (_, offer) = offered(&mut bench, &worker, work_task("write", "true", &[]));
+    claim(&mut bench, &worker, &offer);
+    let sha = sha256_hex(b"out");
+    let anonymous = bench
+        .engine
+        .artifact_access(bench.now, &token(&worker), &sha, ArtifactOp::Put, None);
+    assert!(
+        matches!(&anonymous, Err(CoreError::Refused(e)) if e.code == ErrorCode::BadMessage),
+        "{anonymous:?}"
+    );
+}
+
+#[test]
+fn a_result_with_a_file_larger_than_the_task_allows_fails_for_good() {
+    let (mut bench, worker) = bench_with_worker();
+    let mut body = common::submission("n30-big", "write a small report");
+    body["sensitivity"] = json!("work");
+    body["inputs"] = json!({ "action": "shell", "args": { "command": "true" }, "input_artifacts": [] });
+    body["artifact_policy"] = json!({ "max_bytes": 4 });
+    let mut bridge = Phone::bridge(0x11);
+    bench.pair(&mut bridge, WireTier::Personal);
+    bench.sign_in(&mut bridge);
+    let accepted = bench.send(&bridge, "task.submit", body);
+    let id: TaskId = one(&accepted, Kind::TaskAccepted).body_as::<Value>().unwrap()["task_id"]
+        .as_str()
+        .and_then(|text| Uuid::parse_str(text).ok())
+        .map(TaskId)
+        .unwrap();
+    let offer = offers(&bench.pushes_for(worker.link)).remove(0);
+    claim(&mut bench, &worker, &offer);
+    let artifacts = uploaded(&mut bench, &worker, "out.txt", b"far more than four bytes");
+    let reply = bench.send(&worker, "task.result", result_body(&offer, "succeeded", artifacts));
+    assert_eq!(kinds(&reply), ["ack"]);
+    let view = bench.task(id);
+    assert_eq!(view.state, State::Failed);
+    assert_eq!(view.error.unwrap().code, ErrorCode::ArtifactTooLarge);
+    assert!(bench.engine.task_artifacts(id).unwrap().is_empty());
+}
+
+#[test]
+fn setting_a_power_group_keeps_what_the_phone_last_reported() {
+    let (mut bench, worker) = bench_with_worker();
+    bench.heartbeat(&worker);
+    let before = bench.engine.orchestrator().device(&worker.id).unwrap().status.clone();
+    assert!(before.is_some());
+    bench
+        .engine
+        .set_power_group(bench.now, &worker.id, Some("shelf"))
+        .unwrap();
+    let after = bench.engine.orchestrator().device(&worker.id).unwrap();
+    assert_eq!(after.status, before);
+    assert_eq!(after.info.policy.group.as_deref(), Some("shelf"));
+    assert_eq!(bench.engine.replay().unwrap(), *bench.engine.orchestrator());
+}
+
+#[test]
+fn progress_keeps_the_end_of_a_long_output() {
+    let (mut bench, worker) = bench_with_worker();
+    let (id, offer) = offered(&mut bench, &worker, work_task("build", "make", &[]));
+    claim(&mut bench, &worker, &offer);
+    let output = format!("{}THE END", "x".repeat(10_000));
+    bench.send(
+        &worker,
+        "task.progress",
+        json!({ "task_id": offer.task_id, "attempt": offer.attempt, "lease_id": offer.lease_id, "note": "n".repeat(400), "output": output }),
+    );
+    let kept = bench.engine.task_progress(id).unwrap();
+    assert_eq!(kept.len(), 1);
+    let output = kept[0]["output"].as_str().unwrap();
+    assert_eq!(output.chars().count(), 4_096);
+    assert!(output.ends_with("THE END"));
+    // The schema already holds a note to 500 characters.
+    assert_eq!(kept[0]["note"].as_str().unwrap().chars().count(), 400);
+}
+
+#[test]
+fn a_phone_that_sends_too_fast_is_told_to_slow_down() {
+    let (mut bench, worker) = bench_with_worker();
+    let mut slowed = 0;
+    for _ in 0..260 {
+        let reply = bench.heartbeat(&worker);
+        if kinds(&reply).iter().any(|kind| kind == "error") {
+            assert_eq!(error_code(&reply), "internal");
+            slowed += 1;
+        }
+    }
+    assert!(slowed >= 50, "only {slowed} of 260 were turned away");
+    // A second later it may send again.
+    bench.now += 1_000;
+    let reply = bench.heartbeat(&worker);
+    assert!(!kinds(&reply).iter().any(|kind| kind == "error"), "{:?}", kinds(&reply));
 }
