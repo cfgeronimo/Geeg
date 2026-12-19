@@ -503,6 +503,19 @@ impl Office {
         Ok(crate::screen::preview(&line, 140))
     }
 
+    /// A menu choice or a short free answer (`choice`): the prompt as the app built it, at most
+    /// `max_tokens` out. `kind` names it on the screen.
+    pub fn ask(&mut self, prompt: &str, max_tokens: u32, kind: &str) -> Result<String, String> {
+        let purpose = format!(
+            "the agent answers a {kind} choice from a short menu (counted in its daily calls)"
+        );
+        let text = self.small_call(prompt.to_owned(), max_tokens.clamp(8, 96), &purpose, kind)?;
+        if text.trim().is_empty() {
+            return Err("the model said nothing".into());
+        }
+        Ok(text.trim().to_owned())
+    }
+
     /// Does the model answer at all? One question, at most 8 tokens out.
     pub fn probe(&mut self) -> Result<String, String> {
         let text = self.small_call(

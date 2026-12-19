@@ -17,7 +17,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::office::Activity;
 
@@ -26,7 +26,7 @@ pub const HEIGHT: i32 = 44;
 /// Tiles an agent walks per second.
 pub const WALK_SPEED: f32 = 6.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlaceKind {
     Office,
@@ -104,6 +104,7 @@ const ROUTINE_OBJECTS: &[(PlaceKind, &str, &str, u8)] = &[
     (PlaceKind::Room, "window", "looks outside", 1),
     (PlaceKind::Room, "plant", "waters the plant", 1),
     (PlaceKind::Room, "trophy_shelf", "looks at past wins", 1),
+    (PlaceKind::Room, "tv", "watches TV", 1),
     (PlaceKind::Gym, "treadmill", "runs", 3),
     (PlaceKind::Gym, "weights", "lifts", 2),
     (PlaceKind::Gym, "mat", "stretches", 2),
@@ -112,10 +113,31 @@ const ROUTINE_OBJECTS: &[(PlaceKind, &str, &str, u8)] = &[
     (PlaceKind::BreakRoom, "coffee_machine", "makes coffee", 1),
     (PlaceKind::BreakRoom, "couch", "relaxes", 3),
     (PlaceKind::BreakRoom, "game_table", "plays a game", 2),
+    (
+        PlaceKind::BreakRoom,
+        "arcade",
+        "plays the arcade machine",
+        1,
+    ),
+    (PlaceKind::BreakRoom, "tv", "watches the big TV", 1),
     (PlaceKind::Cafeteria, "table", "eats", 6),
     (PlaceKind::Cafeteria, "counter", "gets food", 1),
     (PlaceKind::Courtyard, "bench", "sits outside", 3),
     (PlaceKind::Courtyard, "fountain", "watches the fountain", 1),
+];
+
+/// Objects an agent gets onto to use (seats, beds, the treadmill, the mat); everything else it
+/// uses standing beside it, facing it.
+pub const ON_KINDS: &[&str] = &[
+    "bed",
+    "armchair",
+    "couch",
+    "beanbag",
+    "bench",
+    "hammock",
+    "reading_chair",
+    "treadmill",
+    "mat",
 ];
 
 /// One step of the daily routine: from this building hour, go here and do this.
@@ -522,12 +544,51 @@ impl Layout {
     }
 
     /// The shortest walk from one tile to another, without the start. `None` if there is none.
+    /// Walls and furniture are solid (only the goal tile may hold furniture: seats and beds are
+    /// used from on top); rooms are reached only through their doors.
     pub fn path(&self, from: (i32, i32), to: (i32, i32)) -> Option<Vec<(i32, i32)>> {
+        self.path_avoiding(from, to, &[])
+            .or_else(|| self.path_through(from, to, &[], false))
+    }
+
+    /// As `path`, also stepping round these tiles (people standing in the way).
+    pub fn path_avoiding(
+        &self,
+        from: (i32, i32),
+        to: (i32, i32),
+        avoid: &[(i32, i32)],
+    ) -> Option<Vec<(i32, i32)>> {
+        self.path_through(from, to, avoid, true)
+    }
+
+    fn path_through(
+        &self,
+        from: (i32, i32),
+        to: (i32, i32),
+        avoid: &[(i32, i32)],
+        solid_furniture: bool,
+    ) -> Option<Vec<(i32, i32)>> {
         if from == to {
             return Some(Vec::new());
         }
+        if !(0..self.width).contains(&from.0) || !(0..self.height).contains(&from.1) {
+            return None;
+        }
         let w = self.width as usize;
         let idx = |(x, y): (i32, i32)| y as usize * w + x as usize;
+        let mut blocked = vec![false; w * self.height as usize];
+        if solid_furniture {
+            for o in &self.objects {
+                if (0..self.width).contains(&o.x) && (0..self.height).contains(&o.y) {
+                    blocked[idx((o.x, o.y))] = true;
+                }
+            }
+        }
+        for a in avoid {
+            if (0..self.width).contains(&a.0) && (0..self.height).contains(&a.1) {
+                blocked[idx(*a)] = true;
+            }
+        }
         let mut prev = vec![usize::MAX; w * self.height as usize];
         let mut queue = VecDeque::from([from]);
         prev[idx(from)] = idx(from);
@@ -544,8 +605,12 @@ impl Layout {
             }
             for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                 let n = (x + dx, y + dy);
-                // The target itself may be furniture; the agent stands on it to use it.
-                if (self.walkable(n.0, n.1) || n == to) && prev[idx(n)] == usize::MAX {
+                let ok = n == to || (self.walkable(n.0, n.1) && !blocked[idx(n)]);
+                if ok
+                    && (0..self.width).contains(&n.0)
+                    && (0..self.height).contains(&n.1)
+                    && prev[idx(n)] == usize::MAX
+                {
                     prev[idx(n)] = idx((x, y));
                     queue.push_back(n);
                 }
@@ -641,6 +706,26 @@ pub struct Walker {
     /// Where an event on now sends it (a holiday, a party), and what it does there. Set by the
     /// app each step from `world`.
     pub event: Option<(PlaceKind, String)>,
+    /// What the agent chose at its last choice point, for the next hours (`sim`): the place, the
+    /// object kind and what it does there. Set by the app.
+    pub choice: Option<(PlaceKind, String, String)>,
+    /// A house rule or the like that sends it somewhere now. Set by the app.
+    pub house: Option<(PlaceKind, String)>,
+    /// Sick: stays in bed. Evicted: sleeps on the common room couch. Set by the app.
+    pub sick: bool,
+    pub evicted: bool,
+    /// What it does on an owner's or a repair visit, in place of the object's action.
+    pub visit_doing: Option<String>,
+    /// Which way it faces: n, e, s or w (from its last step or what it uses).
+    pub facing: char,
+    /// Waiting for a seat, machine or station someone else is using.
+    pub queued: bool,
+    /// The tile it is going to stand on.
+    #[serde(skip)]
+    pub spot: Option<(i32, i32)>,
+    /// Seconds it has been blocked by someone in the way.
+    #[serde(skip)]
+    blocked_for: f32,
 }
 
 /// The building with everyone in it.
@@ -654,6 +739,10 @@ pub struct Building {
     pub min_on_duty: usize,
     /// A rainy day: nobody goes to the courtyard (the world sets it).
     pub rain: bool,
+    /// Objects that are broken: nobody uses them until fixed (`daily`).
+    pub broken: std::collections::BTreeSet<String>,
+    /// Places with no small talk (a house rule).
+    pub quiet: std::collections::BTreeSet<PlaceKind>,
     chat_at: u64,
 }
 
@@ -689,11 +778,22 @@ impl Building {
                     speed: 1.0,
                     ritual: None,
                     event: None,
+                    choice: None,
+                    house: None,
+                    sick: false,
+                    evicted: false,
+                    visit_doing: None,
+                    facing: 's',
+                    queued: false,
+                    spot: None,
+                    blocked_for: 0.0,
                 }
             })
             .collect();
         Building {
             rain: false,
+            broken: Default::default(),
+            quiet: Default::default(),
             layout,
             walkers,
             ms_per_hour: ms_per_hour.max(1000),
@@ -757,19 +857,21 @@ impl Building {
         }
     }
 
-    /// Picks the object an agent should be at, preferring one nobody else is using or heading to.
+    /// Picks the object an agent should be at: one nobody else is using or heading to, and not
+    /// broken. When every one is taken, the first is returned with `true`: the agent queues for
+    /// it, standing nearby (one agent per seat, bed, station or machine).
     fn pick_object(
         &self,
         me: usize,
         place_kind: PlaceKind,
         place_id: Option<&str>,
         kind: &str,
-    ) -> Option<&Object> {
+    ) -> Option<(&Object, bool)> {
         let taken: Vec<&str> = self
             .walkers
             .iter()
             .enumerate()
-            .filter(|(i, _)| *i != me)
+            .filter(|(i, w)| *i != me && !w.queued)
             .filter_map(|(_, w)| w.target.as_deref())
             .collect();
         let candidates: Vec<&Object> = self
@@ -783,6 +885,7 @@ impl Building {
                     o.kind == kind
                 }
             })
+            .filter(|o| !self.broken.contains(&o.id))
             .filter(|o| match place_id {
                 Some(p) => o.place == p,
                 None => self
@@ -791,14 +894,62 @@ impl Building {
                     .is_some_and(|p| p.kind == place_kind),
             })
             .collect();
+        // Keep the object it already has, if it is still free.
+        let mine = self.walkers[me].target.as_deref();
+        if let Some(o) = candidates
+            .iter()
+            .find(|o| Some(o.id.as_str()) == mine && !taken.contains(&o.id.as_str()))
+        {
+            return Some((o, false));
+        }
         candidates
             .iter()
             .find(|o| !taken.contains(&o.id.as_str()))
-            .or_else(|| candidates.first())
-            .copied()
+            .map(|o| (*o, false))
+            .or_else(|| candidates.first().map(|o| (*o, true)))
+    }
+
+    /// Where an agent stands to use an object: on it for seats, beds and machines you get on,
+    /// else on a free floor tile beside it (in front first), facing it. `None` when no tile
+    /// beside it is free.
+    fn stand_for(&self, me: usize, o: &Object, queued: bool) -> Option<((i32, i32), char)> {
+        if !queued && ON_KINDS.contains(&o.kind.as_str()) {
+            return Some(((o.x, o.y), 's'));
+        }
+        let claimed: Vec<(i32, i32)> = self
+            .walkers
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != me)
+            .filter_map(|(_, w)| w.spot)
+            .collect();
+        let objects: std::collections::BTreeSet<(i32, i32)> =
+            self.layout.objects.iter().map(|o| (o.x, o.y)).collect();
+        let ring: &[(i32, i32, char)] = if queued {
+            &[
+                (0, 2, 'n'),
+                (2, 0, 'w'),
+                (-2, 0, 'e'),
+                (0, -2, 's'),
+                (1, 1, 'n'),
+                (-1, 1, 'n'),
+            ]
+        } else {
+            &[(0, 1, 'n'), (0, -1, 's'), (-1, 0, 'e'), (1, 0, 'w')]
+        };
+        ring.iter()
+            .map(|(dx, dy, f)| ((o.x + dx, o.y + dy), *f))
+            .find(|(t, _)| {
+                self.layout.walkable(t.0, t.1) && !objects.contains(t) && !claimed.contains(t)
+            })
     }
 
     /// Moves everyone on by `dt` seconds. `signals` is in the same order as the agents.
+    ///
+    /// Space rules (`GHQ.md`, section 23, items 22 to 24): one agent per seat, bed, station or
+    /// machine (the next one picks another or queues beside it); walls and furniture are solid
+    /// and rooms are entered only through doors; an agent stepping into someone standing still
+    /// waits a moment, then walks round them; agents face what they use.
     pub fn step(&mut self, now_ms: u64, dt: f32, signals: &[Signal]) {
         let duty = self.on_duty(now_ms, signals);
         for i in 0..self.walkers.len() {
@@ -807,7 +958,7 @@ impl Building {
                 activity: Activity::Idle,
             });
             let agent = self.walkers[i].agent.clone();
-            let (target, doing) = if signal.has_work {
+            let (picked, doing) = if signal.has_work {
                 let station = Self::station_for(signal.activity);
                 let office = format!("office-{agent}");
                 let obj = self.pick_object(i, PlaceKind::Office, Some(&office), station);
@@ -821,34 +972,68 @@ impl Building {
                     Activity::Failed => "files a failure note",
                     _ => "picks up the task from the inbox tray",
                 };
-                (obj.map(|o| o.id.clone()), doing.to_owned())
+                (obj.map(|(o, q)| (o.id.clone(), q)), doing.to_owned())
             } else {
                 let visit = self.walkers[i]
                     .visit
                     .clone()
                     .filter(|(_, until)| *until > now_ms)
+                    .filter(|(id, _)| {
+                        // A broken thing is visited only to fix it.
+                        !self.broken.contains(id)
+                            || self.walkers[i]
+                                .visit_doing
+                                .as_deref()
+                                .is_some_and(|d| d.starts_with("fixes"))
+                    })
                     .and_then(|(id, _)| self.layout.objects.iter().find(|o| o.id == id).cloned());
                 if visit.is_none() {
                     self.walkers[i].visit = None;
+                    self.walkers[i].visit_doing = None;
                 }
                 let hour = self.hour(now_ms, i);
+                let w = &self.walkers[i];
                 let mut special: Option<String> = None;
-                let (kind, obj_kind) = if duty[i] {
-                    (PlaceKind::Office, "desk")
-                } else if let Some((k, why)) = self.walkers[i].event.clone() {
+                let asleep = Self::routine_at(hour) == (PlaceKind::Room, "bed");
+                let (kind, obj_kind): (PlaceKind, String) = if w.sick {
+                    special = Some("is sick in bed".into());
+                    (PlaceKind::Room, "bed".into())
+                } else if duty[i] {
+                    (PlaceKind::Office, "desk".into())
+                } else if let Some((k, why)) = w.event.clone() {
                     special = Some(why);
-                    (k, default_object(k))
-                } else if let Some((h, k, what)) = self.walkers[i].ritual.clone()
+                    (k, default_object(k).into())
+                } else if let Some((k, why)) = w.house.clone() {
+                    special = Some(why);
+                    (k, default_object(k).into())
+                } else if let Some((h, k, what)) = w.ritual.clone()
                     && h == hour
                 {
                     special = Some(what);
-                    (k, default_object(k))
+                    (k, default_object(k).into())
+                } else if let Some((k, obj, what)) = w.choice.clone()
+                    && !asleep
+                {
+                    special = Some(what);
+                    (k, obj)
                 } else {
-                    self.free_time(i, hour)
+                    let (k, o) = self.free_time(i, hour);
+                    (k, o.into())
                 };
                 let (kind, obj_kind) = if self.rain && kind == PlaceKind::Courtyard {
                     special = Some("stays in out of the rain".into());
-                    (PlaceKind::Library, default_object(PlaceKind::Library))
+                    (
+                        PlaceKind::Library,
+                        default_object(PlaceKind::Library).into(),
+                    )
+                } else if self.walkers[i].evicted && kind == PlaceKind::Room {
+                    // Going broke: it sleeps (and spends its room time) on the common room couch.
+                    special = Some(if obj_kind == "bed" {
+                        "sleeps on the common room couch".into()
+                    } else {
+                        "sits in the common room; it has no room for now".into()
+                    });
+                    (PlaceKind::BreakRoom, "couch".into())
                 } else {
                     (kind, obj_kind)
                 };
@@ -858,45 +1043,99 @@ impl Building {
                     _ => None,
                 };
                 let obj = match &visit {
-                    Some(o) => Some(o),
-                    None => self.pick_object(i, kind, own.as_deref(), obj_kind),
+                    Some(o) => {
+                        // A visit waits its turn too, if someone is at the thing already.
+                        let taken = self.walkers.iter().enumerate().any(|(j, x)| {
+                            j != i && !x.queued && x.target.as_deref() == Some(o.id.as_str())
+                        });
+                        Some((o, taken))
+                    }
+                    None => self
+                        .pick_object(i, kind, own.as_deref(), &obj_kind)
+                        .or_else(|| self.pick_object(i, kind, own.as_deref(), "*")),
                 };
                 let doing = obj
-                    .map(|o| match &o.uses {
+                    .map(|(o, _)| match &o.uses {
                         Use::Routine { action } => action.clone(),
                         Use::Station { .. } => "is on duty at the desk".into(),
                     })
                     .unwrap_or_else(|| "wanders".into());
-                let doing = if visit.is_none() {
-                    special.unwrap_or(doing)
-                } else {
-                    doing
+                let doing = match (&visit, &self.walkers[i].visit_doing) {
+                    (Some(_), Some(d)) => d.clone(),
+                    (Some(_), None) => doing,
+                    (None, _) => special.unwrap_or(doing),
                 };
-                (obj.map(|o| o.id.clone()), doing)
+                (obj.map(|(o, q)| (o.id.clone(), q)), doing)
             };
+            let (target, queued) = match picked {
+                Some((t, q)) => (Some(t), q),
+                None => (None, false),
+            };
+            let object = target
+                .as_ref()
+                .and_then(|t| self.layout.objects.iter().find(|o| &o.id == t))
+                .cloned();
+            let stand = object.as_ref().and_then(|o| self.stand_for(i, o, queued));
             let w = &mut self.walkers[i];
             w.working = signal.has_work;
-            if target != w.target {
+            let goal = stand.map(|(t, _)| t);
+            if target != w.target || queued != w.queued || goal != w.spot {
                 w.target = target.clone();
+                w.queued = queued;
+                w.spot = goal;
                 let from = (w.x.round() as i32, w.y.round() as i32);
-                let goal = target
-                    .as_ref()
-                    .and_then(|t| self.layout.objects.iter().find(|o| &o.id == t))
-                    .map(|o| (o.x, o.y));
                 w.path = goal
                     .and_then(|g| self.layout.path(from, g))
                     .map(VecDeque::from)
                     .unwrap_or_default();
                 w.bubble = None;
             }
-            // Walk along the path at a steady speed.
+            // Walk along the path at a steady speed; someone standing in the way makes it wait a
+            // moment, then walk round them.
+            let others: Vec<((i32, i32), bool)> = self
+                .walkers
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| *j != i)
+                .map(|(_, o)| ((o.x.round() as i32, o.y.round() as i32), o.walking))
+                .collect();
+            let w = &mut self.walkers[i];
             let mut budget = WALK_SPEED * w.speed * dt;
             while budget > 0.0 {
                 let Some(&(nx, ny)) = w.path.front() else {
                     break;
                 };
+                let here = (w.x.round() as i32, w.y.round() as i32);
+                let in_way = (nx, ny) != here
+                    && others.iter().any(|(p, walking)| *p == (nx, ny) && !walking);
+                if in_way {
+                    w.blocked_for += dt;
+                    if w.blocked_for > 0.6 {
+                        w.blocked_for = 0.0;
+                        let end = w.path.back().copied().unwrap_or((nx, ny));
+                        let avoid: Vec<(i32, i32)> = others
+                            .iter()
+                            .filter(|(p, walking)| !walking && *p != end)
+                            .map(|(p, _)| *p)
+                            .collect();
+                        if let Some(p) = self.layout.path_avoiding(here, end, &avoid) {
+                            w.path = VecDeque::from(p);
+                        }
+                    }
+                    break;
+                }
+                w.blocked_for = 0.0;
                 let (dx, dy) = (nx as f32 - w.x, ny as f32 - w.y);
                 let dist = (dx * dx + dy * dy).sqrt();
+                if dist > 0.01 {
+                    w.facing = if dx.abs() > dy.abs() {
+                        if dx > 0.0 { 'e' } else { 'w' }
+                    } else if dy > 0.0 {
+                        's'
+                    } else {
+                        'n'
+                    };
+                }
                 if dist <= budget {
                     w.x = nx as f32;
                     w.y = ny as f32;
@@ -909,6 +1148,11 @@ impl Building {
                 }
             }
             w.walking = !w.path.is_empty();
+            if !w.walking
+                && let Some((_, f)) = stand
+            {
+                w.facing = f;
+            }
             let (tx, ty) = (w.x.round() as i32, w.y.round() as i32);
             if let Some(p) = self.layout.place_at(tx, ty) {
                 w.place = p.id.clone();
@@ -916,15 +1160,17 @@ impl Building {
                     *w.idle_seconds.entry(p.kind).or_default() += dt;
                 }
             }
+            let what = object
+                .as_ref()
+                .map(|o| o.kind.replace('_', " "))
+                .unwrap_or_default();
             w.doing = if w.walking {
                 if signal.has_work {
                     "heads to the office".into()
                 } else {
                     let to = match doing_place(&doing) {
-                        "somewhere" => w
-                            .target
+                        "somewhere" => object
                             .as_ref()
-                            .and_then(|t| self.layout.objects.iter().find(|o| &o.id == t))
                             .and_then(|o| self.layout.place(&o.place))
                             .map(|p| format!("the {}", p.name.to_lowercase()))
                             .unwrap_or_else(|| "somewhere".into()),
@@ -932,6 +1178,8 @@ impl Building {
                     };
                     format!("walks to {to}")
                 }
+            } else if queued {
+                format!("waits for the {what}")
             } else {
                 doing
             };

@@ -22,6 +22,8 @@ use crate::spec::{ModelBinding, Persona};
 
 const CONSOLE: &str = include_str!("../console/index.html");
 
+mod simstep;
+
 pub struct App {
     pub hq: Arc<Hq>,
     pub building: Mutex<Building>,
@@ -51,6 +53,17 @@ pub struct App {
     pub talks: Mutex<crate::talk::Talks>,
     /// Building-hour and building-day bookkeeping for the world's hourly and daily steps.
     world_clock: Mutex<WorldClock>,
+    /// The manager's dials (`dials`): changed only from the console.
+    pub dials: Arc<Mutex<crate::dials::Dials>>,
+    /// The one event log (`log`).
+    pub log: Mutex<crate::log::Log>,
+    /// Everything the clean list added (`sim`). Locked after world, before log and talks.
+    pub sim: Mutex<crate::sim::Sim>,
+    /// The recorded real-world feed (`feed`), and the market as agents see it now.
+    pub feed: Mutex<crate::feed::Store>,
+    market: Mutex<simstep::MarketView>,
+    /// The sim's own hour and day bookkeeping.
+    sim_clock: Mutex<simstep::SimClock>,
 }
 
 /// Two agents the world step picked for a real talk.
@@ -164,7 +177,7 @@ impl App {
                 });
         }
         let n = hq.agents().len();
-        Arc::new(App {
+        let app = Arc::new(App {
             hq,
             building: Mutex::new(building),
             health: Mutex::new(vec![Health::NotChecked; n]),
@@ -184,7 +197,17 @@ impl App {
             world: Mutex::new(crate::world::World::load(&data_dir.join("world.json"))),
             talks: Mutex::new(crate::talk::Talks::load(&data_dir.join("talks.json"))),
             world_clock: Mutex::default(),
-        })
+            dials: Arc::new(Mutex::new(crate::dials::Dials::load(
+                &data_dir.join("dials.json"),
+            ))),
+            log: Mutex::new(crate::log::Log::open(data_dir)),
+            sim: Mutex::new(crate::sim::Sim::load(&data_dir.join("sim.json"))),
+            feed: Mutex::new(crate::feed::Store::open(&data_dir.join("feed"))),
+            market: Mutex::default(),
+            sim_clock: Mutex::default(),
+        });
+        app.after_start();
+        app
     }
 
     /// Life goes on: pay for ended tasks, hunger, rest, training, meals. Runs with the building's
@@ -229,12 +252,24 @@ impl App {
                 ));
                 continue;
             }
+            let pay_scale = self.dials.lock().expect("dials").pay_scale;
+            let job_factor = self
+                .sim
+                .lock()
+                .expect("sim")
+                .daily
+                .jobs
+                .get(&agent)
+                .map(|j| j.pay_factor())
+                .unwrap_or(1.0);
             let factor = if rush {
                 self.rules.market.rush_factor
             } else {
                 1.0
-            };
+            } * pay_scale
+                * job_factor;
             let mine = life.task_ended_at(&agent, &outcome, &self.rules, factor);
+            self.task_ended_sim(&agent, &outcome);
             self.paid.lock().expect("paid").insert(
                 outcome.task.clone(),
                 (agent, mine / (1.0 - self.rules.fund_share).max(0.01)),
@@ -308,8 +343,12 @@ impl App {
                 b.walkers[i].visit = Some((table, now + self.ms_per_hour));
             }
         }
-        for w in b.walkers.iter_mut() {
-            w.speed = life.vitals(&w.agent).speed();
+        {
+            let sim = self.sim.lock().expect("sim");
+            for w in b.walkers.iter_mut() {
+                let groggy = sim.daily.groggy.contains(&w.agent);
+                w.speed = life.vitals(&w.agent).speed() * if groggy { 0.75 } else { 1.0 };
+            }
         }
         drop(b);
         for id in sold {
@@ -426,11 +465,13 @@ impl App {
         let news = std::mem::take(&mut life.news);
         let people = std::mem::take(&mut self.world.lock().expect("world").people);
         for (agent, kind, text) in news {
+            self.log_event(&agent, kind, &text, None);
             if let Some(a) = self.hq.agent(&agent) {
                 a.record.lock().expect("record").note(now, kind, text);
             }
         }
         for (agent, other, kind, text) in people {
+            self.log_event(&agent, kind, &text, None);
             if let Some(a) = self.hq.agent(&agent) {
                 a.record
                     .lock()
@@ -447,6 +488,8 @@ impl App {
         let _ = world.save(&self.data_dir.join("world.json"));
         let talks = self.talks.lock().expect("talks").clone();
         let _ = talks.save(&self.data_dir.join("talks.json"));
+        let sim = self.sim.lock().expect("sim").clone();
+        let _ = sim.save(&self.data_dir.join("sim.json"));
         for a in self.hq.agents() {
             let rec = a.record.lock().expect("record").clone();
             let _ = crate::profile::Records::at(&self.hq.memory_dir()).save(&a.id(), &rec);
@@ -491,6 +534,7 @@ impl App {
                 if let Some(t) = app.world_step() {
                     App::start_talk(&app, t);
                 }
+                app.sim_step();
                 if saved.elapsed() > Duration::from_secs(10) {
                     app.save_life();
                     saved = Instant::now();
@@ -588,6 +632,7 @@ impl App {
             "fund": fund,
             "prices": {"furniture": self.rules.furniture_price, "meal": self.rules.meal_price},
             "world": self.world_summary(&world, now),
+            "manager": self.manager_walker(now),
         })
     }
 
@@ -922,7 +967,10 @@ impl App {
                 respond(req, 200, &serde_json::to_value(ACTIONS).unwrap_or_default())
             }
             (Method::Get, ["api", "agents", id]) => match self.agent_detail(id) {
-                Some(v) => respond(req, 200, &v),
+                Some(mut v) => {
+                    v["sim"] = self.agent_sim(id);
+                    respond(req, 200, &v)
+                }
                 None => error(req, 404, "no such agent"),
             },
             (Method::Get, ["api", "agents", id, "file"]) => {
@@ -1121,6 +1169,139 @@ impl App {
                     &json!({"flows": life.flows, "faucets": faucets, "sinks": sinks,
                         "fund": life.fund, "bets": life.bets, "sports": sports,
                         "shop": self.rules.market.shop}),
+                )
+            }
+            (Method::Get, ["api", "log"]) => {
+                let since = query(&url, "since")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+                let agent = query(&url, "agent");
+                let limit = query(&url, "limit")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(80usize)
+                    .min(500);
+                let log = self.log.lock().expect("log");
+                let feed: Vec<&crate::log::Event> = log.feed(since, agent.as_deref(), limit);
+                let v = json!({"events": feed});
+                drop(log);
+                respond(req, 200, &v)
+            }
+            (Method::Get, ["api", "log", "dashboard"]) => {
+                let now = (self.clock)();
+                let day = query(&url, "day")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(now / (self.ms_per_hour * 24));
+                let v = json!({"day": day, "agents": self.log.lock().expect("log").dashboard(day)});
+                respond(req, 200, &v)
+            }
+            (Method::Get, ["api", "log", "replay"]) => {
+                let from = query(&url, "from")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+                let to = query(&url, "to")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(u64::MAX);
+                let log = self.log.lock().expect("log");
+                let v = json!({"events": log.between(from, to).into_iter().take(2000).collect::<Vec<_>>()});
+                drop(log);
+                respond(req, 200, &v)
+            }
+            (Method::Get, ["api", "clips"]) => {
+                let log = self.log.lock().expect("log");
+                let v = json!({"clips": log.clips.iter().rev().take(60).collect::<Vec<_>>()});
+                drop(log);
+                respond(req, 200, &v)
+            }
+            (Method::Get, ["api", "clips", id]) => match self.log.lock().expect("log").clip(id) {
+                Some(c) => respond(req, 200, &serde_json::to_value(c).unwrap_or_default()),
+                None => error(req, 404, "no such clip"),
+            },
+            (Method::Get, ["api", "sim"]) => respond(req, 200, &self.sim_view()),
+            (Method::Get, ["api", "market"]) => respond(req, 200, &self.market_json()),
+            (Method::Get, ["api", "manager"]) => respond(req, 200, &self.manager_view()),
+            (Method::Get, ["api", "dials"]) => {
+                let d = self.dials.lock().expect("dials").clone();
+                respond(req, 200, &serde_json::to_value(d).unwrap_or_default())
+            }
+            (Method::Post, ["api", "dials"]) => {
+                // The owner's dials: only from the console's Manager view; no agent action
+                // reaches this.
+                let d: crate::dials::Dials = match read_body(&mut req) {
+                    Ok(d) => d,
+                    Err(e) => return error(req, 400, &e),
+                };
+                let bad = d.check();
+                if !bad.is_empty() {
+                    return error(req, 422, &bad.join("; "));
+                }
+                if let Err(e) = d.save(&self.data_dir.join("dials.json")) {
+                    return error(req, 500, &format!("could not save the dials: {e}"));
+                }
+                *self.dials.lock().expect("dials") = d;
+                respond(req, 200, &json!({"ok": true}))
+            }
+            (Method::Post, ["api", "agents", id, "speedtest"]) => {
+                if self.hq.agent(id).is_none() {
+                    return error(req, 404, "no such agent");
+                }
+                self.speed_test(id);
+                respond(
+                    req,
+                    200,
+                    &json!({"ok": true, "note": "the result shows in its record and on the Manager view"}),
+                )
+            }
+            (Method::Post, ["api", "social", agent, platform]) => {
+                // The owner's per-account switch and handle (accounts are his step).
+                #[derive(Deserialize)]
+                struct Acct {
+                    on: bool,
+                    #[serde(default)]
+                    handle: String,
+                }
+                let a: Acct = match read_body(&mut req) {
+                    Ok(a) => a,
+                    Err(e) => return error(req, 400, &e),
+                };
+                let mut sim = self.sim.lock().expect("sim");
+                match sim
+                    .social
+                    .accounts
+                    .iter_mut()
+                    .find(|x| x.agent == *agent && x.platform == *platform)
+                {
+                    Some(x) => {
+                        x.on = a.on;
+                        x.handle = a.handle.trim().to_owned();
+                        drop(sim);
+                        respond(req, 200, &json!({"ok": true}))
+                    }
+                    None => {
+                        drop(sim);
+                        error(req, 404, "no such account")
+                    }
+                }
+            }
+            (Method::Get, ["api", "looks"]) => respond(req, 200, &Value::Object(self.looks())),
+            (Method::Post, ["api", "looks", who]) => {
+                let v: Value = match read_body(&mut req) {
+                    Ok(v) => v,
+                    Err(e) => return error(req, 400, &e),
+                };
+                match self.set_look(who, v) {
+                    Ok(()) => respond(req, 200, &json!({"ok": true})),
+                    Err(e) => error(req, 422, &e),
+                }
+            }
+            (Method::Get, ["api", "system"]) => {
+                let cpus = std::thread::available_parallelism()
+                    .map(|n| n.get())
+                    .unwrap_or(4);
+                respond(
+                    req,
+                    200,
+                    &json!({"cpus": cpus, "agents": self.hq.agents().len(),
+                    "hint": "the console caps its frame rate and detail to leave room for Geeg and the phone servers"}),
                 )
             }
             (Method::Get, ["api", "talks"]) => {
@@ -1479,6 +1660,11 @@ impl App {
                     continue;
                 }
                 for a in &ids {
+                    // Agents that choose for themselves bet from their money menu (rule 1);
+                    // the seeded pick is only for agents on the scripted routine.
+                    if self.thinks(a) {
+                        continue;
+                    }
                     if let Some(stake) = life.bet_stake(a, &self.rules) {
                         let pick = (crate::world::seed(&format!("{a}/{}", e.id)) as usize)
                             % e.options.len().max(1);
@@ -1544,11 +1730,13 @@ impl App {
         drop(b);
         drop(life);
         for (agent, kind, text) in news {
+            self.log_event(&agent, kind, &text, None);
             if let Some(a) = self.hq.agent(&agent) {
                 a.record.lock().expect("record").note(now, kind, text);
             }
         }
         for (agent, other, kind, text) in people {
+            self.log_event(&agent, kind, &text, None);
             if let Some(a) = self.hq.agent(&agent) {
                 a.record
                     .lock()

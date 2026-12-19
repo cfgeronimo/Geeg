@@ -86,6 +86,14 @@ pub fn demo_script(agent: &str, binding: &ModelBinding) -> Scripted {
             "[Say one short line]Busy, but good. Thanks for the help earlier.",
             "[Say one short line]Any time. Glad we work well together.",
             "[Say one short line]Same here. Let's grab lunch later.",
+            "[the number, a colon]2: sounds good to me",
+            "[the number, a colon]3: I could use a change",
+            "[the number, a colon]1: keep it simple today",
+            "[the number, a colon]4: why not",
+            "[journal entry]Busy but good day. I want to read more tomorrow.",
+            "[lobby board]Coffee machine is working again, thanks to whoever fixed it.",
+            "[caption]A quiet win in the break room.",
+            "[Count from one]one two three four five six seven eight nine ten eleven twelve",
         ]);
     for n in 0..200 {
         s = s
@@ -153,6 +161,43 @@ pub fn check(binding: &ModelBinding) -> Health {
         }
         _ => Health::NotChecked,
     }
+}
+
+/// Whether the phone's model server is busy with someone else's request right now, from
+/// llama-server's own `GET /slots` (zero tokens). GHQ asks only when it is not calling that phone
+/// itself, so a busy slot is Geeg's. `None` when the server does not say (no `/slots`, another
+/// kind of server, or no answer): then GHQ goes ahead.
+pub fn phone_busy(binding: &ModelBinding) -> Option<bool> {
+    if binding.adapter != AdapterKind::OpenaiCompatible {
+        return None;
+    }
+    let token = crate::model::token_from_env(binding).ok().flatten();
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(2))
+        .build();
+    let mut req = agent.get(&format!("{}/slots", base_of(binding)));
+    if let Some(t) = &token {
+        req = req.set("Authorization", &format!("Bearer {t}"));
+    }
+    let v: Value = req.call().ok()?.into_json().ok()?;
+    slots_busy(&v)
+}
+
+/// Reads a `/slots` answer: newer servers say `is_processing`, older ones `state` (1 = busy).
+pub fn slots_busy(v: &Value) -> Option<bool> {
+    let slots = v.as_array()?;
+    let mut known = false;
+    let mut busy = false;
+    for s in slots {
+        if let Some(b) = s.get("is_processing").and_then(Value::as_bool) {
+            known = true;
+            busy |= b;
+        } else if let Some(n) = s.get("state").and_then(Value::as_i64) {
+            known = true;
+            busy |= n != 0;
+        }
+    }
+    known.then_some(busy)
 }
 
 fn base_of(binding: &ModelBinding) -> String {

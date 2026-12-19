@@ -271,6 +271,15 @@ pub enum Thought {
         /// The line and the label of the model that said it.
         reply: Sender<Result<(String, String), String>>,
     },
+    /// A menu choice (`options` not empty: the answer is a number and why) or a short free
+    /// answer such as a journal line or a post's words. The answer comes back as a `Reply`.
+    Ask {
+        tag: String,
+        kind: String,
+        prompt: String,
+        options: Vec<String>,
+        max_tokens: u32,
+    },
 }
 
 /// Whether the agent's model answers a real question (`Command::Probe`), apart from whether
@@ -363,6 +372,35 @@ struct Shared {
     tasks: Mutex<(BTreeMap<String, TaskRecord>, VecDeque<String>)>,
     keep_tasks: usize,
     clock: Clock,
+    /// Geeg first (rule 2): asked before any call on a phone; `Some(why)` means the phone is not
+    /// GHQ's right now, so a small call is skipped and a task waits.
+    gate: Mutex<Option<Gate>>,
+    /// Answers to `Thought::Ask`, not yet taken by the app.
+    replies: Mutex<Vec<Reply>>,
+}
+
+/// Decides whether GHQ may use an agent's phone now (`Hq::set_gate`).
+pub type Gate = Arc<dyn Fn(&AgentSpec) -> Option<String> + Send + Sync>;
+
+/// The answer to one `Thought::Ask`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Reply {
+    pub agent: String,
+    /// What the app asked it for, so it knows what to do with the answer.
+    pub tag: String,
+    pub kind: String,
+    /// For a menu: the option picked (`None` when the answer named nothing on it).
+    pub pick: Option<usize>,
+    /// The reason given, or the whole text for a free answer.
+    pub text: String,
+    pub model: String,
+    /// Why there is no answer: the failure's own words, or why the call was skipped.
+    pub error: Option<String>,
+    /// Skipped without a call (Geeg was using the phone, or the owner paused GHQ).
+    pub skipped: bool,
+    /// How long the call took and the tokens it wrote (for the speed test).
+    pub ms: u64,
+    pub tokens_out: u64,
 }
 
 impl Shared {
@@ -427,6 +465,8 @@ impl Hq {
             tasks: Mutex::new((BTreeMap::new(), VecDeque::new())),
             keep_tasks: config.keep_tasks.max(1),
             clock: clock.clone(),
+            gate: Mutex::new(None),
+            replies: Mutex::new(Vec::new()),
         });
         let approvals = Approvals::new(clock.clone(), config.approval_timeout);
         let power = Arc::new(PowerGate::new(config.power.clone(), clock.clone()));
@@ -679,6 +719,16 @@ impl Hq {
             .is_ok()
     }
 
+    /// Sets the Geeg-first check, asked before every call on a phone.
+    pub fn set_gate(&self, gate: Gate) {
+        *self.shared.gate.lock().expect("gate") = Some(gate);
+    }
+
+    /// Answers to `Thought::Ask` since the last call.
+    pub fn take_replies(&self) -> Vec<Reply> {
+        std::mem::take(&mut *self.shared.replies.lock().expect("replies"))
+    }
+
     /// Free-time choices made since the last call.
     pub fn take_choices(&self) -> Vec<(String, Vec<String>)> {
         std::mem::take(&mut *self.choices.lock().expect("choices"))
@@ -772,6 +822,12 @@ fn worker_slot(office: &Office) -> Option<u8> {
     }
 }
 
+/// Asks the Geeg-first check about this office's phone.
+fn gated(shared: &Shared, office: &Office) -> Option<String> {
+    let gate = shared.gate.lock().expect("gate").clone()?;
+    gate(office.spec())
+}
+
 /// Adds one small call to the model's counts on the character page.
 fn count_call(rec: &mut Record, label: &str, report: Option<crate::office::CallReport>) {
     let Some(r) = report else {
@@ -836,6 +892,9 @@ fn spawn_office(
                 }
                 Command::Probe => {
                     handle.probing.store(0, Ordering::SeqCst);
+                    if gated(&shared, &office).is_some() {
+                        continue;
+                    }
                     let slot = worker_slot(&office);
                     if let Some(slot) = slot {
                         power.acquire(slot);
@@ -863,6 +922,39 @@ fn spawn_office(
                     let _ = records.save(&office.spec().id, &rec);
                 }
                 Command::Think(thought, identity) => {
+                    if let Some(why) = gated(&shared, &office) {
+                        let id = office.spec().id.clone();
+                        match thought {
+                            Thought::Say { reply, .. } => {
+                                let _ = reply.send(Err(format!("skipped: {why}")));
+                            }
+                            Thought::Ask { tag, kind, .. } => {
+                                shared.replies.lock().expect("replies").push(Reply {
+                                    agent: id,
+                                    tag,
+                                    kind,
+                                    pick: None,
+                                    text: String::new(),
+                                    model: office.model_label(),
+                                    error: Some(why),
+                                    skipped: true,
+                                    ms: 0,
+                                    tokens_out: 0,
+                                });
+                            }
+                            Thought::Plan { .. } | Thought::Reflect { .. } => {
+                                let now = (shared.clock)();
+                                let mut rec = handle.record.lock().expect("record");
+                                rec.note(
+                                    now,
+                                    "yield",
+                                    format!("left the phone to Geeg and kept its routine: {why}"),
+                                );
+                                let _ = records.save(&id, &rec);
+                            }
+                        }
+                        continue;
+                    }
                     office.set_identity(identity);
                     let slot = worker_slot(&office);
                     if let Some(slot) = slot {
@@ -962,6 +1054,66 @@ fn spawn_office(
                             drop(rec);
                             let _ = reply.send(result.map(|l| (l, label)));
                         }
+                        Thought::Ask {
+                            tag,
+                            kind,
+                            prompt,
+                            options,
+                            max_tokens,
+                        } => {
+                            let started = std::time::Instant::now();
+                            let result = office.ask(&prompt, max_tokens, &kind);
+                            let ms = started.elapsed().as_millis() as u64;
+                            if let Some(slot) = slot {
+                                power.release(slot);
+                            }
+                            let mut rec = handle.record.lock().expect("record");
+                            let report = office.take_call_report();
+                            let tokens_out = report.as_ref().map(|r| r.tokens_out).unwrap_or(0);
+                            count_call(&mut rec, &label, report);
+                            let reply = match result {
+                                Ok(text) => {
+                                    let (pick, text) = if options.is_empty() {
+                                        (None, text)
+                                    } else {
+                                        match crate::choice::parse(&text, &options) {
+                                            Some((i, why)) => (Some(i), why),
+                                            None => (None, crate::screen::preview(&text, 120)),
+                                        }
+                                    };
+                                    Reply {
+                                        agent: id.clone(),
+                                        tag,
+                                        kind,
+                                        pick,
+                                        text,
+                                        model: label.clone(),
+                                        error: None,
+                                        skipped: false,
+                                        ms,
+                                        tokens_out,
+                                    }
+                                }
+                                Err(e) => {
+                                    missed(&mut rec, &handle, now, &format!("answer ({kind})"), &e);
+                                    Reply {
+                                        agent: id.clone(),
+                                        tag,
+                                        kind,
+                                        pick: None,
+                                        text: String::new(),
+                                        model: label.clone(),
+                                        error: Some(e),
+                                        skipped: false,
+                                        ms,
+                                        tokens_out,
+                                    }
+                                }
+                            };
+                            drop(rec);
+                            let _ = records.save(&id, &handle.record.lock().expect("record"));
+                            shared.replies.lock().expect("replies").push(reply);
+                        }
                     }
                 }
                 Command::Task(packet) => {
@@ -972,6 +1124,23 @@ fn spawn_office(
                         Placement::Laptop => None,
                     };
                     if let Some(slot) = slot {
+                        // Geeg first: the task waits while the phone is Geeg's (at most 30
+                        // minutes, then it goes).
+                        let mut waited = 0;
+                        while let Some(why) = gated(&shared, &office) {
+                            if waited == 0 {
+                                office.note(
+                                    EventKind::Waiting,
+                                    "wait while Geeg uses this phone",
+                                    &why,
+                                );
+                            }
+                            if waited >= 360 {
+                                break;
+                            }
+                            waited += 1;
+                            std::thread::sleep(Duration::from_secs(5));
+                        }
                         office.note(
                             EventKind::Waiting,
                             "wait for this phone's turn under the power rule",

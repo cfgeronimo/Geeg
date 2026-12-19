@@ -86,6 +86,8 @@ pub struct LifeRules {
     pub world: crate::world::WorldRules,
     /// Short real talks between agents (`talk`).
     pub talk: crate::talk::TalkRules,
+    /// The real-world feed's recorder (`feed`).
+    pub feed: crate::feed::FeedRules,
 }
 
 impl Default for LifeRules {
@@ -139,6 +141,7 @@ impl Default for LifeRules {
             market: crate::market::MarketRules::default(),
             world: crate::world::WorldRules::default(),
             talk: crate::talk::TalkRules::default(),
+            feed: crate::feed::FeedRules::default(),
         }
     }
 }

@@ -7,11 +7,18 @@
 //! all app-side; `server` and `console/` are what the owner sees.
 
 pub mod actions;
+pub mod bank;
 pub mod building;
 pub mod catalog;
+pub mod choice;
+pub mod daily;
+pub mod dials;
 pub mod economy;
+pub mod feed;
+pub mod games;
 pub mod hq;
 pub mod life;
+pub mod log;
 pub mod market;
 pub mod memory;
 pub mod model;
@@ -22,6 +29,8 @@ pub mod profile;
 pub mod sandbox;
 pub mod screen;
 pub mod server;
+pub mod sim;
+pub mod social;
 pub mod spec;
 pub mod talk;
 pub mod tools;
