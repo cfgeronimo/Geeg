@@ -230,6 +230,11 @@ impl Life {
         self.agents.entry(agent.to_owned()).or_default()
     }
 
+    /// One agent's vitals, if it has any yet.
+    pub fn vitals_of(&self, agent: &str) -> Option<&Vitals> {
+        self.agents.get(agent)
+    }
+
     /// A task ended: pay for effective work, and count the effort.
     pub fn task_ended(&mut self, agent: &str, outcome: &Outcome, rules: &LifeRules) -> f64 {
         let pay = rules.pay(outcome);

@@ -183,3 +183,62 @@ fn records_last_across_restarts() {
     assert_eq!(records.load("forge"), r);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn the_owner_moves_adds_and_takes_out_furniture_but_never_a_station() {
+    let mut layout = Layout::new(&agents());
+    let station = layout
+        .objects
+        .iter()
+        .find(|o| o.place == "office-forge" && matches!(o.uses, Use::Station { .. }))
+        .unwrap()
+        .id
+        .clone();
+    let decor = layout
+        .objects
+        .iter()
+        .find(|o| o.place == "room-forge" && matches!(o.uses, Use::Routine { .. }))
+        .unwrap()
+        .id
+        .clone();
+    let (x, y) = {
+        let p = layout.place("room-forge").unwrap();
+        (p.y0..=p.y1)
+            .flat_map(|y| (p.x0..=p.x1).map(move |x| (x, y)))
+            .find(|&(x, y)| layout.free_spot("room-forge", x, y, None).is_ok())
+            .expect("a free tile")
+    };
+    let mut o = Overrides {
+        removed: vec![station.clone(), decor.clone()],
+        ..Overrides::default()
+    };
+    o.added.push(Added {
+        id: "plant-1".into(),
+        kind: "plant".into(),
+        place: "room-forge".into(),
+        x,
+        y,
+    });
+    o.added.push(Added {
+        id: "rocket-1".into(),
+        kind: "rocket".into(),
+        place: "room-forge".into(),
+        x,
+        y,
+    });
+    let skipped = layout.apply(&o);
+    assert!(
+        layout.objects.iter().any(|o| o.id == station),
+        "stations stay"
+    );
+    assert!(
+        !layout.objects.iter().any(|o| o.id == decor),
+        "decor can go"
+    );
+    assert!(layout.objects.iter().any(|o| o.id == "plant-1"));
+    assert_eq!(
+        skipped,
+        vec!["rocket-1"],
+        "an unknown kind is skipped, not guessed"
+    );
+}

@@ -603,3 +603,37 @@ fn plugging_a_new_model_is_recorded() {
     assert_eq!(outcome.status, Status::Succeeded);
     assert_eq!(outcome.model, "stand-in");
 }
+
+// ---- the agent's own free-time choice ----
+
+#[test]
+fn an_agent_picks_its_own_free_time_in_one_small_call() {
+    let model = Scripted::new(4096, ToolCallStyle::Text)
+        .say("Library first, then the gym. Maybe break room.");
+    let mut office = build(room_spec("study"), Box::new(model), "free-time");
+    let picks = office.choose_free_time(ghq::hq::FREE_TIME_MENU).unwrap();
+    assert_eq!(
+        picks,
+        vec!["library", "gym", "break_room"],
+        "in the order the agent named them"
+    );
+    let model = Scripted::new(4096, ToolCallStyle::Text).say("I would rather sleep.");
+    let mut office = build(room_spec("study"), Box::new(model), "free-time-none");
+    assert!(
+        office
+            .choose_free_time(ghq::hq::FREE_TIME_MENU)
+            .unwrap()
+            .is_empty(),
+        "nothing named, routine stays"
+    );
+    let menu = ghq::hq::FREE_TIME_MENU;
+    assert_eq!(
+        parse_places("my room, then the break-room, then my room", menu),
+        vec!["room", "break_room"]
+    );
+    assert_eq!(
+        parse_places("gymnastics", menu),
+        Vec::<String>::new(),
+        "whole words only"
+    );
+}

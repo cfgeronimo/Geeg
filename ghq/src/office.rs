@@ -315,13 +315,7 @@ impl Office {
                 .tokens(estimate_tokens(sending)),
         );
         let reply = self.model.complete(&request).map_err(|e| e.to_string())?;
-        let lower = reply.text.to_ascii_lowercase().replace([' ', '-'], "_");
-        let mut picks: Vec<(usize, String)> = menu
-            .iter()
-            .filter_map(|m| lower.find(m).map(|at| (at, (*m).to_owned())))
-            .collect();
-        picks.sort();
-        let picks: Vec<String> = picks.into_iter().map(|(_, m)| m).take(4).collect();
+        let picks = parse_places(&reply.text, menu);
         {
             let mut board = self.board.lock().expect("board");
             board.status.tokens_in += reply.usage.input_tokens;
@@ -972,4 +966,34 @@ fn cut(text: &str, max: usize) -> (String, usize) {
     }
     let left = text.len() - end;
     (format!("{}\n[{left} more bytes cut]", &text[..end]), left)
+}
+
+/// Reads the places a reply names, in the order named, whole words only: "break room" is the
+/// break room and not also the agent's room. The longest match wins at each word; repeats and
+/// anything off the menu are dropped; at most four.
+pub fn parse_places(reply: &str, menu: &[&str]) -> Vec<String> {
+    let lower = reply.to_ascii_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut picks: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < words.len() && picks.len() < 4 {
+        let hit = menu
+            .iter()
+            .map(|m| (m, m.split('_').count()))
+            .filter(|(m, n)| i + n <= words.len() && words[i..i + n].join("_") == **m)
+            .max_by_key(|(_, n)| *n);
+        match hit {
+            Some((m, n)) => {
+                if !picks.iter().any(|p| p == *m) {
+                    picks.push((*m).to_owned());
+                }
+                i += n;
+            }
+            None => i += 1,
+        }
+    }
+    picks
 }
