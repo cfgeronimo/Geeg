@@ -252,9 +252,16 @@ fn the_fan_out_case_file_is_the_scenario_as_written_here() {
     let stored = fs::read_to_string(&path)
         .unwrap_or_default()
         .replace("\r\n", "\n");
+    // Line by line, as JSON: the order of keys inside a line depends on a feature of serde_json
+    // that any crate of the workspace may switch on, and means nothing to the simulation host.
+    let parse = |text: &str| -> Vec<Value> {
+        text.lines()
+            .map(|line| serde_json::from_str(line).expect("each line of the case is JSON"))
+            .collect()
+    };
     assert_eq!(
-        stored,
-        fan_out(),
+        parse(&stored),
+        parse(&fan_out()),
         "the case file differs from the scenario: run the test once with GEEG_WRITE_CASES=1"
     );
 }
