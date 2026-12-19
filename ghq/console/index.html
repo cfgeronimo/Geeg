@@ -435,7 +435,7 @@ function drawMini(g, W, H, labels) {
 }
 
 // ---------- panels ----------
-function healthDot(h) { return { ok: "var(--ok)", unreachable: "var(--bad)", no_key: "var(--warn)" }[h] || "#555"; }
+function healthDot(h) { return { ok: "var(--ok)", unreachable: "var(--bad)", no_key: "var(--warn)", bad_key: "var(--bad)" }[h] || "#555"; }
 function renderRoster() {
   $("roster").innerHTML = state.agents.map((a) => `
     <div class="who ${selected?.type === "agent" && selected.id === a.id ? "sel" : ""}" data-agent="${esc(a.id)}" tabindex="0" role="button" aria-label="${esc(a.name)}">

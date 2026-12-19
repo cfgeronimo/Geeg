@@ -135,9 +135,22 @@ pub struct ModelBinding {
     /// one. The token itself is never written in a manifest or on the screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_env: Option<String>,
+    /// Or: a JSON file on this machine that holds the token, and where in it (a JSON pointer such
+    /// as `/swarm_token`). GHQ reads it when it calls; the token is never copied into GHQ's own
+    /// files, screen or logs. Used when `auth_env` is unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_file: Option<AuthFile>,
     /// Seconds to wait for one reply before the call counts as failed.
     #[serde(default = "default_timeout")]
     pub timeout_seconds: u32,
+}
+
+/// Where a token is kept in a JSON file (see `ModelBinding::auth_file`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthFile {
+    pub path: String,
+    /// A JSON pointer, `/key` or `/outer/inner`.
+    pub pointer: String,
 }
 
 fn default_timeout() -> u32 {

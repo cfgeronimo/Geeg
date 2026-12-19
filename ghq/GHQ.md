@@ -192,8 +192,17 @@ a month of its income instead of piling up.
 
 ## 13. The wires and phone health
 
-Every 30 s GHQ checks each phone's model server (`/health`, then `/v1/models`): a few bytes, no
-tokens. Cloud models are not called; GHQ only checks that the key's variable is set.
+Every 30 s GHQ checks each phone's model server with `GET /v1/models`, sending the same key a
+real call sends: a few bytes, no tokens. A server that refuses the key shows as `bad_key` (red),
+so a phone that is up but refuses every call cannot look healthy (llama-server's `/health` asks
+for no key, which is why it is no longer used alone). `ghq check --call` also makes one real,
+tiny call per phone, one phone at a time (8 tokens at most), and prints the reply and its time.
+
+**Keys (pick):** a phone's key is read when GHQ calls, from an environment variable
+(`model.auth_env`) or from a JSON file already on the laptop (`model.auth_file`: `path` and a
+JSON `pointer`, such as the swarm's own token file). GHQ never copies a key into its settings,
+data, screen or logs. Cloud models are not called by the check; it only sees that the key is
+there.
 
 ## 14. Console and API
 
@@ -292,7 +301,7 @@ Licenses were checked on the projects' own repository files.
 
 ## 18. What is real and what is a stand-in
 
-- **Tested:** 73 automated tests (office, tools, sandbox, routing, power rule, approvals,
+- **Tested:** 74 automated tests (office, tools, sandbox, routing, power rule, approvals,
   hand-offs, model swap, building, walking, routines, layout changes, pay, fund, meals, hunger
   with no safety net, gym and library, memory, plans, reflections, places, the economy
   simulation, action coverage, hiring, the shop and resale, tickets, play-coin bets, presents,

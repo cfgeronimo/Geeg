@@ -102,38 +102,96 @@ pub fn demo_script(agent: &str, binding: &ModelBinding) -> Scripted {
 pub enum Health {
     Ok,
     Unreachable,
-    /// A key is needed and its variable is not set.
+    /// A key is needed and its variable (or file) does not have it.
     NoKey,
+    /// The server is up but refused the key (or that no key was sent).
+    BadKey,
     /// Not checked: a cloud model or a stand-in. Checking would cost a call.
     NotChecked,
 }
 
-/// One small check. For local servers, `GET /health` (llama-server) and then `/v1/models`. Cloud
-/// models are not called: only whether the key's variable is set.
+/// One small check, zero tokens. For local servers, `GET /v1/models` with the same key a real
+/// call sends: llama-server answers 401 to a missing or wrong key there (its `/health` does not
+/// ask for one, so `/health` alone would show a server that refuses every call as healthy).
+/// Cloud models are not called: only whether the key is there.
 pub fn check(binding: &ModelBinding) -> Health {
-    if let Some(var) = &binding.auth_env
-        && std::env::var(var)
-            .map(|v| v.trim().is_empty())
-            .unwrap_or(true)
-    {
-        return Health::NoKey;
-    }
+    let token = match crate::model::token_from_env(binding) {
+        Ok(t) => t,
+        Err(_) => return Health::NoKey,
+    };
     match binding.adapter {
         AdapterKind::OpenaiCompatible => {
             let agent = ureq::AgentBuilder::new()
                 .timeout(Duration::from_secs(3))
                 .build();
-            let base = binding
-                .endpoint
-                .trim_end_matches('/')
-                .trim_end_matches("/v1");
-            for path in ["/health", "/v1/models"] {
-                if agent.get(&format!("{base}{path}")).call().is_ok() {
-                    return Health::Ok;
-                }
+            let mut req = agent.get(&format!("{}/v1/models", base_of(binding)));
+            if let Some(t) = &token {
+                req = req.set("Authorization", &format!("Bearer {t}"));
             }
-            Health::Unreachable
+            match req.call() {
+                Ok(_) => Health::Ok,
+                Err(ureq::Error::Status(401 | 403, _)) => Health::BadKey,
+                // Some servers have no /v1/models: fall back to /health.
+                Err(ureq::Error::Status(..)) => {
+                    if agent
+                        .get(&format!("{}/health", base_of(binding)))
+                        .call()
+                        .is_ok()
+                    {
+                        Health::Ok
+                    } else {
+                        Health::Unreachable
+                    }
+                }
+                Err(_) => Health::Unreachable,
+            }
         }
         _ => Health::NotChecked,
+    }
+}
+
+fn base_of(binding: &ModelBinding) -> String {
+    binding
+        .endpoint
+        .trim_end_matches('/')
+        .trim_end_matches("/v1")
+        .to_owned()
+}
+
+/// One real, tiny model call (`ghq check --call`): asks for the word OK in at most 8 tokens.
+/// Returns the reply's first words and the time it took, or why it failed (never the key).
+pub fn probe(binding: &ModelBinding) -> Result<(String, u128), String> {
+    let token = crate::model::token_from_env(binding).map_err(|e| e.to_string())?;
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(u64::from(
+            binding.timeout_seconds.max(5),
+        )))
+        .build();
+    let mut req = agent.post(&format!("{}/v1/chat/completions", base_of(binding)));
+    if let Some(t) = &token {
+        req = req.set("Authorization", &format!("Bearer {t}"));
+    }
+    let started = std::time::Instant::now();
+    let body = serde_json::json!({
+        "model": binding.model,
+        "messages": [{"role": "user", "content": "Reply with the single word OK."}],
+        "max_tokens": 8,
+        "temperature": 0,
+    });
+    match req.send_json(body) {
+        Ok(r) => {
+            let v: serde_json::Value = r.into_json().map_err(|e| e.to_string())?;
+            let text = v
+                .pointer("/choices/0/message/content")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(40)
+                .collect::<String>();
+            Ok((text, started.elapsed().as_millis()))
+        }
+        Err(ureq::Error::Status(code, _)) => Err(format!("the server answered {code}")),
+        Err(e) => Err(format!("no answer: {e}")),
     }
 }

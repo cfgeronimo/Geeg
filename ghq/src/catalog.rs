@@ -421,6 +421,7 @@ pub fn default_rooms() -> Vec<AgentSpec> {
                     tool_calls: ToolCallStyle::Text,
                     thinking: false,
                     auth_env: None,
+                    auth_file: None,
                     timeout_seconds: 240,
                 },
                 tools: standard_tools(shell),
@@ -481,6 +482,7 @@ pub fn workshop() -> AgentSpec {
             tool_calls: ToolCallStyle::Native,
             thinking: false,
             auth_env: Some("GHQ_ANTHROPIC_KEY".into()),
+            auth_file: None,
             timeout_seconds: 180,
         },
         tools: standard_tools(true),
@@ -545,6 +547,7 @@ pub fn workshop_local() -> AgentSpec {
         tool_calls: ToolCallStyle::Text,
         thinking: false,
         auth_env: None,
+        auth_file: None,
         timeout_seconds: 240,
     };
     room.limits.max_total_tokens = 120_000;

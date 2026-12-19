@@ -90,13 +90,24 @@ fn main() {
             for p in &problems {
                 println!("problem: {p}");
             }
+            // `--call`: one real, tiny call per local model, one at a time (power rule: never
+            // more than one phone busy from this).
+            let call = args.iter().any(|a| a == "--call");
             for a in &agents {
                 let health = match a.model.adapter {
                     AdapterKind::Scripted => net::Health::NotChecked,
                     _ => net::check(&a.model),
                 };
+                let probe = if call && a.model.adapter == AdapterKind::OpenaiCompatible {
+                    match net::probe(&a.model) {
+                        Ok((text, ms)) => format!("  call ok in {ms} ms: {text:?}"),
+                        Err(e) => format!("  call failed: {e}"),
+                    }
+                } else {
+                    String::new()
+                };
                 println!(
-                    "{:<12} {:<8} {:<30} {:?}",
+                    "{:<12} {:<8} {:<30} {:?}{probe}",
                     a.id,
                     a.placement.label(),
                     a.model.model,

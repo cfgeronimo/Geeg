@@ -215,16 +215,31 @@ pub trait Transport: Send {
     ) -> Result<Value, ModelError>;
 }
 
-/// Reads the token named by a binding's `auth_env`, if it names one.
+/// Reads the token a binding names: from its `auth_env` variable, else from its `auth_file`.
+/// The error says where the token was looked for, never the token.
 pub fn token_from_env(binding: &ModelBinding) -> Result<Option<String>, ModelError> {
-    match &binding.auth_env {
-        None => Ok(None),
-        Some(name) => match std::env::var(name) {
+    if let Some(name) = &binding.auth_env {
+        return match std::env::var(name) {
             Ok(v) if !v.trim().is_empty() => Ok(Some(v.trim().to_owned())),
             _ => Err(ModelError::Refused(format!(
                 "the environment variable {name} that should hold this model's key is not set"
             ))),
-        },
+        };
+    }
+    let Some(f) = &binding.auth_file else {
+        return Ok(None);
+    };
+    let missing = || {
+        ModelError::Refused(format!(
+            "no token at {} in {} (the file this model's key should be read from)",
+            f.pointer, f.path
+        ))
+    };
+    let text = std::fs::read_to_string(&f.path).map_err(|_| missing())?;
+    let value: Value = serde_json::from_str(&text).map_err(|_| missing())?;
+    match value.pointer(&f.pointer).and_then(Value::as_str) {
+        Some(t) if !t.trim().is_empty() => Ok(Some(t.trim().to_owned())),
+        _ => Err(missing()),
     }
 }
 
