@@ -248,6 +248,26 @@ report.
 How much of the Windows UI check can be scripted is decided at Gate 7. Tauri's WebDriver tool was
 not checked for this version, so the plan does not rely on it.
 
+As built at Gate 7 (ADR 0018):
+
+- Restart: `laptop/crates/core/tests/hardening.rs` runs its own test binary as the app, which
+  builds a task in each of the ten states, two agent runs (one finished with an artifact and a
+  grant, one waiting for the owner), memory entries and two paired phones, and is killed. The
+  reopened app shows the same tasks, approvals, devices, artifacts, runs, grants and memory; its
+  log replays to the same state; the waiting run goes on when approved.
+- Backup, export and import: the same file, and `laptop/crates/storage/tests/exchange.rs` (a whole
+  encrypted snapshot; every row out and back; nothing stored from a bad row; the list of exported
+  tables), and the app's commands in `laptop/src-tauri/tests/data.rs`.
+- Windows UI: `scripts/e2e/uicheck.mjs`, over WebView2's debugging port. Each screen is reached by
+  keyboard and captured at a device scale of 1 (1280 x 800) and 1.5 (1280 x 680, a 1920 x 1080
+  screen at 150 percent); a Tab pass checks every stop shows the focus; every element's computed
+  style is checked against the look rules; empty, loading and error states are captured. Windows'
+  own scaling setting is not changed, so the title bar and the system dialogs are not covered.
+- Memory: `scripts/e2e/agents.mjs` measures the app idle and with an agent run waiting for the
+  owner.
+- Regression: the frozen set as a `deterministic` run through `geeg-eval`, against the Gate 6
+  baseline.
+
 ## 6. Standing tests
 
 These run at every gate from the one that introduces them.

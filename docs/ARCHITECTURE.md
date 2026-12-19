@@ -140,6 +140,20 @@ Backup copies the encrypted database and the artifact folder; it can be restored
 same Windows account. Export writes a separate readable bundle without secrets, and import reads
 it back (ADR 0007).
 
+As built at Gate 7 (ADR 0018):
+
+- A backup is a folder `geeg-harness-backup-<UTC time>` in the folder the owner picks: the
+  database copied whole while the engine holds its only writing connection, the wrapped database
+  key, the certificate and its wrapped key, the providers' wrapped keys, the artifacts, and a
+  manifest (`backup.json`) of every file's size and SHA-256, written last.
+- An export is a folder `geeg-harness-export-<UTC time>`: `export.jsonl`, a header line with the
+  counts of each table's rows and the artifacts' names, then one line for each row, redacted once
+  more; and the artifacts. The delivery tables and the search index are left out.
+- A restore or an import is checked, staged in `staged.json`, and carried out when the app starts
+  again, before the database opens. What it replaces is moved to `replaced-<UTC time>` in the
+  data folder, never deleted. An import makes a new database with a new key; the certificate and
+  the providers' keys stay.
+
 ## 6. A task's life
 
 ```
