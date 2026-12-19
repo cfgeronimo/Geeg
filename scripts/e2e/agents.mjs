@@ -24,6 +24,12 @@ const say = (text) => console.log(`[e2e ${new Date().toTimeString().slice(0, 8)}
 const report = { steps: [], dataDir, started: new Date().toISOString() };
 const goal = "fake:write a note for the owner";
 
+function memoryMb(pid) {
+  // The app and every WebView2 process it started.
+  const script = `$all = Get-CimInstance Win32_Process; $ids = @(${pid}); do { $more = @($all | Where-Object { $ids -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId } | ForEach-Object { $_.ProcessId }); $ids += $more } while ($more.Count -gt 0); $rows = $all | Where-Object { $ids -contains $_.ProcessId }; [math]::Round((($rows | Measure-Object WorkingSetSize -Sum).Sum / 1MB), 1)`;
+  return Number(execFileSync("powershell.exe", ["-NoProfile", "-Command", script], { encoding: "utf8" }).trim());
+}
+
 const cardOf = `(() => {
   const card = [...document.querySelectorAll('[data-card]')].find((c) => c.textContent.includes(${JSON.stringify(goal)}));
   return card ? card.closest('[data-column]').getAttribute('aria-label') + '|' + card.getAttribute('aria-label') : null;
@@ -38,6 +44,7 @@ let failed = null;
 try {
   const page = await connect(port, outDir);
   await page.waitFor("the board", `document.querySelectorAll('[data-column]').length === 10`, 30);
+  report.memory_idle_mb = memoryMb(app.pid);
 
   // 1. An agent task, from the palette: the kind is chosen with the arrow keys.
   await page.key("k", { ctrl: true, code: "KeyK", vk: 75 });
@@ -56,6 +63,7 @@ try {
   await page.waitFor("the dialog to close", `!document.querySelector('[role=dialog]')`, 5);
   await page.waitFor("the run to ask for the owner's approval", `(${cardOf} || '').toLowerCase().startsWith('needs')`, 40);
   report.steps.push({ step: 1, ok: true, saw: await page.evaluate(cardOf) });
+  report.memory_one_run_waiting_mb = memoryMb(app.pid);
   say(`step 1: ${await page.evaluate(cardOf)}`);
 
   // 2. The owner approves it once, from the Approvals page.
@@ -68,12 +76,15 @@ try {
   report.steps.push({ step: 2, ok: true, saw: "approved once from the Approvals page by keyboard" });
   say("step 2: approved once");
 
+  // With the run done, the app is back to its idle footprint.
   // 3. The run finishes, and its file is in the task class's workspace.
   await page.command("board");
   await page.waitFor("the task to succeed", `(${cardOf} || '').startsWith('Succeeded')`, 40);
   const note = join(dataDir, "workspaces", "manual", "note.txt");
   const written = existsSync(note) ? readFileSync(note, "utf8") : null;
   report.steps.push({ step: 3, ok: written === "written by the fake model", saw: `${await page.evaluate(cardOf)}; note.txt: ${JSON.stringify(written)}` });
+  report.memory_after_runs_mb = memoryMb(app.pid);
+  say(`memory: idle ${report.memory_idle_mb} MB, with a run waiting for the owner ${report.memory_one_run_waiting_mb} MB, after it ended ${report.memory_after_runs_mb} MB`);
   say(`step 3: ${await page.evaluate(cardOf)}`);
 
   // 4. Its panel shows the run: the tool call, approved, and the answer.
