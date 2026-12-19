@@ -6,6 +6,7 @@
 
 pub mod agent_commands;
 pub mod commands;
+pub mod data_commands;
 pub mod tester_commands;
 
 use std::path::{Path, PathBuf};
@@ -110,9 +111,28 @@ fn gateway(keys: &ProviderKeys) -> Result<Arc<dyn ModelGateway>, String> {
         .map_err(|error| error.to_string())
 }
 
+/// What a restore or an import did, in the owner's words.
+fn replaced_notice(done: &geeg_core::Replaced) -> String {
+    if done.kind == "import" {
+        format!(
+            "Imported the export in {} into a new database with a new key. What the app held before is in {}. Phones paired with another Windows profile must be paired again.",
+            done.from, done.moved_aside_to
+        )
+    } else {
+        format!(
+            "Restored the backup in {}. What the app held before is in {}.",
+            done.from, done.moved_aside_to
+        )
+    }
+}
+
 /// Opens the core, starts its one-second tick, and starts the listener for phones. If the core
-/// cannot start, the app still opens and says why.
+/// cannot start, the app still opens and says why. A restore or an import the owner asked for is
+/// carried out first, before the database is opened (ADR 0018).
 fn start_core(dir: &Path) -> AppState {
+    // After a restart the old process may still hold the folder for a moment.
+    geeg_core::wait_for_folder(dir, Duration::from_secs(15));
+    let replaced = geeg_core::take_staged(dir, &geeg_secrets::Dpapi, now_ms());
     let fake_device = cfg!(debug_assertions);
     let keys = ProviderKeys::new(&dir.join("providers"), Arc::new(geeg_secrets::Dpapi));
     // Without a model interface the app still runs; agent tasks then find no device.
@@ -124,8 +144,18 @@ fn start_core(dir: &Path) -> AppState {
         agents,
         ..Options::default()
     };
+    let notice = match &replaced {
+        Some(Ok(done)) => Some(replaced_notice(done)),
+        Some(Err(error)) => Some(format!(
+            "The restore or import could not be done, so the app opened the data it had: {error}"
+        )),
+        None => None,
+    };
     match Engine::open(&Paths::in_dir(dir), &geeg_secrets::Dpapi, options, now_ms()) {
         Ok(mut engine) => {
+            if let Some(Ok(done)) = &replaced {
+                let _ = engine.note_replaced(now_ms(), done);
+            }
             // The stored key is a secret the engine must never write, whatever its shape.
             if let Ok(Some(key)) = keys.load("anthropic")
                 && let Ok(text) = std::str::from_utf8(key.expose())
@@ -136,11 +166,14 @@ fn start_core(dir: &Path) -> AppState {
             runtime.start_ticker(Duration::from_secs(1));
             let state = AppState::started(runtime, fake_device)
                 .with_keys(keys)
-                .with_data_dir(dir.to_path_buf());
+                .with_data_dir(dir.to_path_buf())
+                .with_notice(notice);
             state.start_listener(dir, &geeg_secrets::Dpapi, listener_settings());
             state
         }
-        Err(error) => AppState::failed(error.to_string()).with_data_dir(dir.to_path_buf()),
+        Err(error) => AppState::failed(error.to_string())
+            .with_data_dir(dir.to_path_buf())
+            .with_notice(notice),
     }
 }
 
@@ -439,6 +472,71 @@ fn tester_choose_folder(
     Ok(tester_view(&state))
 }
 
+/// A folder picked with the system's own dialog. `None` when the owner closed it.
+#[tauri::command(async)]
+fn data_pick_folder(app: tauri::AppHandle) -> Option<String> {
+    app.dialog()
+        .file()
+        .blocking_pick_folder()
+        .and_then(|path| path.into_path().ok())
+        .map(|path| path.display().to_string())
+}
+
+#[tauri::command(async)]
+fn data_backup(state: State<'_, AppState>, folder: String) -> Result<geeg_core::Made, UiError> {
+    data_commands::data_backup(state.runtime()?, &folder)
+}
+
+#[tauri::command(async)]
+fn data_export(state: State<'_, AppState>, folder: String) -> Result<geeg_core::Made, UiError> {
+    data_commands::data_export(state.runtime()?, &folder)
+}
+
+#[tauri::command(async)]
+fn data_check_backup(folder: String) -> Result<geeg_core::BackupInfo, UiError> {
+    data_commands::data_check_backup(&folder)
+}
+
+#[tauri::command(async)]
+fn data_check_export(folder: String) -> Result<geeg_core::ExportInfo, UiError> {
+    data_commands::data_check_export(&folder)
+}
+
+/// Stages what the owner chose and starts the app again, which carries it out before the core
+/// opens the database.
+fn stage_and_restart(
+    app: tauri::AppHandle,
+    state: &AppState,
+    bring: data_commands::Bring,
+    folder: &str,
+) -> Result<(), UiError> {
+    data_commands::data_stage(state.data_dir()?, bring, folder)?;
+    // A moment for the answer to reach the screen, which then says it is starting again.
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(700));
+        app.restart();
+    });
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn data_restore(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    folder: String,
+) -> Result<(), UiError> {
+    stage_and_restart(app, &state, data_commands::Bring::Restore, &folder)
+}
+
+#[tauri::command(async)]
+fn data_import(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    folder: String,
+) -> Result<(), UiError> {
+    stage_and_restart(app, &state, data_commands::Bring::Import, &folder)
+}
+
 /// Builds the application and runs it until its last window closes.
 pub fn run() {
     tauri::Builder::default()
@@ -498,7 +596,14 @@ pub fn run() {
             provider_key_from_env,
             provider_key_remove,
             tester_runs,
-            tester_choose_folder
+            tester_choose_folder,
+            data_pick_folder,
+            data_backup,
+            data_export,
+            data_check_backup,
+            data_check_export,
+            data_restore,
+            data_import
         ])
         .run(tauri::generate_context!())
         .expect("Geeg Harness could not start");

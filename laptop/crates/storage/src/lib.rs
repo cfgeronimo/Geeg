@@ -4,15 +4,18 @@
 //! Schema changes are numbered migrations that are compiled in, only go forward, and each run in
 //! one transaction. The schema level is `PRAGMA user_version`.
 //!
-//! The artifact store is in [`artifacts`]. Backup and export arrive at Gate 7.
+//! The artifact store is in [`artifacts`]. What backup and export need from the database, a whole
+//! copy of the file and the rows of the tables as JSON, is in [`exchange`].
 
 mod agents;
 mod artifacts;
+mod exchange;
 
 pub use agents::{
     GrantRow, McpServerRow, MemoryRow, RunRow, RunStepRow, SpawnRow, SpendRow, ToolCallRow,
 };
 pub use artifacts::{ArtifactError, ArtifactStore, Held, MAX_READ, sha256_hex};
+pub use exchange::{EXPORTED_TABLES, ExportRow};
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -80,6 +83,8 @@ pub enum StorageError {
         what: &'static str,
         kind: std::io::ErrorKind,
     },
+    /// An export could not be read into the database. Nothing of it was stored.
+    Import(String),
 }
 
 impl fmt::Display for StorageError {
@@ -98,6 +103,7 @@ impl fmt::Display for StorageError {
             }
             StorageError::Sqlite { what, message } => write!(f, "could not {what}: {message}"),
             StorageError::Io { what, kind } => write!(f, "could not {what}: {kind}"),
+            StorageError::Import(why) => write!(f, "the export cannot be read in: {why}"),
         }
     }
 }
@@ -784,6 +790,19 @@ impl Database {
                     media_type: row.get(6)?,
                 })
             })
+            .map_err(sqlite(what))?;
+        rows.collect::<Result<_, _>>().map_err(sqlite(what))
+    }
+
+    /// The names of every artifact the database records, in order.
+    pub fn artifact_names(&self) -> Result<Vec<String>, StorageError> {
+        let what = "read the artifacts";
+        let mut statement = self
+            .conn
+            .prepare("SELECT sha256 FROM artifacts ORDER BY sha256")
+            .map_err(sqlite(what))?;
+        let rows = statement
+            .query_map([], |row| row.get(0))
             .map_err(sqlite(what))?;
         rows.collect::<Result<_, _>>().map_err(sqlite(what))
     }
@@ -1494,7 +1513,7 @@ fn copy_before_migration(
 }
 
 /// A UTC time as `yyyymmddThhmmssZ`, from milliseconds since 1970.
-fn utc_stamp(ms: i64) -> String {
+pub fn utc_stamp(ms: i64) -> String {
     let seconds = ms.div_euclid(1000);
     let days = seconds.div_euclid(86_400);
     let of_day = seconds.rem_euclid(86_400);

@@ -95,6 +95,8 @@ pub struct AppState {
     keys: Option<geeg_secrets::ProviderKeys>,
     /// The app's data folder. `None` when it could not be found.
     data_dir: Option<std::path::PathBuf>,
+    /// What a restore or an import at this start did, to tell the owner once.
+    notice: Option<String>,
 }
 
 const NOT_STARTED: &str = "The listener for phones has not been started.";
@@ -113,6 +115,7 @@ impl AppState {
             }),
             keys: None,
             data_dir: None,
+            notice: None,
         }
     }
 
@@ -125,6 +128,12 @@ impl AppState {
     /// The same, with the app's data folder.
     pub fn with_data_dir(mut self, dir: std::path::PathBuf) -> AppState {
         self.data_dir = Some(dir);
+        self
+    }
+
+    /// The same, with something to tell the owner at this start.
+    pub fn with_notice(mut self, notice: Option<String>) -> AppState {
+        self.notice = notice;
         self
     }
 
@@ -157,6 +166,7 @@ impl AppState {
             }),
             keys: None,
             data_dir: None,
+            notice: None,
         }
     }
 
@@ -353,6 +363,8 @@ pub struct AppStatus {
     /// The number of the newest log entry. The screen reads the tasks and then follows the log
     /// from here, so it misses nothing in between.
     pub last_seq: i64,
+    /// What a restore or an import at this start did, or why it could not be done.
+    pub notice: Option<String>,
 }
 
 pub fn app_status(state: &AppState) -> AppStatus {
@@ -374,6 +386,7 @@ pub fn app_status(state: &AppState) -> AppStatus {
         version: env!("CARGO_PKG_VERSION"),
         fake_device: state.fake_device,
         last_seq,
+        notice: state.notice.clone(),
     }
 }
 

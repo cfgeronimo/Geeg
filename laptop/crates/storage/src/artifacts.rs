@@ -185,6 +185,13 @@ impl ArtifactStore {
         })
     }
 
+    /// The file of a complete artifact, for a backup or an export to copy.
+    pub fn complete_file(&self, sha: &str) -> Option<PathBuf> {
+        check_name(sha).ok()?;
+        let path = self.complete_path(sha);
+        path.is_file().then_some(path)
+    }
+
     /// The size of a complete artifact.
     pub fn size(&self, sha: &str) -> Option<u64> {
         self.status(sha)

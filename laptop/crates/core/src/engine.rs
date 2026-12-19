@@ -174,7 +174,7 @@ const SLEEP_GAP_MS: Millis = 15_000;
 
 /// Takes the data folder for this engine alone. Two engines on one database would each run
 /// every task, and on a first start each would make its own database key.
-fn lock_folder(path: &Path) -> Result<File, CoreError> {
+pub(crate) fn lock_folder(path: &Path) -> Result<File, CoreError> {
     let failed = |error: std::io::Error| {
         CoreError::Storage(StorageError::Io {
             what: "lock the data folder",

@@ -8,6 +8,7 @@
 
 mod agents;
 mod approvals;
+mod backup;
 mod engine;
 mod fake;
 mod links;
@@ -19,6 +20,11 @@ mod work;
 pub use agents::{AgentSetup, DEVICE_SLOTS, MAX_RUNS_LIMIT};
 
 pub use approvals::{ApprovalAsk, ApprovalState, ApprovalView};
+pub use backup::{
+    BACKUP_FORMAT, BackupFile, BackupInfo, Copying, EXPORT_FORMAT, ExportInfo, Made, Replaced,
+    Staged, check_backup, check_export, import_export, restore_backup, stage, take_staged,
+    wait_for_folder,
+};
 pub use engine::{Created, Engine, Options, Paths};
 pub use links::{LinkId, Opened, Outgoing, Push, Reply};
 pub use runs::{
