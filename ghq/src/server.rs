@@ -41,18 +41,66 @@ pub struct App {
     pub check_health: bool,
     /// The building day each agent last chose its free time.
     chose_on: Mutex<Vec<u64>>,
+    /// Place designs from `catalog/places/`, and the places built from them.
+    pub designs: Vec<crate::places::PlaceDesign>,
+    pub built: Mutex<Vec<crate::places::Built>>,
+}
+
+/// What the app is started with.
+pub struct AppOptions {
+    /// Offices, records, vitals, layout changes and built places.
+    pub data_dir: PathBuf,
+    /// Place designs (`catalog/places`).
+    pub places_dir: PathBuf,
+    pub rules: LifeRules,
+    /// Real milliseconds per building hour.
+    pub ms_per_hour: u64,
+    /// When set, every POST must carry it.
+    pub token: Option<String>,
+    /// Off in the demo: stand-in models have no server to check.
+    pub check_health: bool,
+}
+
+/// The building as it stands: the shipped plan, then the built places in order, then the owner's
+/// furniture changes. Returns what no longer fits.
+fn fresh_layout(
+    agents: &[(String, String)],
+    designs: &[crate::places::PlaceDesign],
+    built: &[crate::places::Built],
+    overrides: &Overrides,
+) -> (crate::building::Layout, Vec<String>) {
+    let mut layout = crate::building::Layout::new(agents);
+    let mut skipped = Vec::new();
+    for b in built {
+        match designs.iter().find(|d| d.id == b.design) {
+            Some(d) => {
+                if layout.add_venue(d).is_err() {
+                    skipped.push(b.id.clone());
+                }
+            }
+            None => skipped.push(b.id.clone()),
+        }
+    }
+    skipped.extend(layout.apply(overrides));
+    (layout, skipped)
 }
 
 impl App {
-    pub fn new(
-        hq: Arc<Hq>,
-        data_dir: &Path,
-        rules: LifeRules,
-        ms_per_hour: u64,
-        token: Option<String>,
-        clock: crate::office::Clock,
-        check_health: bool,
-    ) -> Arc<App> {
+    pub fn new(hq: Arc<Hq>, o: AppOptions, clock: crate::office::Clock) -> Arc<App> {
+        let AppOptions {
+            data_dir,
+            places_dir,
+            rules,
+            ms_per_hour,
+            token,
+            check_health,
+        } = o;
+        let (data_dir, places_dir) = (data_dir.as_path(), places_dir.as_path());
+        let (designs, problems) = crate::places::load_dir(places_dir);
+        for p in problems {
+            eprintln!("place skipped: {p}");
+        }
+        let built = crate::places::load_built(&data_dir.join("places.json"));
         let agents: Vec<(String, String)> = hq
             .agents()
             .iter()
@@ -66,7 +114,7 @@ impl App {
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();
-        building.layout.apply(&overrides);
+        building.layout = fresh_layout(&agents, &designs, &built, &overrides).0;
         for (i, a) in hq.agents().iter().enumerate() {
             let s = a.spec.lock().expect("spec");
             building.walkers[i].likes = s
@@ -93,6 +141,8 @@ impl App {
             ms_per_hour: ms_per_hour.max(1000),
             check_health,
             chose_on: Mutex::new(vec![u64::MAX; n]),
+            designs,
+            built: Mutex::new(built),
         })
     }
 
@@ -206,7 +256,10 @@ impl App {
                 ),
                 self.rules.memory_line_chars,
             );
-            if self.hq.think(&a.id(), reflect_due, memories) {
+            if self
+                .hq
+                .think(&a.id(), reflect_due, memories, self.free_time_menu())
+            {
                 if plan_due {
                     chose[i] = day;
                 } else {
@@ -218,12 +271,20 @@ impl App {
         drop(chose);
         let picked = self.hq.take_choices();
         if !picked.is_empty() {
+            let built = self.built.lock().expect("built").clone();
             let mut b = self.building.lock().expect("building");
             for (agent, places) in picked {
                 if let Some(w) = b.walkers.iter_mut().find(|w| w.agent == agent) {
                     let plan: Vec<(u8, crate::building::PlaceKind)> = places
                         .iter()
-                        .filter_map(|p| place_kind(p))
+                        .filter_map(|p| {
+                            place_kind(p).or_else(|| {
+                                built
+                                    .iter()
+                                    .any(|b| &b.design == p)
+                                    .then_some(crate::building::PlaceKind::Venue)
+                            })
+                        })
                         .zip(crate::building::Building::FLEX_HOURS.iter())
                         .map(|(k, h)| (*h, k))
                         .collect();
@@ -574,8 +635,8 @@ impl App {
                 (s.id.clone(), s.name.clone())
             })
             .collect();
-        let mut fresh = crate::building::Layout::new(&agents);
-        let skipped = fresh.apply(&o);
+        let built = self.built.lock().expect("built").clone();
+        let (fresh, skipped) = fresh_layout(&agents, &self.designs, &built, &o);
         if !skipped.is_empty() {
             return Err(format!("that change does not fit: {}", skipped.join(", ")));
         }
@@ -583,6 +644,46 @@ impl App {
         self.save_overrides(&o)?;
         *self.overrides.lock().expect("overrides") = o;
         Ok(serde_json::to_value(&b.layout).unwrap_or_default())
+    }
+
+    /// Builds a place from its design: pays from the fund, then adds it, refunding if it does
+    /// not fit. The fund is locked on its own first, as everywhere, so locks never cross.
+    pub fn build_place(&self, design: &crate::places::PlaceDesign) -> Result<Value, (u16, String)> {
+        self.life
+            .lock()
+            .expect("life")
+            .spend_fund(design.price)
+            .map_err(|e| (402, e))?;
+        let mut b = self.building.lock().expect("building");
+        let id = match b.layout.add_venue(design) {
+            Ok(id) => id,
+            Err(e) => {
+                drop(b);
+                self.life.lock().expect("life").fund += design.price;
+                return Err((422, e));
+            }
+        };
+        let mut built = self.built.lock().expect("built");
+        built.push(crate::places::Built {
+            id,
+            design: design.id.clone(),
+        });
+        let _ = crate::places::save_built(&self.data_dir.join("places.json"), &built);
+        Ok(serde_json::to_value(&b.layout).unwrap_or_default())
+    }
+
+    /// The free-time menu: the shared places, plus every built place by id.
+    pub fn free_time_menu(&self) -> Vec<String> {
+        let mut menu: Vec<String> = crate::hq::FREE_TIME_MENU
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        for b in self.built.lock().expect("built").iter() {
+            if !menu.contains(&b.design) {
+                menu.push(b.design.clone());
+            }
+        }
+        menu
     }
 
     fn handle(&self, mut req: Request) {
@@ -798,6 +899,32 @@ impl App {
                 match r {
                     Ok(v) => respond(req, 200, &v),
                     Err(e) => error(req, 422, &e),
+                }
+            }
+            (Method::Get, ["api", "places"]) => {
+                let built = self.built.lock().expect("built").clone();
+                let fund = self.life.lock().expect("life").fund;
+                respond(
+                    req,
+                    200,
+                    &json!({"designs": self.designs, "built": built, "fund": fund}),
+                )
+            }
+            (Method::Post, ["api", "places", "build"]) => {
+                #[derive(Deserialize)]
+                struct Build {
+                    design: String,
+                }
+                let a: Build = match read_body(&mut req) {
+                    Ok(a) => a,
+                    Err(e) => return error(req, 400, &e),
+                };
+                let Some(design) = self.designs.iter().find(|d| d.id == a.design) else {
+                    return error(req, 404, "no such place design in catalog/places");
+                };
+                match self.build_place(design) {
+                    Ok(v) => respond(req, 200, &v),
+                    Err((code, e)) => error(req, code, &e),
                 }
             }
             (Method::Post, ["api", "layout", "add"]) => {

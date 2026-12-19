@@ -105,7 +105,7 @@ fn a_bad_manifest_lists_every_problem() {
 fn manifests_round_trip_through_files() {
     let dir = temp_dir("catalog");
     let written = catalog::write_defaults(&dir).unwrap();
-    assert_eq!(written.len(), 10);
+    assert_eq!(written.len(), 13, "8 agents, 2 alternatives, 3 places");
     // A second run writes nothing, so an edited room is never overwritten.
     assert!(catalog::write_defaults(&dir).unwrap().is_empty());
     let (rooms, problems) = catalog::load_dir(&dir);

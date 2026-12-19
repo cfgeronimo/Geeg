@@ -507,7 +507,7 @@ pub fn load_dir(dir: &Path) -> (Vec<AgentSpec>, Vec<String>) {
 /// is never overwritten. Returns the files written.
 pub fn write_defaults(dir: &Path) -> std::io::Result<Vec<String>> {
     std::fs::create_dir_all(dir.join("alt"))?;
-    let mut written = Vec::new();
+    let mut written = crate::places::write_defaults(&dir.join("places"))?;
     let mut files: Vec<(String, AgentSpec)> = default_rooms()
         .into_iter()
         .enumerate()

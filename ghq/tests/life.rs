@@ -53,9 +53,10 @@ fn pay_is_split_with_the_building_fund() {
     let mut life = Life::default();
     let start = life.vitals("forge").coins;
     let mine = life.task_ended("forge", &outcome(Status::Succeeded, 5, "coding"), &rules);
-    assert!((mine - 9.8).abs() < 1e-9, "70% of 14");
-    assert!((life.fund - 4.2).abs() < 1e-9, "30% of 14");
-    assert!((life.vitals("forge").coins - start - 9.8).abs() < 1e-9);
+    assert!((mine - 11.9).abs() < 1e-9, "85% of 14");
+    assert!((life.fund - 2.1).abs() < 1e-9, "15% of 14");
+    assert!((life.vitals("forge").coins - start - 11.9).abs() < 1e-9);
+    assert!((life.flows["pay"] - 11.9).abs() < 1e-9 && (life.flows["fund_tax"] - 2.1).abs() < 1e-9);
     assert_eq!(life.news.len(), 1);
     // A failure pays nothing and writes no pay line, but the effort still tires and feeds hunger.
     let energy = life.vitals("forge").energy;
@@ -77,7 +78,7 @@ fn the_owners_grade_moves_pay_by_a_quarter_per_star() {
 }
 
 #[test]
-fn agents_buy_meals_with_their_own_coins() {
+fn agents_buy_meals_with_their_own_coins_and_can_go_hungry() {
     let rules = LifeRules::default();
     let mut life = Life::default();
     life.vitals("dock").hunger = 80.0;
@@ -85,10 +86,19 @@ fn agents_buy_meals_with_their_own_coins() {
     assert!(life.eat("dock", &rules), "bought");
     assert_eq!(life.vitals("dock").coins, 2.0);
     assert_eq!(life.vitals("dock").hunger, 35.0);
-    // Too poor for a meal: the smaller free one, so no agent starves.
+    // A richer agent spends more on a meal, as people do.
+    life.vitals("dock").coins = 100.0;
+    assert!(life.eat("dock", &rules));
+    assert_eq!(life.vitals("dock").coins, 92.0, "8% of 100");
+    assert!((life.flows["meal"] - 11.0).abs() < 1e-9);
+    // Too poor for a meal: no safety net, it stays hungry and starts to starve.
+    life.vitals("dock").coins = 1.0;
     life.vitals("dock").hunger = 80.0;
     assert!(!life.eat("dock", &rules));
-    assert_eq!(life.vitals("dock").hunger, 60.0);
+    assert_eq!(life.vitals("dock").hunger, 80.0);
+    let energy = life.vitals("dock").energy;
+    life.pass("dock", 5.0, Spot::Other, &rules);
+    assert!(life.vitals("dock").energy < energy, "starving tires");
     assert_eq!(life.vitals("dock").meals, 2);
 }
 
@@ -199,4 +209,33 @@ fn every_screen_event_and_tool_has_an_action() {
             assert!(!field.trim().is_empty(), "{} has an empty field", a.name);
         }
     }
+}
+
+#[test]
+fn the_economy_settles_at_every_steady_workload() {
+    let reports = ghq::economy::standard_check(&LifeRules::default());
+    for r in &reports {
+        if r.tasks_per_day == 0.0 {
+            // No work, no pay: agents end broke and hungry. There is no safety net.
+            assert!(r.coins_end < 3.0 && r.starving_share > 0.5, "{r:?}");
+            continue;
+        }
+        assert!(
+            (0.9..=1.1).contains(&r.balance()),
+            "coins out per coin in should be near 1: {r:?}"
+        );
+        if r.tasks_per_day >= 3.0 {
+            let drift = (r.coins_end - r.coins_mid).abs() / r.coins_mid;
+            assert!(drift < 0.2, "savings settle instead of running away: {r:?}");
+        }
+    }
+    // More work, more savings, in proportion, not without end.
+    let per_task: Vec<f64> = reports[2..]
+        .iter()
+        .map(|r| r.coins_end / r.tasks_per_day)
+        .collect();
+    assert!(
+        per_task.iter().all(|x| *x > 15.0 && *x < 45.0),
+        "{per_task:?}"
+    );
 }

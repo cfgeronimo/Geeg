@@ -4,6 +4,7 @@
 //! ghq init                 write the shipped agents to catalog/ (never overwrites a file)
 //! ghq check                load catalog/, list any problem, and check each model server once
 //! ghq actions              print every agent action as Markdown (ACTIONS.md)
+//! ghq economy              simulate 120 building days of the economy at several workloads
 //! ghq [run] [options]      start the building and its console
 //!
 //! options:
@@ -24,7 +25,7 @@ use ghq::catalog;
 use ghq::hq::{Hq, HqConfig, ModelFactory};
 use ghq::net::{self, HttpModels};
 use ghq::office::{TaskPacket, system_clock};
-use ghq::server::{self, App};
+use ghq::server::{self, App, AppOptions};
 use ghq::spec::{AdapterKind, ModelBinding, Sensitivity};
 
 struct Demo;
@@ -71,6 +72,14 @@ fn main() {
                 1
             }
         },
+        "economy" => {
+            let rules = ghq::life::LifeRules::load_or_write(&catalog_dir.join("life.json"));
+            print!(
+                "{}",
+                ghq::economy::markdown(&ghq::economy::standard_check(&rules))
+            );
+            0
+        }
         "actions" => {
             print!("{}", ghq::actions::markdown());
             0
@@ -97,7 +106,7 @@ fn main() {
         }
         "run" => run(&args, &catalog_dir, &data_dir),
         other => {
-            eprintln!("unknown command {other}; try init, check, actions or run");
+            eprintln!("unknown command {other}; try init, check, actions, economy or run");
             2
         }
     };
@@ -158,7 +167,22 @@ fn run(args: &[String], catalog_dir: &Path, data_dir: &Path) -> i32 {
         .ok()
         .filter(|t| !t.trim().is_empty());
     let rules = ghq::life::LifeRules::load_or_write(&catalog_dir.join("life.json"));
-    let app = App::new(hq.clone(), data_dir, rules, hour_ms, token, clock, !demo);
+    let places_dir = catalog_dir.join("places");
+    if !places_dir.exists() {
+        let _ = ghq::places::write_defaults(&places_dir);
+    }
+    let app = App::new(
+        hq.clone(),
+        AppOptions {
+            data_dir: data_dir.to_path_buf(),
+            places_dir,
+            rules,
+            ms_per_hour: hour_ms,
+            token,
+            check_health: !demo,
+        },
+        clock,
+    );
     app.start_background(Duration::from_secs(30));
     if demo {
         let hq = hq.clone();

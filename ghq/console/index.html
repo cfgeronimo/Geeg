@@ -60,6 +60,7 @@
   #approvals { position: absolute; left: 12px; top: 12px; width: 340px; }
   #approvals .card { border-color: var(--warn); }
   #sendbox { position: absolute; left: 12px; bottom: 12px; width: 360px; display: none; }
+  #buildbox { position: absolute; left: 12px; bottom: 12px; width: 380px; display: none; max-height: 70%; overflow-y: auto; }
   #toast { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: var(--panel2); border: 1px solid var(--line); padding: 8px 12px; border-radius: 8px; display: none; font-size: 13px; }
   .hint { font-size: 12px; color: var(--mute); }
   .bar { height: 6px; background: var(--bg); border-radius: 3px; overflow: hidden; }
@@ -79,6 +80,7 @@
     <span class="stat" id="counts"></span>
     <div class="seg row">
       <button id="btnEdit" title="Move, add or take out furniture">Customize</button>
+      <button id="btnBuild" title="Build a new place with the building fund">Build</button>
       <button id="btnSend" class="primary">New task</button>
     </div>
   </header>
@@ -100,6 +102,11 @@
       <label for="target">Send to</label>
       <select id="target" style="width:100%"></select>
       <div class="row" style="margin-top:10px"><button id="doSend" class="primary">Send task</button><span class="hint" id="sendNote"></span></div>
+    </div>
+    <div id="buildbox" class="card">
+      <div class="row" style="justify-content:space-between"><b>Build a place</b><button id="closeBuild">Close</button></div>
+      <div class="hint">Paid from the building fund. Places come from files in catalog/places; a new file is a new place.</div>
+      <div id="buildList"></div>
     </div>
     <div id="toast" role="status"></div>
     <aside id="drawer" aria-label="Details"></aside>
@@ -181,6 +188,10 @@ function placeColors(p) {
     return p.kind === "office"
       ? { floor: st.surface, accent: st.accent, pattern: "wood" }
       : { floor: shade(st.surface, 1.35), accent: st.accent, pattern: "carpet" };
+  }
+  if (p.kind === "venue") {
+    const v = (layout.venues || []).find((x) => x.place === p.id);
+    if (v) return { floor: v.floor, accent: v.accent, pattern: "tile" };
   }
   return placeLook[p.kind] || placeLook.corridor;
 }
@@ -301,7 +312,15 @@ function drawObject(g, o, t) {
   else if (k === "painting") { box("#8a6a3a", 4, 1); g.shadowBlur = 0; g.fillStyle = accent; g.fillRect(x + 7, y + 7, 10, 10); }
   else if (k === "aquarium") { box("#1d3c55", 2, 2); g.shadowBlur = 0; g.fillStyle = "#f2a64e"; g.fillRect(x + 6 + (t / 300 % 10), y + 10, 3, 2); }
   else if (k === "record_player") { box("#2b2b2e", 4); g.shadowBlur = 0; g.fillStyle = "#111"; g.beginPath(); g.arc(x + 12, y + 12, 6, 0, 7); g.fill(); }
-  else { box("#555", 4); }
+  else {
+    const v = (layout.venues || []).find((x) => x.place === o.place);
+    if (v) {
+      box(shade(v.accent, .55), 2, 6); g.shadowBlur = 0;
+      const icon = v.icons[k];
+      if (icon) { g.font = "15px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(icon, x + s / 2, y + s / 2 + 1); g.textAlign = "start"; g.textBaseline = "alphabetic"; }
+      else if (k === "hammock") { g.strokeStyle = "#e8d9b5"; g.lineWidth = 3; g.beginPath(); g.moveTo(x + 4, y + 8); g.quadraticCurveTo(x + 12, y + 20, x + 20, y + 8); g.stroke(); }
+    } else box("#555", 4);
+  }
   g.restore();
   if (active) { g.save(); g.globalCompositeOperation = "lighter"; const gr = g.createRadialGradient(x + 12, y + 12, 2, x + 12, y + 12, 30); gr.addColorStop(0, hexA(rgbToHex(accent), .35)); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(x - 20, y - 20, 64, 64); g.restore(); }
   if (selected?.type === "object" && selected.id === o.id) { g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.strokeRect(x + .5, y + .5, s - 1, s - 1); }
@@ -619,6 +638,18 @@ $("btnSend").onclick = () => {
   $("goal").focus();
 };
 $("closeSend").onclick = () => { $("sendbox").style.display = "none"; };
+async function showBuild() {
+  const j = await api("/api/places");
+  $("buildList").innerHTML = `<div class="hint" style="margin:6px 0">Fund: ${j.fund.toFixed(1)} coins. Built: ${j.built.map((b) => esc(b.id)).join(", ") || "nothing yet"}.</div>`
+    + j.designs.map((d) => `<div class="card" style="padding:8px;margin:6px 0"><div class="row" style="justify-content:space-between"><b>${esc(d.name)}</b><span>${d.price.toFixed(0)} coins</span></div><div class="hint">${esc(d.about)} ${d.width}×${d.height} tiles, ${d.objects.length} things to do.</div><div class="row" style="margin-top:6px"><button data-build="${esc(d.id)}" ${j.fund + 1e-9 < d.price ? "disabled title='The fund is short; finished tasks fill it'" : ""}>Build</button></div></div>`).join("");
+}
+$("btnBuild").onclick = () => { $("sendbox").style.display = "none"; $("buildbox").style.display = "block"; showBuild().catch((e) => toast(e.message)); };
+$("closeBuild").onclick = () => { $("buildbox").style.display = "none"; };
+$("buildList").addEventListener("click", async (e) => {
+  const id = e.target?.dataset?.build; if (!id) return;
+  try { layout = await api("/api/places/build", { design: id }); buildFloorCache(); fit(); toast("Built. Agents can go there in their free time."); showBuild(); }
+  catch (x) { toast(x.message); }
+});
 $("doSend").onclick = async () => {
   const goal = $("goal").value.trim(); if (!goal) { $("sendNote").textContent = "Say what should be done."; return; }
   const t = $("target").value, body = { goal, sensitivity: document.querySelector("input[name=sens]:checked").value, source: "console" };

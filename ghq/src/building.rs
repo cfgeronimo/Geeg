@@ -37,6 +37,8 @@ pub enum PlaceKind {
     Cafeteria,
     Courtyard,
     Corridor,
+    /// A place the owner built from a design in `catalog/places/` (`places`).
+    Venue,
 }
 
 /// One area of the building.
@@ -188,7 +190,25 @@ pub struct Layout {
     pub rows: Vec<String>,
     pub places: Vec<Place>,
     pub objects: Vec<Object>,
+    /// How built places look: colors and object symbols, from their design files.
+    #[serde(default)]
+    pub venues: Vec<VenueLook>,
 }
+
+/// How a built place is drawn.
+#[derive(Clone, Debug, Serialize)]
+pub struct VenueLook {
+    pub place: String,
+    pub floor: String,
+    pub accent: String,
+    /// Object kind to symbol.
+    pub icons: BTreeMap<String, String>,
+}
+
+/// Rows of the south avenue, where built places go (see `Layout::add_venue`).
+const AVENUE_Y: i32 = 43;
+const VENUE_Y: i32 = AVENUE_Y + 3;
+const PASSAGE_X: i32 = WIDTH - 2;
 
 /// A small, stable hash, so each agent's arrangement is its own but the same on every start.
 fn seed(text: &str) -> u64 {
@@ -356,7 +376,129 @@ impl Layout {
             rows,
             places,
             objects,
+            venues: Vec::new(),
         }
+    }
+
+    fn set(&mut self, x: i32, y: i32, c: u8) {
+        while self.rows.len() <= y as usize + 1 {
+            self.rows.push("#".repeat(self.width as usize));
+        }
+        self.height = self.rows.len() as i32;
+        let mut row = std::mem::take(&mut self.rows[y as usize]).into_bytes();
+        row[x as usize] = c;
+        self.rows[y as usize] = String::from_utf8(row).unwrap_or_default();
+    }
+
+    /// Builds a place from its design on the south avenue, next to the last one. The first one
+    /// also opens the avenue: a passage down the east side from the south corridor. Returns the
+    /// new place's id, or why it does not fit.
+    pub fn add_venue(&mut self, design: &crate::places::PlaceDesign) -> Result<String, String> {
+        let bad = design.check();
+        if !bad.is_empty() {
+            return Err(bad.join("; "));
+        }
+        let next_x = self
+            .places
+            .iter()
+            .filter(|p| p.kind == PlaceKind::Venue)
+            .map(|p| p.x1 + 2)
+            .max()
+            .unwrap_or(1);
+        let (x0, x1) = (next_x, next_x + design.width - 1);
+        if x1 >= PASSAGE_X {
+            return Err(format!(
+                "no room left on the avenue for a place {} tiles wide",
+                design.width
+            ));
+        }
+        if self.place("avenue").is_none() {
+            for y in 30..=AVENUE_Y + 1 {
+                self.set(PASSAGE_X, y, b'.');
+            }
+            for x in 1..=PASSAGE_X {
+                self.set(x, AVENUE_Y, b'.');
+                self.set(x, AVENUE_Y + 1, b'.');
+            }
+            self.places.push(Place {
+                id: "passage-east".into(),
+                kind: PlaceKind::Corridor,
+                name: "East passage".into(),
+                owner: None,
+                x0: PASSAGE_X,
+                y0: 30,
+                x1: PASSAGE_X,
+                y1: AVENUE_Y - 1,
+                door: (PASSAGE_X, 30),
+            });
+            self.places.push(Place {
+                id: "avenue".into(),
+                kind: PlaceKind::Corridor,
+                name: "Avenue".into(),
+                owner: None,
+                x0: 1,
+                y0: AVENUE_Y,
+                x1: PASSAGE_X,
+                y1: AVENUE_Y + 1,
+                door: (PASSAGE_X, AVENUE_Y),
+            });
+        }
+        let n = self
+            .places
+            .iter()
+            .filter(|p| p.id == design.id || p.id.starts_with(&format!("{}-", design.id)))
+            .count();
+        let id = if n == 0 {
+            design.id.clone()
+        } else {
+            format!("{}-{}", design.id, n + 1)
+        };
+        let (y0, y1) = (VENUE_Y, VENUE_Y + design.height - 1);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                self.set(x, y, b'.');
+            }
+        }
+        let mid = x0 + (design.width - 1) / 2;
+        self.set(mid, VENUE_Y - 1, b'+');
+        self.places.push(Place {
+            id: id.clone(),
+            kind: PlaceKind::Venue,
+            name: if n == 0 {
+                design.name.clone()
+            } else {
+                format!("{} {}", design.name, n + 1)
+            },
+            owner: None,
+            x0,
+            y0,
+            x1,
+            y1,
+            door: (mid, VENUE_Y - 1),
+        });
+        let mut icons = BTreeMap::new();
+        for (i, o) in design.objects.iter().enumerate() {
+            self.objects.push(Object {
+                id: format!("{id}/{}-{i}", o.kind),
+                kind: o.kind.clone(),
+                place: id.clone(),
+                x: x0 + o.x,
+                y: y0 + o.y,
+                uses: Use::Routine {
+                    action: o.action.clone(),
+                },
+            });
+            if !o.icon.is_empty() {
+                icons.insert(o.kind.clone(), o.icon.clone());
+            }
+        }
+        self.venues.push(VenueLook {
+            place: id.clone(),
+            floor: design.floor.clone(),
+            accent: design.accent.clone(),
+            icons,
+        });
+        Ok(id)
     }
 
     pub fn walkable(&self, x: i32, y: i32) -> bool {
@@ -620,7 +762,13 @@ impl Building {
             .layout
             .objects
             .iter()
-            .filter(|o| o.kind == kind)
+            .filter(|o| {
+                if kind == "*" {
+                    matches!(o.uses, Use::Routine { .. })
+                } else {
+                    o.kind == kind
+                }
+            })
             .filter(|o| match place_id {
                 Some(p) => o.place == p,
                 None => self
@@ -737,7 +885,17 @@ impl Building {
                 if signal.has_work {
                     "heads to the office".into()
                 } else {
-                    format!("walks to {}", doing_place(&doing))
+                    let to = match doing_place(&doing) {
+                        "somewhere" => w
+                            .target
+                            .as_ref()
+                            .and_then(|t| self.layout.objects.iter().find(|o| &o.id == t))
+                            .and_then(|o| self.layout.place(&o.place))
+                            .map(|p| format!("the {}", p.name.to_lowercase()))
+                            .unwrap_or_else(|| "somewhere".into()),
+                        known => known.to_owned(),
+                    };
+                    format!("walks to {to}")
                 }
             } else {
                 doing
@@ -818,6 +976,8 @@ pub fn default_object(kind: PlaceKind) -> &'static str {
         PlaceKind::Room => "armchair",
         PlaceKind::Office => "desk",
         PlaceKind::Corridor => "bench",
+        // Any object in a built place: they are all for fun.
+        PlaceKind::Venue => "*",
     }
 }
 
@@ -836,6 +996,7 @@ pub fn place_kind(name: &str) -> Option<PlaceKind> {
             "cafeteria" => PlaceKind::Cafeteria,
             "courtyard" => PlaceKind::Courtyard,
             "room" | "my_room" | "own_room" => PlaceKind::Room,
+            "park" | "venue" | "outing" => PlaceKind::Venue,
             _ => return None,
         },
     )

@@ -9,12 +9,14 @@
 pub mod actions;
 pub mod building;
 pub mod catalog;
+pub mod economy;
 pub mod hq;
 pub mod life;
 pub mod memory;
 pub mod model;
 pub mod net;
 pub mod office;
+pub mod places;
 pub mod profile;
 pub mod sandbox;
 pub mod screen;

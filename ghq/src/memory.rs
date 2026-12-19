@@ -98,6 +98,11 @@ pub fn parse_insights(reply: &str) -> Vec<String> {
                 .trim()
         })
         .filter(|l| l.len() >= 8)
+        // A plan-shaped line is not an insight.
+        .filter(|l| {
+            let u = l.to_ascii_uppercase();
+            !u.starts_with("PLAN:") && !u.starts_with("PLACES:")
+        })
         .take(2)
         .map(|l| crate::screen::preview(l, 160))
         .collect()

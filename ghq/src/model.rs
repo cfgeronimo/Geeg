@@ -746,8 +746,19 @@ impl ModelPort for Scripted {
             std::thread::sleep(self.delay);
         }
         if request.tools.is_empty() && !self.chat.is_empty() {
-            let text = self.chat[self.chat_next % self.chat.len()].clone();
-            self.chat_next += 1;
+            // A prompt that asks for places gets the next reply that names places; any other
+            // gets the next that does not, so plans and reflections each get a fitting answer.
+            let wants_places = request
+                .messages
+                .last()
+                .is_some_and(|m| m.content.contains("PLACES:"));
+            let n = self.chat.len();
+            let pick = (0..n)
+                .map(|k| (self.chat_next + k) % n)
+                .find(|&i| self.chat[i].contains("PLACES:") == wants_places)
+                .unwrap_or(self.chat_next % n);
+            self.chat_next = pick + 1;
+            let text = self.chat[pick].clone();
             return Ok(ModelReply {
                 usage: Usage {
                     input_tokens: estimate_tokens(

@@ -56,13 +56,21 @@ moves and why, where it shows, and what it costs in model tokens.
 | Grow its record | A task ends, a model is plugged, a level is reached | Counts and one line into data/agents/<id>/record.json | Each agent develops over time from what it did | Character page: level, skills, mood, history | 0 |
 | Check the phone | Every 30 s, for agents whose model is on a phone | One small GET to the model server's /health | To show a phone that dropped off before a task is sent to it | Health dot: ok, unreachable | 0 tokens; a few bytes |
 
+## Building
+
+| Action | Starts when | Data that moves | Why | Shows | Tokens |
+|---|---|---|---|---|---|
+| Arrange furniture | The owner moves, adds or takes out an object (Customize) | The change into data/building.json; an added object's price out of the fund | The owner shapes each room; stations always stay so no office loses a tool | The map redraws at once | 0 |
+| Build a place | The owner builds a design from catalog/places (Build) | The design's price out of the fund; the place into data/places.json | New places for the agents' free time, paid by their work | The place appears on the south avenue | 0 |
+| Go out | A built place is in the agent's day plan, or it likes going out | None; the agent walks there and uses a ride, a game or a seat | Free time spent the agent's own way | It walks down the east passage to the avenue | 0 |
+
 ## Life
 
 | Action | Starts when | Data that moves | Why | Shows | Tokens |
 |---|---|---|---|---|---|
 | Get paid | An asked-for task ends with its check passed | Coins from the pay table (by kind, faster pays more) into the agent's purse; a share into the building fund | Agents earn only for work they were asked to do, and only when it worked | Coins on the character page; fund in the top bar; record: paid | 0 |
 | Graded by the owner | The owner gives 1 to 5 stars on a finished task | Pay up or down a quarter per star from 3 | The owner's judgement of how useful the work was | Coins; record: graded | 0 |
-| Eat | Hunger passes the line in life.json | Meal price out of the agent's own coins (a smaller free meal if broke) | Hunger is part of the character; coins have a use | Walks to the cafeteria counter; hunger bar drops; record: meal | 0 |
+| Eat | Hunger passes the line in life.json | The meal's price (at least 3, or 8% of its coins) out of the agent's own coins; none if it cannot pay | Hunger is part of the character; coins have a use | Walks to the cafeteria counter; hunger bar drops; record: meal | 0 |
 | Train body | Time spent in the gym | Body stat up by gym_body_per_hour | The gym trains body only; a fitter agent walks a little faster | Runs, lifts; body bar | 0 |
 | Train mind | Time spent in the library | Mind stat up by library_mind_per_hour | Pick: reading and study train the mind | Reads at a shelf; mind bar | 0 |
 | Rest | Time on a bed or a seat | Energy back up; real work wears it down | Tired shows after real heavy work, as a status only | Energy bar; mood Tired when low | 0 |

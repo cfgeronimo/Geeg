@@ -40,11 +40,20 @@ pub struct LifeRules {
     pub hunger_per_turn: f64,
     /// At this hunger an idle agent goes to eat.
     pub hungry_at: f64,
-    /// A bought meal: price and hunger taken away.
+    /// A meal: the lowest price, and hunger taken away.
     pub meal_price: f64,
     pub meal_fills: f64,
-    /// A free staff meal for an agent with no coins, so nobody starves.
+    /// Spending grows with savings, as in real life: a meal costs the larger of `meal_price` and
+    /// this share of the agent's coins (a better meal, same hunger). It is the economy's brake:
+    /// the more an agent has, the more it spends, so coins settle near a level set by its
+    /// income instead of piling up (see `economy`).
+    pub spend_share: f64,
+    /// A free meal for an agent with no coins. 0 (the owner's pick: no safety net; an agent that
+    /// cannot pay goes hungry).
     pub staff_meal_fills: f64,
+    /// At this hunger the agent is starving and loses energy each hour.
+    pub starving_at: f64,
+    pub starving_energy_per_hour: f64,
     /// Energy used per model turn, and won back per building hour resting.
     pub energy_per_turn: f64,
     pub rest_per_hour_bed: f64,
@@ -97,13 +106,16 @@ impl Default for LifeRules {
             quick_turns: 3,
             slow_factor: 0.6,
             slow_turns: 10,
-            fund_share: 0.3,
+            fund_share: 0.15,
             hunger_per_hour: 4.0,
             hunger_per_turn: 0.5,
             hungry_at: 60.0,
             meal_price: 3.0,
             meal_fills: 45.0,
-            staff_meal_fills: 20.0,
+            spend_share: 0.08,
+            staff_meal_fills: 0.0,
+            starving_at: 90.0,
+            starving_energy_per_hour: 3.0,
             energy_per_turn: 1.0,
             rest_per_hour_bed: 12.0,
             rest_per_hour_seat: 5.0,
@@ -111,7 +123,7 @@ impl Default for LifeRules {
             gym_body_per_hour: 1.0,
             gym_mind_per_hour: 0.0,
             library_mind_per_hour: 1.0,
-            furniture_price: 15.0,
+            furniture_price: 25.0,
             free_time_choice: "local".into(),
             reflect_at_importance: 40,
             reflections_per_day: 2,
@@ -217,6 +229,12 @@ pub struct Life {
     /// Lines for the agents' records: (agent, kind, text), taken by the caller.
     #[serde(skip)]
     pub news: Vec<(String, &'static str, String)>,
+    /// Every coin that moved, totalled by kind since the start: `pay` (new coins for asked-for
+    /// work), `fund_tax` (its share to the fund), `grade` (the owner's adjustment), `meal`
+    /// (coins out for food), `fund_spend` (the owner building). A new kind of earning or spending
+    /// is one more name here.
+    #[serde(default)]
+    pub flows: BTreeMap<String, f64>,
 }
 
 fn clamp(v: f64) -> f64 {
@@ -254,6 +272,8 @@ impl Life {
         let pay = rules.pay(outcome);
         let to_fund = (pay * rules.fund_share * 100.0).round() / 100.0;
         let mine = pay - to_fund;
+        *self.flows.entry("pay".into()).or_default() += mine;
+        *self.flows.entry("fund_tax".into()).or_default() += to_fund;
         let v = self.vitals(agent);
         v.coins += mine;
         v.earned += mine;
@@ -274,6 +294,9 @@ impl Life {
     pub fn pass(&mut self, agent: &str, hours: f64, at: Spot, rules: &LifeRules) {
         let v = self.vitals(agent);
         v.hunger = clamp(v.hunger + rules.hunger_per_hour * hours);
+        if v.hunger >= rules.starving_at {
+            v.energy = clamp(v.energy - rules.starving_energy_per_hour * hours);
+        }
         match at {
             Spot::Bed => v.energy = clamp(v.energy + rules.rest_per_hour_bed * hours),
             Spot::Seat => v.energy = clamp(v.energy + rules.rest_per_hour_seat * hours),
@@ -286,31 +309,49 @@ impl Life {
         }
     }
 
-    /// The agent eats: a bought meal if it has the coins, else a smaller free one.
+    /// The price of a meal for an agent with these coins (see `spend_share`).
+    pub fn meal_cost(coins: f64, rules: &LifeRules) -> f64 {
+        ((coins * rules.spend_share).max(rules.meal_price) * 10.0).round() / 10.0
+    }
+
+    /// The agent eats if it can pay. With no coins it goes hungry, unless the settings give a
+    /// free meal. Returns whether it ate.
     pub fn eat(&mut self, agent: &str, rules: &LifeRules) -> bool {
-        let v = self.vitals(agent);
-        let bought = v.coins >= rules.meal_price;
-        if bought {
-            v.coins -= rules.meal_price;
+        let coins = self.vitals(agent).coins;
+        if coins + 1e-9 >= rules.meal_price {
+            let price = Self::meal_cost(coins, rules).min(coins);
+            *self.flows.entry("meal".into()).or_default() += price;
+            let v = self.vitals(agent);
+            v.coins -= price;
             v.hunger = clamp(v.hunger - rules.meal_fills);
-        } else {
-            v.hunger = clamp(v.hunger - rules.staff_meal_fills);
+            v.meals += 1;
+            let text = if price > rules.meal_price * 1.5 {
+                format!("treated itself to a {price:.1}-coin meal")
+            } else {
+                format!("bought a meal for {price:.1} coins")
+            };
+            self.news.push((agent.to_owned(), "meal", text));
+            return true;
         }
-        v.meals += 1;
-        let text = if bought {
-            format!("bought a meal for {:.0} coins", rules.meal_price)
-        } else {
-            "had the free staff meal".to_owned()
-        };
-        self.news.push((agent.to_owned(), "meal", text));
-        bought
+        if rules.staff_meal_fills > 0.0 {
+            let v = self.vitals(agent);
+            v.hunger = clamp(v.hunger - rules.staff_meal_fills);
+            v.meals += 1;
+            self.news
+                .push((agent.to_owned(), "meal", "had the free staff meal".into()));
+            return true;
+        }
+        false
     }
 
     /// The owner's grade on a task: more or fewer coins for the agent (never below zero).
     pub fn graded(&mut self, agent: &str, change: f64, stars: u8) {
         let v = self.vitals(agent);
+        let before = v.coins;
         v.coins = (v.coins + change).max(0.0);
-        v.earned += change;
+        let moved = v.coins - before;
+        v.earned += moved;
+        *self.flows.entry("grade".into()).or_default() += moved;
         self.news.push((
             agent.to_owned(),
             "graded",
@@ -327,6 +368,7 @@ impl Life {
             ));
         }
         self.fund -= price;
+        *self.flows.entry("fund_spend".into()).or_default() += price;
         Ok(())
     }
 }
@@ -346,7 +388,7 @@ impl Spot {
         use crate::building::PlaceKind;
         match (object_kind, place_kind) {
             ("bed", _) => Spot::Bed,
-            ("armchair" | "couch" | "beanbag" | "bench", _) => Spot::Seat,
+            ("armchair" | "couch" | "beanbag" | "bench" | "hammock", _) => Spot::Seat,
             (_, PlaceKind::Gym) => Spot::Gym,
             (_, PlaceKind::Library) => Spot::Library,
             _ => Spot::Other,

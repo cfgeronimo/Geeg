@@ -253,8 +253,8 @@ impl Approver for QueueApprover {
 enum Command {
     Task(TaskPacket),
     Plug(ModelBinding, String),
-    /// Plan the free time of the day, from these remembered lines.
-    PlanDay(String),
+    /// Plan the free time of the day, from these remembered lines, choosing from this menu.
+    PlanDay(String, Vec<String>),
     /// Reflect on these remembered lines.
     Reflect(String),
 }
@@ -598,7 +598,7 @@ impl Hq {
 
     /// Asks an idle agent to plan its free time from `memories`, or to reflect on them. Skipped
     /// when it has any work: a task comes first.
-    pub fn think(&self, agent: &str, reflect: bool, memories: String) -> bool {
+    pub fn think(&self, agent: &str, reflect: bool, memories: String, menu: Vec<String>) -> bool {
         let Some(handle) = self.agent(agent) else {
             return false;
         };
@@ -608,7 +608,7 @@ impl Hq {
         let command = if reflect {
             Command::Reflect(memories)
         } else {
-            Command::PlanDay(memories)
+            Command::PlanDay(memories, menu)
         };
         handle.sender.lock().expect("sender").send(command).is_ok()
     }
@@ -725,7 +725,7 @@ fn spawn_office(
                     rec.model_plugged((shared.clock)(), &label);
                     let _ = records.save(&id, &rec);
                 }
-                thinking @ (Command::PlanDay(_) | Command::Reflect(_)) => {
+                thinking @ (Command::PlanDay(..) | Command::Reflect(_)) => {
                     let slot = match office.spec().placement {
                         Placement::Worker { slot } => Some(slot),
                         Placement::Laptop => None,
@@ -735,7 +735,10 @@ fn spawn_office(
                     }
                     let id = office.spec().id.clone();
                     let thought = match &thinking {
-                        Command::PlanDay(m) => office.plan_day(FREE_TIME_MENU, m).map(Ok),
+                        Command::PlanDay(m, menu) => {
+                            let menu: Vec<&str> = menu.iter().map(String::as_str).collect();
+                            office.plan_day(&menu, m).map(Ok)
+                        }
                         Command::Reflect(m) => office.reflect(m).map(Err),
                         _ => unreachable!(),
                     };

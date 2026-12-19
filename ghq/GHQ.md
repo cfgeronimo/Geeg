@@ -139,7 +139,7 @@ actions, with trigger, data, reason, display and cost, is `ACTIONS.md` (written 
 they are not all in the same place; at least 2 agents stay on duty at their desks; flexible hours
 follow the agent's likes or its own plan (section 15). Each office's stations are in a seeded
 arrangement of its own. The owner can move, add and take out furniture (Customize); stations
-cannot be taken out. Changes are kept in `data/layout.json`.
+cannot be taken out. Changes are kept in `data/building.json`.
 
 ## 12. Characters, life and the economy
 
@@ -156,14 +156,31 @@ All numbers are in one settings file, `catalog/life.json`, written the first tim
 - **Pay (pick):** coins only for tasks the agent was asked to do, and only when the task ends with
   its check passed. A pay table by kind of work (planning and coding 14, review and testing 12,
   reasoning and math 10, reading and data 8, quick 5, anything else 10); done in 3 turns or fewer
-  pays 1.5x, more than 10 turns pays 0.6x. 30% goes to the building fund. The owner's optional
+  pays 1.5x, more than 10 turns pays 0.6x. 15% goes to the building fund. The owner's optional
   1 to 5 star grade moves pay a quarter per star from 3.
 - **Hunger and food (pick):** hunger rises with time and work; when hungry the agent walks to the
-  cafeteria and buys a meal with its own coins (3 coins), or has a smaller free staff meal if broke
-  so nobody starves.
+  cafeteria and buys a meal with its own coins. A meal costs at least 3 coins, and a richer agent
+  spends more on it: 8% of its coins when that is more (a better meal, same hunger). This is the
+  economy's brake, as in real life: spending grows with savings, so savings settle at a level set
+  by the agent's work. There is no safety net: an agent that cannot pay goes hungry, and past
+  hunger 90 it starves and loses energy every hour. (`staff_meal_fills` can turn on a free meal.)
 - **Body and mind:** the gym trains body only. **Pick:** the library trains mind, by reading and
   study.
-- **Building:** furniture costs 15 coins from the fund. New places come in stage 4 (section 20).
+- **Building:** furniture costs 25 coins from the fund; places cost 120 to 300 (section 20).
+- **Ledger:** every coin that moves is totalled by kind in `data/life.json` (`flows`): `pay`,
+  `fund_tax`, `grade`, `meal`, `fund_spend`. A new way to earn or spend is one more kind.
+- **Balance check (`ghq economy`):** eight agents, 120 building days, the real rules, zero
+  tokens. Coins out for every coin in stay near 1 at every workload; savings settle in proportion
+  to the work instead of running away; with no work, agents end broke and starving.
+
+| Tasks per agent per day | Coins in per day | Coins out per day | Out per coin in | Mean coins, day 80 | Mean coins, day 120 | Poorest | Richest | Hungry hours | Starving hours | Fund |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0.0 | 0.0 | 0.00 | 1 | 1 | 1 | 1 | 100% | 100% | 0 |
+| 1 | 8.4 | 7.9 | 0.95 | 27 | 44 | 29 | 58 | 15% | 2% | 1297 |
+| 3 | 22.8 | 23.3 | 1.02 | 125 | 107 | 76 | 142 | 13% | 0% | 3831 |
+| 6 | 45.0 | 45.1 | 1.00 | 209 | 204 | 163 | 241 | 14% | 0% | 7610 |
+| 12 | 90.3 | 89.6 | 0.99 | 350 | 376 | 329 | 431 | 14% | 0% | 15460 |
+
 
 ## 13. The wires and phone health
 
@@ -180,7 +197,7 @@ twice a second; agents glide between polls, so the view is real time without a m
 Endpoints: `GET /`, `/api/state`, `/api/layout`, `/api/actions`, `/api/agents/<id>`,
 `/api/agents/<id>/file?path=`, `/api/tasks`, `/api/tasks/<id>`; `POST /api/tasks`,
 `/api/tasks/<id>/grade`, `/api/approvals/<id>`, `/api/agents/<id>/plug`, `/persona`, `/visit`,
-`/api/layout/move`, `/add`, `/remove`.
+`/api/layout/move`, `/add`, `/remove`, `GET /api/places`, `POST /api/places/build`.
 
 ## 15. Memory, reflection and the day plan
 
@@ -213,9 +230,11 @@ Endpoints: `GET /`, `/api/state`, `/api/layout`, `/api/actions`, `/api/agents/<i
 | Day length | 1 real hour | lively enough to watch, slow enough to follow | `--hour-ms` |
 | On duty | at least 2 at desks | tasks start fast | `building.rs` |
 | Pay table | 5 to 14 by kind, x1.5 quick, x0.6 slow | harder and faster work earns more | `life.json` |
-| Fund share | 30% | the owner builds from the agents' work | `life.json` |
+| Fund share | 15% | a park every week or so at a normal workload | `life.json` |
+| Spending | meal = max(3, 8% of coins) | spending grows with savings, so the economy settles | `life.json` |
+| Safety net | none (owner's call) | real-life standard; individuals may struggle | `life.json` |
+| Place prices | 300, 150, 120 | days of fund income, not hours | `catalog/places/` |
 | Mind | library | reading and study | `life.json` |
-| Meals | 3 coins; free smaller meal when broke | coins matter, nobody starves | `life.json` |
 | Memory | app-written, fixed importance | zero tokens | `memory.rs` |
 | Reflection | at importance 40, max 2 a day | rare, small | `life.json` |
 | Thinking models | local only | free | `life.json` |
@@ -236,6 +255,8 @@ Licenses were checked on the projects' own repository files.
   a permission moment shown in the room.
 - **Claude Town** (yazinsai/town, MIT): a space per agent; at-a-glance state.
 - **Pixel HQ** (W4-NERF/pixel-hq, MIT): stale/unreachable status for remote hosts, XP and levels.
+- **EVE Online's monthly economic reports** (published by its maker): count every faucet and
+  sink by kind and watch the balance; here, the ledger and `ghq economy`.
 - **AgentsRoom** (agentsroom.dev; closed source, so its product page only): per-agent model, a
   backlog of tasks, a split view of the work.
 - **"Agent Town"** as described was not found; the repo of that name is a Smallville demo, covered
@@ -244,9 +265,10 @@ Licenses were checked on the projects' own repository files.
 
 ## 18. What is real and what is a stand-in
 
-- **Tested:** 57 automated tests (office, tools, sandbox, routing, power rule, approvals,
-  hand-offs, model swap, building, walking, routines, layout changes, pay, fund, meals, gym and
-  library, memory, plans, reflections, action coverage) and the demo run in the browser.
+- **Tested:** 62 automated tests (office, tools, sandbox, routing, power rule, approvals,
+  hand-offs, model swap, building, walking, routines, layout changes, pay, fund, meals, hunger
+  with no safety net, gym and library, memory, plans, reflections, places, the economy
+  simulation, action coverage) and the demo run in the browser.
 - **Stand-ins only:** every model call so far was a scripted stand-in. No real phone and no laptop
   model has been connected yet; the phone ports are taken from the swarm's USB setup and need a
   first `ghq check` on the laptop.
@@ -258,9 +280,12 @@ Licenses were checked on the projects' own repository files.
   for containers **Docker Desktop** or **Podman**. None is installed or downloaded by GHQ.
 - A Workshop on the laptop's 9B needs a llama-server on port 8093; GHQ does not start it.
 
-## 20. Next
+## 20. Places as data
 
-Stage 4's second half: places as data. A place (like an amusement park) will be a file with its
-size, floor, objects and the routine actions they offer, bought from the building fund and joined
-to the corridor; agents can then put it in their day plans. The building code already treats
-places and objects as data, so this adds a loader and a builder screen.
+A place is a file in `catalog/places/`: name, size, floor and accent colors, price, and objects,
+each with the action an agent does there and a symbol to draw. `ghq init` writes three:
+an amusement park (carousel, big wheel, coaster, ring toss, snack stand, benches), an arcade and a
+rooftop garden. A new file is a new place, with no code change. The console's **Build** button
+lists them with prices; building one takes its price from the fund and opens it on a south
+avenue, reached by a passage down the east side. Built places are kept in `data/places.json`.
+Agents put them in their day plans by name and walk there in their free time.

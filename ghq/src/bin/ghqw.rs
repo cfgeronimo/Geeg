@@ -13,9 +13,6 @@ fn main() {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let code = command
-        .status()
-        .map(|s| s.code().unwrap_or(1))
-        .unwrap_or(1);
+    let code = command.status().map(|s| s.code().unwrap_or(1)).unwrap_or(1);
     std::process::exit(code);
 }
