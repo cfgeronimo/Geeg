@@ -633,6 +633,7 @@ impl App {
             "prices": {"furniture": self.rules.furniture_price, "meal": self.rules.meal_price},
             "world": self.world_summary(&world, now),
             "manager": self.manager_walker(now),
+            "ms_per_hour": self.ms_per_hour,
         })
     }
 
@@ -736,6 +737,36 @@ fn list_files(root: &Path) -> Vec<Value> {
         }
     }
     out.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+    out
+}
+
+/// The art folders the console looks in (item 21). Tiles are 128x64, furniture 128x128, and
+/// character layers 512x768, all PNG; the console tints them. See `art/README.md`.
+const ART_FOLDERS: [&str; 8] = [
+    "tiles",
+    "furniture",
+    "skin",
+    "body",
+    "outfit",
+    "hair",
+    "face",
+    "accessory",
+];
+
+/// Art files present, by folder: `folder/name.png`.
+fn art_files(dir: &std::path::Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for sub in ART_FOLDERS {
+        if let Ok(rd) = std::fs::read_dir(dir.join(sub)) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if name.ends_with(".png") && !name.starts_with('.') {
+                    out.push(format!("{sub}/{name}"));
+                }
+            }
+        }
+    }
+    out.sort();
     out
 }
 
@@ -955,6 +986,31 @@ impl App {
                     Header::from_bytes("Content-Type", "text/html; charset=utf-8").expect("header"),
                 );
                 let _ = req.respond(resp);
+            }
+            (Method::Get, ["art", "manifest.json"]) => {
+                respond(req, 200, &json!({"files": art_files(&self.art_dir())}))
+            }
+            (Method::Get, ["art", sub, file]) => {
+                // Art drop-ins (clean list item 21): only .png files in the known folders.
+                let ok_name = |s: &str| {
+                    !s.is_empty()
+                        && s.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+                        && !s.starts_with('.')
+                        && !s.contains("..")
+                };
+                if !ART_FOLDERS.contains(sub) || !ok_name(file) || !file.ends_with(".png") {
+                    return error(req, 404, "no such art");
+                }
+                match std::fs::read(self.art_dir().join(sub).join(file)) {
+                    Ok(bytes) => {
+                        let resp = Response::from_data(bytes).with_header(
+                            Header::from_bytes("Content-Type", "image/png").expect("header"),
+                        );
+                        let _ = req.respond(resp);
+                    }
+                    Err(_) => error(req, 404, "no such art"),
+                }
             }
             (Method::Get, ["api", "state"]) => respond(req, 200, &self.state()),
             (Method::Get, ["api", "layout"]) => {
@@ -1541,9 +1597,9 @@ impl App {
             for (i, w) in b.walkers.iter().enumerate() {
                 if !w.working
                     && !w.walking
-                    && b.layout
-                        .place(&w.place)
-                        .is_some_and(|p| p.kind != crate::building::PlaceKind::Corridor)
+                    && b.layout.place(&w.place).is_some_and(|p| {
+                        p.kind != crate::building::PlaceKind::Corridor && !b.quiet.contains(&p.kind)
+                    })
                 {
                     by_place.entry(w.place.clone()).or_default().push(i);
                 }
@@ -1573,14 +1629,15 @@ impl App {
         let new_hour = clock.hour != Some(hour_abs);
         clock.hour = Some(hour_abs);
         let mut buys: Vec<(String, String)> = Vec::new();
+        let mut arranges: Vec<(String, String, String)> = Vec::new();
         if new_hour {
             // Opinions grow from time spent together in shared places.
             let mut by_place: BTreeMap<String, Vec<usize>> = BTreeMap::new();
             for (i, w) in b.walkers.iter().enumerate() {
                 if !w.working
-                    && b.layout
-                        .place(&w.place)
-                        .is_some_and(|p| p.kind != crate::building::PlaceKind::Corridor)
+                    && b.layout.place(&w.place).is_some_and(|p| {
+                        p.kind != crate::building::PlaceKind::Corridor && !b.quiet.contains(&p.kind)
+                    })
                 {
                     by_place.entry(w.place.clone()).or_default().push(i);
                 }
@@ -1702,6 +1759,7 @@ impl App {
                 let Some((x, y)) = spot else { continue };
                 let id = format!("{room}/{kind}-bought-{day}");
                 if life.bought(agent, &id, kind, &rules) {
+                    arranges.push((agent.clone(), id.clone(), kind.clone()));
                     let piece = Added {
                         id,
                         kind: kind.clone(),
@@ -1743,6 +1801,9 @@ impl App {
                     .expect("record")
                     .note_about(now, kind, text, &other);
             }
+        }
+        for (agent, id, kind) in arranges {
+            self.arrange(&agent, &id, &kind);
         }
         talk
     }

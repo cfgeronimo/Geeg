@@ -95,6 +95,10 @@ pub const STATIONS: &[(&str, &[&str])] = &[
     ("inbox_tray", &["task", "inputs"]),
     ("outbox", &["done", "handoff"]),
     ("door_bell", &["approval"]),
+    // The data desk (clean list item 16): spreadsheets and charts. Stations map to the five
+    // kinds of work: terminal coding, computer writing, bookshelf research, whiteboard design,
+    // data desk data.
+    ("data_desk", &["data"]),
 ];
 
 /// Routine objects: place kind, object kind, what the agent does there, how many.
@@ -314,7 +318,8 @@ impl Layout {
                 door: (mid, 13),
             });
             let mut free = slots(x0, 1, x1, 12, 12);
-            shuffle(&mut free, seed(&office));
+            // Every office and room starts the same (clean list item 18): one seed for all.
+            shuffle(&mut free, seed("office"));
             for (kind, tools) in STATIONS {
                 if let Some((x, y)) = free.pop() {
                     objects.push(Object {
@@ -344,7 +349,7 @@ impl Layout {
                 door: (mid, 30),
             });
             let mut free = slots(x0, 31, x1, 41, 31);
-            shuffle(&mut free, seed(&room));
+            shuffle(&mut free, seed("room"));
             add_routine_objects(&mut objects, &room, PlaceKind::Room, &mut free);
         }
         // Shared places in the middle band, with a door to each corridor.
@@ -1233,6 +1238,10 @@ impl Building {
             let Some(kind) = self.layout.place(&place).map(|p| p.kind) else {
                 continue;
             };
+            // A house rule can make a place quiet (the quiet library): no chatter there.
+            if self.quiet.contains(&kind) {
+                continue;
+            }
             let Some((_, lines)) = CHAT.iter().find(|(k, _)| *k == kind) else {
                 continue;
             };

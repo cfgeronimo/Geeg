@@ -853,6 +853,41 @@ impl App {
                     .insert(agent.into(), bold);
             }
             Action::SitOut => {}
+            Action::Place { x, y } => {
+                let id = extra.to_owned();
+                let r = self.layout_change(|o, layout| {
+                    let obj = layout
+                        .objects
+                        .iter()
+                        .find(|x| x.id == id)
+                        .ok_or("the piece is gone")?;
+                    if (obj.x, obj.y) == (x, y) {
+                        return Ok(());
+                    }
+                    layout.free_spot(&obj.place, x, y, Some(&id))?;
+                    let a = o
+                        .added
+                        .iter_mut()
+                        .find(|a| a.id == id)
+                        .ok_or("not a bought piece")?;
+                    a.x = x;
+                    a.y = y;
+                    Ok(())
+                });
+                if r.is_ok() {
+                    let what = id
+                        .rsplit('/')
+                        .next()
+                        .and_then(|k| k.split("-bought-").next())
+                        .unwrap_or("piece")
+                        .replace('_', " ");
+                    self.note(
+                        agent,
+                        "arrange",
+                        format!("moved its new {what} in its room"),
+                    );
+                }
+            }
             Action::Platform { name } => {
                 // extra: "<clip id>\n<caption>"
                 let (clip, words) = extra.split_once('\n').unwrap_or((extra, ""));
@@ -1629,6 +1664,86 @@ impl App {
                 g.id.clone(),
             );
         }
+    }
+
+    /// A piece was just bought (item 18): the agent picks where in its room it goes. Up to five
+    /// spots, each named by what it is near; staying put is first and the default.
+    pub(super) fn arrange(&self, agent: &str, id: &str, kind: &str) {
+        let (spots, here) = {
+            let b = self.building.lock().expect("building");
+            let l = &b.layout;
+            let Some(obj) = l.objects.iter().find(|o| o.id == id) else {
+                return;
+            };
+            let Some(p) = l.place(&obj.place) else { return };
+            let here = (obj.x, obj.y);
+            let mut spots: Vec<(String, i32, i32)> = Vec::new();
+            let mut near = |what: &str, ok: &dyn Fn(i32, i32) -> bool| {
+                if spots.iter().any(|s| s.0 == what) {
+                    return;
+                }
+                for y in p.y0..=p.y1 {
+                    for x in p.x0..=p.x1 {
+                        if (x, y) != here
+                            && ok(x, y)
+                            && l.free_spot(&obj.place, x, y, Some(id)).is_ok()
+                        {
+                            spots.push((what.into(), x, y));
+                            return;
+                        }
+                    }
+                }
+            };
+            let by = |k: &str| {
+                let objs: Vec<(i32, i32)> = l
+                    .objects
+                    .iter()
+                    .filter(|o| o.place == obj.place && o.kind == k)
+                    .map(|o| (o.x, o.y))
+                    .collect();
+                move |x: i32, y: i32| {
+                    objs.iter()
+                        .any(|(ox, oy)| (ox - x).abs() + (oy - y).abs() == 1)
+                }
+            };
+            let corner = |x: i32, y: i32| (x == p.x0 || x == p.x1) && (y == p.y0 || y == p.y1);
+            let door = |x: i32, y: i32| (x - p.door.0).abs() + (y - p.door.1).abs() <= 3;
+            let wall = |x: i32, y: i32| x == p.x0 || x == p.x1 || y == p.y0 || y == p.y1;
+            near("by the window", &by("window"));
+            near("next to the bed", &by("bed"));
+            near("in a corner", &corner);
+            near("near the door", &door);
+            near("along a wall", &wall);
+            spots.truncate(5);
+            (spots, here)
+        };
+        if spots.is_empty() {
+            return;
+        }
+        let what = kind.replace('_', " ");
+        let mut options = vec![format!("Leave the {what} where it is")];
+        let mut actions = vec![Action::Place {
+            x: here.0,
+            y: here.1,
+        }];
+        for (name, x, y) in &spots {
+            options.push(format!("Put it {name}"));
+            actions.push(Action::Place { x: *x, y: *y });
+        }
+        let menu = Menu::new(
+            &format!("You just bought a {what} for your room. Where should it go?"),
+            options,
+            "",
+        );
+        self.ask(
+            agent,
+            "choice",
+            format!("arrange:{id}"),
+            menu,
+            actions,
+            24,
+            id.into(),
+        );
     }
 
     // ---- the market view ----
@@ -2651,6 +2766,14 @@ impl App {
     }
 
     /// The owner's view of the safety net and loopholes (agents never see this).
+    /// Where the art drop-ins live: `art/` beside the data folder.
+    pub(super) fn art_dir(&self) -> std::path::PathBuf {
+        self.data_dir
+            .parent()
+            .map(|p| p.join("art"))
+            .unwrap_or_else(|| std::path::PathBuf::from("art"))
+    }
+
     pub(super) fn manager_view(&self) -> Value {
         let dials = self.dials.lock().expect("dials").clone();
         let sim = self.sim.lock().expect("sim");

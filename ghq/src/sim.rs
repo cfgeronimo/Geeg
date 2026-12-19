@@ -98,6 +98,11 @@ pub enum Action {
     Move {
         index: usize,
     },
+    /// Put a newly bought piece here in the agent's own room (item 18: it arranges its room).
+    Place {
+        x: i32,
+        y: i32,
+    },
     Style {
         bold: bool,
     },

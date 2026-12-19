@@ -37,8 +37,10 @@ fn every_agent_has_an_office_a_room_and_all_stations() {
     }
 }
 
+/// Clean list item 18 replaced the 1.0 rule (offices arranged differently): every agent starts
+/// with the same office and room, then buys and arranges its own.
 #[test]
-fn offices_are_arranged_differently() {
+fn every_agent_starts_with_the_same_rooms() {
     let layout = Layout::new(&agents());
     let spots = |id: &str| -> Vec<(i32, i32)> {
         let place = layout.place(&format!("office-{id}")).unwrap();
@@ -49,7 +51,18 @@ fn offices_are_arranged_differently() {
             .map(|o| (o.x - place.x0, o.y - place.y0))
             .collect()
     };
-    assert_ne!(spots("forge"), spots("study"));
+    assert_eq!(spots("forge"), spots("study"));
+    let room = |id: &str| -> Vec<(String, i32, i32)> {
+        let place = layout.place(&format!("room-{id}")).unwrap();
+        layout
+            .objects
+            .iter()
+            .filter(|o| o.place == place.id)
+            .map(|o| (o.kind.clone(), o.x - place.x0, o.y - place.y0))
+            .collect()
+    };
+    assert_eq!(room("forge"), room("study"));
+    assert!(layout.objects.iter().any(|o| o.kind == "data_desk"));
 }
 
 #[test]
