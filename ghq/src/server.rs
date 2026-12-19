@@ -1,6 +1,7 @@
 //! The console's server: one small local HTTP server for the live view and for tasks from any
 //! sender (`GHQ.md`, section 14). It listens on the laptop's own address by default.
 
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -44,6 +45,25 @@ pub struct App {
     /// Place designs from `catalog/places/`, and the places built from them.
     pub designs: Vec<crate::places::PlaceDesign>,
     pub built: Mutex<Vec<crate::places::Built>>,
+    /// The calendar, events and opinions (`world`).
+    pub world: Mutex<crate::world::World>,
+    /// Building-hour and building-day bookkeeping for the world's hourly and daily steps.
+    world_clock: Mutex<WorldClock>,
+}
+
+/// What the world step has already done, so each thing happens once.
+#[derive(Default)]
+struct WorldClock {
+    hour: Option<u64>,
+    /// Per agent: the building day it last went shopping.
+    shopped: BTreeMap<String, u64>,
+    /// Per agent: the built place it has paid to be in now.
+    inside: BTreeMap<String, String>,
+    /// (day, giver) pairs that gave a birthday present.
+    gifted: std::collections::BTreeSet<(u64, String)>,
+    /// Holidays already paid out, by building day.
+    holiday_paid: Option<u64>,
+    upkeep_paid: Option<u64>,
 }
 
 /// What the app is started with.
@@ -124,6 +144,10 @@ impl App {
                 .filter_map(|l| place_kind(l))
                 .collect();
             building.walkers[i].lines = s.persona.lines.clone();
+            building.walkers[i].ritual =
+                s.persona.ritual.as_ref().and_then(|r| {
+                    place_kind(&r.place).map(|k| (r.hour.min(23), k, r.action.clone()))
+                });
         }
         let n = hq.agents().len();
         Arc::new(App {
@@ -143,6 +167,8 @@ impl App {
             chose_on: Mutex::new(vec![u64::MAX; n]),
             designs,
             built: Mutex::new(built),
+            world: Mutex::new(crate::world::World::load(&data_dir.join("world.json"))),
+            world_clock: Mutex::default(),
         })
     }
 
@@ -151,13 +177,46 @@ impl App {
     fn live(&self, dt: f32) {
         let hours = f64::from(dt) * 1000.0 / self.ms_per_hour as f64;
         let mut life = self.life.lock().expect("life");
+        let rush = self.world.lock().expect("world").is_on("rush_job");
         for (agent, outcome) in self.hq.take_ended() {
-            let mine = life.task_ended(&agent, &outcome, &self.rules);
+            // A part of a job another agent handed on is paid by that agent (hiring), not by
+            // the outside: the whole job's pay already reaches the hirer.
+            let hirer = self
+                .hq
+                .task(&outcome.task)
+                .and_then(|t| t.parent)
+                .and_then(|p| self.hq.task(&p))
+                .map(|t| t.agent)
+                .filter(|h| h != &agent);
+            if let Some(hirer) = hirer {
+                let paid = life.hire_paid(&hirer, &agent, &outcome, &self.rules);
+                let w = &self.rules.world;
+                let by = if paid > 0.0 { w.hire_good } else { w.hire_bad };
+                self.world
+                    .lock()
+                    .expect("world")
+                    .nudge_both(&hirer, &agent, by, w);
+                continue;
+            }
+            let factor = if rush {
+                self.rules.market.rush_factor
+            } else {
+                1.0
+            };
+            let mine = life.task_ended_at(&agent, &outcome, &self.rules, factor);
             self.paid.lock().expect("paid").insert(
                 outcome.task.clone(),
                 (agent, mine / (1.0 - self.rules.fund_share).max(0.01)),
             );
         }
+        let (heat, cold, outage) = {
+            let w = self.world.lock().expect("world");
+            (
+                w.is_on("heat_wave"),
+                w.is_on("cold_snap"),
+                w.is_on("power_outage"),
+            )
+        };
         let mut b = self.building.lock().expect("building");
         let mut eat = Vec::new();
         let mut go_eat = Vec::new();
@@ -173,12 +232,20 @@ impl App {
                 .and_then(|t| b.layout.objects.iter().find(|o| &o.id == t))
                 .map(|o| o.kind.clone())
                 .unwrap_or_default();
-            let spot = if w.working || w.walking {
-                Spot::Other
-            } else {
-                Spot::of(&obj, place_kind)
+            let spot = match (w.working || w.walking, Spot::of(&obj, place_kind)) {
+                (true, _) => Spot::Other,
+                // No power, no treadmill.
+                (false, Spot::Gym) if outage => Spot::Other,
+                (false, s) => s,
             };
             life.pass(&w.agent, hours, spot, &self.rules);
+            if heat {
+                life.vitals(&w.agent).hunger += self.rules.hunger_per_hour * 0.25 * hours;
+            }
+            if cold && matches!(spot, Spot::Bed | Spot::Seat) {
+                let v = life.vitals(&w.agent);
+                v.energy = (v.energy - self.rules.rest_per_hour_seat * 0.5 * hours).max(0.0);
+            }
             let v = life.vitals(&w.agent).clone();
             if !w.working && v.hungry(&self.rules) {
                 if place_kind == crate::building::PlaceKind::Cafeteria && !w.walking {
@@ -188,8 +255,15 @@ impl App {
                 }
             }
         }
+        let mut sold = Vec::new();
         for agent in eat {
-            life.eat(&agent, &self.rules);
+            // Can't pay for food: sell the newest decor back first, then try again.
+            if !life.eat(&agent, &self.rules)
+                && let Some(id) = life.sell_back(&agent, &self.rules)
+            {
+                sold.push(id);
+                life.eat(&agent, &self.rules);
+            }
         }
         let now = (self.clock)();
         for i in go_eat {
@@ -207,6 +281,12 @@ impl App {
             w.speed = life.vitals(&w.agent).speed();
         }
         drop(b);
+        for id in sold {
+            let _ = self.layout_change(|o, _| {
+                o.added.retain(|a| a.id != id);
+                Ok(())
+            });
+        }
         // Thinking: once a building day, at the agent's 6 o'clock, it plans its free time from
         // its memories; and when enough has happened, it reflects (capped per day). Only agents
         // whose model is allowed by `free_time_choice` think; the rest keep the scripted routine.
@@ -303,6 +383,8 @@ impl App {
     fn save_life(&self) {
         let life = self.life.lock().expect("life").clone();
         let _ = life.save(&self.data_dir.join("life.json"));
+        let world = self.world.lock().expect("world").clone();
+        let _ = world.save(&self.data_dir.join("world.json"));
         for a in self.hq.agents() {
             let rec = a.record.lock().expect("record").clone();
             let _ = crate::profile::Records::new(&self.data_dir).save(&a.id(), &rec);
@@ -342,6 +424,7 @@ impl App {
                     .step(now, dt, &signals);
                 app.hq.tick();
                 app.live(dt);
+                app.world_step();
                 if saved.elapsed() > Duration::from_secs(10) {
                     app.save_life();
                     saved = Instant::now();
@@ -372,10 +455,12 @@ impl App {
     /// screen lines per agent, not the whole log.
     pub fn state(&self) -> Value {
         let now = (self.clock)();
+        // Locks in the one order used everywhere: life, building, world.
+        let mut life = self.life.lock().expect("life");
         let building = self.building.lock().expect("building");
+        let world = self.world.lock().expect("world");
         let health = self.health.lock().expect("health").clone();
         let approvals = self.hq.approvals.pending();
-        let mut life = self.life.lock().expect("life");
         let fund = life.fund;
         let agents: Vec<Value> = self
             .hq
@@ -423,11 +508,32 @@ impl App {
             "tasks": self.hq.recent_tasks(15),
             "fund": fund,
             "prices": {"furniture": self.rules.furniture_price, "meal": self.rules.meal_price},
+            "world": self.world_summary(&world, now),
         })
     }
 
     fn agent_detail(&self, id: &str) -> Option<Value> {
         let a = self.hq.agent(id)?;
+        let (owned, bets) = {
+            let mut life = self.life.lock().expect("life");
+            let bets: Vec<crate::market::Bet> = life
+                .bets
+                .iter()
+                .filter(|b| b.agent == id)
+                .cloned()
+                .collect();
+            (life.vitals(id).owned.clone(), bets)
+        };
+        let opinions: Vec<Value> = self
+            .world
+            .lock()
+            .expect("world")
+            .opinions_of(id, &self.rules.world)
+            .into_iter()
+            .map(
+                |(who, score, label)| json!({"agent": who, "score": score.round(), "label": label}),
+            )
+            .collect();
         let spec = a.spec.lock().expect("spec").clone();
         let board = a.board.lock().expect("board");
         let record = a.record.lock().expect("record").clone();
@@ -446,6 +552,7 @@ impl App {
                 .filter(|e| e.kind == "reflection").take(4).collect::<Vec<_>>(),
             "memories": crate::memory::recall(&record.history, (self.clock)(),
                 (self.rules.memory_half_life_hours * self.ms_per_hour as f64) as u64, "", 8),
+            "opinions": opinions, "owned": owned, "bets": bets,
         }))
     }
 }
@@ -901,6 +1008,44 @@ impl App {
                     Err(e) => error(req, 422, &e),
                 }
             }
+            (Method::Get, ["api", "economy"]) => {
+                let life = self.life.lock().expect("life").clone();
+                let (faucets, sinks) = life.faucets_and_sinks();
+                let sports = crate::market::load_sports(&self.data_dir.join("sports.json"));
+                respond(
+                    req,
+                    200,
+                    &json!({"flows": life.flows, "faucets": faucets, "sinks": sinks,
+                        "fund": life.fund, "bets": life.bets, "sports": sports,
+                        "shop": self.rules.market.shop}),
+                )
+            }
+            (Method::Post, ["api", "sports"]) => {
+                // The owner (or a script) adds an event, or its result, to data/sports.json.
+                let e: crate::market::SportsEvent = match read_body(&mut req) {
+                    Ok(e) => e,
+                    Err(e) => return error(req, 400, &e),
+                };
+                if e.id.trim().is_empty() || e.options.len() < 2 {
+                    return error(req, 422, "an event needs an id and at least two options");
+                }
+                if e.result.is_some_and(|r| r >= e.options.len()) {
+                    return error(req, 422, "the result must be one of the options");
+                }
+                let path = self.data_dir.join("sports.json");
+                let mut all = crate::market::load_sports(&path);
+                match all.iter_mut().find(|x| x.id == e.id) {
+                    Some(x) => *x = e,
+                    None => all.push(e),
+                }
+                match serde_json::to_string_pretty(&all)
+                    .map_err(|e| e.to_string())
+                    .and_then(|t| std::fs::write(&path, t).map_err(|e| e.to_string()))
+                {
+                    Ok(()) => respond(req, 200, &json!({"events": all})),
+                    Err(e) => error(req, 500, &e),
+                }
+            }
             (Method::Get, ["api", "places"]) => {
                 let built = self.built.lock().expect("built").clone();
                 let fund = self.life.lock().expect("life").fund;
@@ -1010,4 +1155,215 @@ pub fn serve(app: Arc<App>, addr: &str) -> Result<(), String> {
 /// Whether a task is still open, for the console's counts.
 pub fn open(state: TaskState) -> bool {
     state != TaskState::Ended
+}
+
+impl App {
+    /// The world's turn, after life's: events move walkers; once a building hour, opinions
+    /// grow, bets are placed and settled, and birthday presents are given; once a building day,
+    /// the storyteller rolls, holidays are paid, and each agent may go shopping. Zero tokens.
+    pub fn world_step(&self) {
+        let now = (self.clock)();
+        let hour_abs = now / self.ms_per_hour;
+        let day = hour_abs / 24;
+        let ids: Vec<String> = self.hq.agents().iter().map(|a| a.id()).collect();
+        let w_rules = &self.rules.world;
+        let mut life = self.life.lock().expect("life");
+        let mut b = self.building.lock().expect("building");
+        let mut world = self.world.lock().expect("world");
+        let mut clock = self.world_clock.lock().expect("world clock");
+        let date = world.date(day, w_rules, now);
+        world.new_day(day, date, &ids, w_rules);
+        world.tidy(hour_abs);
+        b.rain = world.is_on("rainy_day");
+        // Events send idle agents where they belong.
+        for w in b.walkers.iter_mut() {
+            w.event = if w.working {
+                None
+            } else {
+                crate::world::event_place(&world, &w.agent)
+            };
+        }
+        if clock.upkeep_paid != Some(day) {
+            clock.upkeep_paid = Some(day);
+            life.upkeep(&self.rules);
+        }
+        if world.is_on("holiday") && clock.holiday_paid != Some(day) {
+            clock.holiday_paid = Some(day);
+            let name = world
+                .happening
+                .iter()
+                .find(|h| h.kind == "holiday")
+                .map(|h| h.title.clone())
+                .unwrap_or_default();
+            life.holiday(&ids, &name, &self.rules);
+        }
+        // Tickets: paid on entering a built place; no coins, no entry.
+        let mut turned_away = Vec::new();
+        for (i, w) in b.walkers.iter().enumerate() {
+            let place = b.layout.place(&w.place);
+            match place {
+                Some(p) if p.kind == crate::building::PlaceKind::Venue && !w.working => {
+                    if clock.inside.get(&w.agent) != Some(&p.id) {
+                        let design = self
+                            .built
+                            .lock()
+                            .expect("built")
+                            .iter()
+                            .find(|x| x.id == p.id)
+                            .and_then(|x| self.designs.iter().find(|d| d.id == x.design))
+                            .map(|d| d.ticket);
+                        let price = design.flatten().unwrap_or(self.rules.market.ticket);
+                        if life.ticket(&w.agent, &p.name.to_lowercase(), price) {
+                            clock.inside.insert(w.agent.clone(), p.id.clone());
+                        } else {
+                            turned_away.push(i);
+                        }
+                    }
+                }
+                _ => {
+                    clock.inside.remove(&w.agent);
+                }
+            }
+        }
+        for i in turned_away {
+            b.walkers[i].plan = None;
+        }
+        let new_hour = clock.hour != Some(hour_abs);
+        clock.hour = Some(hour_abs);
+        let mut buys: Vec<(String, String)> = Vec::new();
+        if new_hour {
+            // Opinions grow from time spent together in shared places.
+            let mut by_place: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+            for (i, w) in b.walkers.iter().enumerate() {
+                if !w.working
+                    && b.layout
+                        .place(&w.place)
+                        .is_some_and(|p| p.kind != crate::building::PlaceKind::Corridor)
+                {
+                    by_place.entry(w.place.clone()).or_default().push(i);
+                }
+            }
+            for who in by_place.values() {
+                for (x, &i) in who.iter().enumerate() {
+                    for &j in &who[x + 1..] {
+                        let (a, c) = (&b.walkers[i], &b.walkers[j]);
+                        let shared = a.likes.iter().any(|k| c.likes.contains(k));
+                        world.together(&a.agent, &c.agent, shared, w_rules);
+                    }
+                }
+            }
+            // Birthday presents from friends at the party.
+            let parties: Vec<String> = world
+                .happening
+                .iter()
+                .filter(|h| h.kind == "birthday")
+                .filter_map(|h| h.agent.clone())
+                .collect();
+            for host in parties {
+                let host_place = b
+                    .walkers
+                    .iter()
+                    .find(|w| w.agent == host)
+                    .map(|w| w.place.clone());
+                for w in &b.walkers {
+                    if w.agent == host
+                        || Some(&w.place) != host_place.as_ref()
+                        || clock.gifted.contains(&(day, w.agent.clone()))
+                        || world.label(&w.agent, &host, w_rules) != "friend"
+                    {
+                        continue;
+                    }
+                    if life.gift(&w.agent, &host, self.rules.market.birthday_gift) > 0.0 {
+                        clock.gifted.insert((day, w.agent.clone()));
+                        world.nudge_both(&w.agent, &host, w_rules.gift, w_rules);
+                    }
+                }
+            }
+            // Bets: open events take stakes; events with a result pay out.
+            let events = crate::market::load_sports(&self.data_dir.join("sports.json"));
+            for e in &events {
+                if e.result.is_some() {
+                    life.settle(e, &self.rules);
+                    continue;
+                }
+                for a in &ids {
+                    if let Some(stake) = life.bet_stake(a, &self.rules) {
+                        let pick = (crate::world::seed(&format!("{a}/{}", e.id)) as usize)
+                            % e.options.len().max(1);
+                        life.place_bet(a, e, pick, stake);
+                    }
+                }
+            }
+            // Shopping: once a building day, at the agent's own noon, if it has no work.
+            let mut rules = self.rules.clone();
+            if world.is_on("market_day") {
+                for p in rules.market.shop.values_mut() {
+                    *p = (*p * 0.75).round();
+                }
+            }
+            for (i, w) in b.walkers.iter().enumerate() {
+                if w.working || b.hour(now, i) != 12 || clock.shopped.get(&w.agent) == Some(&day) {
+                    continue;
+                }
+                clock.shopped.insert(w.agent.clone(), day);
+                if let Some(kind) = life.shop_choice(
+                    &w.agent,
+                    &rules,
+                    crate::world::seed(&format!("{}{day}", w.agent)),
+                ) {
+                    buys.push((w.agent.clone(), kind));
+                }
+            }
+            for (agent, kind) in &buys {
+                let room = format!("room-{agent}");
+                let spot = b.layout.place(&room).and_then(|p| {
+                    (p.y0..=p.y1)
+                        .flat_map(|y| (p.x0..=p.x1).map(move |x| (x, y)))
+                        .find(|&(x, y)| b.layout.free_spot(&room, x, y, None).is_ok())
+                });
+                let Some((x, y)) = spot else { continue };
+                let id = format!("{room}/{kind}-bought-{day}");
+                if life.bought(agent, &id, kind, &rules) {
+                    let piece = Added {
+                        id,
+                        kind: kind.clone(),
+                        place: room,
+                        x,
+                        y,
+                    };
+                    let mut o = self.overrides.lock().expect("overrides");
+                    o.added.push(piece.clone());
+                    let o = o.clone();
+                    let _ = self.save_overrides(&o);
+                    b.layout.apply(&Overrides {
+                        added: vec![piece],
+                        ..Overrides::default()
+                    });
+                }
+            }
+        }
+        let news: Vec<(String, &'static str, String)> = std::mem::take(&mut world.news)
+            .into_iter()
+            .chain(std::mem::take(&mut life.news))
+            .collect();
+        drop(clock);
+        drop(world);
+        drop(b);
+        drop(life);
+        for (agent, kind, text) in news {
+            if let Some(a) = self.hq.agent(&agent) {
+                a.record.lock().expect("record").note(now, kind, text);
+            }
+        }
+    }
+
+    /// The calendar and what is happening, for the console's top bar.
+    fn world_summary(&self, world: &crate::world::World, now: u64) -> Value {
+        let day = now / (self.ms_per_hour * 24);
+        let date = world.date_view(day, now);
+        json!({
+            "date": date.text(), "season": date.season(), "holiday": date.holiday(),
+            "happening": world.happening,
+        })
+    }
 }

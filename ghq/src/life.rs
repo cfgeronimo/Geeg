@@ -80,6 +80,10 @@ pub struct LifeRules {
     pub memory_line_chars: usize,
     /// Building hours for a memory's recency weight to halve.
     pub memory_half_life_hours: f64,
+    /// Ways to earn and spend beyond pay and meals (`market`).
+    pub market: crate::market::MarketRules,
+    /// The calendar, the storyteller's events, opinions and rituals (`world`).
+    pub world: crate::world::WorldRules,
 }
 
 impl Default for LifeRules {
@@ -130,6 +134,8 @@ impl Default for LifeRules {
             memories_in_prompt: 6,
             memory_line_chars: 80,
             memory_half_life_hours: 12.0,
+            market: crate::market::MarketRules::default(),
+            world: crate::world::WorldRules::default(),
         }
     }
 }
@@ -190,6 +196,9 @@ pub struct Vitals {
     pub body: f64,
     pub meals: u64,
     pub earned: f64,
+    /// Decor the agent bought for its room, by object id, oldest first.
+    #[serde(default)]
+    pub owned: Vec<String>,
 }
 
 impl Default for Vitals {
@@ -202,6 +211,7 @@ impl Default for Vitals {
             body: 1.0,
             meals: 0,
             earned: 0.0,
+            owned: Vec::new(),
         }
     }
 }
@@ -235,6 +245,9 @@ pub struct Life {
     /// is one more name here.
     #[serde(default)]
     pub flows: BTreeMap<String, f64>,
+    /// Bets waiting for a result (`market`).
+    #[serde(default)]
+    pub bets: Vec<crate::market::Bet>,
 }
 
 fn clamp(v: f64) -> f64 {
@@ -269,7 +282,18 @@ impl Life {
 
     /// A task ended: pay for effective work, and count the effort.
     pub fn task_ended(&mut self, agent: &str, outcome: &Outcome, rules: &LifeRules) -> f64 {
-        let pay = rules.pay(outcome);
+        self.task_ended_at(agent, outcome, rules, 1.0)
+    }
+
+    /// As `task_ended`, with pay multiplied by `factor` (a rush job pays more).
+    pub fn task_ended_at(
+        &mut self,
+        agent: &str,
+        outcome: &Outcome,
+        rules: &LifeRules,
+        factor: f64,
+    ) -> f64 {
+        let pay = (rules.pay(outcome) * factor * 100.0).round() / 100.0;
         let to_fund = (pay * rules.fund_share * 100.0).round() / 100.0;
         let mine = pay - to_fund;
         *self.flows.entry("pay".into()).or_default() += mine;

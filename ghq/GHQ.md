@@ -167,20 +167,28 @@ All numbers are in one settings file, `catalog/life.json`, written the first tim
 - **Body and mind:** the gym trains body only. **Pick:** the library trains mind, by reading and
   study.
 - **Building:** furniture costs 25 coins from the fund; places cost 120 to 300 (section 20).
-- **Ledger:** every coin that moves is totalled by kind in `data/life.json` (`flows`): `pay`,
-  `fund_tax`, `grade`, `meal`, `fund_spend`. A new way to earn or spend is one more kind.
+- **Ledger:** every coin that moves is totalled by kind in `data/life.json` (`flows`). Coins are
+  **made** by `pay`, `fund_tax`, positive `grade` and `resale`; **spent** (gone) by `meal`,
+  `shop`, `fund_spend`, `holiday_feast`, `upkeep` and negative `grade`; and **moved** between
+  purses by `hire`, `gift`, `ticket`, `bet_cut`, `bet_win` and `holiday_bonus`. A new way to earn
+  or spend is one more kind. The console's **Economy** panel shows the whole ledger.
 - **Balance check (`ghq economy`):** eight agents, 120 building days, the real rules, zero
-  tokens. Coins out for every coin in stay near 1 at every workload; savings settle in proportion
+  tokens, with every 1.0 flow in it: holidays, a sports event every other day, daily shopping,
+  tickets on a third of days, birthdays with presents, a fifth of tasks done as hired parts, rush
+  days, and decor sold back when an agent cannot eat. Coins out for every coin in stay near 1 at every workload; savings settle in proportion
   to the work instead of running away; with no work, agents end broke and starving.
 
 | Tasks per agent per day | Coins in per day | Coins out per day | Out per coin in | Mean coins, day 80 | Mean coins, day 120 | Poorest | Richest | Hungry hours | Starving hours | Fund |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 0 | 0.0 | 0.0 | 0.00 | 1 | 1 | 1 | 1 | 100% | 100% | 0 |
-| 1 | 8.4 | 7.9 | 0.95 | 27 | 44 | 29 | 58 | 15% | 2% | 1297 |
-| 3 | 22.8 | 23.3 | 1.02 | 125 | 107 | 76 | 142 | 13% | 0% | 3831 |
-| 6 | 45.0 | 45.1 | 1.00 | 209 | 204 | 163 | 241 | 14% | 0% | 7610 |
-| 12 | 90.3 | 89.6 | 0.99 | 350 | 376 | 329 | 431 | 14% | 0% | 15460 |
+| 0 | 0.0 | 0.0 | 0.00 | 1 | 1 | 0 | 2 | 100% | 100% | 0 |
+| 1 | 8.7 | 8.2 | 0.94 | 11 | 17 | 3 | 49 | 26% | 12% | 606 |
+| 3 | 21.8 | 21.7 | 0.99 | 96 | 87 | 23 | 139 | 13% | 0% | 1382 |
+| 6 | 44.7 | 44.6 | 1.00 | 171 | 156 | 120 | 187 | 13% | 0% | 2228 |
+| 12 | 91.9 | 90.9 | 0.99 | 323 | 307 | 242 | 361 | 14% | 0% | 4199 |
 
+The fund settles too: it takes its share of pay, tickets and the betting cut, and pays
+holidays, builds and a daily upkeep of 3% of what it holds (section 21), so it levels off near
+a month of its income instead of piling up.
 
 ## 13. The wires and phone health
 
@@ -197,7 +205,9 @@ twice a second; agents glide between polls, so the view is real time without a m
 Endpoints: `GET /`, `/api/state`, `/api/layout`, `/api/actions`, `/api/agents/<id>`,
 `/api/agents/<id>/file?path=`, `/api/tasks`, `/api/tasks/<id>`; `POST /api/tasks`,
 `/api/tasks/<id>/grade`, `/api/approvals/<id>`, `/api/agents/<id>/plug`, `/persona`, `/visit`,
-`/api/layout/move`, `/add`, `/remove`, `GET /api/places`, `POST /api/places/build`.
+`/api/layout/move`, `/add`, `/remove`, `GET /api/places`, `POST /api/places/build`,
+`GET /api/economy`, `POST /api/sports`. The top bar shows the date, season, holiday and what is
+happening; a power outage dims the map.
 
 ## 15. Memory, reflection and the day plan
 
@@ -239,6 +249,16 @@ Endpoints: `GET /`, `/api/state`, `/api/layout`, `/api/actions`, `/api/agents/<i
 | Reflection | at importance 40, max 2 a day | rare, small | `life.json` |
 | Thinking models | local only | free | `life.json` |
 | Art | one top-down look, per-room palette and decor | looks of a home at no model cost | agent file `style` |
+| Hiring | hirer pays 60% of the part's pay | cheaper than doing it, still worth doing | `life.json` `market` |
+| Decor shop | 12 to 60 coins, only above 60 coins, at most a quarter of savings | a treat, not a trap | `life.json` `market` |
+| Resale | half price, only when it cannot eat | a way out of hunger that costs | `life.json` `market` |
+| Bets | play coins only, 5% of coins up to 15, only above 40; 10% cut | small fun, never real money | `life.json` `market` |
+| Sports results | typed in the console or posted to `/api/sports` | no free, license-clean live feed found | `data/sports.json` |
+| Upkeep | 3% of the fund a day | the fund levels off like a real building's costs | `life.json` `market` |
+| Events | 7 kinds, seeded daily rolls, some by season | surprises, same story on a replay | `life.json` `world` |
+| Calendar | real dates from the first day; US federal holidays | the owner's own calendar | `life.json` `world` |
+| Opinions | time together x fixed chemistry, work and presents | friendships grow from what happens | `life.json` `world` |
+| Beliefs | one invented belief and ritual each | character, not modeled on any real religion | agent file `persona` |
 
 ## 17. Ideas borrowed (ideas only, no code or art)
 
@@ -257,6 +277,13 @@ Licenses were checked on the projects' own repository files.
 - **Pixel HQ** (W4-NERF/pixel-hq, MIT): stale/unreachable status for remote hosts, XP and levels.
 - **EVE Online's monthly economic reports** (published by its maker): count every faucet and
   sink by kind and watch the balance; here, the ledger and `ghq economy`.
+- **Generative Agents** again for relationships: agents' views of each other grow from what they
+  share.
+- **Colony-sim storytellers** (the general idea of a director that throws events): seeded random
+  events by chance and season. No game's names, events or art were used; every event here is
+  plain office life.
+- **Pari-mutuel betting** (a public, centuries-old way of pooling bets): winners share the pool by
+  stake, less a cut.
 - **AgentsRoom** (agentsroom.dev; closed source, so its product page only): per-agent model, a
   backlog of tasks, a split view of the work.
 - **"Agent Town"** as described was not found; the repo of that name is a Smallville demo, covered
@@ -265,10 +292,15 @@ Licenses were checked on the projects' own repository files.
 
 ## 18. What is real and what is a stand-in
 
-- **Tested:** 62 automated tests (office, tools, sandbox, routing, power rule, approvals,
+- **Tested:** 73 automated tests (office, tools, sandbox, routing, power rule, approvals,
   hand-offs, model swap, building, walking, routines, layout changes, pay, fund, meals, hunger
   with no safety net, gym and library, memory, plans, reflections, places, the economy
-  simulation, action coverage) and the demo run in the browser.
+  simulation, action coverage, hiring, the shop and resale, tickets, play-coin bets, presents,
+  holidays, upkeep, the calendar and US holidays, the storyteller, opinions, birthdays, beliefs)
+  and the demo run in the browser.
+- **Sports betting is a stub by design:** GHQ reads no scores feed. No free live feed with a
+  clear license for this use was found, so events and results come from the owner (console) or
+  any script that posts to `/api/sports`. Play coins only; no real money anywhere.
 - **Stand-ins only:** every model call so far was a scripted stand-in. No real phone and no laptop
   model has been connected yet; the phone ports are taken from the swarm's USB setup and need a
   first `ghq check` on the laptop.
@@ -289,3 +321,52 @@ rooftop garden. A new file is a new place, with no code change. The console's **
 lists them with prices; building one takes its price from the fund and opens it on a south
 avenue, reached by a passage down the east side. Built places are kept in `data/places.json`.
 Agents put them in their day plans by name and walk there in their free time.
+
+## 21. GHQ 1.0: the world, the market and the people
+
+All numbers are in `catalog/life.json`, under `market` and `world`. Zero tokens: no model call
+anywhere in this section.
+
+- **Hiring each other:** when a task is a part of a job another agent holds (a hand-off), the
+  holder hires the one doing it and pays 60% of that part's pay from its own coins, as far as they
+  go. The part pays no outside wage, so hiring moves coins and makes none. Good work together
+  raises both opinions (+4), failure lowers them (-5).
+- **Decor shop:** plant 12, lamp 15, rug 20, painting 30, record player 45, aquarium 60. Once a
+  building day at noon an agent with more than 60 coins may buy the dearest piece it does not own
+  that costs at most a quarter of its coins; it appears in its own room. On a market day it is a
+  quarter off. An agent that cannot pay for a meal sells its newest piece back at half price, and
+  the piece leaves the room.
+- **Tickets:** a built place's ticket goes to the fund on the way in (park 5, arcade 3, garden
+  2, set in each place file). An agent that cannot pay is turned away and its plan is cleared.
+- **Play-coin sports bets:** for an open event in `data/sports.json`, an agent with more than
+  40 coins stakes 5% of them (at most 15) on the option its own seed picks. When a result is in,
+  winners share the pool by stake, less a 10% cut to the fund; if nobody won, the pool goes to
+  the fund. **Play coins only, never real money.** Events and results are typed in the console's
+  Economy panel or posted to `POST /api/sports` (`{"id","title","options":[..],"result":null|n}`).
+- **Storyteller:** once a building day a seeded roll (so a replay tells the same story) may
+  start: a power outage (3 hours: the map dims and the gym's machines stop, so no body training),
+  a rush job (6 hours: pay x1.5), a heat wave (summer: hungrier), a cold snap (winter: rest does
+  less), a rainy day (spring and autumn: whoever would go to the courtyard stays in the library), a market day (shop a quarter
+  off) or an open mic (everyone idle goes to the break room).
+- **Calendar:** the first day is the date GHQ first runs (or `world.start_date`), one building day
+  per calendar day after. Seasons by month. US federal holidays on their dates (New Year's Day,
+  Martin Luther King Jr. Day, Washington's Birthday, Memorial Day, Juneteenth, Independence Day,
+  Labor Day, Columbus Day, Veterans Day, Thanksgiving Day, Christmas Day): everyone idle gathers in
+  the cafeteria, and the fund pays each agent a feast and a 4-coin bonus, as far as it holds.
+- **Birthdays:** each agent has a fixed birthday from its name. A party in the break room; its
+  friends give 3-coin presents (+3 opinion).
+- **Friendships and rivalries:** every building hour, two agents in the same place move their
+  opinions of each other by their fixed chemistry (-1 to 1, per pair), plus a little if it is a
+  place they both like. At 20 they are friends, at -15 rivals; the change goes in both records
+  and shows on the character page.
+- **Beliefs and rituals:** each agent has one invented belief and a small daily ritual at its
+  hour and place, done in free time (work first). None is modeled on a real religion:
+  forge's "morning stoke" at the gym at 7, study's "asking hour" in the library at 20, lab's
+  "breaking a cup" in the break room at 15, archive's "day's line" in its room at 21, garden's
+  "watering" in the courtyard at 9, dock's "counting in" in the cafeteria at 12, observatory's
+  "star check" in the courtyard at 22, studio's "two looks" in the library at 18.
+- **Upkeep:** the building's running costs take 3% of the fund each day. Without it the fund
+  piled up and the whole economy ran at 0.7 to 0.8 coins out per coin in; with it, 0.94 to 1.00.
+- **Order when idle:** an owner's "go here" first, then duty, then an event, then the ritual at
+  its hour, then the agent's own free-time choice.
+

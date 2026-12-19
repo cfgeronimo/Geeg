@@ -61,6 +61,22 @@ pub struct Persona {
     pub likes: Vec<String>,
     /// Lines it says in shared places, in its own voice. Empty uses the building's lines.
     pub lines: Vec<String>,
+    /// A small, invented belief of its own (not from any real religion). Character only.
+    #[serde(default)]
+    pub belief: String,
+    /// A small daily ritual that goes with the belief, done in free time.
+    #[serde(default)]
+    pub ritual: Option<Ritual>,
+}
+
+/// A daily ritual: at `hour` of its own day, if it has no work, the agent goes to `place` (a
+/// place kind, as in `likes`) and does `action`. Zero tokens.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ritual {
+    pub name: String,
+    pub place: String,
+    pub hour: u8,
+    pub action: String,
 }
 
 /// Where the room's agent runs.

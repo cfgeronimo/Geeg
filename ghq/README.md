@@ -37,7 +37,10 @@ Name an agent with `"room": "forge"`. Worker phones only take `work` tasks.
 ## Change things
 
 - An agent: its file in `catalog/` (model, persona, tools, limits, style), or the character page.
-- The economy, hunger, memory: `catalog/life.json`.
+- The economy, hunger, memory, the shop, bets, events and the calendar: `catalog/life.json`.
+- Sports events and results for play-coin bets: the console's Economy panel, or
+  `POST /api/sports` with `{"id": "...", "title": "...", "options": ["A", "B"], "result": null}`.
+- See the economy's balance at every workload: `ghq economy`.
 - The building: Customize in the console (kept in `data/layout.json`).
 
 ## Test

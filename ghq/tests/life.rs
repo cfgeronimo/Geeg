@@ -204,6 +204,22 @@ fn every_screen_event_and_tool_has_an_action() {
             "no action explains the tool {tool}"
         );
     }
+    // Every kind of line GHQ 1.0's market and world write is an action someone can look up.
+    for name in [
+        "Hire another agent",
+        "Buy decor",
+        "Sell decor back",
+        "Pay a ticket",
+        "Bet play coins",
+        "Give a present",
+        "Live through an event",
+        "Celebrate a holiday",
+        "Have a birthday",
+        "Form an opinion",
+        "Keep a ritual",
+    ] {
+        assert!(ACTIONS.iter().any(|a| a.name == name), "no action {name}");
+    }
     for a in ACTIONS {
         for field in [a.trigger, a.data, a.why, a.shows, a.cost] {
             assert!(!field.trim().is_empty(), "{} has an empty field", a.name);

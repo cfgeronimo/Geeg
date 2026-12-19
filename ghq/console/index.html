@@ -69,6 +69,13 @@
   .tl div { margin: 0 0 6px; }
   .tl b { color: var(--mute); font-weight: 500; font-size: 11px; display: block; }
   .seg button.on { border-color: var(--accent); color: var(--accent); }
+  #world { font-size: 12px; color: var(--mute); }
+  #world b { color: var(--text); font-weight: 600; }
+  #world .ev { margin-left: 8px; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; }
+  #econbox { position: absolute; left: 12px; bottom: 12px; width: 420px; display: none; max-height: 75%; overflow-y: auto; }
+  table.t { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.t td { padding: 2px 4px; border-bottom: 1px dashed #232832; }
+  table.t td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
@@ -76,11 +83,13 @@
   <header>
     <h1>GHQ</h1>
     <span class="stat" id="clock"></span>
+    <span id="world"></span>
     <span class="grow"></span>
     <span class="stat" id="counts"></span>
     <div class="seg row">
       <button id="btnEdit" title="Move, add or take out furniture">Customize</button>
       <button id="btnBuild" title="Build a new place with the building fund">Build</button>
+      <button id="btnEcon" title="Coins in and out, the shop, and play-coin sports bets">Economy</button>
       <button id="btnSend" class="primary">New task</button>
     </div>
   </header>
@@ -107,6 +116,16 @@
       <div class="row" style="justify-content:space-between"><b>Build a place</b><button id="closeBuild">Close</button></div>
       <div class="hint">Paid from the building fund. Places come from files in catalog/places; a new file is a new place.</div>
       <div id="buildList"></div>
+    </div>
+    <div id="econbox" class="card">
+      <div class="row" style="justify-content:space-between"><b>Economy</b><button id="closeEcon">Close</button></div>
+      <div id="econBody" class="hint">Loading…</div>
+      <h3 style="font-size:12px;color:var(--mute);margin:14px 0 6px">Add a sports event or its result</h3>
+      <div class="hint">Play coins only, never real money. Results are typed here or posted to /api/sports by a script; GHQ reads no scores feed.</div>
+      <input id="spId" placeholder="id, e.g. 2026-12-20-home-away" style="width:100%;margin-top:6px">
+      <input id="spTitle" placeholder="title, e.g. Home v Away" style="width:100%;margin-top:6px">
+      <input id="spOpts" placeholder="options, comma separated, e.g. Home, Away" style="width:100%;margin-top:6px">
+      <div class="row" style="margin-top:6px"><label class="hint">Result</label><select id="spResult"><option value="">not played yet</option><option value="0">first option won</option><option value="1">second option won</option><option value="2">third option won</option></select><button id="spSave">Save event</button></div>
     </div>
     <div id="toast" role="status"></div>
     <aside id="drawer" aria-label="Details"></aside>
@@ -146,7 +165,7 @@ async function poll() {
     const first = !state;
     prevState = state; prevAt = stateAt; state = s; stateAt = performance.now();
     if (first) buildFloorCache();   // offices and rooms take their owners' colours
-    renderRoster(); renderApprovals(); renderCounts();
+    renderRoster(); renderApprovals(); renderCounts(); renderWorld();
     if (selected && $("drawer").classList.contains("open") && performance.now() - (poll.last || 0) > 1500) { poll.last = performance.now(); refreshDrawer(); }
   } catch (e) { $("counts").textContent = "connection lost: " + e.message; }
   setTimeout(poll, 500);   // two looks a second; positions are smoothed in between
@@ -385,6 +404,7 @@ function frame(t) {
       for (const p of layout.places) { if (p.kind === "corridor") continue; ctx.fillStyle = "rgba(255,255,255,.55)"; ctx.fillText(p.name, p.x0 * T + 6, p.y0 * T + 14); }
       state.agents.forEach((a, i) => { const pos = walkerPos(i); if (pos) drawAgent(ctx, a, pos, t); });
     }
+    if (state?.world?.happening?.some((h) => h.kind === "power_outage")) { ctx.fillStyle = "rgba(0,0,12,.45)"; ctx.fillRect(0, 0, layout.width * T, layout.height * T); }
     if (editMode) { ctx.strokeStyle = "rgba(255,255,255,.05)"; for (let x = 0; x <= layout.width; x++) { ctx.beginPath(); ctx.moveTo(x * T, 0); ctx.lineTo(x * T, layout.height * T); ctx.stroke(); } for (let y = 0; y <= layout.height; y++) { ctx.beginPath(); ctx.moveTo(0, y * T); ctx.lineTo(layout.width * T, y * T); ctx.stroke(); } }
   }
   drawMini(mctx, mini.width, mini.height, false);
@@ -430,6 +450,11 @@ function renderCounts() {
   $("counts").textContent = `${busy} working · ${q} queued · ${state.approvals.length} waiting for you · phones running ${state.power.length} · building fund ${state.fund.toFixed(1)} coins`;
   $("clock").textContent = "building hour " + String(state.agents[0]?.hour ?? 0).padStart(2, "0") + ":00";
 }
+function renderWorld() {
+  const w = state.world; if (!w) return;
+  const evs = (w.happening || []).map((h) => `<span class="ev">${esc(h.title)}</span>`).join("");
+  $("world").innerHTML = `<b>${esc(w.date)}</b> · ${esc(w.season)}${w.holiday ? " · " + esc(w.holiday) : ""}${evs}`;
+}
 function renderApprovals() {
   $("approvals").innerHTML = state.approvals.map((p) => `
     <div class="card"><b>${esc(agentById(p.agent)?.name || p.agent)}</b> asks to use <b>${esc(p.tool)}</b>
@@ -448,7 +473,7 @@ document.addEventListener("click", async (e) => {
   if (el.dataset.remove) await api("/api/layout/remove", { id: el.dataset.remove }).then((j) => { layout = j; buildFloorCache(); select(null); }).catch((x) => toast(x.message));
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { select(null); $("bigmap").style.display = "none"; $("sendbox").style.display = "none"; }
+  if (e.key === "Escape") { select(null); $("bigmap").style.display = "none"; $("sendbox").style.display = "none"; $("econbox").style.display = "none"; }
   if (e.key === "Enter" && e.target.dataset?.agent) select({ type: "agent", id: e.target.dataset.agent });
 });
 
@@ -490,6 +515,16 @@ async function refreshDrawer() {
         <div>Skills</div><div>${Object.entries(rec.skill).map(([k, v]) => `${esc(k)} ${v}`).join(" · ") || "none yet"}</div>
         <div>Free time</div><div>${j.free_time.sort((x, y) => y[1] - x[1]).slice(0, 3).map(([k, v]) => `${esc(k)} ${Math.round(v / 60)} min`).join(" · ") || "none yet"}</div>
       </div>
+      <h3>Belief and ritual</h3>
+      <div class="kv">
+        <div>Believes</div><div>${esc(s.persona.belief || "nothing in particular")}</div>
+        <div>Ritual</div><div>${s.persona.ritual ? `${esc(s.persona.ritual.name)}: ${esc(s.persona.ritual.action)} <span class="hint">(${esc(String(s.persona.ritual.place).replace(/_/g, " "))}, ${s.persona.ritual.hour}:00)</span>` : '<span class="hint">none</span>'}</div>
+      </div>
+      <h3>Friends and rivals</h3>
+      <div class="kv">${(j.opinions || []).filter((o) => o.label !== "neutral").map((o) => `<div>${esc(o.label === "friend" ? "Friend" : "Rival")}</div><div>${esc(agentById(o.agent)?.name || o.agent)} <span class="hint">${o.score > 0 ? "+" : ""}${o.score}</span></div>`).join("") || '<div>Nobody yet</div><div class="hint">Opinions grow from time spent together, shared work and presents.</div>'}</div>
+      <h3>Owns</h3>
+      <div class="chips">${(j.owned || []).map((id) => `<span>${esc(id.split("/").pop().split("-bought-")[0].replace(/_/g, " "))}</span>`).join("") || '<span class="hint" style="border:0;background:none">Nothing bought yet.</span>'}</div>
+      ${(j.bets || []).length ? `<h3>Open bets (play coins)</h3><div class="kv">${j.bets.map((b) => `<div>${esc(b.event)}</div><div>${b.stake.toFixed(1)} on option ${b.pick + 1}</div>`).join("")}</div>` : ""}
       <h3>On their mind</h3>
       <div class="kv">
         <div>Today's plan</div><div>${j.day_plan ? esc(j.day_plan.text) : '<span class="hint">not planned yet</span>'}</div>
@@ -645,6 +680,26 @@ async function showBuild() {
 }
 $("btnBuild").onclick = () => { $("sendbox").style.display = "none"; $("buildbox").style.display = "block"; showBuild().catch((e) => toast(e.message)); };
 $("closeBuild").onclick = () => { $("buildbox").style.display = "none"; };
+const flowNames = { pay: "Pay for good work (made)", fund_tax: "Building fund's share of pay (made)", grade: "Owner grades (made or taken)", resale: "Decor sold back (made)", rush: "Rush pay", meal: "Meals (spent)", shop: "Decor bought (spent)", fund_spend: "Places built (spent)", holiday_feast: "Holiday feasts (spent)", upkeep: "Building upkeep (spent)", ticket: "Tickets to the fund (moved)", bet_cut: "Betting cut to the fund (moved)", bet_win: "Bets won (moved)", hire: "Hiring each other (moved)", gift: "Presents (moved)", holiday_bonus: "Holiday bonus from the fund (moved)" };
+async function showEcon() {
+  const j = await api("/api/economy");
+  const rows = Object.entries(j.flows).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(flowNames[k] || k)}</td><td>${v.toFixed(1)}</td></tr>`).join("");
+  const bal = j.faucets > 0 ? (j.sinks / j.faucets).toFixed(2) : "–";
+  const sports = j.sports.map((e) => `<tr><td>${esc(e.title)} <span class="hint">${esc(e.options.join(" / "))}</span></td><td>${e.result == null ? "open" : esc(e.options[e.result]) + " won"}</td></tr>`).join("");
+  const shop = Object.entries(j.shop).sort((a, b) => a[1] - b[1]).map(([k, v]) => `${esc(k.replace(/_/g, " "))} ${v}`).join(" · ");
+  $("econBody").innerHTML = `<div class="kv"><div>Made</div><div>${j.faucets.toFixed(1)} coins</div><div>Spent</div><div>${j.sinks.toFixed(1)} coins</div><div>Out per coin in</div><div>${bal} <span class="hint">near 1 is steady</span></div><div>Building fund</div><div>${j.fund.toFixed(1)}</div><div>Open bets</div><div>${j.bets.length}</div></div>
+    <h3 style="font-size:12px;color:var(--mute);margin:14px 0 6px">Every coin, by kind</h3><table class="t">${rows || '<tr><td class="hint">Nothing yet.</td><td></td></tr>'}</table>
+    <h3 style="font-size:12px;color:var(--mute);margin:14px 0 6px">Decor shop</h3><div class="hint">${shop}</div>
+    <h3 style="font-size:12px;color:var(--mute);margin:14px 0 6px">Sports events</h3><table class="t">${sports || '<tr><td class="hint">None yet. Add one below.</td><td></td></tr>'}</table>`;
+}
+$("btnEcon").onclick = () => { $("sendbox").style.display = "none"; $("buildbox").style.display = "none"; $("econbox").style.display = "block"; showEcon().catch((e) => toast(e.message)); };
+$("closeEcon").onclick = () => { $("econbox").style.display = "none"; };
+$("spSave").onclick = () => {
+  const options = $("spOpts").value.split(",").map((x) => x.trim()).filter(Boolean);
+  const r = $("spResult").value;
+  api("/api/sports", { id: $("spId").value.trim(), title: $("spTitle").value.trim() || $("spId").value.trim(), options, result: r === "" ? null : +r })
+    .then(() => { toast("Saved."); showEcon(); }).catch((x) => toast(x.message));
+};
 $("buildList").addEventListener("click", async (e) => {
   const id = e.target?.dataset?.build; if (!id) return;
   try { layout = await api("/api/places/build", { design: id }); buildFloorCache(); fit(); toast("Built. Agents can go there in their free time."); showBuild(); }

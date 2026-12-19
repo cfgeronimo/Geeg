@@ -75,6 +75,27 @@ moves and why, where it shows, and what it costs in model tokens.
 | Train mind | Time spent in the library | Mind stat up by library_mind_per_hour | Pick: reading and study train the mind | Reads at a shelf; mind bar | 0 |
 | Rest | Time on a bed or a seat | Energy back up; real work wears it down | Tired shows after real heavy work, as a status only | Energy bar; mood Tired when low | 0 |
 
+## Market
+
+| Action | Starts when | Data that moves | Why | Shows | Tokens |
+|---|---|---|---|---|---|
+| Hire another agent | A task arrives that is a part of a job another agent holds (a hand-off) | 60% of the part's pay from the holder's coins to the worker's; opinions up or down by the result | Help is paid for, and working together shapes how they see each other | Record: hired, on both; Economy: hire; character page: Friends and rivals | 0 |
+| Buy decor | Once a building day at noon, if it has more than 60 coins | The price from its coins to the shop; the piece placed in its own room | Savings buy comfort, and spending keeps the economy steady | Map: the new piece in its room; record: bought; character page: Owns; Economy: shop | 0 |
+| Sell decor back | It is hungry and cannot pay for a meal | Its newest piece leaves the room; half its price back to its coins | A costly way out of hunger instead of a free safety net | Map: the piece is gone; record: sold; Economy: resale | 0 |
+| Pay a ticket | It walks into a built place | The place's ticket from its coins to the building fund; no coins, no entry | Places earn their keep | Record: turned_away when it cannot pay; Economy: ticket | 0 |
+| Bet play coins | An open event is in data/sports.json and it has more than 40 coins | A stake (5% of coins, at most 15 play coins) into the event's pool; winners share it, less a 10% cut to the fund | Small fun with its own play coins; never real money | Record: bet; character page: Open bets; Economy: sports events, bet_win, bet_cut | 0 |
+| Give a present | A friend's birthday | 3 coins from its purse to the friend's, as far as it holds | Friendship shows in coins too | Record: gift; opinion up | 0 |
+
+## World
+
+| Action | Starts when | Data that moves | Why | Shows | Tokens |
+|---|---|---|---|---|---|
+| Live through an event | The storyteller's daily seeded roll (outage, rush job, heat wave, cold snap, rain, market day, open mic) | The event's effect on pay, hunger, rest, the gym, the shop or where idle agents go | Days differ, and a replay tells the same story | Top bar: what is happening; map dims in an outage; record: event | 0 |
+| Celebrate a holiday | A US federal holiday on the building's calendar | Everyone idle to the cafeteria; a feast and a 4-coin bonus each from the fund, as far as it holds | The owner's own calendar shows in the building | Top bar: the holiday; record: holiday; Economy: holiday_feast, holiday_bonus | 0 |
+| Have a birthday | Its fixed birthday from its name | A party in the break room; presents from its friends | A day of its own | Top bar: the party; record: birthday | 0 |
+| Form an opinion | Every building hour spent in the same place as another agent; working together; a present | Opinion points by the pair's fixed chemistry; friend at 20, rival at -15 | Friendships and rivalries grow from what happens | Character page: Friends and rivals; record: opinion when it changes | 0 |
+| Keep a ritual | Its ritual's hour, when it has no work | It walks to the ritual's place and does it | Its invented belief shows in what it does | Map: where it goes; Doing: the ritual's words; character page: Belief and ritual | 0 |
+
 ## Memory
 
 | Action | Starts when | Data that moves | Why | Shows | Tokens |

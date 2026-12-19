@@ -242,3 +242,40 @@ fn the_owner_moves_adds_and_takes_out_furniture_but_never_a_station() {
         "an unknown kind is skipped, not guessed"
     );
 }
+
+#[test]
+fn rain_keeps_everyone_out_of_the_courtyard_and_events_move_them() {
+    let mut b = Building::new(&agents(), 60_000);
+    b.min_on_duty = 0;
+    let idle = vec![
+        Signal {
+            has_work: false,
+            activity: Activity::Idle
+        };
+        8
+    ];
+    // Hour 12 for walker 0 (the test stays inside it): everyone plans the courtyard all day.
+    for w in b.walkers.iter_mut() {
+        w.plan = Some(vec![(0, PlaceKind::Courtyard)]);
+    }
+    let at = 12 * 60_000;
+    b.step(at, 0.1, &idle);
+    let place = |b: &Building, i: usize| b.layout.place(&b.walkers[i].place).map(|p| p.kind);
+    for t in 0..600 {
+        b.step(at + 10 + t * 10, 0.1, &idle);
+    }
+    assert_eq!(place(&b, 0), Some(PlaceKind::Courtyard));
+    b.rain = true;
+    for t in 0..600 {
+        b.step(at + 10_000 + t * 10, 0.1, &idle);
+    }
+    assert_eq!(place(&b, 0), Some(PlaceKind::Library));
+    assert_eq!(b.walkers[0].doing, "stays in out of the rain");
+    // An event wins over the plan.
+    b.walkers[0].event = Some((PlaceKind::BreakRoom, "is at the open mic".into()));
+    for t in 0..600 {
+        b.step(at + 20_000 + t * 10, 0.1, &idle);
+    }
+    assert_eq!(place(&b, 0), Some(PlaceKind::BreakRoom));
+    assert_eq!(b.walkers[0].doing, "is at the open mic");
+}

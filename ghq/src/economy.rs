@@ -34,7 +34,8 @@ pub struct Report {
     pub coins_end: f64,
     pub coins_min_end: f64,
     pub coins_max_end: f64,
-    /// Coins in (pay and grades) and out (meals) per agent per day, last third.
+    /// Coins made (faucets) and destroyed (sinks) per agent per day, last third, counting the
+    /// fund: everything in the `market` table.
     pub in_per_day: f64,
     pub out_per_day: f64,
     /// Share of agent-hours spent hungry, and starving, last third.
@@ -88,13 +89,64 @@ pub fn simulate(rules: &LifeRules, w: Workload) -> Report {
     let third = (w.days / 3).max(1);
     let (mut coins_mid, mut hungry, mut starving, mut hours) = (0.0, 0u64, 0u64, 0u64);
     let mut flows_at_start = (0.0, 0.0);
+    let start = crate::world::Date {
+        year: 2027,
+        month: 1,
+        day: 1,
+    };
+    let mut owned_n = 0usize;
     for day in 0..w.days {
+        let date = start.plus_days(i64::from(day));
+        let rush = rng.next() < 0.10;
+        life.upkeep(rules);
+        // Holidays: the fund pays a feast and a bonus.
+        if let Some(h) = date.holiday() {
+            life.holiday(&ids, h, rules);
+        }
+        // A sports event every other day; half the agents' picks win.
+        if day % 2 == 0 {
+            let event = crate::market::SportsEvent {
+                id: format!("e{day}"),
+                title: "a match".into(),
+                options: vec!["home".into(), "away".into()],
+                result: None,
+            };
+            for id in &ids {
+                if let Some(stake) = life.bet_stake(id, rules) {
+                    let pick = (rng.next() * 2.0) as usize % 2;
+                    life.place_bet(id, &event, pick, stake);
+                }
+            }
+            let done = crate::market::SportsEvent {
+                result: Some((rng.next() * 2.0) as usize % 2),
+                ..event
+            };
+            life.settle(&done, rules);
+        }
+        // Shopping once a day; a visit to a built place a third of days.
+        for (n, id) in ids.iter().enumerate() {
+            if let Some(kind) = life.shop_choice(id, rules, rng.0.wrapping_add(n as u64)) {
+                owned_n += 1;
+                life.bought(
+                    id,
+                    &format!("room-{id}/{kind}-bought-{owned_n}"),
+                    &kind,
+                    rules,
+                );
+            }
+            if rng.next() < 0.33 {
+                life.ticket(id, "park", 5.0);
+            }
+            // Birthdays: each agent has one a year; two friends give presents.
+            if (crate::world::seed(id) % 365) as u32 == day % 365 {
+                for f in ids.iter().filter(|f| *f != id).take(2) {
+                    life.gift(f, id, rules.market.birthday_gift);
+                }
+            }
+        }
         if day == w.days - third {
-            flows_at_start = (
-                life.flows.get("pay").copied().unwrap_or(0.0)
-                    + life.flows.get("grade").copied().unwrap_or(0.0),
-                life.flows.get("meal").copied().unwrap_or(0.0),
-            );
+            let (f, s) = life.faucets_and_sinks();
+            flows_at_start = (f, s);
             coins_mid = ids.iter().map(|i| life.vitals(i).coins).sum::<f64>() / w.agents as f64;
         }
         for hour in 0..24u32 {
@@ -128,10 +180,21 @@ pub fn simulate(rules: &LifeRules, w: Workload) -> Report {
                             .into(),
                         handoffs: vec![],
                     };
-                    life.task_ended(id, &outcome, rules);
+                    // A fifth of tasks are parts of another agent's job: the hirer pays.
+                    if rng.next() < 0.2 {
+                        let hirer = &ids[(n + 1) % ids.len()];
+                        life.hire_paid(hirer, id, &outcome, rules);
+                    } else {
+                        let factor = if rush { rules.market.rush_factor } else { 1.0 };
+                        life.task_ended_at(id, &outcome, rules, factor);
+                    }
                 }
                 life.pass(id, 1.0, spot, rules);
-                if spot == Spot::Other && life.vitals(id).hungry(rules) {
+                if spot == Spot::Other
+                    && life.vitals(id).hungry(rules)
+                    && !life.eat(id, rules)
+                    && life.sell_back(id, rules).is_some()
+                {
                     life.eat(id, rules);
                 }
                 if day >= w.days - third {
@@ -149,10 +212,9 @@ pub fn simulate(rules: &LifeRules, w: Workload) -> Report {
         }
     }
     let coins: Vec<f64> = ids.iter().map(|i| life.vitals(i).coins).collect();
-    let in_total = life.flows.get("pay").copied().unwrap_or(0.0)
-        + life.flows.get("grade").copied().unwrap_or(0.0)
-        - flows_at_start.0;
-    let out_total = life.flows.get("meal").copied().unwrap_or(0.0) - flows_at_start.1;
+    let (f, s) = life.faucets_and_sinks();
+    let in_total = f - flows_at_start.0;
+    let out_total = s - flows_at_start.1;
     let per = (w.agents as f64 * f64::from(third)).max(1.0);
     Report {
         tasks_per_day: w.tasks_per_day,

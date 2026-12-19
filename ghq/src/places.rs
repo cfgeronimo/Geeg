@@ -34,6 +34,9 @@ pub struct PlaceDesign {
     pub name: String,
     pub about: String,
     pub price: f64,
+    /// Entry ticket an agent pays the fund on each visit; none uses the market's default.
+    #[serde(default)]
+    pub ticket: Option<f64>,
     pub width: i32,
     pub height: i32,
     pub floor: String,
@@ -112,6 +115,7 @@ pub fn templates() -> Vec<PlaceDesign> {
             name: "Amusement park".into(),
             about: "Rides, games and a snack stand for an agent's day off.".into(),
             price: 300.0,
+            ticket: Some(5.0),
             width: 16,
             height: 9,
             floor: "#2d3b2a".into(),
@@ -131,6 +135,7 @@ pub fn templates() -> Vec<PlaceDesign> {
             name: "Arcade".into(),
             about: "Game cabinets and a pinball table.".into(),
             price: 150.0,
+            ticket: Some(3.0),
             width: 10,
             height: 7,
             floor: "#1d1930".into(),
@@ -149,6 +154,7 @@ pub fn templates() -> Vec<PlaceDesign> {
             name: "Rooftop garden".into(),
             about: "Planters, a hammock and a telescope.".into(),
             price: 120.0,
+            ticket: Some(2.0),
             width: 10,
             height: 7,
             floor: "#26402c".into(),

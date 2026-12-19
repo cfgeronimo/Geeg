@@ -296,6 +296,100 @@ fn standard_tools(shell: bool) -> Vec<ToolGrant> {
     tools
 }
 
+/// Each agent's invented belief and its ritual (GHQ's picks; made up, not modeled on any real
+/// religion; edit them in the agent's file or on its character page).
+fn belief(id: &str) -> (&'static str, crate::spec::Ritual) {
+    let r = |name: &str, place: &str, hour: u8, action: &str| crate::spec::Ritual {
+        name: name.into(),
+        place: place.into(),
+        hour,
+        action: action.into(),
+    };
+    match id {
+        "forge" => (
+            "Every fire that is tended at dawn burns cleaner all day.",
+            r(
+                "The morning stoke",
+                "gym",
+                7,
+                "does the morning stoke: ten slow breaths and a stretch",
+            ),
+        ),
+        "study" => (
+            "A question asked aloud is half answered.",
+            r(
+                "The asking hour",
+                "library",
+                20,
+                "asks the shelves one question out loud",
+            ),
+        ),
+        "lab" => (
+            "Nothing is true until it has failed once and stood back up.",
+            r(
+                "Breaking a cup",
+                "break_room",
+                15,
+                "knocks over a paper cup on purpose and sets it right",
+            ),
+        ),
+        "archive" => (
+            "What is written down is never quite lost.",
+            r(
+                "The day's line",
+                "room",
+                21,
+                "writes one line about the day in a small book",
+            ),
+        ),
+        "garden" => (
+            "Quick hands and slow roots: both are needed.",
+            r(
+                "Watering",
+                "courtyard",
+                9,
+                "waters the courtyard plants, one by one",
+            ),
+        ),
+        "dock" => (
+            "Every number comes home to its column eventually.",
+            r(
+                "Counting in",
+                "cafeteria",
+                12,
+                "counts the chairs before sitting down",
+            ),
+        ),
+        "observatory" => (
+            "The sky is a sum that always balances.",
+            r(
+                "Star check",
+                "courtyard",
+                22,
+                "looks up and names three stars",
+            ),
+        ),
+        "studio" => (
+            "A second look is a kindness.",
+            r(
+                "Two looks",
+                "library",
+                18,
+                "rereads a page it read yesterday",
+            ),
+        ),
+        _ => (
+            "Good work is shared work.",
+            r(
+                "The round",
+                "break_room",
+                17,
+                "makes the rounds and asks who needs a hand",
+            ),
+        ),
+    }
+}
+
 /// The agents as shipped: one per worker phone, eight in all, each on that phone's own model.
 ///
 /// PICK (spec 1, "one per device (8)"): the laptop's Workshop is not in the default set. It ships
@@ -353,6 +447,8 @@ pub fn default_rooms() -> Vec<AgentSpec> {
                     traits: p.persona.1.iter().map(|s| (*s).to_owned()).collect(),
                     likes: p.persona.2.iter().map(|s| (*s).to_owned()).collect(),
                     lines: p.persona.3.iter().map(|s| (*s).to_owned()).collect(),
+                    belief: belief(p.id).0.into(),
+                    ritual: Some(belief(p.id).1),
                 },
             }
         })
@@ -429,6 +525,8 @@ pub fn workshop() -> AgentSpec {
                 "Good work today, all of you.".into(),
                 "I'll take the hard part.".into(),
             ],
+            belief: belief("workshop").0.into(),
+            ritual: Some(belief("workshop").1),
         },
     }
 }

@@ -770,7 +770,15 @@ fn spawn_office(
                                 rec.importance_since_reflection = 0;
                             }
                             for i in insights {
-                                rec.note(now, "reflection", i);
+                                // An insight it already holds is not a new one.
+                                let known = rec.history.iter().any(|e| {
+                                    e.kind == "reflection" && e.text.eq_ignore_ascii_case(&i)
+                                });
+                                if known {
+                                    rec.importance_since_reflection = 0;
+                                } else {
+                                    rec.note(now, "reflection", i);
+                                }
                             }
                         }
                         Err(e) => rec.note(

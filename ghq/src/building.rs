@@ -633,6 +633,12 @@ pub struct Walker {
     /// Walking speed factor, from the body stat.
     #[serde(skip)]
     pub speed: f32,
+    /// The agent's daily ritual: its hour, the place kind, and what it does there.
+    #[serde(skip)]
+    pub ritual: Option<(u8, PlaceKind, String)>,
+    /// Where an event on now sends it (a holiday, a party), and what it does there. Set by the
+    /// app each step from `world`.
+    pub event: Option<(PlaceKind, String)>,
 }
 
 /// The building with everyone in it.
@@ -644,6 +650,8 @@ pub struct Building {
     /// Agents kept at their desks while idle, whatever their routine says (owner: "some have to
     /// work, no matter what"). Agents with a task count towards it.
     pub min_on_duty: usize,
+    /// A rainy day: nobody goes to the courtyard (the world sets it).
+    pub rain: bool,
     chat_at: u64,
 }
 
@@ -676,10 +684,13 @@ impl Building {
                     plan: None,
                     visit: None,
                     speed: 1.0,
+                    ritual: None,
+                    event: None,
                 }
             })
             .collect();
         Building {
+            rain: false,
             layout,
             walkers,
             ms_per_hour: ms_per_hour.max(1000),
@@ -817,10 +828,26 @@ impl Building {
                 if visit.is_none() {
                     self.walkers[i].visit = None;
                 }
+                let hour = self.hour(now_ms, i);
+                let mut special: Option<String> = None;
                 let (kind, obj_kind) = if duty[i] {
                     (PlaceKind::Office, "desk")
+                } else if let Some((k, why)) = self.walkers[i].event.clone() {
+                    special = Some(why);
+                    (k, default_object(k))
+                } else if let Some((h, k, what)) = self.walkers[i].ritual.clone()
+                    && h == hour
+                {
+                    special = Some(what);
+                    (k, default_object(k))
                 } else {
-                    self.free_time(i, self.hour(now_ms, i))
+                    self.free_time(i, hour)
+                };
+                let (kind, obj_kind) = if self.rain && kind == PlaceKind::Courtyard {
+                    special = Some("stays in out of the rain".into());
+                    (PlaceKind::Library, default_object(PlaceKind::Library))
+                } else {
+                    (kind, obj_kind)
                 };
                 let own = match kind {
                     PlaceKind::Room => Some(format!("room-{agent}")),
@@ -837,6 +864,11 @@ impl Building {
                         Use::Station { .. } => "is on duty at the desk".into(),
                     })
                     .unwrap_or_else(|| "wanders".into());
+                let doing = if visit.is_none() {
+                    special.unwrap_or(doing)
+                } else {
+                    doing
+                };
                 (obj.map(|o| o.id.clone()), doing)
             };
             let w = &mut self.walkers[i];
