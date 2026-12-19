@@ -299,6 +299,8 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     fun watchLaptopHandoff() {
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
             laptopLinks.importFrom(File(appContext.filesDir, "laptop_link.json"))
+            // The link to cfg's Claude plan on the laptop (tools/geegee-claude-link.ps1): saved like a key, then the file goes.
+            if (brainSetup.importHomeLink()) cloudBrain.forget(app.geeg.agent.BrainProvider.PLAN)
             // Facts left for this app at install (tools/geegee-install.ps1 -Remember): kept once, then the file goes.
             File(appContext.filesDir, "remember.txt").takeIf { it.isFile }?.let { file ->
                 runCatching { app.geeg.agent.RememberFile.apply(file.readText(), memory, System.currentTimeMillis()) }
@@ -465,6 +467,7 @@ class AppContainer(context: Context, cipher: SecretCipher = KeystoreCipher()) {
             private = privateScreen,
             note = { line -> app.geeg.call.CallLog.info(line) },
             choice = { brainSetup.choice() },
+            home = app.geeg.agent.OkHomeHttp(),
         )
     }
 

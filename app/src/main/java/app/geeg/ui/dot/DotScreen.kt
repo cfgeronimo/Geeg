@@ -264,6 +264,7 @@ fun DotRoute(
                         onTest = dot::brainTest,
                         onListModels = dot::brainModels,
                         onOpenLink = onOpenLink,
+                        onHome = dot::brainHome,
                     )
                 }
             }

@@ -3,7 +3,7 @@ package app.geeg.agent
 /**
  * cfg's pick of a model service, changed by saying so (cfg, Dec 18: "connected and ready to go and
  * I'll just swap through them"). Only a service that can be asked right now is ever picked; one
- * that bills him says so when it is taken.
+ * that bills him says so when it is taken, and so does his own Claude plan, which bills nothing.
  */
 class BrainSwitch(
     /** True when a service has its key, or needs none and those are allowed. */
@@ -56,11 +56,14 @@ class BrainSwitch(
             return "Okay, back on automatic: the free services, the strongest first." + off()
         }
         // A service by its name; else a model of a service that is ready; else whatever service the words point to.
-        val choice = BrainProvider.exactly(name)?.let { BrainChoice(it) } ?: modelNamed(name) ?: BrainProvider.named(name) ?: return null
+        val choice = planFirst(BrainProvider.exactly(name)?.let { BrainChoice(it) } ?: modelNamed(name) ?: BrainProvider.named(name) ?: return null, name)
         val service = choice.provider
         if (!usable(service)) {
-            return if (service.keyless) "${name(service)} needs the no-account switch on. It's under Brain, in the menu."
-            else "${name(service)} has no key yet. Brain, in the menu, is where it goes."
+            return when {
+                service.keyless -> "${name(service)} needs the no-account switch on. It's under Brain, in the menu."
+                service.home -> "${name(service)} is not linked to the laptop yet. That is done once from the laptop, with the phone on the cable."
+                else -> "${name(service)} has no key yet. Brain, in the menu, is where it goes."
+            }
         }
         pick(service, choice.model)
         return "Okay, larger jobs go to ${name(service)}${choice.model?.let { ", model $it," } ?: ""} now." + bills(service) + off()
@@ -74,10 +77,24 @@ class BrainSwitch(
         return "It's on automatic: the free services, the strongest first. Right now that starts with ${name(first)}. $TALKING"
     }
 
+    /**
+     * "Claude" is two things: his plan, through the laptop, and the key that bills him. The plan when it
+     * is linked, unless he asked for the key by name.
+     */
+    private suspend fun planFirst(choice: BrainChoice, said: String): BrainChoice {
+        if (choice.provider != BrainProvider.CLAUDE || !usable(BrainProvider.PLAN)) return choice
+        val keyAsked = Said.norm(said).split(' ').any { it in KEY_WORDS }
+        return if (keyAsked) choice else BrainChoice(BrainProvider.PLAN, choice.model)
+    }
+
     /** "Kilo", not "Kilo, no account": the name as it is said. */
     private fun name(provider: BrainProvider) = provider.label.substringBefore(',')
 
-    private fun bills(provider: BrainProvider) = if (provider.paid) " That one bills your own account for each request." else ""
+    private fun bills(provider: BrainProvider) = when {
+        provider.paid -> " That one bills your own account for each request."
+        provider.home -> " That is your own subscription, through the laptop: nothing is billed."
+        else -> ""
+    }
 
     private suspend fun off() = if (on()) "" else " The cloud brain itself is switched off, though."
 
@@ -85,6 +102,9 @@ class BrainSwitch(
         const val NONE_READY = "No model service is set up yet. Brain, in the menu, is where the keys go."
         const val TALKING = "Talking stays with the phone's own model."
         val AUTOMATIC = setOf("automatic", "auto", "default", "free ones", "free one", "best one", "best free one")
+
+        /** Words that ask for the Claude that takes a key rather than his plan. */
+        val KEY_WORDS = setOf("api", "key", "anthropic", "paid")
 
         /** Words in a model's spoken name that say nothing about which one. */
         val FILLER = setOf("the", "a", "an", "one", "model", "free", "version")

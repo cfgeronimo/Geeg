@@ -49,7 +49,9 @@ class DotBrainTest {
                 DotBrain(state, live, onBack = {}, onSwitch = {}, onKeyless = {}, onPick = { picked += it }, onService = { opened += it })
             }
         }
-        listOf("Cloud brain", "In use", "Automatic", "Free with a key", "Free, no account", "Paid, with your own key").forEach { assertTrue(it, has(it)) }
+        listOf("Cloud brain", "In use", "Automatic", "Your Claude plan", "Free with a key", "Free, no account", "Paid, with your own key").forEach { assertTrue(it, has(it)) }
+        // His plan is a section of its own, and says it bills nothing and whether the laptop is linked.
+        assertTrue(has("Nothing is billed. Not linked to the laptop yet."))
         // Every service is on the page.
         BrainProvider.entries.forEach { assertTrue(it.name, has(it.label.substringBefore(','))) }
         // The one in use says which model answers and how it last went.
@@ -66,6 +68,72 @@ class DotBrainTest {
         compose.onNodeWithText("Claude").performScrollTo().performClick()
         compose.onNodeWithText("Groq").performScrollTo().performClick()
         assertEquals(listOf(BrainProvider.CLAUDE, BrainProvider.GROQ), opened)
+    }
+
+    @Test
+    fun hisPlansPageHasTheLaptopInsteadOfAKey() {
+        val did = mutableListOf<String>()
+        val linked = state.copy(saved = setOf(BrainProvider.PLAN), picked = BrainProvider.PLAN)
+        val live = BrainLive(
+            homeLine = mapOf(BrainProvider.PLAN to "Signed in with your Claude plan. This week's usage is at 58%."),
+            homeAt = mapOf(BrainProvider.PLAN to listOf("192.168.1.30:8780")),
+            models = mapOf(BrainProvider.PLAN to listOf(BrainModel("claude-sonnet-5-5", "Sonnet 5.5"), BrainModel("claude-fable-5-2", "Fable 5.2"))),
+        )
+        compose.setContent {
+            DotTheme(accent) {
+                DotBrainService(
+                    BrainProvider.PLAN, linked, live, onBack = {},
+                    onKey = { p, key -> did += "key ${p.name} '$key'" }, onKeyless = {}, onPick = {}, onModel = { p, id -> did += "model ${p.name} $id" },
+                    onTest = { did += "test ${it.name}" }, onListModels = { did += "list ${it.name}" }, onOpenLink = {}, onHome = { did += "home ${it.name}" },
+                )
+            }
+        }
+        assertTrue(has("Your own Claude subscription, through Claude Code on the laptop. Nothing is billed"))
+        assertTrue(has("Linked to the laptop, at 192.168.1.30:8780 and over the cable."))
+        assertTrue(has("Signed in with your Claude plan. This week's usage is at 58%."))
+        assertTrue(has("In use"))
+        // No key to paste and no website to open: the link comes from the laptop.
+        compose.onNodeWithText("Paste a key").assertDoesNotExist()
+        compose.onNodeWithText("Replace the key").assertDoesNotExist()
+        compose.onNodeWithText("Check the laptop").performScrollTo().performClick()
+        compose.onNodeWithText("Test it").performScrollTo().performClick()
+        compose.onNodeWithText("claude-fable-5-2").performScrollTo().performClick()
+        compose.onNodeWithText("Unlink").performScrollTo().performClick()
+        // The laptop was looked for, and its models asked for, as the page opened.
+        assertEquals(listOf("home PLAN", "list PLAN", "home PLAN", "test PLAN", "model PLAN claude-fable-5-2", "key PLAN ''"), did)
+    }
+
+    @Test
+    fun aPlanThatIsNotLinkedSaysHowAndOffersNothingToTap() {
+        val did = mutableListOf<String>()
+        compose.setContent {
+            DotTheme(accent) {
+                DotBrainService(
+                    BrainProvider.PLAN, state, BrainLive(), onBack = {},
+                    onKey = { _, _ -> did += "key" }, onKeyless = {}, onPick = {}, onModel = { _, _ -> }, onTest = { did += "test" },
+                    onListModels = { did += "list" }, onOpenLink = { did += "link" }, onHome = { did += "home" },
+                )
+            }
+        }
+        assertTrue(has("Not linked yet. On the laptop, run tools\\geegee-claude-link.ps1 with this phone on the cable."))
+        listOf("Test it", "Use Claude plan", "Unlink", "Check the laptop", "Paste a key").forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+        assertTrue(did.isEmpty())
+    }
+
+    @Test
+    fun whenTheLaptopIsNotThereItsPageSaysSo() {
+        val linked = state.copy(saved = setOf(BrainProvider.PLAN))
+        compose.setContent {
+            DotTheme(accent) {
+                DotBrainService(
+                    BrainProvider.PLAN, linked, BrainLive(homeLine = mapOf(BrainProvider.PLAN to BrainLive.NOT_REACHED)), onBack = {},
+                    onKey = { _, _ -> }, onKeyless = {}, onPick = {}, onModel = { _, _ -> }, onTest = {}, onListModels = {}, onOpenLink = {},
+                )
+            }
+        }
+        assertTrue(has("The laptop cannot be reached from here right now."))
+        // The link is saved, so it can still be picked: away from home the free services answer in its place.
+        assertTrue(has("Use Claude plan"))
     }
 
     @Test
@@ -125,7 +193,7 @@ class DotBrainTest {
                 )
             }
         }
-        assertTrue(has("Signing in with a Claude subscription is not possible here"))
+        assertTrue(has("Your subscription is the other one, Claude plan"))
         assertTrue(has("Paid per request from an Anthropic API account"))
         assertTrue(has("No key yet."))
         // Nothing to test or pick before there is a key, and nothing is asked of the service.

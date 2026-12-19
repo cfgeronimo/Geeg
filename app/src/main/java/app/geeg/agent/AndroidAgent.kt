@@ -171,6 +171,7 @@ class BrainSetup(
     }
 
     private val prefs = context.getSharedPreferences("geeg_agent", Context.MODE_PRIVATE)
+    private val files = context.filesDir
 
     suspend fun on(): Boolean = switches.get().freeBrain
 
@@ -215,13 +216,31 @@ class BrainSetup(
         Unit
     }
 
+    /**
+     * Takes in the link to a service on the laptop, left once by tools/geegee-claude-link.ps1 in the
+     * app's own files (no other app can write there): {"key": "<token>@<address>"}. It is saved like a
+     * key, encrypted, and the file goes. True when a link was saved.
+     */
+    suspend fun importHomeLink(file: java.io.File = java.io.File(files, HOME_LINK_FILE), provider: BrainProvider = BrainProvider.PLAN): Boolean = withContext(Dispatchers.IO) {
+        if (!file.isFile) return@withContext false
+        val key = runCatching { org.json.JSONObject(file.readText()).optString("key") }.getOrDefault("")
+        file.delete()
+        if (HomeLink.parse(key) == null) return@withContext false
+        runCatching { keys.set(name(provider), app.geeg.keys.ApiKey(key.trim())) }.isSuccess
+    }
+
+    /** Where the laptop of a linked home service is ("192.168.1.30:8780"), for its page; never the token. */
+    suspend fun homeAddresses(provider: BrainProvider): List<String> = if (provider.home) HomeLink.where(key(provider)) else emptyList()
+
     /** Kept from when every service here was a free one. */
     private fun name(provider: BrainProvider) = "FREE_${provider.name}"
 
-    private companion object {
-        const val KEYLESS = "brain_keyless"
-        const val SIGHT = "brain_sight"
-        const val PICKED = "brain_picked"
-        const val MODEL = "brain_model_"
+    companion object {
+        /** The one-time link file in the app's own files folder. */
+        const val HOME_LINK_FILE = "claude_plan_link.json"
+        private const val KEYLESS = "brain_keyless"
+        private const val SIGHT = "brain_sight"
+        private const val PICKED = "brain_picked"
+        private const val MODEL = "brain_model_"
     }
 }

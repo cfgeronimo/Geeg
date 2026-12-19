@@ -52,7 +52,8 @@ class DotViewModel(
     /** What each service last did, and the model lists fetched so far. */
     val brainLive: StateFlow<BrainLive> = _brainLive.asStateFlow()
 
-    fun loadBrain() = brainChange { }
+    /** Opening the Brain page also takes in a link the laptop left since the app started. */
+    fun loadBrain() = brainChange { if (it.importHomeLink()) cloudBrain?.forget(BrainProvider.PLAN) }
     fun brainOn(on: Boolean) = brainChange { it.setOn(on) }
     fun brainKeyless(on: Boolean) = brainChange { it.setKeyless(on) }
     fun brainSight(sight: app.geeg.agent.ScreenSight) = brainChange { it.setSight(sight) }
@@ -61,7 +62,7 @@ class DotViewModel(
     fun brainKey(provider: BrainProvider, key: String) = brainChange {
         it.saveKey(provider, key)
         cloudBrain?.forget(provider)
-        _brainLive.update { live -> live.copy(models = live.models - provider, unlisted = live.unlisted - provider) }
+        _brainLive.update { live -> live.copy(models = live.models - provider, unlisted = live.unlisted - provider, homeLine = live.homeLine - provider, homeAt = live.homeAt - provider) }
     }
 
     /** [provider] null = automatic. */
@@ -78,6 +79,8 @@ class DotViewModel(
         viewModelScope.launch {
             val health = runCatching { brain.check(provider, brainSetup?.model(provider)) }.getOrNull()
             _brainLive.update { live -> live.copy(testing = live.testing - provider, health = if (health == null) live.health else live.health + (provider to health)) }
+            // An answer tells the laptop how much of the plan is used: its line is read again.
+            if (provider.home) brainHome(provider)
         }
     }
 
@@ -95,6 +98,20 @@ class DotViewModel(
                     models = if (list == null) it.models else it.models + (provider to list),
                     unlisted = if (list == null) it.unlisted + provider else it.unlisted,
                 )
+            }
+        }
+    }
+
+    /** Looks for a service on the laptop and shows what it says about itself. Nothing is asked of Claude. */
+    fun brainHome(provider: BrainProvider) {
+        val brain = cloudBrain ?: return
+        if (!provider.home || provider in _brainLive.value.looking) return
+        _brainLive.update { it.copy(looking = it.looking + provider) }
+        viewModelScope.launch {
+            val line = runCatching { brain.homeLine(provider) }.getOrNull()
+            val at = runCatching { brainSetup?.homeAddresses(provider) }.getOrNull().orEmpty()
+            _brainLive.update {
+                it.copy(looking = it.looking - provider, homeLine = it.homeLine + (provider to (line ?: BrainLive.NOT_REACHED)), homeAt = it.homeAt + (provider to at))
             }
         }
     }

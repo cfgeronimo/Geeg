@@ -985,10 +985,76 @@ use, every service with its key, its models and a test, the no-account switch an
     not yet on the phone with a new job. That check also met a model answering 503 for a minute, which then
     failed the whole job; now the service's next model is asked.
   - Nothing was spoken to it this time, and no task inside another app was run.
+- **Claude on cfg's plan, through the laptop** (cfg, Dec 18: "claude login so i can use my weekly usage through
+  geeg", then "Yes for everything" when told it can only go through Claude Code on the laptop):
+  - **Say:** "use my Claude plan as your brain", "switch your brain to my subscription", "use the laptop as your
+    brain". "Use Claude as your brain" means the plan once it is linked; "the Claude API" is the key that bills.
+    "Use the sonnet model", "use opus", "use fable" and "next model" pick its model. Or tap **Claude plan**
+    under Brain.
+  - **Why it is built this way:** Anthropic's terms (code.claude.com/docs/en/legal-and-compliance, read Dec 18)
+    let a subscriber sign in with a plan in its own apps and in "the unmodified Claude Code binary", and do not
+    let another app offer that sign-in or pass requests through plan credentials for its users. So Geegee never
+    holds the plan's sign-in. A small service on the laptop (`laptop/geegee/claude_plan.py`, installed in
+    `C:\Geeg\geegee\service`, started hidden at logon from the Startup folder) asks the Claude Code that cfg
+    signed in there, the way the laptop app's helm has since Dec 16: `claude -p`, one turn, no tools, no
+    connectors, no settings, nothing saved, an empty folder, the question on standard input. The terms page does
+    not speak about a person's own program driving Claude Code this way; it says the plans' limits "assume
+    ordinary, individual usage". The headless page says `--bare` "will become the default for `-p`" and that
+    bare mode does not use the plan sign-in: when that lands, the service's flags need the switch back.
+  - **Only the plan:** the service has no code that reads an API key, gives Claude Code none, strips every
+    `ANTHROPIC_*` and `CLAUDE*` variable from its surroundings, and checks `claude auth status`: any sign-in
+    but the plan stops it. Nothing is billed anywhere.
+  - **Builds keep their share:** after an answer it looks at the limits that request itself counted against.
+    The week's window at 85% rests every model for half an hour at a time; a model's own limit at 85% rests
+    only that model. (Seen Dec 18: the week at 58%, and Fable 5.2's own weekly limit at 85%, which the plan
+    reports with every Sonnet, Opus and Haiku answer as somebody else's. Counting it, as the laptop app's helm
+    does, would have had the plan step back for everything.) Geegee then asks the plan's next model, and after
+    that the free services, and the page says why. The share is `handover_at` in
+    `C:\Geeg\geegee\claude-plan.json`.
+  - **Who may ask the service:** only a phone that holds its token, and the token never travels. The phone
+    first sends a random number and goes on only when the answer proves the laptop holds the same token, so a
+    stranger's device at the laptop's address on another network gets no question. Every request carries a
+    time, a number used once and a signature over method, path and body; every answer is signed too. It
+    listens on the USB cable's port (kept open with `adb reverse tcp:8780`) and on the laptop's home address.
+  - **On the phone:** `BrainProvider.PLAN` ("Claude plan"), reached through `HomeHttp` (`agent/Home.kt`), cable
+    first, then home Wi-Fi. It is asked only when cfg picked it, like a service that bills. Sonnet 5.5 for
+    thinking and code, Haiku 5.5 for quick steps, Opus 5.5 second; Fable 5.2 when he picks it. Not at home, or
+    the laptop off: known within about two seconds, the free services answer, and the laptop is looked for
+    again a minute later. The privacy screen runs before anything goes, as for every service.
+  - **Linking:** `tools\geegee-claude-link.ps1` on the laptop with the phone on the cable: it installs and
+    starts the service and leaves the link in Geegee's own folder, where the app saves it encrypted and deletes
+    the file. `-Status` says how the service is, `-Remove` takes it out again; "Unlink" on its page removes the
+    phone's half.
+  - **Measured, Dec 18, evening:**
+    - From the laptop, through the service: Haiku, Sonnet, Opus and Fable each answered a one-word question in 2
+      to 5 s. The app's own client (`CloudBrainLiveCheck` with the link as `GEEGEE_KEY_PLAN`) read the service's
+      line and models and got a Sonnet answer in 3.2 s.
+    - A question that brings no system text made Claude Code read its own instructions, 3,842 tokens; with one
+      it reads about 640. The service now adds one plain line where none came.
+    - On the N30 (typed, no call, the phone untouched, under the lock): the page showed the link and "This week's
+      usage is at 61%"; "Test it" answered in 2.0 s (Haiku); "find me the best wireless earbuds under 50
+      dollars" came back in 22 s, written by claude-sonnet-5-5, with two reviewers' prices set against each
+      other (the same kind of job took a no-account model 53 s that afternoon). "Open Chrome and search for the
+      best cheap phones" was done in three steps and about 25 s ("Searched Google ... the results page is open
+      in Chrome"); the no-account models had stopped on that task in the morning. A first try of it that evening
+      was spoiled by the check itself: its Back key closed Chrome.
+    - That write-up also talked about saved notes that had nothing to do with earbuds ("your saved notes only
+      show failed attempts to open apps and search"). Two fixes: a note now goes along only when it shares a
+      telling word with the task (`Researcher.bearsOn`), and the writer is told to write nothing about notes
+      that do not bear on the choice. The new wording left them out twice out of twice from the laptop; a first,
+      weaker wording had not. With that build on the N30, "find me the best portable charger under 30 dollars"
+      came back in 26 s from Sonnet with no word about notes.
+    - Over the home Wi-Fi: with the cable's port taken away, the page still read the laptop's line and "Test it"
+      answered in 2.3 s; the service's log marks that question and the job's as `via=wifi`. The app stays on the
+      route that last answered, so it stayed on Wi-Fi when the cable's port came back.
+    - Not checked: anything spoken; the plan stepping back at 85% for real (unit tests only: the week stood at 58
+      to 63%); the phone on Wi-Fi with the cable unplugged for good (the port was taken away, not the cable).
+  - **Remove:** `tools\geegee-claude-link.ps1 -Remove`, delete `C:\Geeg\geegee`, `laptop/geegee`,
+    `agent/Home.kt`, the `PLAN` entry and the `home` lines in `CloudBrain`, `BrainSwitch` and `DotBrain`.
 - **Remove:** switch `agent` off; delete `app.geeg.agent`, its rules in `ToolRules`, its lines in `PhoneTools`,
   `AppContainer` and `DotConductor`, and the Brain page.
 - **Tests:** `AppAskTest`, `AgentRulesTest`, `AgentToolsTest`, `MusicPickTest`, `YouTubeTest`, `WebSearchLiteTest`,
-  `PrivateTest`, `CloudBrainTest`, `ClaudeWireTest`, `BrainSwitchTest`, `OkBrainHttpTest`, `DotBrainTest`, `ResearcherTest`,
+  `PrivateTest`, `CloudBrainTest`, `PlanBrainTest`, `HomeTest`, `ClaudeWireTest`, `BrainSwitchTest`, `OkBrainHttpTest`, `DotBrainTest`, `ResearcherTest`,
   `PagesTest`, `PhoneJobsTest`, `ScreenAgentTest`, `ScreenSightTest`, `RememberFileTest`, and the new cases in
   `ConductorTest` and `DotScreenTest`. Spoken on the N30: `tools\n30-calltest.ps1 -Set agent -Package app.geegee`
   (and `-Set research`). Two more only run when asked for: `CloudBrainLiveCheck` asks the real services from the

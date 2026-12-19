@@ -53,7 +53,7 @@ class DotShots {
     }
 
     private val state = BrainSetup.State(
-        on = true, keyless = true, saved = setOf(BrainProvider.GOOGLE, BrainProvider.GROQ),
+        on = true, keyless = true, saved = setOf(BrainProvider.PLAN, BrainProvider.GOOGLE, BrainProvider.GROQ),
         picked = BrainProvider.KILO, models = mapOf(BrainProvider.KILO to "stealth/glyph-cluster"),
     )
     private val live = BrainLive(
@@ -81,6 +81,30 @@ class DotShots {
         save("brain-2-services")
         compose.onNodeWithText("Claude").performScrollTo()
         save("brain-3-paid")
+    }
+
+    @Test
+    fun hisClaudePlan() {
+        val linked = state.copy(picked = BrainProvider.PLAN)
+        val plan = live.copy(
+            health = mapOf(BrainProvider.PLAN to CloudBrain.Health(0, true, "answered in 2.1 s", "claude-haiku-5-5")),
+            homeLine = mapOf(BrainProvider.PLAN to "Signed in with your Claude plan. This week's usage is at 58%. Fable 5.2's own limit on your plan is at 85%, so Geegee leaves it to your builds for now."),
+            homeAt = mapOf(BrainProvider.PLAN to listOf("192.168.1.30:8780")),
+            models = mapOf(
+                BrainProvider.PLAN to listOf(
+                    BrainModel("claude-sonnet-5-5", "Sonnet 5.5"), BrainModel("claude-opus-5-5", "Opus 5.5"),
+                    BrainModel("claude-haiku-5-5", "Haiku 5.5"), BrainModel("claude-fable-5-2", "Fable 5.2"),
+                ),
+            ),
+        )
+        compose.setContent {
+            DotTheme(accent) {
+                DotBrainService(BrainProvider.PLAN, linked, plan, onBack = {}, onKey = { _, _ -> }, onKeyless = {}, onPick = {}, onModel = { _, _ -> }, onTest = {}, onListModels = {}, onOpenLink = {})
+            }
+        }
+        save("service-plan-linked")
+        compose.onNodeWithText("claude-fable-5-2").performScrollTo()
+        save("service-plan-models")
     }
 
     @Test

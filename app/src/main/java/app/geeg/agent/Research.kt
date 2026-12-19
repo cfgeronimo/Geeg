@@ -43,8 +43,9 @@ class Researcher(
 
     suspend fun run(task: String, progress: (String) -> Unit): Report? {
         // cfg is "the user" to a model outside: his own name for himself stays here too.
+        // Memory hands over its nearest lines, near or not: only one that shares a telling word with the task goes along.
         val notes = runCatching { recall(task) }.getOrDefault(emptyList())
-            .filter { it.isNotBlank() && !private.personal(it) }.take(MAX_NOTES).map(::withoutCfg)
+            .filter { it.isNotBlank() && !private.personal(it) && bearsOn(it, task) }.take(MAX_NOTES).map(::withoutCfg)
         if (CODE_TASK.containsMatchIn(task)) {
             progress("Writing the code")
             return write(Purpose.CODE, CODER, task, notes, emptyList(), emptyList(), searched = false)
@@ -156,16 +157,35 @@ class Researcher(
                 "Last line: LINK: then the one web address from the sources that the user should open (the page of the thing you picked, where it can be seen or bought), or LINK: none.\n" +
                 "Plain text only: no markdown tables, no headings with #."
 
+        // The notes come last and with an "if": told to say "how it fits what the user already has", a strong model wrote
+        // a paragraph about notes that had nothing to do with the task (N30, Dec 18, Sonnet: "your saved notes only show
+        // failed attempts to open apps and search"). With this wording it left them out, twice out of twice.
         private const val WRITER =
             "You are a careful researcher writing up an answer.\n" + FORMAT + "\n" +
                 "Between those two lines write the full answer: what you recommend and why, with the numbers from the sources; " +
-                "how it fits what the user already has (from the saved notes, when given); two other options and when each would be the better pick; " +
-                "and what you could not confirm. Cite the sources as [1], [2]. Use only what the sources and notes say for facts and prices; " +
+                "two other options and when each would be the better pick; and what you could not confirm. " +
+                "If a saved note bears on the choice, also say how the pick fits what the user already has; if none does, write nothing about the notes, " +
+                "not even that they did not matter. " +
+                "Cite the sources as [1], [2]. Use only what the sources and notes say for facts and prices; " +
                 "if they do not settle something, say so instead of guessing."
 
         private const val CODER =
             "You are an expert programmer.\n" + FORMAT + "\n" +
                 "Between those two lines give the complete, working code and a short note on how to run it. Say plainly what you could not test."
+
+        /** Words that ask or weigh but say nothing about what the task is about. */
+        private val SAYS_LITTLE = setOf(
+            "find", "best", "good", "great", "better", "look", "search", "research", "recommend", "suggest", "pick", "choose", "what", "which", "where",
+            "with", "that", "this", "from", "have", "under", "over", "about", "some", "your", "mine", "please", "could", "would", "should", "right",
+            "cheap", "cheapest", "budget", "dollar", "price", "want", "need", "like", "them", "they", "then", "than", "into", "open", "show", "tell",
+            "give", "make", "does", "most", "more", "less", "very", "just", "also", "when", "will", "were", "been", "came", "back", "work", "worked",
+        )
+
+        private fun telling(text: String): Set<String> =
+            Said.norm(text).split(' ').map { it.removeSuffix("s") }.filter { it.length >= 4 && it !in SAYS_LITTLE }.toSet()
+
+        /** True when [note] shares a word that says something with [task] ("phone swarm" with "my phone swarm"). */
+        internal fun bearsOn(note: String, task: String): Boolean = telling(task).let { wanted -> telling(note).any { it in wanted } }
 
         private val CFG = Regex("""\bcfg\b""", RegexOption.IGNORE_CASE)
 

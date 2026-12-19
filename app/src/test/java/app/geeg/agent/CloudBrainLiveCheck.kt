@@ -11,7 +11,9 @@ import org.junit.Test
  * printed (the test report keeps it). It sends one fixed, harmless question and nothing of cfg's.
  *
  * Without keys it checks the no-account service. To check a keyed one from the laptop, put its key
- * in the environment as GEEGEE_KEY_<NAME> (GEEGEE_KEY_GOOGLE, GEEGEE_KEY_CLAUDE, ...).
+ * in the environment as GEEGEE_KEY_<NAME> (GEEGEE_KEY_GOOGLE, GEEGEE_KEY_CLAUDE, ...). cfg's Claude
+ * plan is checked the same way with its link as GEEGEE_KEY_PLAN (the laptop's service has to run):
+ * that asks the real Claude Code on his plan, a few words each time.
  */
 class CloudBrainLiveCheck {
 
@@ -24,6 +26,7 @@ class CloudBrainLiveCheck {
         keyless = { true },
         note = { line -> notes += line; println(line) },
         choice = { choice },
+        home = OkHomeHttp(),
     )
 
     private fun live() = assumeTrue("set GEEGEE_LIVE=1 to ask real services", System.getenv("GEEGEE_LIVE") == "1")
@@ -39,6 +42,25 @@ class CloudBrainLiveCheck {
         }
         // The one that needs no key has to answer; the keyed ones are reported above.
         assertTrue(brain.check(BrainProvider.KILO).ok)
+    }
+
+    @Test
+    fun hisClaudePlanAnswersThroughTheLaptopsService() = runBlocking {
+        live()
+        assumeTrue("set GEEGEE_KEY_PLAN to the link (token@address) to ask cfg's plan", !System.getenv("GEEGEE_KEY_PLAN").isNullOrBlank())
+        val brain = brain(BrainChoice(BrainProvider.PLAN))
+        println("LIVE plan line: ${brain.homeLine(BrainProvider.PLAN)}")
+        println("LIVE plan models: ${brain.models(BrainProvider.PLAN)?.map { it.id }}")
+        val health = brain.check(BrainProvider.PLAN)
+        println("LIVE plan check: ok=${health.ok}, ${health.words}, model=${health.model}")
+        assertTrue(health.words, health.ok)
+        val started = System.currentTimeMillis()
+        val reply = brain.ask(
+            Purpose.REASON,
+            listOf(BrainMessage("system", "You are a careful researcher. Answer in two short sentences."), BrainMessage("user", "Task: say what makes a phone good for running a small language model on the phone itself.")),
+        )
+        println("LIVE plan ask: $reply after ${System.currentTimeMillis() - started} ms".take(400))
+        assertTrue(reply.toString(), reply is BrainReply.Text && reply.provider == BrainProvider.PLAN.label)
     }
 
     @Test

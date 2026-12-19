@@ -52,7 +52,16 @@ data class BrainLive(
     val testing: Set<BrainProvider> = emptySet(),
     /** Services that would not list their models. */
     val unlisted: Set<BrainProvider> = emptySet(),
-)
+    /** What a service on the laptop last said about itself, and where its laptop is on the home network. */
+    val homeLine: Map<BrainProvider, String> = emptyMap(),
+    val homeAt: Map<BrainProvider, List<String>> = emptyMap(),
+    /** Services on the laptop that are being looked for right now. */
+    val looking: Set<BrainProvider> = emptySet(),
+) {
+    companion object {
+        const val NOT_REACHED = "The laptop cannot be reached from here right now. It answers on the home Wi-Fi or on the cable, while it is on."
+    }
+}
 
 /** "Kilo", not "Kilo, no account". */
 private fun short(provider: BrainProvider) = provider.label.substringBefore(',')
@@ -60,6 +69,13 @@ private fun short(provider: BrainProvider) = provider.label.substringBefore(',')
 /** The model a service answers with: cfg's own choice, or its first pick for thinking. */
 private fun modelOf(provider: BrainProvider, state: BrainSetup.State): String =
     state.models[provider] ?: provider.models.getValue(Purpose.REASON).first()
+
+/** What using a service costs, said after its model in the list of the ones in use. */
+private fun billing(provider: BrainProvider) = when {
+    provider.paid -> " · bills you per request"
+    provider.home -> " · your plan, nothing billed"
+    else -> ""
+}
 
 /** "Groq answered in 0.8 s", as a sentence. */
 private fun said(provider: BrainProvider, health: CloudBrain.Health): String = "${short(provider)} ${health.words}."
@@ -122,15 +138,19 @@ fun DotBrain(
             val health = live.health[provider]
             ChoiceRow(
                 short(provider),
-                modelOf(provider, state) + (if (provider.paid) " · bills you per request" else "") + (health?.let { "\n" + said(provider, it) } ?: ""),
+                modelOf(provider, state) + billing(provider) + (health?.let { "\n" + said(provider, it) } ?: ""),
                 chosen = picked == provider,
             ) { onPick(provider) }
         }
         if (usable.isEmpty()) Note("None is ready yet: add a key below, or switch the no-account service on.")
 
+        Heading("Your Claude plan")
+        Note("Claude on your own subscription, asked through Claude Code on the laptop. Never used unless you pick it above.")
+        BrainProvider.entries.filter { it.home }.forEach { provider -> ServiceRow(provider, state, onService) }
+
         Heading("Free with a key")
         Note("Each has its own free allowance. A key takes a minute to get; its page has the link.")
-        BrainProvider.entries.filter { !it.keyless && !it.paid }.forEach { provider -> ServiceRow(provider, state, onService) }
+        BrainProvider.entries.filter { !it.keyless && !it.onlyPicked }.forEach { provider -> ServiceRow(provider, state, onService) }
 
         Heading("Free, no account")
         SwitchRow(
@@ -162,6 +182,8 @@ private fun ServiceRow(provider: BrainProvider, state: BrainSetup.State, onServi
     MenuRow(
         short(provider) + if (ready) "  ✓" else "",
         when {
+            provider.home && ready -> "Nothing is billed. Linked to the laptop."
+            provider.home -> "Nothing is billed. Not linked to the laptop yet."
             provider.keyless && !state.keyless -> provider.allowance + ". Off."
             provider.keyless -> provider.allowance + "."
             ready -> provider.allowance + ". A key is saved."
@@ -185,6 +207,8 @@ fun DotBrainService(
     onTest: (BrainProvider) -> Unit,
     onListModels: (BrainProvider) -> Unit,
     onOpenLink: (String) -> Unit,
+    /** Looks for a service on the laptop and asks how it is. */
+    onHome: (BrainProvider) -> Unit = {},
 ) {
     val ready = provider in state.usable
     val saved = provider in state.saved
@@ -193,7 +217,10 @@ fun DotBrainService(
     var editing by remember { mutableStateOf(false) }
     var filter by remember(provider) { mutableStateOf("") }
     // Its models are listed as soon as it can be asked.
-    LaunchedEffect(provider, ready) { if (ready && provider.lists) onListModels(provider) }
+    LaunchedEffect(provider, ready) {
+        if (ready && provider.home) onHome(provider)
+        if (ready && provider.lists) onListModels(provider)
+    }
 
     Column(
         Modifier
@@ -209,8 +236,23 @@ fun DotBrainService(
         Note(provider.allowance + ".")
         if (provider.note.isNotBlank()) Note(provider.note)
 
-        Heading(if (provider.keyless) "Access" else "Key")
+        Heading(if (provider.keyless) "Access" else if (provider.home) "Laptop" else "Key")
         when {
+            provider.home -> {
+                val at = live.homeAt[provider].orEmpty()
+                Note(
+                    if (saved) "Linked to the laptop" + (if (at.isEmpty()) "" else ", at ${at.joinToString(" and ")} and over the cable") + ". The link is kept encrypted on this phone."
+                    else "Not linked yet. On the laptop, run tools\\geegee-claude-link.ps1 with this phone on the cable. Nothing has to be typed here.",
+                )
+                if (saved) {
+                    val line = if (provider in live.looking) "Looking for the laptop…" else live.homeLine[provider]
+                    if (line != null) Note(line, color = if (line == BrainLive.NOT_REACHED) DotColors.Danger else DotColors.Text)
+                    Row(Modifier.padding(horizontal = 20.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Chip("Check the laptop", accent, { onHome(provider) })
+                        Chip("Unlink", DotColors.Danger, { onKey(provider, "") })
+                    }
+                }
+            }
             provider.keyless -> {
                 Note(if (state.keyless) "Needs no key. The no-account switch is on." else "Needs no key, but the no-account switch is off.")
                 if (!state.keyless) Row(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) { Chip("Switch it on", accent, { onKeyless(true) }) }

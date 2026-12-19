@@ -4,7 +4,8 @@ package app.geeg.agent
  * The cloud brain: asks model services on the internet for the agent's larger jobs. Left to itself
  * it asks the free services in the order that suits the work and moves on when one has no key, is
  * out of its allowance or cannot be reached. When cfg has picked a service ([choice]) that one is
- * asked first, with the model he chose; a service that bills him is asked only when he picked it.
+ * asked first, with the model he chose; a service that bills him, and his own Claude plan on the
+ * laptop, are asked only when he picked them.
  * Off unless cfg switches it on (house rule 6); nothing personal is ever sent, whoever is asked
  * (house rule 3, [Private]). It never invents an answer: when no service answers, the caller is
  * told so and the phone's own model carries on.
@@ -23,6 +24,8 @@ class CloudBrain(
     private val note: (String) -> Unit = {},
     /** The service cfg picked, and his model of it; null = automatic. */
     private val choice: suspend () -> BrainChoice? = { null },
+    /** The way to a service on cfg's own laptop ([BrainProvider.home]); null where there is none. */
+    private val home: HomeHttp? = null,
 ) : Brain {
 
     /** The last thing known about a service, for its row: [words] reads on after its name. */
@@ -53,8 +56,8 @@ class CloudBrain(
     override suspend fun ready(): Boolean {
         if (!on()) return false
         val picked = choice()?.provider
-        // A service that bills is only counted when cfg picked it.
-        return BrainProvider.entries.any { (!it.paid || it == picked) && keyOf(it) != null }
+        // A service that bills, and his own plan, are only counted when cfg picked them.
+        return BrainProvider.entries.any { (!it.onlyPicked || it == picked) && keyOf(it) != null }
     }
 
     override suspend fun ask(purpose: Purpose, messages: List<BrainMessage>, maxTokens: Int): BrainReply {
@@ -109,12 +112,18 @@ class CloudBrain(
     private fun held(provider: BrainProvider, model: String, got: Got.Status): Boolean {
         // A gateway that needs no account still wants one for some of its models, and a key may not cover every model.
         val notAllowed = got.code == NOT_ALLOWED || got.code == BAD_KEY && provider.keyless
-        // A gateway's free models each have their own allowance: this one rests, its next one is asked.
-        val thisModelSpent = got.code == TOO_MANY && provider.mixed
+        // A gateway's free models each have their own allowance, and so have the models of cfg's plan (Dec 18: Fable's
+        // own weekly limit stood at 85% while the others' stood at 58%): this one rests, the next one is asked.
+        val thisModelSpent = got.code == TOO_MANY && (provider.mixed || provider.home)
         // "Overloaded" and its like are about the one model: the service's next one is usually fine (Kilo, Dec 18:
-        // one model answered 503 for a minute while the others answered).
-        val modelDown = got.code in 500..599
+        // one model answered 503 for a minute while the others answered). Not so when the laptop's Claude ran
+        // out of time: its next model would take as long again.
+        val modelDown = got.code in 500..599 && !(provider.home && got.code == TOOK_TOO_LONG)
         val words = when {
+            // His own laptop says what is wrong in its own words.
+            provider.home && got.said != null -> "says: " + got.said.trimEnd('.')
+            provider.home && got.code == 0 -> "could not be reached: the laptop is off, or this phone is neither on the home Wi-Fi nor on the cable"
+            provider.home && got.code == BAD_KEY -> "does not know this phone's link any more: link it again from the laptop"
             notAllowed -> "does not allow $model here"
             thisModelSpent -> "is out of its allowance for $model"
             modelDown -> "could not answer with $model just now (${got.code})"
@@ -133,6 +142,8 @@ class CloudBrain(
             notAllowed || modelDown || got.code in NOT_THIS_MODEL -> false
             got.code == BAD_KEY -> true.also { refused += provider }
             got.code in SPENT -> true.also { restingUntil[provider] = now() + rest }
+            // Not at home: looked for again in a minute, not before every step of a job.
+            got.code == 0 && provider.home -> true.also { restingUntil[provider] = now() + HOME_REST_MS }
             else -> true
         }
     }
@@ -142,8 +153,14 @@ class CloudBrain(
      * model answers. It goes out even while the service rests. [model] null = its own first choices.
      */
     suspend fun check(provider: BrainProvider, model: String? = null): Health {
-        val key = keyOf(provider)
-            ?: return Health(now(), false, if (provider.keyless) "is switched off (the no-account switch)" else "has no key yet")
+        val key = keyOf(provider) ?: return Health(
+            now(), false,
+            when {
+                provider.keyless -> "is switched off (the no-account switch)"
+                provider.home -> "is not linked to the laptop yet"
+                else -> "has no key yet"
+            },
+        )
         val question = listOf(BrainMessage("user", "Reply with the single word: ok"))
         var last = Health(now(), false, "did not answer")
         for (candidate in (listOfNotNull(model) + provider.models.getValue(Purpose.QUICK)).distinct().take(CHECK_MODELS)) {
@@ -172,11 +189,27 @@ class CloudBrain(
     suspend fun models(provider: BrainProvider): List<BrainModel>? {
         if (!provider.lists) return null
         val key = keyOf(provider) ?: return null
-        val reply = http.send(base(provider, key) + "/models", headers(provider, key), null)
+        val reply = call(provider, key, "/models", null)
         note("brain models: ${provider.label}: ${if (reply.code == 0) "no answer" else reply.code.toString()}")
         if (reply.code != 200) return null
         return BrainModels.offered(provider, BrainModels.parse(reply.body))
     }
+
+    /**
+     * What a service at home says about itself right now ("Signed in with your Claude plan. This week's
+     * usage is at 58%."); null when the laptop cannot be reached or it is not linked. Nothing is asked of Claude.
+     */
+    suspend fun homeLine(provider: BrainProvider): String? {
+        if (!provider.home) return null
+        val key = keyOf(provider) ?: return null
+        val reply = call(provider, key, "/status", null)
+        note("brain status: ${provider.label}: ${if (reply.code == 0) "no answer" else reply.code.toString()}")
+        return if (reply.code == 200) BrainWire.line(reply.body) else null
+    }
+
+    /** One request to [provider]: at its own address with its key, or over the link to cfg's laptop. */
+    private suspend fun call(provider: BrainProvider, key: String, path: String, body: String?): HttpReply =
+        if (provider.home) home?.send(key, path, body) ?: HttpReply(0, "") else http.send(base(provider, key) + path, headers(provider, key), body)
 
     private fun headers(provider: BrainProvider, key: String): Map<String, String> = when {
         provider.wire == Wire.CLAUDE -> ClaudeWire.headers(key)
@@ -196,24 +229,29 @@ class CloudBrain(
         data class Text(val text: String, val model: String?) : Got { override val words get() = "200" }
         data object Empty : Got { override val words get() = "200 but empty" }
         data object Declined : Got { override val words get() = "200 but declined" }
-        data class Status(val code: Int, val retryAfterSeconds: Long?) : Got { override val words get() = if (code == 0) "no answer" else code.toString() }
+        /** [said]: what a service at home says is wrong, in its own words. */
+        data class Status(val code: Int, val retryAfterSeconds: Long?, val said: String? = null) : Got {
+            override val words get() = if (code == 0) "no answer" else code.toString()
+        }
     }
 
     private suspend fun attempt(provider: BrainProvider, key: String, model: String, purpose: Purpose, messages: List<BrainMessage>, maxTokens: Int): Got =
         when (provider.wire) {
-            Wire.CHAT -> chat(provider, key, model, messages, maxTokens)
+            Wire.CHAT -> chat(provider, key, model, purpose, messages, maxTokens)
             Wire.CLAUDE -> claude(provider, key, model, purpose, messages)
         }
 
-    private suspend fun chat(provider: BrainProvider, key: String, model: String, messages: List<BrainMessage>, maxTokens: Int): Got {
+    private suspend fun chat(provider: BrainProvider, key: String, model: String, purpose: Purpose, messages: List<BrainMessage>, maxTokens: Int): Got {
         // A key that should be two things and is one cannot be right.
         if (ACCOUNT in provider.baseUrl && ':' !in key) return Got.Status(BAD_KEY, null)
         var room = maxOf(maxTokens, MIN_TOKENS)
         var lean = false
+        // cfg's plan takes a hint on how hard to think: a quick step is not worth much of its usage.
+        val effort = if (provider.home) (if (purpose == Purpose.QUICK) "low" else "medium") else null
         // An answer that stopped at its limit, kept in case asking again does not go better.
         var cutShort: Got.Text? = null
         repeat(3) {
-            val reply = http.send(base(provider, key) + "/chat/completions", headers(provider, key), BrainWire.request(model, messages, room, lean))
+            val reply = call(provider, key, "/chat/completions", BrainWire.request(model, messages, room, lean, effort))
             when {
                 reply.code == 200 -> {
                     val text = BrainWire.answer(reply.body)?.let { Got.Text(it, BrainWire.servedBy(reply.body)?.takeIf { served -> served != model }) }
@@ -229,7 +267,8 @@ class CloudBrain(
                 }
                 // It refuses a setting it has no use for: once more without.
                 reply.code == 400 && !lean && BrainWire.wantsLean(reply.body) -> lean = true
-                else -> return cutShort ?: Got.Status(reply.code, reply.retryAfterSeconds)
+                // The words of cfg's own program on his laptop can be shown; another service's are not.
+                else -> return cutShort ?: Got.Status(reply.code, reply.retryAfterSeconds, if (provider.home) BrainWire.error(reply.body)?.take(SAID_MAX) else null)
             }
         }
         return cutShort ?: Got.Empty
@@ -290,6 +329,13 @@ class CloudBrain(
         private const val NOT_ALLOWED = 403
         private const val TOO_MANY = 429
         private val SPENT = setOf(402, TOO_MANY)
+
+        /** The laptop's Claude service gave up waiting for Claude. */
+        private const val TOOK_TOO_LONG = 504
+
+        /** How long the laptop is left alone after it could not be reached. */
+        const val HOME_REST_MS = 60_000L
+        private const val SAID_MAX = 200
 
         /** Stands in a service's address for the account id that is part of its key. */
         private const val ACCOUNT = "{account}"

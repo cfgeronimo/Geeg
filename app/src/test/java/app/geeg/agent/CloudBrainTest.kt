@@ -417,14 +417,16 @@ class CloudBrainTest {
         Purpose.entries.forEach { purpose ->
             val order = BrainProvider.order(purpose)
             assertEquals(order.size, order.distinct().size)
-            assertEquals(BrainProvider.entries.filter { !it.paid }.toSet(), order.toSet())
+            // Every one that bills nothing and is not his own plan (that one is asked only when he picked it).
+            assertEquals(BrainProvider.entries.filter { !it.onlyPicked }.toSet(), order.toSet())
             assertTrue(order.dropWhile { !it.keyless }.all { it.keyless })
         }
         // Every service has a model for every kind of work, and an address to ask.
         BrainProvider.entries.forEach { p ->
             Purpose.entries.forEach { assertTrue("${p.name} ${it.name}", p.models.getValue(it).isNotEmpty()) }
-            assertTrue(p.name, p.baseUrl.startsWith("https://") && !p.baseUrl.endsWith("/"))
-            assertTrue(p.name, p.keyless || p.keyPage.isNotBlank())
+            // The one on cfg's laptop has neither an address of its own nor a website for a key: both come with its link.
+            assertTrue(p.name, if (p.home) p.baseUrl.isEmpty() else p.baseUrl.startsWith("https://") && !p.baseUrl.endsWith("/"))
+            assertTrue(p.name, p.keyless || p.home || p.keyPage.isNotBlank())
         }
     }
 
@@ -563,7 +565,11 @@ class CloudBrainTest {
         assertEquals(BrainChoice(BrainProvider.KILO), BrainProvider.named("Kilo"))
         assertEquals(BrainChoice(BrainProvider.CLAUDE, "claude-sonnet-5-5"), BrainProvider.named("sonnet"))
         assertEquals(BrainChoice(BrainProvider.CLAUDE, "claude-opus-5-5"), BrainProvider.named("Claude Opus"))
-        assertNull(BrainProvider.named("the laptop"))
+        // His Claude plan is asked through the laptop, and goes by either.
+        assertEquals(BrainChoice(BrainProvider.PLAN), BrainProvider.named("the laptop"))
+        assertEquals(BrainChoice(BrainProvider.PLAN), BrainProvider.named("my Claude plan"))
+        assertEquals(BrainChoice(BrainProvider.PLAN), BrainProvider.named("my subscription"))
+        assertNull(BrainProvider.named("the toaster"))
         assertNull(BrainProvider.named(""))
     }
 }

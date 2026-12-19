@@ -73,8 +73,12 @@ enum class Wire {
  * list has a second choice, a model that is gone gives way to the next, and cfg can pick any model
  * a service lists from its page.
  *
- * Free with a key and no card: the first eight. Free without an account: Kilo's gateway.
+ * Free with a key and no card: Google to Z.ai. Free without an account: Kilo's gateway.
  * [paid] services bill cfg's own account per request and are never asked unless he picked them.
+ * The first one, [home], is his own Claude subscription: Anthropic allows signing in with a plan only
+ * in its own apps and in Claude Code (code.claude.com/docs/en/legal-and-compliance, read Dec 18), so
+ * it asks the Claude Code that is signed in on his laptop. It bills nothing, and it too is asked only
+ * when he picked it.
  *
  * Not here, because their free API use ended in 2026 (each one's own pricing page, Dec 18):
  * Cerebras (a card first), Mistral (free mode has no API use), Hugging Face (no free credit),
@@ -103,7 +107,28 @@ enum class BrainProvider(
     val lists: Boolean = true,
     /** How its key is written when it is more than one thing. */
     val keyHint: String = "",
+    /**
+     * It runs on cfg's own laptop and is reached at home only, over the cable or the home Wi-Fi
+     * ([HomeHttp]). What is saved for it is a link made on the laptop, not a key from a website.
+     */
+    val home: Boolean = false,
 ) {
+    PLAN(
+        // No address of its own: where the laptop is comes with the link (HomeLink).
+        "Claude plan", "",
+        byPurpose(think = listOf("claude-sonnet-5-5", "claude-opus-5-5"), quick = listOf("claude-haiku-5-5", "claude-sonnet-5-5")),
+        "",
+        allowance = "Your own Claude subscription, through Claude Code on the laptop. Nothing is billed: it uses the plan's weekly usage, " +
+            "and steps back at 85% so your builds keep their share",
+        note = "It works at home with the laptop on, over Wi-Fi or the cable. Anywhere else, or when the plan is at its share, the free services answer instead.",
+        // "Claude" alone is settled where it is known which of the two is set up (BrainSwitch).
+        alsoCalled = listOf(
+            "plan", "my plan", "claude plan", "my claude plan", "max plan", "my max plan", "subscription", "my subscription",
+            "claude subscription", "my claude subscription", "weekly usage", "my weekly usage", "claude code", "laptop", "my laptop",
+            "laptop claude", "claude on the laptop", "claude on my laptop",
+        ),
+        home = true,
+    ),
     GOOGLE(
         "Google", "https://generativelanguage.googleapis.com/v1beta/openai",
         byPurpose(
@@ -203,9 +228,10 @@ enum class BrainProvider(
         paid = true,
         wire = Wire.CLAUDE,
         allowance = "Paid per request from an Anthropic API account: a few cents a research job on Sonnet, well under a cent on Haiku",
-        note = "This takes an Anthropic API key. Signing in with a Claude subscription is not possible here: Anthropic allows that only in its own apps and in Claude Code.",
+        note = "This takes an Anthropic API key and bills it. Your subscription is the other one, Claude plan: Anthropic allows signing in with a plan " +
+            "only in its own apps and in Claude Code, so that one asks Claude Code on the laptop.",
         // The phone hears "Claude" as "cloud" or "clawed" more often than not.
-        alsoCalled = listOf("anthropic", "claud", "clawed", "cloud"),
+        alsoCalled = listOf("anthropic", "claud", "clawed", "cloud", "claude api", "claude key", "claude api key", "anthropic api"),
     ),
     KILO(
         "Kilo, no account", "https://ai-gateway.kilo.ai/api/v1",
@@ -223,6 +249,9 @@ enum class BrainProvider(
         mixed = true,
     ),
     ;
+
+    /** Asked only when cfg picked it: it bills him, or it spends his own plan's usage. */
+    val onlyPicked: Boolean get() = paid || home
 
     /** [said] names this service ("gemini" for Google, "grok" for Groq as the phone hears it). */
     fun isCalled(said: String): Boolean {
@@ -244,9 +273,9 @@ enum class BrainProvider(
             Purpose.QUICK to listOf(GROQ, NVIDIA, GOOGLE, OPENROUTER),
         )
 
-        /** The free services in the order they are asked for [purpose]. A paid one is never in it. */
+        /** The free services in the order they are asked for [purpose]. A paid one and cfg's own plan are never in it. */
         fun order(purpose: Purpose): List<BrainProvider> {
-            val free = entries.filter { !it.paid }
+            val free = entries.filter { !it.onlyPicked }
             val first = FIRST.getValue(purpose)
             return first + free.filter { it !in first && !it.keyless } + free.filter { it.keyless && it !in first }
         }
@@ -299,7 +328,7 @@ object BrainWire {
      * [lean]: without the settings some models refuse (the newest OpenAI ones take no temperature and
      * call the limit "max_completion_tokens").
      */
-    fun request(model: String, messages: List<BrainMessage>, maxTokens: Int, lean: Boolean = false): String = buildJsonObject {
+    fun request(model: String, messages: List<BrainMessage>, maxTokens: Int, lean: Boolean = false, effort: String? = null): String = buildJsonObject {
         put("model", model)
         put(
             "messages",
@@ -315,6 +344,8 @@ object BrainWire {
             put("max_tokens", maxTokens)
             put("temperature", 0.3)
         }
+        // How hard to think, where a service takes the hint (cfg's plan on the laptop does).
+        if (effort != null) put("reasoning_effort", effort)
         put("stream", false)
     }.toString()
 
@@ -338,6 +369,13 @@ object BrainWire {
 
     /** The model that really answered, as a gateway that picks one itself reports it. */
     fun servedBy(body: String): String? = (root(body)?.get("model") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+
+    /** A refusal's own words, where it gives them as {"error": {"message": ...}}. */
+    fun error(body: String): String? =
+        ((root(body)?.get("error") as? JsonObject)?.get("message") as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** The one line a service at home says about itself ({"line": ...}). */
+    fun line(body: String): String? = (root(body)?.get("line") as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
 
     /** A refusal (HTTP 400) that names one of the settings [request] can leave out. */
     fun wantsLean(body: String): Boolean = LEAN.containsMatchIn(body)

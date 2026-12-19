@@ -77,6 +77,30 @@ class ResearcherTest {
     }
 
     @Test
+    fun aSavedNoteThatHasNothingToDoWithTheTaskDoesNotGoAlong() = runTest {
+        // What memory handed over for an earbuds job on the N30 on Dec 18: its nearest lines, none of them near.
+        notes = listOf(
+            "Opening Chrome and searching for cheap phones did not work: the task stopped after one step.",
+            "A search for the best budget phone came back cut off in the middle of a sentence.",
+            "cfg listens to music on the bus with wired earbuds that keep breaking.",
+        )
+        researcher().run("find me the best wireless earbuds under 50 dollars") {}
+        val sent = asked.flatMap { it.second }.joinToString("\n") { it.text }
+        assertTrue(sent.contains("wired earbuds that keep breaking"))
+        assertFalse(sent.contains("Chrome"))
+        assertFalse(sent.contains("cut off"))
+        // Words that only ask or weigh ("best", "budget", "search") do not make a note bear on a task.
+        assertTrue(Researcher.bearsOn("The phone swarm is eight worker phones.", "Find me the best budget phone for my phone swarm"))
+        assertFalse(Researcher.bearsOn("A search for the best budget phone came back cut off.", "find me the best budget earbuds"))
+        assertFalse(Researcher.bearsOn("", "find me the best budget earbuds"))
+        // And with no note that bears on it, the writer is told nothing about notes at all.
+        notes = notes.take(2)
+        asked.clear()
+        researcher().run("find me the best wireless earbuds under 50 dollars") {}
+        assertFalse(asked.flatMap { it.second }.any { it.role != "system" && it.text.contains("saved that may matter") })
+    }
+
+    @Test
     fun cfgIsNotNamedToTheModelAndThePagesAreMarkedAsReadOnTheWeb() = runTest {
         researcher().run(task) {}
         val messages = asked.flatMap { it.second }

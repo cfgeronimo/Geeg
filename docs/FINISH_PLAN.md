@@ -163,8 +163,15 @@ Step 5 needs all four. Step 6 needs step 5 and cfg's yes.
   on Dec 18, so every keyed service is built and unit-tested but has never answered on the phone.
   The no-account models do research well enough and tasks inside apps badly.
 - **Cannot be done as asked:** signing in with his Claude subscription inside Geegee. Anthropic
-  allows that only in its own apps and in Claude Code. His weekly usage can reach Geegee only
-  through Claude Code on the laptop (a hand-off job run there); that is laptop work and not built.
+  allows that only in its own apps and in Claude Code.
+- **Built instead (cfg, Dec 18: "Yes for everything"):** his plan reaches Geegee through Claude Code
+  on the laptop. A small service of Geegee's own (`laptop/geegee/claude_plan.py`, installed in
+  `C:\Geeg\geegee`, started hidden at logon) asks the Claude Code that is signed in there, and
+  Geegee's Brain page has it as "Claude plan": asked only when he picks it, over the cable or the
+  home Wi-Fi, with the free services taking over anywhere else. Only the plan, never a key. It
+  steps back at 85% of the week, or of a model's own limit, so builds keep their share. The Geeg
+  Laptop app is not changed. Set up and linked with `tools\geegee-claude-link.ps1`; written up in
+  docs/COMMANDS.md section 22.
 - **If it fails:** switch `agent` off in Geegee's Settings; everything is as in step 1d.
 - **Not part of it:** paying (always cfg's own yes); the farm run.
 

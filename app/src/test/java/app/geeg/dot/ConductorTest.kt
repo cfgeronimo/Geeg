@@ -290,6 +290,10 @@ class ConductorTest {
         assertEquals(Intent.Brain("claude"), Conductor.intent("switch to the claude model"))
         assertEquals(Intent.Brain("sonnet"), Conductor.intent("can you use the sonnet model"))
         assertEquals(Intent.Brain("automatic"), Conductor.intent("set the brain to automatic"))
+        // His Claude plan, through the laptop, by what he calls it.
+        assertEquals(Intent.Brain("my claude plan"), Conductor.intent("use my claude plan as your brain"))
+        assertEquals(Intent.Brain("my subscription"), Conductor.intent("switch your brain to my subscription"))
+        assertEquals(Intent.Brain("laptop"), Conductor.intent("switch to the laptop brain"))
         listOf("which brain are you using", "What model are you on right now?", "what's your model", "which cloud model is active")
             .forEach { assertEquals(it, Intent.WhichBrain, Conductor.intent(it)) }
     }

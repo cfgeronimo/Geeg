@@ -34,6 +34,48 @@ class BrainSwitchTest {
     }
 
     @Test
+    fun claudeMeansHisPlanWhenItIsLinkedAndTheKeyOnlyWhenAskedForByName() = runTest {
+        ready += BrainProvider.PLAN
+        assertEquals(
+            "Okay, larger jobs go to Claude plan now. That is your own subscription, through the laptop: nothing is billed.",
+            switch().use("Claude"),
+        )
+        assertEquals(BrainChoice(BrainProvider.PLAN), picked)
+        // As the phone hears it, and by what he calls it.
+        listOf("cloud", "my claude plan", "the laptop", "my subscription", "claude code").forEach { said ->
+            picked = null
+            switch().use(said)
+            assertEquals(said, BrainProvider.PLAN, picked?.provider)
+        }
+        // A Claude model by name is a model of the plan.
+        switch().use("sonnet")
+        assertEquals(BrainChoice(BrainProvider.PLAN, "claude-sonnet-5-5"), picked)
+        assertEquals(
+            "Okay, larger jobs go to Claude plan, model claude-fable-5-2, now. That is your own subscription, through the laptop: nothing is billed.",
+            switch().use("fable"),
+        )
+        // The key by name: it has none yet, and the plan is not taken in its place.
+        assertEquals("Claude has no key yet. Brain, in the menu, is where it goes.", switch().use("the Claude API"))
+        ready += BrainProvider.CLAUDE
+        assertEquals("Okay, larger jobs go to Claude now. That one bills your own account for each request.", switch().use("the Claude API key"))
+        assertEquals(BrainProvider.CLAUDE, picked?.provider)
+        // And it is one of the round.
+        picked = null
+        assertEquals("Now on Claude plan. That is your own subscription, through the laptop: nothing is billed.", switch().next())
+    }
+
+    @Test
+    fun aPlanThatIsNotLinkedSaysHowThatIsDone() = runTest {
+        assertEquals(
+            "Claude plan is not linked to the laptop yet. That is done once from the laptop, with the phone on the cable.",
+            switch().use("my claude plan"),
+        )
+        assertNull(picked)
+        // Without the plan, "Claude" is the one with the key, as before.
+        assertEquals("Claude has no key yet. Brain, in the menu, is where it goes.", switch().use("Claude"))
+    }
+
+    @Test
     fun aPickWhoseKeyIsGoneDoesNotStopTheRound() = runTest {
         picked = BrainChoice(BrainProvider.NVIDIA)
         assertEquals("Now on Google.", switch().next())
@@ -55,7 +97,7 @@ class BrainSwitchTest {
         assertEquals("Okay, back on automatic: the free services, the strongest first.", switch().use("automatic"))
         assertNull(picked)
         // Not a service: the turn is not this one's.
-        assertNull(switch().use("the laptop"))
+        assertNull(switch().use("the toaster"))
     }
 
     @Test
