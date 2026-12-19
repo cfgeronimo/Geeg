@@ -157,26 +157,61 @@ impl App {
             w.speed = life.vitals(&w.agent).speed();
         }
         drop(b);
-        // Free time: once a building day, at the agent's 6 o'clock, it may choose for itself.
+        // Thinking: once a building day, at the agent's 6 o'clock, it plans its free time from
+        // its memories; and when enough has happened, it reflects (capped per day). Only agents
+        // whose model is allowed by `free_time_choice` think; the rest keep the scripted routine.
         let day = now / (self.ms_per_hour * 24);
         let mode = self.rules.free_time_choice.as_str();
+        let half_life = (self.rules.memory_half_life_hours * self.ms_per_hour as f64) as u64;
         let mut chose = self.chose_on.lock().expect("chose");
         let b = self.building.lock().expect("building");
         for (i, a) in self.hq.agents().iter().enumerate() {
-            if chose.get(i) == Some(&day) || b.hour(now, i) < 6 {
-                continue;
-            }
-            let adapter = a.spec.lock().expect("spec").model.adapter;
+            let spec = a.spec.lock().expect("spec").clone();
             let allowed = match mode {
                 "all" => true,
-                "local" => {
-                    adapter == crate::spec::AdapterKind::OpenaiCompatible
-                        || adapter == crate::spec::AdapterKind::Scripted
-                }
+                "local" => matches!(
+                    spec.model.adapter,
+                    crate::spec::AdapterKind::OpenaiCompatible | crate::spec::AdapterKind::Scripted
+                ),
                 _ => false,
             };
-            if allowed && self.hq.choose_free_time(&a.id()) {
-                chose[i] = day;
+            if !allowed || b.hour(now, i) < 6 {
+                continue;
+            }
+            let mut rec = a.record.lock().expect("record");
+            let plan_due = chose.get(i) != Some(&day);
+            let reflections_today = if rec.reflections.0 == day {
+                rec.reflections.1
+            } else {
+                0
+            };
+            let reflect_due = !plan_due
+                && rec.importance_since_reflection >= self.rules.reflect_at_importance
+                && reflections_today < self.rules.reflections_per_day;
+            if !plan_due && !reflect_due {
+                continue;
+            }
+            let query = if plan_due {
+                format!("{} free time", spec.persona.likes.join(" "))
+            } else {
+                String::new()
+            };
+            let memories = crate::memory::as_lines(
+                &crate::memory::recall(
+                    &rec.history,
+                    now,
+                    half_life,
+                    &query,
+                    self.rules.memories_in_prompt,
+                ),
+                self.rules.memory_line_chars,
+            );
+            if self.hq.think(&a.id(), reflect_due, memories) {
+                if plan_due {
+                    chose[i] = day;
+                } else {
+                    rec.reflections = (day, reflections_today + 1);
+                }
             }
         }
         drop(b);
@@ -346,6 +381,10 @@ impl App {
             "spec": spec, "status": board.status, "record": record, "level": record.level(),
             "xp": record.xp(), "events": board.recent(200), "files": list_files(&a.workspace_root),
             "free_time": idle, "plan": building.walkers[i].plan,
+            "day_plan": record.latest("plan"), "reflections": record.history.iter().rev()
+                .filter(|e| e.kind == "reflection").take(4).collect::<Vec<_>>(),
+            "memories": crate::memory::recall(&record.history, (self.clock)(),
+                (self.rules.memory_half_life_hours * self.ms_per_hour as f64) as u64, "", 8),
         }))
     }
 }

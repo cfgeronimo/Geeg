@@ -62,6 +62,15 @@ pub struct LifeRules {
     /// Which agents choose their own free time with their model, once a building day:
     /// `local` (models on the phones and the laptop, which cost nothing), `all`, or `off`.
     pub free_time_choice: String,
+    /// Memory (see `memory`): reflect once this much importance has piled up since the last
+    /// reflection, at most `reflections_per_day` times a building day.
+    pub reflect_at_importance: u32,
+    pub reflections_per_day: u32,
+    /// How many remembered lines go into a plan or reflection prompt, and how long each may be.
+    pub memories_in_prompt: usize,
+    pub memory_line_chars: usize,
+    /// Building hours for a memory's recency weight to halve.
+    pub memory_half_life_hours: f64,
 }
 
 impl Default for LifeRules {
@@ -104,6 +113,11 @@ impl Default for LifeRules {
             library_mind_per_hour: 1.0,
             furniture_price: 15.0,
             free_time_choice: "local".into(),
+            reflect_at_importance: 40,
+            reflections_per_day: 2,
+            memories_in_prompt: 6,
+            memory_line_chars: 80,
+            memory_half_life_hours: 12.0,
         }
     }
 }

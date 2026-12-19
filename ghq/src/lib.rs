@@ -9,6 +9,7 @@ pub mod building;
 pub mod catalog;
 pub mod hq;
 pub mod life;
+pub mod memory;
 pub mod model;
 pub mod net;
 pub mod office;

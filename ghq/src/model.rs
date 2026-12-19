@@ -652,6 +652,10 @@ pub struct Scripted {
     pub seen: Vec<ModelRequest>,
     /// Time each reply takes, so a demo can be watched.
     delay: std::time::Duration,
+    /// Replies for calls that offer no tools (day plans, reflections), taken in turn without
+    /// touching the task script. Empty: such calls take the next scripted reply like any other.
+    chat: Vec<String>,
+    chat_next: usize,
 }
 
 impl Scripted {
@@ -663,7 +667,15 @@ impl Scripted {
             replies: VecDeque::new(),
             seen: Vec::new(),
             delay: std::time::Duration::ZERO,
+            chat: Vec::new(),
+            chat_next: 0,
         }
+    }
+
+    /// Canned replies for tool-free calls, used in turn (see `chat`).
+    pub fn chatting(mut self, replies: &[&str]) -> Self {
+        self.chat = replies.iter().map(|r| (*r).to_owned()).collect();
+        self
     }
 
     pub fn slow(mut self, millis: u64) -> Self {
@@ -732,6 +744,23 @@ impl ModelPort for Scripted {
         self.seen.push(request.clone());
         if !self.delay.is_zero() {
             std::thread::sleep(self.delay);
+        }
+        if request.tools.is_empty() && !self.chat.is_empty() {
+            let text = self.chat[self.chat_next % self.chat.len()].clone();
+            self.chat_next += 1;
+            return Ok(ModelReply {
+                usage: Usage {
+                    input_tokens: estimate_tokens(
+                        request.messages.iter().map(Message::weight).sum(),
+                    ),
+                    output_tokens: estimate_tokens(text.len()),
+                    cached_tokens: 0,
+                    estimated: true,
+                },
+                text,
+                tool_calls: Vec::new(),
+                stop: StopReason::Finished,
+            });
         }
         let mut reply = self
             .replies

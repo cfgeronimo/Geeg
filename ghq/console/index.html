@@ -471,6 +471,12 @@ async function refreshDrawer() {
         <div>Skills</div><div>${Object.entries(rec.skill).map(([k, v]) => `${esc(k)} ${v}`).join(" · ") || "none yet"}</div>
         <div>Free time</div><div>${j.free_time.sort((x, y) => y[1] - x[1]).slice(0, 3).map(([k, v]) => `${esc(k)} ${Math.round(v / 60)} min`).join(" · ") || "none yet"}</div>
       </div>
+      <h3>On their mind</h3>
+      <div class="kv">
+        <div>Today's plan</div><div>${j.day_plan ? esc(j.day_plan.text) : '<span class="hint">not planned yet</span>'}</div>
+        <div>Thinks</div><div>${j.reflections.map((r) => `<div>“${esc(r.text)}”</div>`).join("") || '<span class="hint">no reflections yet</span>'}</div>
+        <div>Remembers</div><div>${j.memories.slice().reverse().map((m) => `<div class="hint">${esc(m.kind)}: ${esc(m.text.slice(0, 90))}</div>`).join("") || '<span class="hint">nothing yet</span>'}</div>
+      </div>
       <h3>Tasks for you</h3>
       <div>${state.tasks.filter((t) => t.agent === s.id && t.outcome).slice(0, 6).map((t) => `<div class="card" style="padding:8px"><div style="font-size:12px">${esc(t.goal)}</div><div class="hint">${esc(t.outcome.status)} · ${t.outcome.turns} turns · ${esc(t.outcome.summary.slice(0, 80))}</div><div class="row" style="margin-top:4px">${[1, 2, 3, 4, 5].map((n) => `<button data-grade="${esc(t.id)}" data-stars="${n}" title="${n} stars">${"★".repeat(n)}</button>`).join("")}</div></div>`).join("") || '<span class="hint">No finished tasks in view.</span>'}</div>
       <h3>Office computer</h3>

@@ -60,6 +60,12 @@ pub struct Record {
     /// End times of recent tasks with their turns, for the workload in the last hour.
     #[serde(default)]
     pub recent: Vec<(u64, u32)>,
+    /// Importance of the memories written since the last reflection (`memory::importance`).
+    #[serde(default)]
+    pub importance_since_reflection: u32,
+    /// When the agent last reflected, and how many times on that building day.
+    #[serde(default)]
+    pub reflections: (u64, u32),
 }
 
 const KEEP: usize = 300;
@@ -99,6 +105,11 @@ impl Record {
     }
 
     fn push(&mut self, at_ms: u64, kind: &str, text: String) {
+        if kind == "reflection" {
+            self.importance_since_reflection = 0;
+        } else {
+            self.importance_since_reflection += crate::memory::importance(kind);
+        }
         self.history.push(Entry {
             at_ms,
             kind: kind.into(),
@@ -147,6 +158,11 @@ impl Record {
                 format!("{} tasks in a row done well", self.streak),
             );
         }
+    }
+
+    /// The newest entry of a kind, such as the latest plan or reflection.
+    pub fn latest(&self, kind: &str) -> Option<&Entry> {
+        self.history.iter().rev().find(|e| e.kind == kind)
     }
 
     pub fn model_plugged(&mut self, at_ms: u64, label: &str) {

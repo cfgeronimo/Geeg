@@ -253,7 +253,10 @@ impl Approver for QueueApprover {
 enum Command {
     Task(TaskPacket),
     Plug(ModelBinding, String),
-    ChooseFreeTime,
+    /// Plan the free time of the day, from these remembered lines.
+    PlanDay(String),
+    /// Reflect on these remembered lines.
+    Reflect(String),
 }
 
 /// The places an agent may choose for its free time.
@@ -593,21 +596,21 @@ impl Hq {
         self.flush_handoffs();
     }
 
-    /// Asks an idle agent to choose its free time. Skipped when it has any work: a task comes
-    /// first.
-    pub fn choose_free_time(&self, agent: &str) -> bool {
+    /// Asks an idle agent to plan its free time from `memories`, or to reflect on them. Skipped
+    /// when it has any work: a task comes first.
+    pub fn think(&self, agent: &str, reflect: bool, memories: String) -> bool {
         let Some(handle) = self.agent(agent) else {
             return false;
         };
         if handle.is_busy() || handle.queue_len() > 0 {
             return false;
         }
-        handle
-            .sender
-            .lock()
-            .expect("sender")
-            .send(Command::ChooseFreeTime)
-            .is_ok()
+        let command = if reflect {
+            Command::Reflect(memories)
+        } else {
+            Command::PlanDay(memories)
+        };
+        handle.sender.lock().expect("sender").send(command).is_ok()
     }
 
     /// Free-time choices made since the last call.
@@ -722,7 +725,7 @@ fn spawn_office(
                     rec.model_plugged((shared.clock)(), &label);
                     let _ = records.save(&id, &rec);
                 }
-                Command::ChooseFreeTime => {
+                thinking @ (Command::PlanDay(_) | Command::Reflect(_)) => {
                     let slot = match office.spec().placement {
                         Placement::Worker { slot } => Some(slot),
                         Placement::Laptop => None,
@@ -730,27 +733,47 @@ fn spawn_office(
                     if let Some(slot) = slot {
                         power.acquire(slot);
                     }
-                    let picked = office.choose_free_time(FREE_TIME_MENU);
+                    let id = office.spec().id.clone();
+                    let thought = match &thinking {
+                        Command::PlanDay(m) => office.plan_day(FREE_TIME_MENU, m).map(Ok),
+                        Command::Reflect(m) => office.reflect(m).map(Err),
+                        _ => unreachable!(),
+                    };
                     if let Some(slot) = slot {
                         power.release(slot);
                     }
-                    let id = office.spec().id.clone();
                     let now = (shared.clock)();
                     let mut rec = handle.record.lock().expect("record");
-                    match picked {
-                        Ok(p) if !p.is_empty() => {
-                            rec.note(
-                                now,
-                                "free_time",
-                                format!("chose its free time: {}", p.join(", ")),
-                            );
-                            choices.lock().expect("choices").push((id.clone(), p));
+                    match thought {
+                        Ok(Ok((plan, places))) => {
+                            if let Some(plan) = plan {
+                                rec.note(now, "plan", plan);
+                            }
+                            if places.is_empty() {
+                                rec.note(now, "free_time", "kept the usual routine".into());
+                            } else {
+                                rec.note(
+                                    now,
+                                    "free_time",
+                                    format!("chose its free time: {}", places.join(", ")),
+                                );
+                                choices.lock().expect("choices").push((id.clone(), places));
+                            }
                         }
-                        Ok(_) => rec.note(now, "free_time", "kept the usual routine".into()),
+                        Ok(Err(insights)) => {
+                            if insights.is_empty() {
+                                // Nothing usable: reset the pile anyway, so it does not ask again
+                                // at once.
+                                rec.importance_since_reflection = 0;
+                            }
+                            for i in insights {
+                                rec.note(now, "reflection", i);
+                            }
+                        }
                         Err(e) => rec.note(
                             now,
                             "free_time",
-                            format!("could not choose ({e}); kept the usual routine"),
+                            format!("could not think it over ({e}); kept the usual routine"),
                         ),
                     }
                     let _ = records.save(&id, &rec);

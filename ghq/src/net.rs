@@ -74,7 +74,13 @@ impl ModelFactory for HttpModels {
 pub fn demo_script(agent: &str, binding: &ModelBinding) -> Scripted {
     let mut s = Scripted::new(binding.context_tokens.max(2048), ToolCallStyle::Native)
         .labelled(&format!("demo:{agent}"))
-        .slow(1800);
+        .slow(1800)
+        .chatting(&[
+            "PLAN: a workout, then some reading before bed.\nPLACES: gym, library, room",
+            "Short, clean tasks suit me best.\nI should read more between jobs.",
+            "PLAN: eat early and sit in the courtyard.\nPLACES: cafeteria, courtyard, break room",
+            "I work well when the inbox is clear.",
+        ]);
     for n in 0..200 {
         s = s
             .call("todo.set", serde_json::json!({"items": ["read the inbox", "write notes", "hand back"]}))

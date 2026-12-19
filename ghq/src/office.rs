@@ -285,51 +285,101 @@ impl Office {
         label
     }
 
-    /// The agent chooses its own free time: one tiny call, at most once a building day, never
-    /// while it has work. It answers with place names from `menu`, in order. Anything it says that
-    /// is not on the menu is ignored, so a bad answer costs nothing but the call.
-    pub fn choose_free_time(&mut self, menu: &[&str]) -> Result<Vec<String>, String> {
+    /// One small model call outside any task (day plan or reflection), shown on the screen with
+    /// its purpose and counted in the office's tokens like any other call.
+    fn small_call(
+        &mut self,
+        user: String,
+        max_output_tokens: u32,
+        purpose: &str,
+        label: &str,
+    ) -> Result<String, String> {
         let p = &self.spec.persona;
         let system = format!(
-            "You are {}. {} Traits: {}. Answer with place names only.",
+            "You are {}. {} Traits: {}. Answer briefly, in the exact form asked.",
             self.spec.name,
             p.bio,
             p.traits.join(", ")
         );
-        let user = format!(
-            "Your free time today: pick up to 4 places in the order you want them, from: {}. Reply like: gym, library",
-            menu.join(", ")
-        );
         let request = ModelRequest {
             messages: vec![Message::system(system), Message::user(user)],
             tools: Vec::new(),
-            max_output_tokens: 24,
+            max_output_tokens,
             temperature_milli: 700,
             thinking: false,
-            purpose: "the agent chooses how to spend its free time (once a building day)".into(),
+            purpose: purpose.into(),
         };
         let sending: usize = request.messages.iter().map(Message::weight).sum();
         self.record(
-            Movement::new(EventKind::ModelCall, &request.purpose, "free-time choice")
+            Movement::new(EventKind::ModelCall, &request.purpose, label)
                 .bytes(sending as u64)
                 .tokens(estimate_tokens(sending)),
         );
         let reply = self.model.complete(&request).map_err(|e| e.to_string())?;
-        let picks = parse_places(&reply.text, menu);
         {
             let mut board = self.board.lock().expect("board");
             board.status.tokens_in += reply.usage.input_tokens;
             board.status.tokens_out += reply.usage.output_tokens;
         }
         self.record(
-            Movement::new(
-                EventKind::ModelReply,
-                "the agent's own choice of free time",
-                &picks.join(", "),
-            )
-            .tokens(reply.usage.total()),
+            Movement::new(EventKind::ModelReply, purpose, &reply.text).tokens(reply.usage.total()),
         );
-        Ok(picks)
+        Ok(reply.text)
+    }
+
+    /// The agent plans its own day from what it remembers: one small call, at most once a
+    /// building day, never while it has work. It answers with a plan line and place names from
+    /// `menu`. Anything off the menu is ignored, so a bad answer costs nothing but the call.
+    /// `memories` are lines the app picked (`memory::recall`), so the prompt stays small.
+    pub fn plan_day(
+        &mut self,
+        menu: &[&str],
+        memories: &str,
+    ) -> Result<(Option<String>, Vec<String>), String> {
+        let remembered = if memories.trim().is_empty() {
+            String::new()
+        } else {
+            format!("What you remember:\n{memories}\n")
+        };
+        let user = format!(
+            "{remembered}Plan your free time today. Places: {}.\nReply in two lines:\nPLAN: one short sentence\nPLACES: up to 4 places in order",
+            menu.join(", ")
+        );
+        let text = self.small_call(
+            user,
+            48,
+            "the agent plans its free time from its memories (once a building day)",
+            "day plan",
+        )?;
+        let places_part = text
+            .lines()
+            .find_map(|l| {
+                l.trim()
+                    .strip_prefix("PLACES:")
+                    .or_else(|| l.trim().strip_prefix("Places:"))
+            })
+            .unwrap_or(&text);
+        let plan = text
+            .lines()
+            .any(|l| l.trim().starts_with("PLAN:") || l.trim().starts_with("Plan:"))
+            .then(|| crate::memory::parse_plan_line(&text))
+            .flatten();
+        Ok((plan, parse_places(places_part, menu)))
+    }
+
+    /// The agent thinks over what has happened and keeps up to two insights about itself. One
+    /// small call, only when enough has happened (see `memory`).
+    pub fn reflect(&mut self, memories: &str) -> Result<Vec<String>, String> {
+        let user = format!(
+            "What has happened to you lately:\n{memories}\nWhat do you learn about yourself or your work? Write 1 or 2 short insights, one per line."
+        );
+        let text = self.small_call(
+            user,
+            60,
+            "the agent reflects on its recent memories (rare; capped per day)",
+            "reflection",
+        )?;
+        Ok(crate::memory::parse_insights(&text))
     }
 
     /// Puts a line on the screen from outside the task loop, such as waiting for a turn.

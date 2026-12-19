@@ -607,11 +607,15 @@ fn plugging_a_new_model_is_recorded() {
 // ---- the agent's own free-time choice ----
 
 #[test]
-fn an_agent_picks_its_own_free_time_in_one_small_call() {
+fn an_agent_plans_its_free_time_from_its_memories_in_one_small_call() {
+    let menu = ghq::hq::FREE_TIME_MENU;
     let model = Scripted::new(4096, ToolCallStyle::Text)
-        .say("Library first, then the gym. Maybe break room.");
+        .say("PLAN: lift, then read.\nPLACES: Library first, then the gym. Maybe break room.");
     let mut office = build(room_spec("study"), Box::new(model), "free-time");
-    let picks = office.choose_free_time(ghq::hq::FREE_TIME_MENU).unwrap();
+    let (plan, picks) = office
+        .plan_day(menu, "- finished a hard parser task")
+        .unwrap();
+    assert_eq!(plan.as_deref(), Some("lift, then read."));
     assert_eq!(
         picks,
         vec!["library", "gym", "break_room"],
@@ -619,12 +623,18 @@ fn an_agent_picks_its_own_free_time_in_one_small_call() {
     );
     let model = Scripted::new(4096, ToolCallStyle::Text).say("I would rather sleep.");
     let mut office = build(room_spec("study"), Box::new(model), "free-time-none");
+    let (plan, picks) = office.plan_day(menu, "").unwrap();
     assert!(
-        office
-            .choose_free_time(ghq::hq::FREE_TIME_MENU)
-            .unwrap()
-            .is_empty(),
-        "nothing named, routine stays"
+        plan.is_none() && picks.is_empty(),
+        "nothing usable, routine stays"
+    );
+    // A reflection keeps at most two insights.
+    let model = Scripted::new(4096, ToolCallStyle::Text)
+        .say("1. I do best on short tasks.\n- I should read more.\n- A third one.\nok");
+    let mut office = build(room_spec("study"), Box::new(model), "reflect");
+    assert_eq!(
+        office.reflect("- did things").unwrap(),
+        vec!["I do best on short tasks.", "I should read more."]
     );
     let menu = ghq::hq::FREE_TIME_MENU;
     assert_eq!(

@@ -1,0 +1,76 @@
+# What each agent can do
+
+Written by `ghq actions` from `src/actions.rs`. Every action has a trigger, the data it
+moves and why, where it shows, and what it costs in model tokens.
+
+## Work
+
+| Action | Starts when | Data that moves | Why | Shows | Tokens |
+|---|---|---|---|---|---|
+| Take a task | A task arrives from the console, Geeg or any sender (POST /api/tasks) | The goal and sender into the office's queue; nothing to the model yet | The office must know what to do and who asked | Inbox tray glows; the agent heads to its office; screen: task received | 0 |
+| Wait for a power turn | A phone office starts a task while the power rule is full | Nothing | At most 3 phones work at once, 20 s apart, one of P1/P2/P4 | Screen: waiting for this phone's turn; the agent waits at its door bell | 0 |
+| Receive input files | The task carries files or data | Each file into inbox/; only names and sizes go to the model | The model reads a file only if it needs it, so unread files cost nothing | Screen: input placed; inbox tray | 0 until read |
+| Get briefed | First turn of a task | The office's purpose, rules and tool list, once, to the model | The model needs its job and tools; nothing about looks or the building is sent | Screen: context built, with the size of each part | About 300–700 tokens, once per turn (cached on Claude) |
+| Think | Each turn | The conversation so far to the model; its next step back | Only the model decides the next step | Agent at its desk; screen: model call and reply with tokens | The turn's tokens |
+| Keep the context lean | The conversation nears the model's window, or a tool result is long | Older tool results are shortened in what is sent; the full text stays in the log | Re-sending stale results every turn wastes tokens | Screen: trimmed, with bytes saved | Saves tokens |
+| Save progress | After every turn | The task, conversation and counts into .room/checkpoint.json | Work can be read back after a restart | Screen: checkpoint | 0 |
+| Finish | The model calls done, or answers with no tool call | The summary and artifact list back to the sender (GET /api/tasks/<id>) | The sender gets exactly one outcome | Agent at the outbox; screen: task finished; record grows | 0 |
+| Fail and say why | The model's server fails, a limit is hit, or the task is refused | The reason back to the sender; no other model is tried | A missing or failing model must fail clearly, not be swapped behind the owner's back | Screen: error; mood may turn frustrated | 0 |
+
+## Stations
+
+| Action | Starts when | Data that moves | Why | Shows | Tokens |
+|---|---|---|---|---|---|
+| Look around a folder | The model calls fs.list | Names and sizes in one folder of the office, to the model | To find what to read without reading it | Bookshelf | A few tokens per entry |
+| Read a file | The model calls fs.read | The file, or the lines asked for, up to the office's read limit | The model needs the content; the limit keeps one read from flooding the context | Bookshelf; open it to see which files were read | The text read |
+| Search files | The model calls fs.search | Matching lines only, at most 40 | Cheaper than reading whole files | Bookshelf | The matches |
+| Write a file | The model calls fs.write | The file into the office's folder, within its quota | Work products live in the office | Computer; open it to see the files | The text written |
+| Edit a file | The model calls fs.edit | Only the old and new text, not the whole file | A small change costs a small message | Computer | The changed text |
+| Run a command | The model calls shell.run | The command line to the sandbox; output (cut to the limit) back | To build, test and check work | Terminal; open it to see commands and output | The output kept |
+| Hand back a result file | The model calls artifact.save | A copy into out/ with its SHA-256 | The sender gets named, checkable files | Outbox | A few tokens |
+| Keep a step list | The model calls todo.set | Up to 12 short steps, kept by the office | The owner sees the plan; the model keeps its place | Whiteboard; character page | The list |
+| Ask the owner | A side-effect tool that is not pre-approved | The tool and its arguments to the approval queue; yes or no back | Side effects need the owner's yes; no answer in 15 minutes is a no | Door bell; the approval card on the console | 0 |
+
+## Together
+
+| Action | Starts when | Data that moves | Why | Shows | Tokens |
+|---|---|---|---|---|---|
+| Hand work to another agent | The model calls handoff | A new task with copies of the named files to the agent or kind of work named, sent when this task ends | Each agent does what its office is built for; personal tasks never reach a phone; at most two hand-offs in a row | Outbox, then the other agent's inbox tray; both screens | The receiver's own turns |
+| Chat in a shared place | Two idle agents in the same shared place | A scripted line, drawn as a speech bubble | Life in the building; nothing leaves the program | Speech bubble on the map | 0 (no model) |
+
+## Building
+
+| Action | Starts when | Data that moves | Why | Shows | Tokens |
+|---|---|---|---|---|---|
+| Walk to the office | A task is queued or running | Nothing; the path is worked out by the program | The owner sees who is working, and where | The agent walks tile by tile along the corridors | 0 |
+| Go to the right station | What the model is doing changes (thinking, reading, writing, running, waiting) | Nothing | The station shows the real activity at that moment | Desk, bookshelf, computer, terminal, door bell, outbox | 0 |
+| Follow the routine | No task, on the building clock | Nothing | Idle agents live in the building: gym, library, meals, rest in their own room | The agent at the routine object | 0 |
+| Stay on duty | Fewer than two agents are working or on duty | Nothing | Some agents are always at their desks, ready | The agent at its desk, idle | 0 |
+
+## Agent
+
+| Action | Starts when | Data that moves | Why | Shows | Tokens |
+|---|---|---|---|---|---|
+| Change model | The owner plugs another model (POST /api/agents/<id>/plug) | The new binding into the manifest file; it takes effect between tasks | Any model can be plugged in without touching anything else | Screen: model plugged; character page; record | 0 |
+| Report status | The console asks (GET /api/state, a few times a second) | Activity, place, task, todo, counts and the newest screen lines | The owner watches in real time | The map, the minimap and the character page | 0 |
+| Grow its record | A task ends, a model is plugged, a level is reached | Counts and one line into data/agents/<id>/record.json | Each agent develops over time from what it did | Character page: level, skills, mood, history | 0 |
+| Check the phone | Every 30 s, for agents whose model is on a phone | One small GET to the model server's /health | To show a phone that dropped off before a task is sent to it | Health dot: ok, unreachable | 0 tokens; a few bytes |
+
+## Life
+
+| Action | Starts when | Data that moves | Why | Shows | Tokens |
+|---|---|---|---|---|---|
+| Get paid | An asked-for task ends with its check passed | Coins from the pay table (by kind, faster pays more) into the agent's purse; a share into the building fund | Agents earn only for work they were asked to do, and only when it worked | Coins on the character page; fund in the top bar; record: paid | 0 |
+| Graded by the owner | The owner gives 1 to 5 stars on a finished task | Pay up or down a quarter per star from 3 | The owner's judgement of how useful the work was | Coins; record: graded | 0 |
+| Eat | Hunger passes the line in life.json | Meal price out of the agent's own coins (a smaller free meal if broke) | Hunger is part of the character; coins have a use | Walks to the cafeteria counter; hunger bar drops; record: meal | 0 |
+| Train body | Time spent in the gym | Body stat up by gym_body_per_hour | The gym trains body only; a fitter agent walks a little faster | Runs, lifts; body bar | 0 |
+| Train mind | Time spent in the library | Mind stat up by library_mind_per_hour | Pick: reading and study train the mind | Reads at a shelf; mind bar | 0 |
+| Rest | Time on a bed or a seat | Energy back up; real work wears it down | Tired shows after real heavy work, as a status only | Energy bar; mood Tired when low | 0 |
+
+## Memory
+
+| Action | Starts when | Data that moves | Why | Shows | Tokens |
+|---|---|---|---|---|---|
+| Remember | Anything lands in the record: a task, pay, a meal, a grade | One line with a fixed importance by kind | What the agent plans and reflects from | Character page: Remembers | 0 |
+| Plan the day | Once a building day at the agent's 6 o'clock, only when it has no work | Persona plus the few memories that matter most (recall) to its own model; a plan line and places back | The agent decides its own free time | Screen: model call 'day plan'; character page: Today's plan; it walks its chosen route | One small call (about 150 tokens in, 48 out max) |
+| Reflect | Enough has happened since the last reflection (reflect_at_importance), at most reflections_per_day | The memories that matter most to its own model; up to two insights back | The character develops from what happened to it | Screen: model call 'reflection'; character page: Thinks; record: reflection | One small call (about 150 tokens in, 60 out max) |
