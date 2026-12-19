@@ -213,6 +213,26 @@ Real phones also follow a power policy: at most three start work in one wave, 20
 one member of a listed group per wave, and charge held between 40 and 80 percent. Every number is
 a setting (ADR 0004).
 
+As built at Gate 4 (ADR 0015):
+
+- A device's own limits come from its manifest: the charge and the heat at which it takes no
+  work, and its hours, which the core turns from the laptop's local time into minutes on the UTC
+  clock when the phone signs in. The owner can put a phone in a power group.
+- What a heartbeat says about charge, charging, heat, free slots and free storage (to 64 MB)
+  reaches the orchestrator as a stored event, `DeviceStatus`, when it changed. A device that may
+  run a task but cannot take it now (too little charge and not charging, too hot, outside its
+  hours, no free slot, not enough free storage) makes the task wait; it never fails it. A task
+  fails as `no_capable_device` only when no paired device could ever run it: free storage is
+  judged against the device's whole storage. A reading the device does not report counts as no
+  objection, except free storage that a task asks for.
+- The power policy holds for devices of the worker tier. An idle phone that is offered work is a
+  start; three starts make a wave, and the next wave comes 20 seconds after the first start of
+  the last one; a phone of a power group that has started in this wave keeps the others of its
+  group waiting. A phone that is already working, or that started in this wave and finished, is
+  not a new start. No phone below 40 percent starts work unless it is charging. The 80 percent
+  bound is not built: holding a charge below it needs control of the charger, which needs root.
+- The orchestrator wakes itself when a device's hours begin or the next wave may start.
+
 ## 8. Leases, retries and duplicates
 
 - Only the laptop's clock counts. A phone's clock is never trusted for a deadline or a lease.
@@ -345,8 +365,12 @@ provider has a daily cap, 1.00 USD by default. Going past either needs an approv
 - The orchestrator learns of a device when it first signs in, through a stored event, so
   replaying the log still gives the same state. A device that takes no tasks, such as the N30's
   bridge, does not count as able to run one.
-- Gate 3 sends no offers to phones: every phone is registered as taking no tasks. Gate 4 changes
-  that, with the worker's own messages.
+- Gate 3 sent no offers to phones. Since Gate 4 a worker phone takes offers, up to the tasks at
+  once its manifest names; the bridge still takes none.
+- Artifacts travel over HTTPS on the same port (`docs/PROTOCOL.md`, section 11). The core says
+  who may send or fetch which artifact; the listener moves the bytes between the connection and
+  the artifact store, outside the core's lock. A connection carries one request and is closed
+  when nothing moves on it for ten seconds.
 
 ## 12. The device bridge on the N30
 
@@ -400,6 +424,18 @@ One Rust program inside Termux, using the same `protocol` crate as the laptop (A
   reboot.
 - No root and no provider key. The worker does not start or stop anything that belongs to the 0.5
   farm.
+
+As built at Gate 4: `swarm-worker/` is the program `geeg-worker`, built for `aarch64-linux-
+android` with the Android NDK on this laptop, and tested on Windows against the laptop's real
+core and listener. Its commands are `pair`, `run`, `status` and `forget`. It keeps everything in
+one folder (`~/.geeg-worker` unless told otherwise): its key, `state.json` (the pin, the
+results the laptop has not acknowledged, the results recorded per task and attempt), the
+ledger file and one folder per task and attempt. Its key is a file of that folder, and its
+manifest says so: whether Termux's Keystore add-on can sign with P-256 needs a phone to check.
+It reads the battery through Termux's API add-on, free space from the file system, heat from the
+battery's temperature, and Shizuku through `rish`. A task that loses its lease, is canceled or
+runs out of time is stopped with every process it started. No real phone ran it yet: no worker
+phone is named for Phase 2.
 
 ## 14. Harness memory
 

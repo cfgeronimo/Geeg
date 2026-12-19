@@ -159,6 +159,25 @@ Required: tests for capability matching, lease expiry, duplicate delivery and ar
 | Worker packet | It carries only the listed fields |
 | On a real phone | The worker runs inside Termux. Its clock is checked through a period of sleep (`docs/PROTOCOL.md`, section 8). It is tried with Shizuku present and absent, and after a reboot |
 
+As built at Gate 4 (ADR 0015):
+
+- Capability matching, readings and the power policy are orchestrator tests
+  (`laptop/crates/orchestrator/tests/policy.rs`), and the seeded random test of the guarantee
+  now also runs with device policies, readings that change and, for odd seeds, the power policy.
+- The laptop's side of offers, claims, results, progress, the ledger and who may send or fetch
+  an artifact are core tests (`laptop/crates/core/tests/workers.rs`), frame by frame.
+- Artifact integrity over the wire is a listener test (`laptop/crates/transport/tests/
+  artifacts.rs`): parts, going on after a break, a wrong hash refused and audited, a size limit,
+  a missing or wrong token.
+- The worker is tested on Windows against the laptop's real core and listener in one process,
+  over real TLS (`swarm-worker/tests/end_to_end.rs`): pairing, a task routed to the worker and
+  its file coming back checked, the ledger in the audit log once, the replay equal to memory, a
+  lease that runs out stopping the task's processes, unpairing. Its own parts have unit tests.
+- The eight-worker fan-out with two failures is a simulator case
+  (`laptop/crates/simhost/cases/fan-out-eight-workers.jsonl`), run twice for the same trace.
+- The worker is built for `aarch64-linux-android` with the NDK; the row "On a real phone" is
+  not done: no worker phone is named for Phase 2.
+
 ### Gate 5: agent runtime and tools
 
 Required: tests for permission modes, approval violations and tool audit.

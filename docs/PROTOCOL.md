@@ -324,6 +324,29 @@ become `succeeded`.
 A device that receives an offer for a task and attempt it has already run does not run it again.
 It sends the result it recorded.
 
+As built at Gate 4:
+
+- Claims, declines and progress are not acknowledged and do not wait in an outbox. A claim
+  under a lease that is not the task's current one is answered `error` with
+  `lease_superseded`, naming the claim in `re`; the device stops the task. A claim lost with
+  its connection lets the offer run out, which returns the task to the queue, or leaves it
+  `blocked` when it is not idempotent.
+- A result is acknowledged with `ack`, naming it in `re`, once it is stored. A result under a
+  lease that is not current is recorded, answered `lease_superseded` (not retryable), and
+  dropped. A repeat of a stored result is answered `ack` again from the record.
+- A result whose artifacts are not all stored on the laptop, each with the size the result
+  names, settles nothing: it is answered `error` with `internal` and `retryable` set. The
+  worker sends the artifacts, or the rest of them, and then the result again.
+- A result that says `succeeded` but lacks a name the task's `artifact_policy.required_names`
+  asks for is stored as a failed attempt, `bad_message`, retryable: the task did not produce
+  what was asked.
+- Progress is kept at most once a second for each task. Progress under a lease that is not
+  current is answered `lease_superseded`.
+- The worker's packet arguments: `shell` runs `args.command`; `script` writes `args.script` to
+  a file and runs it with `args.interpreter` (`sh` when not given); `probe` reads the phone
+  without starting a program, by `args.probe`: `device`, `battery`, `storage` or `uptime`. The
+  files a task brings back are named in `artifact_policy.required_names` and `args.collect`.
+
 ## 8. Leases
 
 - A lease has a `lease_id` and a length in milliseconds. The default is 30 seconds.
@@ -345,6 +368,12 @@ the owner.
 
 Whether the worker's clock keeps counting through sleep on these phones is checked on a real phone
 at Gate 4.
+
+As built at Gate 4, the worker counts its leases on Android's `CLOCK_BOOTTIME`, which keeps
+counting while the phone sleeps, from the moment it sent the heartbeat whose acknowledgement
+renewed them (from the claim, for a lease just taken). It looks at its leases every half
+second, before anything else. No real phone was used, so the clock's behaviour through sleep is
+not yet confirmed on one.
 
 ## 9. Delivery, duplicates and being offline
 
@@ -418,6 +447,28 @@ Artifacts travel over HTTPS on the same port. Each is named by the SHA-256 of it
 - The size limit is the smallest of the device's limit, the task's `artifact_policy` and the
   laptop's setting. Over the limit is `artifact_too_large`.
 
+As built at Gate 4:
+
+- The token travels as `Authorization: Bearer <base64 of the 32 bytes>`.
+- `HEAD` answers with no body; the status is in two headers, `x-geeg-received-bytes` and
+  `x-geeg-complete`.
+- `PUT` names its part with `Content-Range: bytes <first>-<last>/<total>`. Without it the
+  request is the whole artifact, and `Content-Length` is its size; an empty artifact is sent
+  this way, with a length of zero. A worker names the task it holds the lease of as
+  `?task_id=<uuid>`, so the task's own size limit applies. The answer's body is the artifact
+  status of `artifact.schema.json`.
+- A part that does not start where the laptop's copy ends is answered 416, with the status, so
+  the sender goes on from there. Too large is 413 with `artifact_too_large`, before a byte is
+  kept; a content that is not its name is 409 with `artifact_hash_mismatch`, and is deleted and
+  audited. A missing or unknown token is 401 with `not_paired`; anything the phone may not do
+  is 403 with `policy_blocked`.
+- `GET` takes `Range: bytes=<first>-<last>` and answers at most 4 MiB at a time, with 206 and
+  `Content-Range` when the answer is not the whole artifact.
+- A connection carries one request. It is closed when nothing moves on it for ten seconds, or
+  when the request has taken fifteen minutes.
+- The laptop's own limit is 256 MiB; the limit for a phone is the smallest of that, the
+  phone's manifest and the task's `artifact_policy.max_bytes`.
+
 Results are never overwritten silently. Every attempt's result is kept. If a later result replaces
 an earlier one as the task's result, the earlier one stays in the record and an audit note says
 what replaced it and why. The results of a fan-out are listed per child, never merged without a
@@ -431,6 +482,14 @@ its audit log.
 
 An entry has: a sequence number, the task and attempt, the action and its target, how long it
 took, whether it worked, and the phone's own time, which is information only.
+
+As built at Gate 4: the laptop answers `ledger.append` with `ledger.ack`, naming the append in
+`re`, with `up_to_seq` the highest number in it. An entry is stored once for its device and
+number, and copied into the audit log once, as the action `worker.action` with the task as its
+subject; sending the same entries again adds nothing. Only a device of the `worker` tier keeps
+a ledger; another is answered `policy_blocked`. The worker's actions are `task.start`,
+`task.decline`, `task.exit`, `file.made`, `task.stopped`, `task.cancel`, `lease.lost`,
+`lease.abandon`, `lease.refused` and `offer.repeat`.
 
 ## 13. Errors
 

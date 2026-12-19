@@ -8,9 +8,10 @@ Geeg is a personal assistant. This repository holds two things:
 
 ## Phase 2: Geeg Harness
 
-Phase 2 is built gate by gate (`docs/PHASE2_SPEC.md`, "Gates"). Gate 2, the laptop skeleton, and
-the laptop's half of Gate 3, the N30 bridge, are built. `docs/GATE2_REPORT.md` and
-`docs/GATE3_REPORT.md` say what was built and how it was checked.
+Phase 2 is built gate by gate (`docs/PHASE2_SPEC.md`, "Gates"). Gate 2, the laptop skeleton, the
+laptop's half of Gate 3, the N30 bridge, and Gate 4, the worker phones, are built. Each gate's
+report (`docs/GATE2_REPORT.md` and on) says what was built and how it was checked, and what
+needs a real phone still.
 
 What runs today on the laptop:
 
@@ -37,7 +38,22 @@ Phones (Gate 3):
   allow it on the network.
 - The owner's phone can send tasks, is told how they went, and is shown approval requests. An
   approval is one record: the laptop and the phone both show it, and the first answer wins.
-- No phone is given work yet. That is Gate 4.
+
+Worker phones (Gate 4):
+
+- A worker phone runs `geeg-worker` inside Termux (`swarm-worker/`). It pairs like the N30, with
+  the code and the six digits, then takes the work the laptop offers when it can: a shell
+  command, a script, or a read-only look at the phone. Each task runs in a folder of its own;
+  the files it names come back to the laptop as artifacts, checked by their SHA-256, and every
+  action goes to a ledger on the phone and to the laptop's audit log.
+- The laptop routes by what a phone can do and how it is doing: charge, heat, hours, free slots
+  and free storage. Real phones start work three at a time, twenty seconds apart, one of a power
+  group at a time, and none below 40 percent unless it charges.
+- A task typed on the laptop goes to a worker phone only when the owner ticks "A worker phone
+  may run it". It can carry a shell command and the names of the files to bring back.
+- `geeg-worker pair <laptop address:port> <code>` pairs it; `geeg-worker run` works until it is
+  stopped. It was tested against the laptop's real listener on this laptop, and built for 64-bit
+  Android; no real phone has run it yet.
 
 The phone's side is `mobile/devicebridge`, a Kotlin library with no Android code. It is tested
 on the JVM and against the laptop's real listener, but it is not in any app on a phone yet: the
@@ -45,8 +61,8 @@ N30's app is being built separately, and the bridge goes into it afterwards
 (`docs/adr/0011-device-bridge-and-n30-install.md`). Until then nothing here touches the N30.
 
 A debug build starts a built-in fake device that runs the tasks. It counts as part of the
-laptop. A release build has none, and every task fails with "No paired device can run this task"
-until Gate 4 brings phones that work. Words in a task's goal change what the fake device does:
+laptop. A release build has none: a task runs once a worker phone that can run it is paired, and
+fails with "No paired device can run this task" until then. Words in a task's goal change what the fake device does:
 `fake:run=20s`, `fake:fail`, `fake:flaky`, `fake:stall`, `fake:decline`, `fake:approve`
 (`laptop/crates/core/src/fake.rs`).
 
@@ -59,6 +75,7 @@ until Gate 4 brings phones that work. Words in a task's goal change what the fak
 | `laptop/src/` | The UI: React and TypeScript |
 | `laptop/crates/` | The Rust core: `protocol`, `orchestrator`, `storage`, `secrets`, `telemetry`, `core`, `device_registry`, `transport`, `simhost`, and empty crates for later gates |
 | `mobile/devicebridge/` | The phone's side of the protocol: a Kotlin library for the JVM. `app/` does not depend on it |
+| `swarm-worker/` | The worker for swarm phones, `geeg-worker`: one Rust program for Termux |
 | `protocol/v1/` | The JSON Schemas of the protocol between the laptop and the phones, with examples |
 | `scripts/` | The check script, the heavy-job wrapper and the end-to-end runs |
 | `docs/` | Specs, the architecture, the protocol, decisions (`docs/adr/`) and reports |
@@ -93,6 +110,18 @@ scripts\cargo-heavy.ps1 'test -p geeg-orchestrator'
 cd laptop; npm ci --ignore-scripts; npm run build; cd ..
 scripts\cargo-heavy.ps1 'build -p geeg-harness'
 target\debug\geeg-harness.exe
+```
+
+The worker for phones is built for 64-bit Android with the NDK's compiler (Rust's target
+`aarch64-linux-android`, added with `rustup target add aarch64-linux-android`):
+
+```powershell
+$ndk = 'C:\Android\sdk\ndk\27.0.12077973\toolchains\llvm\prebuilt\windows-x86_64\bin'
+$env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = "$ndk\aarch64-linux-android26-clang.cmd"
+$env:CC_aarch64_linux_android = "$ndk\aarch64-linux-android26-clang.cmd"
+$env:AR_aarch64_linux_android = "$ndk\llvm-ar.exe"
+scripts\cargo-heavy.ps1 'build -p geeg-worker --release --target aarch64-linux-android' -Minutes 20
+# target\aarch64-linux-android\release\geeg-worker is the program to copy into Termux.
 ```
 
 Never run `clean`: the first build of SQLCipher's OpenSSL takes about ten minutes. Cargo keeps
