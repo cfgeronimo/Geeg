@@ -124,6 +124,7 @@ impl FakeDevice {
             tier: Tier::Local,
             capabilities,
             slots: 2,
+            policy: Default::default(),
         };
         FakeDevice {
             info,

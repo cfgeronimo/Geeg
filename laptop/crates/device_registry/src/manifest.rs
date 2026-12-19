@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use geeg_orchestrator::{DeviceInfo, Tier};
+use geeg_orchestrator::{DeviceInfo, DevicePolicy, Hours, Tier};
 use geeg_protocol::messages::{Manifest, Network, Program, WireTier};
 use geeg_protocol::schema::{self, Schema};
 use serde_json::Value;
@@ -33,7 +33,12 @@ pub fn read_manifest(raw: &Value) -> Result<Manifest, ManifestError> {
 /// lacks is not listed. The names: `shell`, `termux`, `termux_api`, `shizuku`, `display`,
 /// `cores`, `memory_mb`, `storage_total_mb`, and the kinds of network, `wifi`, `ethernet`,
 /// `cellular` and `mesh`.
-pub fn device_info(manifest: &Manifest, tier: WireTier) -> DeviceInfo {
+///
+/// The device's own limits become its policy: the battery and heat at which it takes no work,
+/// and its hours. A manifest gives hours in the laptop's local time; `utc_offset_min` is the
+/// laptop's offset from UTC now, so the hours can be kept on the laptop's UTC clock. Hours that
+/// cannot be read are left out: the schema allows only `HH:MM`.
+pub fn device_info(manifest: &Manifest, tier: WireTier, utc_offset_min: i32) -> DeviceInfo {
     let capabilities = &manifest.capabilities;
     let mut has: BTreeMap<String, f64> = BTreeMap::new();
     let mut flag = |name: &str, present: bool| {
@@ -76,6 +81,17 @@ pub fn device_info(manifest: &Manifest, tier: WireTier) -> DeviceInfo {
         slots: match manifest.program {
             Program::Bridge => 0,
             Program::Worker => manifest.limits.concurrent_tasks,
+        },
+        policy: DevicePolicy {
+            battery_min_pct: manifest.limits.battery_min_pct,
+            thermal_max: manifest.limits.thermal_max,
+            hours: manifest
+                .limits
+                .allowed_hours
+                .as_ref()
+                .and_then(|hours| Hours::parse(&hours.start, &hours.end))
+                .map(|hours| hours.to_utc(utc_offset_min)),
+            group: None,
         },
     }
 }

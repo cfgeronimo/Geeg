@@ -165,6 +165,7 @@ fn actor_of(event: &Event) -> String {
         Event::DeviceGone { device_id }
         | Event::DeviceRemoved { device_id }
         | Event::Heartbeat { device_id, .. }
+        | Event::DeviceStatus { device_id, .. }
         | Event::Claim { device_id, .. }
         | Event::Decline { device_id, .. }
         | Event::Result { device_id, .. } => format!("device:{device_id}"),

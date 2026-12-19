@@ -17,6 +17,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
 getrandom = { workspace = true }
+# The laptop's offset from UTC, for the hours a phone gives in local time. Already built for Tauri.
+chrono = { version = "=0.4.46", default-features = false, features = ["clock", "std"] }
 
 [dev-dependencies]
 rusqlite = { workspace = true }

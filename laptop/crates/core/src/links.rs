@@ -308,9 +308,15 @@ impl Devices {
     }
 }
 
+/// The laptop's offset from UTC now, in minutes. A phone gives its hours in the laptop's local
+/// time; routing keeps them on the UTC clock.
+fn local_offset_min() -> i32 {
+    chrono::Local::now().offset().local_minus_utc() / 60
+}
+
 /// What routing is told about a phone.
 fn routing_info(manifest: &Manifest, tier: WireTier) -> DeviceInfo {
-    let mut info = device_info(manifest, tier);
+    let mut info = device_info(manifest, tier, local_offset_min());
     if !PHONES_TAKE_OFFERS {
         info.slots = 0;
     }

@@ -286,13 +286,18 @@ impl Observer {
     }
 }
 
+/// Four devices, three of them with a policy of their own, so that routing has to wait for a
+/// battery, a cooler phone, the next wave or the hours to begin.
 fn devices() -> Vec<DeviceInfo> {
-    vec![
-        worker(1),
-        with_slots(worker(2), 2),
-        with_capability(worker(3), "termux", 1.0),
-        with_tier(worker(4), Tier::Personal),
-    ]
+    let mut first = worker(1);
+    first.policy.battery_min_pct = Some(30);
+    let mut second = with_slots(worker(2), 2);
+    second.policy.thermal_max = Some(3);
+    second.policy.group = Some("shelf".to_string());
+    second.policy.hours = Hours::parse("06:00", "23:00");
+    let mut third = with_capability(worker(3), "termux", 1.0);
+    third.policy.group = Some("shelf".to_string());
+    vec![first, second, third, with_tier(worker(4), Tier::Personal)]
 }
 
 /// One random task. Later tasks may depend on earlier ones.
@@ -325,7 +330,12 @@ fn random_task(rng: &mut Rng, n: u128) -> Spec {
 /// Runs one seeded story and returns the final state and what the observer counted.
 fn run(seed: u64, steps: usize) -> (Orchestrator, Observer) {
     let mut rng = Rng(seed);
-    let mut orch = Orchestrator::new(Config::default());
+    // Odd seeds run under the power policy for real phones.
+    let config = Config {
+        power: (seed % 2 == 1).then(PowerPolicy::default),
+        ..Config::default()
+    };
+    let mut orch = Orchestrator::new(config);
     let mut observer = Observer::default();
     let mut now = T0;
     let mut next_task: u128 = 1;
@@ -397,7 +407,21 @@ fn run(seed: u64, steps: usize) -> (Orchestrator, Observer) {
                 now += rng.below(15_000) as Millis;
                 Event::Tick
             }
-            32..=49 => {
+            45..=49 => {
+                // What a heartbeat said about power, heat, slots and storage.
+                now += rng.below(3_000) as Millis;
+                Event::DeviceStatus {
+                    device_id: some_device.id.clone(),
+                    status: DeviceStatus {
+                        battery_pct: rng.chance(80).then(|| rng.below(101) as u8),
+                        charging: rng.chance(70).then(|| rng.chance(50)),
+                        thermal_level: rng.chance(60).then(|| rng.below(6) as u32),
+                        storage_free_mb: rng.chance(50).then(|| rng.below(10_000)),
+                        free_slots: rng.chance(60).then(|| rng.below(3) as u32),
+                    },
+                }
+            }
+            32..=44 => {
                 // A heartbeat that lists some of the leases this device was ever offered.
                 let leases = seen_leases
                     .iter()

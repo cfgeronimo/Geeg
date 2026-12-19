@@ -13,9 +13,13 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::model::{
-    ApprovalOutcome, Cause, Config, Decision, Device, DeviceInfo, Disposition, Effect, Event,
-    Lease, Outcome, ResultReport, StoredResult, Task, Tier,
+    ApprovalOutcome, Cause, Config, Decision, Device, DeviceInfo, DeviceStatus, Disposition,
+    Effect, Event, Lease, Outcome, ResultReport, StoredResult, Task, Tier, minute_of_day,
 };
+
+/// Requirements whose value changes from heartbeat to heartbeat. A device that lacks enough of
+/// one now may have enough later, so the task waits for it instead of failing.
+const READINGS: [&str; 1] = ["storage_free_mb"];
 
 /// All tasks and devices, and the rules that move them. See the crate's first page.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -24,6 +28,30 @@ pub struct Orchestrator {
     tasks: BTreeMap<TaskId, Task>,
     devices: BTreeMap<DeviceId, Device>,
     next_seq: u64,
+    /// The wave of real phones that is starting work now, under the power policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wave: Option<Wave>,
+    /// When a task that waits for a device's hours, or for the next wave, should be looked at
+    /// again. Zero when none waits for a time.
+    #[serde(default)]
+    recheck_at: Millis,
+}
+
+/// The phones that started work in one wave.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Wave {
+    started_at: Millis,
+    members: BTreeSet<DeviceId>,
+    groups: BTreeSet<String>,
+}
+
+/// Whether a device that may run a task can take it now.
+enum Ready {
+    Yes,
+    /// Not now. A heartbeat may change that.
+    No,
+    /// Not before this moment, which no heartbeat changes.
+    NotBefore(Millis),
 }
 
 /// What routing found for one queued task.
@@ -50,6 +78,8 @@ impl Orchestrator {
             tasks: BTreeMap::new(),
             devices: BTreeMap::new(),
             next_seq: 0,
+            wave: None,
+            recheck_at: 0,
         }
     }
 
@@ -70,6 +100,7 @@ impl Orchestrator {
                         info,
                         online: false,
                         last_heartbeat_at: 0,
+                        status: None,
                     },
                 )
             })
@@ -79,6 +110,8 @@ impl Orchestrator {
             tasks,
             devices,
             next_seq,
+            wave: None,
+            recheck_at: 0,
         }
     }
 
@@ -105,6 +138,11 @@ impl Orchestrator {
             }
             Event::Heartbeat { device_id, leases } => {
                 self.heartbeat(now, device_id, leases, &mut out)
+            }
+            Event::DeviceStatus { device_id, status } => {
+                if let Some(device) = self.devices.get_mut(&device_id) {
+                    device.status = Some(status);
+                }
             }
             Event::Claim {
                 device_id,
@@ -153,7 +191,13 @@ impl Orchestrator {
             .values()
             .filter(|device| device.online)
             .map(|device| self.silent_at(device));
-        deadlines.chain(leases).chain(waits).chain(silence).min()
+        let recheck = (self.recheck_at > 0).then_some(self.recheck_at);
+        deadlines
+            .chain(leases)
+            .chain(waits)
+            .chain(silence)
+            .chain(recheck)
+            .min()
     }
 
     pub fn config(&self) -> &Config {
@@ -345,12 +389,14 @@ impl Orchestrator {
             .devices
             .get(&device_id)
             .is_some_and(|device| device.online);
+        // A new connection: what the device said about itself before is not known to hold.
         self.devices.insert(
             device_id.clone(),
             Device {
                 info,
                 online: true,
                 last_heartbeat_at: now,
+                status: None,
             },
         );
         if !was_online {
@@ -638,12 +684,15 @@ impl Orchestrator {
         for device in self.devices.values_mut() {
             device.online = false;
             device.last_heartbeat_at = 0;
+            device.status = None;
         }
     }
 
     // ---- time and the queue ----
 
     fn advance(&mut self, now: Millis, out: &mut Vec<Effect>) {
+        // Routing finds out again what waits for a time.
+        self.recheck_at = 0;
         self.expire_deadlines(now, out);
         self.expire_leases(now, out);
         self.mark_silent_devices(now, out);
@@ -812,8 +861,10 @@ impl Orchestrator {
                 continue;
             }
             task.not_before = 0;
-            match self.pick(id, &load) {
+            match self.pick(now, id, &load) {
                 Pick::Device(device_id) => {
+                    let running = load.get(&device_id).copied().unwrap_or(0);
+                    self.join_wave(now, &device_id, running);
                     *load.entry(device_id.clone()).or_default() += 1;
                     self.offer(now, id, device_id, out);
                 }
@@ -841,14 +892,15 @@ impl Orchestrator {
         }
     }
 
-    /// Keeps the devices that may run the task and have what it needs, then picks the one with
-    /// the fewest tasks. The device id breaks a tie.
-    fn pick(&self, id: TaskId, load: &BTreeMap<DeviceId, u32>) -> Pick {
+    /// Keeps the devices that may run the task and have what it needs, then those that can take
+    /// it now, then picks the one with the fewest tasks. The device id breaks a tie.
+    fn pick(&mut self, now: Millis, id: TaskId, load: &BTreeMap<DeviceId, u32>) -> Pick {
         let task = &self.tasks[&id];
         let mut capable = false;
         let mut declined_only = true;
         let mut connected = false;
         let mut best: Option<(u32, &DeviceId)> = None;
+        let mut recheck: Option<Millis> = None;
         for device in self
             .devices
             .values()
@@ -867,15 +919,126 @@ impl Orchestrator {
             if running >= device.info.slots {
                 continue;
             }
+            match self.ready(now, device, &task.envelope, running) {
+                Ready::Yes => {}
+                Ready::No => continue,
+                Ready::NotBefore(at) => {
+                    recheck = Some(recheck.map_or(at, |earlier| earlier.min(at)));
+                    continue;
+                }
+            }
             if best.is_none_or(|(least, _)| running < least) {
                 best = Some((running, &device.info.id));
             }
         }
-        match best {
+        let pick = match best {
             Some((_, device_id)) => Pick::Device(device_id.clone()),
             None if !capable => Pick::Nobody,
             None if connected && declined_only => Pick::Rest,
             None => Pick::Wait,
+        };
+        if let (Pick::Wait, Some(at)) = (&pick, recheck) {
+            self.recheck_at = if self.recheck_at == 0 {
+                at
+            } else {
+                self.recheck_at.min(at)
+            };
+        }
+        pick
+    }
+
+    /// Whether a device that may run the task can take it now: its own policy, what its last
+    /// heartbeat said, and the power policy for real phones.
+    fn ready(&self, now: Millis, device: &Device, envelope: &Envelope, running: u32) -> Ready {
+        let info = &device.info;
+        let status = device.status.as_ref();
+        let power = self.config.power.filter(|_| info.tier == Tier::Worker);
+
+        if status.and_then(|s| s.free_slots) == Some(0) {
+            return Ready::No;
+        }
+        let floor = info
+            .policy
+            .battery_min_pct
+            .into_iter()
+            .chain(power.map(|p| p.battery_floor_pct))
+            .max();
+        if let (Some(floor), Some(charge)) = (floor, status.and_then(|s| s.battery_pct))
+            && charge < floor
+            && status.and_then(|s| s.charging) != Some(true)
+        {
+            return Ready::No;
+        }
+        if let (Some(limit), Some(level)) = (
+            info.policy.thermal_max,
+            status.and_then(|s| s.thermal_level),
+        ) && level > limit
+        {
+            return Ready::No;
+        }
+        for need in &envelope.required_capabilities {
+            if !READINGS.contains(&need.name.as_str()) {
+                continue;
+            }
+            let Some(min) = need.min_value() else {
+                continue;
+            };
+            match reading(info, status, &need.name) {
+                Some(value) if value >= min => {}
+                _ => return Ready::No,
+            }
+        }
+        if let Some(hours) = info.policy.hours
+            && !hours.contains(minute_of_day(now))
+        {
+            return Ready::NotBefore(hours.next_open(now));
+        }
+        // A phone that is working already is awake: another task for it is not a start.
+        if let Some(power) = power
+            && running == 0
+            && let Some(wave) = self.current_wave(now)
+            && !wave.members.contains(&info.id)
+        {
+            let group_taken = info
+                .policy
+                .group
+                .as_ref()
+                .is_some_and(|group| wave.groups.contains(group));
+            let full = u32::try_from(wave.members.len()).unwrap_or(u32::MAX) >= power.wave_size;
+            if full || group_taken {
+                return Ready::NotBefore(wave.started_at.saturating_add(power.wave_gap_ms));
+            }
+        }
+        Ready::Yes
+    }
+
+    /// The wave of real phones that is still starting, if one is.
+    fn current_wave(&self, now: Millis) -> Option<&Wave> {
+        let gap = self.config.power?.wave_gap_ms;
+        self.wave
+            .as_ref()
+            .filter(|wave| wave.started_at.saturating_add(gap) > now)
+    }
+
+    /// Counts an idle real phone that is about to be given work into the wave of starts.
+    fn join_wave(&mut self, now: Millis, device_id: &DeviceId, running: u32) {
+        let Some(device) = self.devices.get(device_id) else {
+            return;
+        };
+        if self.config.power.is_none() || device.info.tier != Tier::Worker || running > 0 {
+            return;
+        }
+        let group = device.info.policy.group.clone();
+        if self.current_wave(now).is_none() {
+            self.wave = Some(Wave {
+                started_at: now,
+                members: BTreeSet::new(),
+                groups: BTreeSet::new(),
+            });
+        }
+        if let Some(wave) = self.wave.as_mut() {
+            wave.members.insert(device_id.clone());
+            wave.groups.extend(group);
         }
     }
 
@@ -1154,16 +1317,41 @@ fn may_run(device: &DeviceInfo, envelope: &Envelope) -> bool {
         return false;
     }
     let has_all = envelope.required_capabilities.iter().all(|need| {
-        device
-            .capabilities
-            .get(&need.name)
-            .is_some_and(|value| need.min_value().is_none_or(|min| *value >= min))
+        // For a reading that changes, what counts here is the most the device could ever have.
+        let most = if READINGS.contains(&need.name.as_str()) {
+            device
+                .capabilities
+                .get(&need.name)
+                .or_else(|| device.capabilities.get(ceiling_of(&need.name)))
+        } else {
+            device.capabilities.get(&need.name)
+        };
+        most.is_some_and(|value| need.min_value().is_none_or(|min| *value >= min))
     });
     let has_forbidden = envelope
         .forbidden_capabilities
         .iter()
         .any(|name| device.capabilities.contains_key(name));
     has_all && !has_forbidden
+}
+
+/// The capability that bounds a reading: free storage can never be more than all of it.
+fn ceiling_of(reading: &str) -> &'static str {
+    match reading {
+        "storage_free_mb" => "storage_total_mb",
+        _ => "",
+    }
+}
+
+/// A reading's value now: what the last heartbeat said, or else what the device listed as a
+/// capability. `None` when neither is known yet.
+fn reading(info: &DeviceInfo, status: Option<&DeviceStatus>, name: &str) -> Option<f64> {
+    let reported = match name {
+        // A size in megabytes stays exact as a float far beyond any phone's storage.
+        "storage_free_mb" => status.and_then(|s| s.storage_free_mb).map(|mb| mb as f64),
+        _ => None,
+    };
+    reported.or_else(|| info.capabilities.get(name).copied())
 }
 
 /// True when the tasks of one submission depend on each other in a circle.

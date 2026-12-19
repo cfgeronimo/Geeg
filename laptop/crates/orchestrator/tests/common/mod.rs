@@ -137,6 +137,7 @@ pub fn worker(n: u8) -> DeviceInfo {
         tier: Tier::Worker,
         capabilities: BTreeMap::from([("shell".to_string(), 1.0)]),
         slots: 1,
+        policy: DevicePolicy::default(),
     }
 }
 
@@ -171,11 +172,27 @@ impl Sim {
 
     /// A simulation with these devices already connected.
     pub fn with(devices: Vec<DeviceInfo>) -> Sim {
-        let mut sim = Sim::new();
+        Sim::with_config(Config::default(), devices)
+    }
+
+    /// As [`Sim::with`], under other settings.
+    pub fn with_config(config: Config, devices: Vec<DeviceInfo>) -> Sim {
+        let mut sim = Sim {
+            orch: Orchestrator::new(config),
+            now: T0,
+        };
         for device in devices {
             sim.seen(device);
         }
         sim
+    }
+
+    /// What a device's heartbeat said about its power, heat, slots and storage.
+    pub fn status(&mut self, device: u8, status: DeviceStatus) -> Vec<Effect> {
+        self.send(Event::DeviceStatus {
+            device_id: device_id(device),
+            status,
+        })
     }
 
     pub fn send(&mut self, event: Event) -> Vec<Effect> {
