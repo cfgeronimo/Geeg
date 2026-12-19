@@ -121,6 +121,24 @@ class FaultMatrix(unittest.TestCase):
                 self.assertEqual(record.protocol_problems, [])
 
 
+class Findings(unittest.TestCase):
+    def test_a_file_that_never_arrives_fails_its_attempt_and_the_task_is_tried_again(self) -> None:
+        # s10: the worker's second try names a file it never uploads. The laptop waits two minutes
+        # for it, then fails that try, and the next one succeeds well before the deadline.
+        simhost = need_simhost(self)
+        scenario = next(s for s in load_scenarios(SCENARIOS) if s.id == "s10-adversarial-worker")
+        record = run_scenario(scenario, scenario.seeds[0], default_config(), simhost, run_id="run-s10")
+        converted = [e for e in record.events if e["kind"] == "task" and e["attrs"].get("op") == "result_converted"
+                     and e["attrs"].get("never_arrived") == "result.txt"]
+        self.assertEqual(len(converted), 1)
+        refused = [e for e in record.events if e["kind"] == "task" and e["attrs"].get("op") == "result_answer"
+                   and e["attrs"].get("answer") == "error" and e["attrs"].get("code") == "internal"]
+        self.assertTrue(refused, "the result was not refused while the laptop waited")
+        self.assertGreaterEqual(converted[0]["t"] - refused[0]["t"], 120_000)
+        states = [task["state"] for task in record.final_state.get("tasks", [])]
+        self.assertEqual(states, ["succeeded"])
+
+
 class Plans(unittest.TestCase):
     def test_a_plan_entry_outside_the_catalogue_is_refused(self) -> None:
         good = {"category": "network", "level": "worker", "what": "partition", "where": {"device": "w1"}, "when": {"at_ms": 1, "for_ms": 5}}

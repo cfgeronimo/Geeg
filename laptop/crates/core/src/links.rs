@@ -1402,15 +1402,10 @@ impl Engine {
         let beat: Heartbeat = frame
             .body_as()
             .map_err(|bad| CoreError::BadRequest(bad.0))?;
-        let effects = self.apply(
-            now,
-            Event::Heartbeat {
-                device_id: device_id.clone(),
-                leases: beat.leases.clone(),
-            },
-        )?;
         // What the phone says about its power, heat, slots and storage is stored only when it
-        // changed: routing waits on it, and a replay must see it too.
+        // changed: routing waits on it, and a replay must see it too. It goes in before the
+        // heartbeat, so that the routing the heartbeat sets off already knows it (found by the
+        // tester).
         let status = DeviceStatus {
             battery_pct: beat.battery_pct,
             charging: beat.charging,
@@ -1434,6 +1429,13 @@ impl Engine {
                 },
             )?;
         }
+        let effects = self.apply(
+            now,
+            Event::Heartbeat {
+                device_id: device_id.clone(),
+                leases: beat.leases.clone(),
+            },
+        )?;
         if let Some(session) = self.devices.sessions.get_mut(device_id) {
             session.heartbeat = Some(beat);
             session.heartbeat_at = Some(now);

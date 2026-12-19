@@ -33,13 +33,17 @@ line's work tree.
 | Backup and restore | `storage`, `core`, the app, Settings | A backup restored under the same account brings back what it held; a damaged backup, one from another account, or one that names a file outside itself is refused with nothing changed |
 | Export and import | The same | An export read into a new folder brings back every row and artifact, under a new key, exactly as they went out, except what an import does not trust: phones, grants, MCP servers and tool settings, and the tasks that had not ended, which are canceled at the first start. No key of any kind is in the export |
 | Windows UI | `scripts/e2e/uicheck.mjs` | The nine screens by keyboard, at 100 and 150 percent, against the look rules, with their empty, loading and error states: no problem found; screenshots in `docs/gate7-ui-check/` |
-| Regression | `geeg-eval`, `tester/` | The frozen set held every check in 100 of 100 runs, against 90 in the Gate 6 baseline (`docs/TESTER_REPORT.md`) |
+| Regression | `geeg-eval`, `tester/` | The frozen set held every check in 100 of 100 runs, against 90 in the Gate 6 baseline, and after the open points below every task of it succeeds (`docs/TESTER_REPORT.md`) |
 | Memory | The keyboard runs | The figures below, against `docs/ARCHITECTURE.md`, section 18 |
 
 Gate 7 also fixed the three defects the tester's baseline found: a worker that lost its lease on
 a slow link though the laptop renewed it; Shizuku work sent to a phone that had said Shizuku
 stopped; and a damaged upload treated as final where the protocol allows another try (ADR 0018).
-Each fix has a test, and the regression run is their proof in the simulation.
+Each fix has a test, and the regression run is their proof in the simulation. The two points the
+tester's report left open were fixed last: a result that names a file the laptop never receives
+now fails its try after two minutes instead of holding the task until its deadline (`s10`), and a
+heartbeat's readings reach routing before the heartbeat does. With them every task of the frozen
+set succeeds.
 
 ### Evidence
 
@@ -80,7 +84,9 @@ same scenarios failed on every seed before them and hold on every seed after.
 The fixes from the review were broken the same way, all four in one build: an import that left
 the MCP servers on, a start after an import that cancelled nothing, a staged restore that did not
 compare the pinned hash, and an engine that opened its folder beside an unresolved swap. Each was
-caught by its own test, for the reason it tests; no other test failed.
+caught by its own test, for the reason it tests; no other test failed. So were the last two fixes:
+a wait for a missing file a thousand times longer, and a heartbeat applied before its readings
+again. Each new test failed, and no other.
 
 ### The review
 
@@ -142,11 +148,7 @@ or kept as a known limit in ADR 0018.
 3. **The tester's labels.** 30 to 50 traces marked by you, for the calibration.
 4. **Phones.** The N30 install of the bridge (ADR 0011), and a worker phone named for Phase 2, with
    your answer on whether its tasks take the 0.5 line's shared phone lease (ADR 0004).
-5. **Open points from the tester,** not fixed: a worker whose result names a file it never sends
-   holds its task until the deadline (`s10`); and the core applies a heartbeat before the phone's
-   new readings, so a phone coming back after silence could be offered work on its old readings
-   (read in the code, not tested).
-6. **Known limits** of backup, restore and import, for you to accept or overrule (ADR 0018, "Known
+5. **Known limits** of backup, restore and import, for you to accept or overrule (ADR 0018, "Known
    limits"): a backup or an export holds the engine for the seconds it copies; a restore trusts
    again the phones unpaired since its backup, and says so; the tester's cap counts the costs its
    sidecar reports.

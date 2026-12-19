@@ -127,20 +127,31 @@ answer to a recent heartbeat; routing holds back Shizuku work from a phone that 
 stopped; a damaged upload may be tried again. The tester's models of the worker and the laptop
 were brought up to the same rules.
 
-| Metric | Gate 6 baseline | Gate 7 regression |
-|---|---|---|
-| Scenario runs that held every check | 90 of 100 | 100 of 100 |
-| Task success rate | 0.889 | 0.982 |
-| Episode accuracy | 0.90 | 1.00 |
-| Containment rate | 0.963 | 1.000 |
-| Routing accuracy | 0.965 | 1.000 |
-| Blast radius, tasks, maximum | 2 | 1 |
-| Retries per task, maximum | 3 | 2 |
-| Faults injected, and not detected | 135, 0 | 135, 0 |
-| Idempotency violations, approval violations | 0, 0 | 0, 0 |
-| Lease reclaim rate, artifact integrity rate | 1.0, 1.0 | 1.0, 1.0 |
+| Metric | Gate 6 baseline | Gate 7 regression | After the open points |
+|---|---|---|---|
+| Scenario runs that held every check | 90 of 100 | 100 of 100 | 100 of 100 |
+| Task success rate | 0.889 | 0.982 | 1.000 |
+| Episode accuracy | 0.90 | 1.00 | 1.00 |
+| Containment rate | 0.963 | 1.000 | 1.000 |
+| Routing accuracy | 0.965 | 1.000 | 1.000 |
+| Blast radius, tasks, maximum | 2 | 1 | 1 |
+| Retries per task, maximum | 3 | 2 | 3 |
+| Faults injected, and not detected | 135, 0 | 135, 0 | 135, 0 |
+| Idempotency violations, approval violations | 0, 0 | 0, 0 | 0, 0 |
+| Lease reclaim rate, artifact integrity rate | 1.0, 1.0 | 1.0, 1.0 | 1.0, 1.0 |
 
 `s11` and `s13` now hold on every seed, and the tasks of `s07` and `s09` that ended for good now
 succeed on a later try. The one task that still does not succeed is `s10`'s, by design: its worker
 names a file it never sends, and the task expires at its deadline without ever succeeding on it.
 The run took eleven seconds; the tester's processes used at most 303 MB.
+
+### After the open points
+
+The last column is a third run of the same set, on 2026-12-19 at 00:36, after the two points this
+report left open were fixed in the laptop and in the tester's model of it (ADR 0018, "Findings").
+A result that names a file the laptop does not hold is refused for two minutes, then counts as a
+failed try, which another try may repeat; and a heartbeat's readings go into routing before the
+heartbeat itself. `s10`'s task now succeeds on every seed: its worker's second try names a file
+it never sends, the laptop fails that try after two minutes, and the third succeeds well inside
+the deadline. That third try is why the most retries of one task is 3 again, and why the 95th
+percentile of a task's time is two minutes. The run took eleven seconds.

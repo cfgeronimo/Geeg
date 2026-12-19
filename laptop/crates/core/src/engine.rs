@@ -10,8 +10,8 @@ use geeg_orchestrator::{
 };
 use geeg_protocol::schema::{self, Schema};
 use geeg_protocol::types::{
-    Action, ArtifactPolicy, Budget, DeviceId, Envelope, Inputs, Millis, Origin, Requirement,
-    Sensitivity, State, TaskId, TaskKind,
+    Action, ArtifactPolicy, Budget, DeviceId, Envelope, Inputs, LeaseId, Millis, Origin,
+    Requirement, Sensitivity, State, TaskId, TaskKind,
 };
 use std::sync::Arc;
 
@@ -165,6 +165,9 @@ pub struct Engine {
     swept_at: Millis,
     /// What each agent run's model call on its way may cost at worst, by run.
     pub(crate) spend_held: BTreeMap<String, crate::runs::SpendHeld>,
+    /// When a result was first refused because a file it names had not arrived, by task and
+    /// lease. A file that has not come within [`crate::work::RESULT_WAIT_MS`] is not coming.
+    pub(crate) result_waits: BTreeMap<(TaskId, LeaseId), Millis>,
     /// Locked for as long as this engine lives. The operating system frees it if the process dies.
     _lock: File,
 }
@@ -410,6 +413,7 @@ impl Engine {
             uploads: BTreeMap::new(),
             swept_at: now,
             spend_held: BTreeMap::new(),
+            result_waits: BTreeMap::new(),
             _lock: lock,
         };
         let task_count = engine.written.len();

@@ -230,6 +230,58 @@ fn a_result_waits_until_every_artifact_it_names_has_arrived() {
 }
 
 #[test]
+fn a_result_whose_file_never_arrives_is_a_failed_attempt_after_two_minutes() {
+    let (mut bench, worker) = bench_with_worker();
+    let (id, offer) = offered(
+        &mut bench,
+        &worker,
+        work_task("write a report", "uname -a > report.txt", &["report.txt"]),
+    );
+    claim(&mut bench, &worker, &offer);
+    // A file the phone names and never sends (found by the tester, `s10`).
+    let named = json!([{ "name": "report.txt", "sha256": "ab".repeat(32), "size_bytes": 18 }]);
+    let (msg_id, text) = frame(
+        "task.result",
+        result_body(&offer, "succeeded", named.clone()),
+    );
+    assert_eq!(error_code(&bench.send_text(&worker, &text)), "internal");
+    let again = frame_with_id(
+        msg_id,
+        "task.result",
+        result_body(&offer, "succeeded", named),
+    );
+    // The phone keeps its lease and sends the result again now and then. For two minutes the
+    // laptop waits for the file.
+    let beat = json!({ "free_slots": 1, "leases": [offer.lease_id] });
+    for _ in 0..11 {
+        bench.run(10);
+        bench.send(&worker, "heartbeat", beat.clone());
+        assert_eq!(error_code(&bench.send_text(&worker, &again)), "internal");
+        assert_eq!(bench.state(id), State::Running);
+    }
+    bench.run(10);
+    bench.send(&worker, "heartbeat", beat);
+    assert_eq!(kinds(&bench.send_text(&worker, &again)), ["ack"]);
+    let view = bench.task(id);
+    assert!(
+        matches!(view.state, State::Queued | State::Assigned),
+        "tried again, not held until the deadline: {:?}",
+        view.state
+    );
+    let error = view.error.unwrap();
+    assert_eq!(error.code, ErrorCode::BadMessage);
+    assert!(error.message.contains("never arrived"), "{}", error.message);
+    assert!(
+        bench
+            .engine
+            .database()
+            .artifacts_for_task(&id.to_string())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn a_result_without_an_artifact_the_task_must_produce_is_a_failed_attempt() {
     let (mut bench, worker) = bench_with_worker();
     let (id, offer) = offered(
@@ -457,6 +509,55 @@ fn a_worker_below_the_battery_floor_waits_until_it_charges() {
         json!({ "free_slots": 2, "leases": [], "battery_pct": 20, "charging": true }),
     );
     assert_eq!(offers(&bench.pushes_for(worker.link)).len(), 1);
+}
+
+#[test]
+fn a_heartbeat_routes_with_the_readings_it_brings() {
+    let (mut bench, worker) = bench_with_worker();
+    bench.send(
+        &worker,
+        "heartbeat",
+        json!({ "free_slots": 2, "leases": [], "battery_pct": 80, "charging": false }),
+    );
+    let (id, offer) = offered(
+        &mut bench,
+        &worker,
+        work_task("say hello", "echo hello", &[]),
+    );
+    // The only phone declines, so the task rests a few seconds before it is offered again.
+    bench.send(
+        &worker,
+        "task.decline",
+        json!({ "task_id": id, "attempt": offer.attempt, "lease_id": offer.lease_id, "reason": "busy" }),
+    );
+    assert_eq!(bench.state(id), State::Queued);
+    // The next thing the laptop hears, after the rest, is a heartbeat: the phone is low now.
+    bench.now += 6_000;
+    bench.send(
+        &worker,
+        "heartbeat",
+        json!({ "free_slots": 2, "leases": [], "battery_pct": 10, "charging": false }),
+    );
+    assert!(
+        offers(&bench.pushes_for(worker.link)).is_empty(),
+        "offered on the readings of the heartbeat before"
+    );
+    assert_eq!(bench.state(id), State::Queued);
+    let order: Vec<&str> = bench
+        .engine
+        .database()
+        .events_after(0, 10_000)
+        .unwrap()
+        .into_iter()
+        .filter(|row| row.kind == "in")
+        .filter_map(|row| match serde_json::from_str(&row.body).unwrap() {
+            Event::Heartbeat { .. } => Some("heartbeat"),
+            Event::DeviceStatus { .. } => Some("readings"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order[order.len() - 2..], ["readings", "heartbeat"]);
+    assert_eq!(bench.engine.replay().unwrap(), *bench.engine.orchestrator());
 }
 
 #[test]

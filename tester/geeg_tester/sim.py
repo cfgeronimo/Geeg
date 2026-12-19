@@ -74,6 +74,10 @@ from .trace import Trace, redact
 NAMESPACE = uuid.UUID("6f1d3c55-2b0e-4c8e-9a3e-5f3b7c1d9e01")
 LAPTOP_ARTIFACT_LIMIT = 256 * 1024 * 1024
 STORAGE_STEP_MB = 64
+# How long a result may name a file the laptop does not hold (core `work.rs`, RESULT_WAIT_MS):
+# after that the attempt failed, and another may make the file again (Gate 7, after s10).
+RESULT_WAIT_MS = 2 * 60 * 1000
+HOUR_MS = 60 * 60 * 1000
 BACKGROUND_KINDS = frozenset({"heartbeat", "heartbeat_ack", "ledger", "ledger_ack", "note_ack"})
 CONNECT_FAIL_MS = 1_000
 
@@ -270,6 +274,8 @@ class LaptopShim:
         self.meta: dict[str, dict[str, Any]] = {}
         self.status: dict[str, dict[str, Any] | None] = {}
         self.seen: dict[tuple[str, str], dict[str, Any]] = {}
+        # When a result was first refused for a file that had not arrived, by task and lease.
+        self.result_waits: dict[tuple[str, str], int] = {}
         self.received: dict[str, int] = {}
         self.stored: dict[str, dict[str, Any]] = {}
         self.links: list[dict[str, Any]] = []
@@ -592,13 +598,14 @@ class LaptopShim:
             status["shizuku_running"] = body["shizuku_running"]
         reported = dict(status)
         sim.trace.add(sim.now, "heartbeat", device_id=device.device_id, op="beat", leases=body["leases"], status=reported)
-        effects = self.apply({"event": "heartbeat", "device_id": device.device_id, "leases": body["leases"]})
-        ack = next((effect for effect in effects if effect["effect"] == "heartbeat_ack"), {"renewed": [], "abandon": []})
-        # What the phone says about itself is stored only when it changed, after the heartbeat.
+        # What the phone says about itself is stored only when it changed, and before the
+        # heartbeat, so that the routing the heartbeat sets off knows it (Gate 7).
         if self.status.get(device.device_id) != status:
             self.status[device.device_id] = status
             sim.trace.add(sim.now, "heartbeat", device_id=device.device_id, op="status", status=status)
             self.apply({"event": "device_status", "device_id": device.device_id, "status": status})
+        effects = self.apply({"event": "heartbeat", "device_id": device.device_id, "leases": body["leases"]})
+        ack = next((effect for effect in effects if effect["effect"] == "heartbeat_ack"), {"renewed": [], "abandon": []})
         self.reply(device, "heartbeat_ack", {"re": body["msg_id"], "renewed": ack["renewed"], "abandon": ack["abandon"]})
 
     def on_claim(self, device: SimDevice, body: dict[str, Any]) -> None:
@@ -644,13 +651,29 @@ class LaptopShim:
             report["attempt"] = acting[2]
             meta = self.meta.get(report["task_id"], {})
             policy = meta.get("envelope", {}).get("artifact_policy") or {}
+            absent = None
             for artifact in report.get("artifacts", []):
                 stored = self.stored.get(artifact["sha256"])
                 if stored is None or stored["size_bytes"] != artifact["size_bytes"]:
+                    absent = artifact["name"]
+                    break
+            waiting = (report["task_id"], report["lease_id"])
+            if absent is not None:
+                # A wait older than an hour belongs to no result that can still come.
+                self.result_waits = {key: since for key, since in self.result_waits.items() if sim.now - since < HOUR_MS}
+                since = self.result_waits.setdefault(waiting, sim.now)
+                if sim.now - since < RESULT_WAIT_MS:
                     self.answer_result(device, report["task_id"], msg_id, "error", code="internal", retryable=True,
-                                       reason=f"the file {artifact['name']} has not arrived")
+                                       reason=f"the file {absent} has not arrived")
                     self.reply(device, "error", {"re": msg_id, "code": "internal", "retryable": True})
                     return
+                # It never came. The attempt failed, and another may make the file again; a result
+                # that failed already keeps its own reason.
+                if report["outcome"] == "succeeded":
+                    report["outcome"] = "failed"
+                    report["error"] = {"code": "bad_message", "message": f"The result names a file that never arrived: {absent}.", "retryable": True}
+                    sim.trace.add(sim.now, "task", task_id=report["task_id"], device_id=device.device_id, op="result_converted", attempt=report["attempt"], code="bad_message", never_arrived=absent)
+            self.result_waits.pop(waiting, None)
             names = [artifact["name"] for artifact in report.get("artifacts", [])]
             missing = [name for name in policy.get("required_names", []) if name not in names]
             limit = policy.get("max_bytes")

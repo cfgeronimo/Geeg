@@ -42,6 +42,11 @@ pub(crate) const UPLOAD_BYTES_PER_HOUR: u64 = 2 * 1024 * 1024 * 1024;
 
 const HOUR_MS: Millis = 60 * 60 * 1_000;
 
+/// How long a result may name a file the laptop does not hold. A phone sends its files before
+/// its result, so one that has not come by then is not coming: the attempt failed, and another
+/// may make the file again (found by the tester, `s10`).
+pub(crate) const RESULT_WAIT_MS: Millis = 2 * 60 * 1_000;
+
 /// The most progress rows a task's panel is shown.
 const PROGRESS_SHOWN: u32 = 50;
 
@@ -278,9 +283,21 @@ impl Engine {
             // The attempt is the lease's, whatever the report says.
             report.attempt = lease.attempt;
             let policy = task.envelope.artifact_policy.clone().unwrap_or_default();
+            let mut absent = None;
             for artifact in &report.artifacts {
                 let recorded = self.db.artifact(&artifact.sha256)?.is_some();
                 if !recorded || self.artifacts.size(&artifact.sha256) != Some(artifact.size_bytes) {
+                    absent = Some(artifact.name.clone());
+                    break;
+                }
+            }
+            let waiting = (report.task_id, lease.id);
+            if let Some(name) = absent {
+                // A wait older than an hour belongs to no result that can still come.
+                self.result_waits
+                    .retain(|_, since| now.saturating_sub(*since) < HOUR_MS);
+                let since = *self.result_waits.entry(waiting).or_insert(now);
+                if now.saturating_sub(since) < RESULT_WAIT_MS {
                     return Err(CoreError::Refused(ProtocolError {
                         code: ErrorCode::Internal,
                         message: "An artifact the result names has not arrived yet. Send it, then the result again.".to_string(),
@@ -288,7 +305,19 @@ impl Engine {
                         diagnostics_ref: None,
                     }));
                 }
+                // It never came. The attempt failed, and another may make the file again; a
+                // result that failed already keeps its own reason.
+                if report.outcome == Outcome::Succeeded {
+                    report.outcome = Outcome::Failed;
+                    report.error = Some(ProtocolError {
+                        code: ErrorCode::BadMessage,
+                        message: format!("The result names a file that never arrived: {name}."),
+                        retryable: true,
+                        diagnostics_ref: None,
+                    });
+                }
             }
+            self.result_waits.remove(&waiting);
             let missing: Vec<String> = policy
                 .required_names
                 .iter()
