@@ -75,3 +75,13 @@ provider APIs. This ADR follows the handoff (`CONFLICT_MAP.md` rows B4 and E7).
 - The agent runtime starts with one provider. That keeps Gate 5 small and follows the rule about
   not writing clients that an SDK already provides.
 - A wrong or retired model name stops a run. That is intended.
+
+## Amended at Gate 5
+
+- Point 6: the exact ids are `claude-opus-5-5` (planner), `claude-sonnet-5-5` (agent, subagent)
+  and `claude-haiku-5-5` (compactor), with `claude-fable-5-2` priced for the tester's optimizer.
+  They are the official SDK's (0.3.0) and the documentation's, not read from the live model list,
+  which needs a key (ADR 0016).
+- Point 8: the official SDK is used, pinned to `=0.3.0`, with its default features off.
+- Point 15: prices read on 2026-12-18 from platform.claude.com/docs/en/about-claude/pricing are
+  the default setting, shown with that date and source.

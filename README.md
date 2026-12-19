@@ -9,7 +9,8 @@ Geeg is a personal assistant. This repository holds two things:
 ## Phase 2: Geeg Harness
 
 Phase 2 is built gate by gate (`docs/PHASE2_SPEC.md`, "Gates"). Gate 2, the laptop skeleton, the
-laptop's half of Gate 3, the N30 bridge, and Gate 4, the worker phones, are built. Each gate's
+laptop's half of Gate 3, the N30 bridge, Gate 4, the worker phones, and Gate 5, the agent runtime
+and its tools, are built. Each gate's
 report (`docs/GATE2_REPORT.md` and on) says what was built and how it was checked, and what
 needs a real phone still.
 
@@ -55,6 +56,28 @@ Worker phones (Gate 4):
   stopped. It was tested against the laptop's real listener on this laptop, and built for 64-bit
   Android; no real phone has run it yet.
 
+Agent tasks (Gate 5):
+
+- An agent task is a goal for a model that works on the laptop with tools: it reads, lists and
+  searches files in its workspace, writes files, runs PowerShell commands, keeps artifacts,
+  reads and proposes memory, keeps a todo list, sends concrete work to worker phones and starts
+  subagents, two deep at most. Each task class has one workspace folder.
+- A tool that changes something waits for the owner: the approval can be given once, for the
+  rest of the run, or for every run of the task class, and is withdrawn in the Tools screen. A
+  request nobody answers in fifteen minutes counts as denied. Every tool call has one row in the
+  audit log, with its arguments after redaction.
+- Each role (planner, agent, subagent, compactor) has its model and effort in Settings, with the
+  defaults of ADR 0009. A model that is not there fails the run, and nothing else is tried.
+  Spending past the daily cap (1.00 USD unless changed) or a task's budget asks first.
+- The model is Claude, through Anthropic's official Rust SDK. To give the app a key, copy it and
+  press "Take the key from the clipboard" in Settings (the clipboard is emptied), or start the
+  app with `ANTHROPIC_API_KEY` set and press "Take it from ANTHROPIC_API_KEY". The key is kept
+  under DPAPI in `providers\anthropic.key`, never in the web view, a file in the clear or a log.
+- A run keeps its state after every step, and goes on after a restart; a command that was
+  running when the app stopped is not run again, and the task waits for the owner.
+- MCP servers are added in the Tools screen with the exact version each must report; one that
+  reports another version is not started.
+
 The phone's side is `mobile/devicebridge`, a Kotlin library with no Android code. It is tested
 on the JVM and against the laptop's real listener, but it is not in any app on a phone yet: the
 N30's app is being built separately, and the bridge goes into it afterwards
@@ -64,7 +87,9 @@ A debug build starts a built-in fake device that runs the tasks. It counts as pa
 laptop. A release build has none: a task runs once a worker phone that can run it is paired, and
 fails with "No paired device can run this task" until then. Words in a task's goal change what the fake device does:
 `fake:run=20s`, `fake:fail`, `fake:flaky`, `fake:stall`, `fake:decline`, `fake:approve`
-(`laptop/crates/core/src/fake.rs`).
+(`laptop/crates/core/src/fake.rs`). A debug build started with `GEEG_HARNESS_FAKE_MODEL=1` runs
+agent tasks on a fake model instead of Claude: it lists the workspace and answers, or, when the
+goal says `fake:write`, writes a note, which waits for the owner's approval.
 
 ### Layout
 
@@ -73,7 +98,7 @@ fails with "No paired device can run this task" until then. Words in a task's go
 | `app/` | The Phase 1 Android app. Phase 2 does not change it |
 | `laptop/src-tauri/` | The Tauri program: the window, and the typed commands the web view may call |
 | `laptop/src/` | The UI: React and TypeScript |
-| `laptop/crates/` | The Rust core: `protocol`, `orchestrator`, `storage`, `secrets`, `telemetry`, `core`, `device_registry`, `transport`, `simhost`, and empty crates for later gates |
+| `laptop/crates/` | The Rust core: `protocol`, `orchestrator`, `storage`, `secrets`, `telemetry`, `core`, `device_registry`, `transport`, `simhost`, `model_gateway`, `tool_registry`, `agent_runtime`, and `eval_bridge` for the tester |
 | `mobile/devicebridge/` | The phone's side of the protocol: a Kotlin library for the JVM. `app/` does not depend on it |
 | `swarm-worker/` | The worker for swarm phones, `geeg-worker`: one Rust program for Termux |
 | `protocol/v1/` | The JSON Schemas of the protocol between the laptop and the phones, with examples |

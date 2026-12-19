@@ -304,6 +304,26 @@ Model calls go through one interface in the core. It has a real implementation, 
 tests and for `geeg-simhost`. Spend is checked before each call: a task has a budget, and each
 provider has a daily cap, 1.00 USD by default. Going past either needs an approval.
 
+As built at Gate 5 (ADR 0016):
+
+- The agent runtime is a device of the laptop (tier local, capability `agent`). It claims agent
+  tasks and runs each on a thread of its own; the thread comes back into the engine for every
+  decision through a handle that does not keep the engine alive, and calls models and tools
+  outside the engine's lock. Runs of tasks of their own start while fewer than two are active;
+  subagents always.
+- The loop is `geeg-agent-runtime`: a plan (for a task of its own), then model calls and tool
+  calls, the results of one reply going back together, and simple compaction (the conversation
+  becomes one message with the task and a summary; the steps stay in `run_steps`). The system
+  prompt and the tools are fixed for a run, and assistant turns go back exactly as the provider
+  sent them.
+- The model interface is `geeg-model-gateway`: neutral types, a fake model, prices, and the
+  Anthropic client on the official Rust SDK, pinned, with the key from the store at each call
+  and the host fixed. No fallback to another model is ever asked for.
+- Each run records its model, effort, the prompt's version, a hash of its settings, its tokens
+  and its cost (`runs`), every step (`run_steps`), every tool call (`tool_calls`), what it was
+  given from memory (`memory_reads`) and each call's cost (`spend`).
+- The run view reads the text of a reply in progress about once a second.
+
 ## 10. Tools, the shell and approvals
 
 ### Tool registry
@@ -339,6 +359,19 @@ provider has a daily cap, 1.00 USD by default. Going past either needs an approv
   both show it, the first answer wins, and both then show the same result (ADR 0010).
 - A request that waits 15 minutes expires, and an expired request counts as denied.
 - Every request, answer and grant is written to the audit log.
+
+As built at Gate 5 (ADR 0016):
+
+- The built-in tools are `fs_read`, `fs_list`, `fs_search`, `fs_write`, `shell_run`,
+  `artifact_save`, `memory_search`, `memory_write`, `todo_update`, `worker_dispatch`,
+  `worker_collect`, `agent_spawn` and `agent_collect`. The side effects are `fs_write`,
+  `shell_run`, `artifact_save`, `memory_write` and `worker_dispatch`.
+- A spend past a cap is asked for as `spend_anthropic`, with the amounts as its arguments.
+- Each tool call has one `tool.call` audit row, written when its fate is decided.
+- The MCP client is small and written here; a server whose version is not its pin is stopped at
+  once and shown as refused. The shell is Windows PowerShell with a scrubbed environment.
+- The workspace of a task class is the folder Settings names for it, or
+  `<data folder>\workspaces\<class>`.
 
 ## 11. Devices and transport
 
@@ -447,6 +480,11 @@ Phase 2 does not sync the two (ADR 0006).
 - A run can write an entry, and can end with a short brief of what was done. Writing memory is a
   tool call, so it is recorded in the audit log.
 - The owner can read, edit and delete every entry in Settings.
+
+As built at Gate 5: entries are rows of `memory`, searched with SQLite's full-text index. A run is
+given the entries for everyone, its workspace and its task class, those that match its task
+first, at most ten and about 6,000 characters. `memory_write` is a side effect, so the owner
+approves each entry an agent proposes.
 
 ## 15. The tester
 

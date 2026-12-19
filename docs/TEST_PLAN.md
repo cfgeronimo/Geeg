@@ -193,6 +193,30 @@ Required: tests for permission modes, approval violations and tool audit.
 | MCP | A server whose version differs from its pin is not started |
 | Real provider | One run against the real host, by hand, with the owner's key, recorded in the gate report. It is not a unit test |
 
+As built at Gate 5 (ADR 0016):
+
+- Permission modes, grants, the classes of the built-in tools and of MCP tools, the workspace's
+  borders (a junction to outside included), the file tools, the shell (its folder, exit code,
+  time limit, cancel, scrubbed environment) and the approval card's warnings, and MCP servers
+  pinned to a version, are tool-registry tests (`laptop/crates/tool_registry/tests/tools.rs`),
+  with a stand-in MCP server (`geeg-fake-mcp`).
+- The agent loop with the fake model is an agent-runtime test (`laptop/crates/agent_runtime/
+  tests/runs.rs`): a checkpoint after each step, going on from a checkpoint without repeating a
+  call, cancel, the turn limit, spend past a cap, compaction keeping the full steps, a missing
+  model, the conversation only ever added to with the system prompt and tools unchanged.
+- The same through the core, with runs on their own threads as in the app, is a core test
+  (`laptop/crates/core/tests/agents.rs`): a read-only tool without asking and with one audit
+  row; a side-effect tool waiting and running on the owner's yes; no built-in side-effect tool
+  running without an approval or a grant; grants for the session and for a task class, and one
+  withdrawn; a request left unanswered counting as denied; a fake key in the arguments appearing
+  nowhere kept; a run waiting for the owner going on after a restart; a side-effect call
+  interrupted by a stop not run again; cancel; spend past the daily cap; a missing model; the
+  subagent depth limit; work for phones as child tasks.
+- The model client is tested against the official SDK's own test double, so the SDK's code runs
+  and nothing leaves the laptop (`laptop/crates/model_gateway/tests/gateway.rs`).
+- "An answer from a worker phone is refused" is the Gate 3 approvals test.
+- The row "Real provider" is not done: it needs the owner's key.
+
 ### Gate 6: tester
 
 Required: tests for the simulator and the scoring. The tester itself is not a unit test.
