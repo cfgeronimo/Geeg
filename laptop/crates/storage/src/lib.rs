@@ -4,7 +4,11 @@
 //! Schema changes are numbered migrations that are compiled in, only go forward, and each run in
 //! one transaction. The schema level is `PRAGMA user_version`.
 //!
-//! The artifact store, backup and export arrive at later gates.
+//! The artifact store is in [`artifacts`]. Backup and export arrive at Gate 7.
+
+mod artifacts;
+
+pub use artifacts::{ArtifactError, ArtifactStore, Held, MAX_READ, sha256_hex};
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -41,6 +45,11 @@ pub const MIGRATIONS: &[Migration] = &[
         level: 2,
         name: "devices",
         sql: include_str!("../migrations/0002_devices.sql"),
+    },
+    Migration {
+        level: 3,
+        name: "artifacts",
+        sql: include_str!("../migrations/0003_artifacts.sql"),
     },
 ];
 
@@ -217,6 +226,46 @@ pub struct OutboxRow {
     pub subject: Option<String>,
     pub body: String,
     pub created_at: i64,
+}
+
+/// One row of `artifacts`: one content, named by its hash.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArtifactRow {
+    pub sha256: String,
+    pub size_bytes: u64,
+    pub media_type: Option<String>,
+    /// The device that sent it, or `laptop`.
+    pub received_from: String,
+    pub created_at: i64,
+}
+
+/// An artifact as one task made or used it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskArtifactRow {
+    pub task_id: String,
+    pub attempt: u32,
+    pub sha256: String,
+    pub name: String,
+    /// `input` or `output`.
+    pub role: String,
+    pub size_bytes: u64,
+    pub media_type: Option<String>,
+}
+
+/// One action a worker phone reported.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LedgerRow {
+    pub device_id: String,
+    pub seq: u64,
+    pub task_id: String,
+    pub attempt: u32,
+    pub action: String,
+    pub target: String,
+    pub duration_ms: u64,
+    pub ok: bool,
+    /// The phone's own clock. Information only.
+    pub at: i64,
+    pub received_at: i64,
 }
 
 /// The open database. It holds the one connection that writes.
@@ -653,6 +702,118 @@ impl Database {
         rows.collect::<Result<_, _>>().map_err(sqlite(what))
     }
 
+    pub fn artifact(&self, sha256: &str) -> Result<Option<ArtifactRow>, StorageError> {
+        self.conn
+            .query_row(
+                "SELECT sha256, size_bytes, media_type, received_from, created_at FROM artifacts WHERE sha256 = ?1",
+                params![sha256],
+                |row| {
+                    Ok(ArtifactRow {
+                        sha256: row.get(0)?,
+                        size_bytes: count(row.get(1)?),
+                        media_type: row.get(2)?,
+                        received_from: row.get(3)?,
+                        created_at: row.get(4)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(sqlite("read an artifact"))
+    }
+
+    /// The artifacts one task made or used, by attempt, role and name.
+    pub fn artifacts_for_task(&self, task_id: &str) -> Result<Vec<TaskArtifactRow>, StorageError> {
+        let what = "read a task's artifacts";
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT l.task_id, l.attempt, l.sha256, l.name, l.role, a.size_bytes, a.media_type \
+                 FROM task_artifacts l JOIN artifacts a ON a.sha256 = l.sha256 \
+                 WHERE l.task_id = ?1 ORDER BY l.attempt, l.role, l.name",
+            )
+            .map_err(sqlite(what))?;
+        let rows = statement
+            .query_map(params![task_id], |row| {
+                Ok(TaskArtifactRow {
+                    task_id: row.get(0)?,
+                    attempt: row.get(1)?,
+                    sha256: row.get(2)?,
+                    name: row.get(3)?,
+                    role: row.get(4)?,
+                    size_bytes: count(row.get(5)?),
+                    media_type: row.get(6)?,
+                })
+            })
+            .map_err(sqlite(what))?;
+        rows.collect::<Result<_, _>>().map_err(sqlite(what))
+    }
+
+    /// Whether this artifact belongs to this task, in either role.
+    pub fn task_has_artifact(&self, task_id: &str, sha256: &str) -> Result<bool, StorageError> {
+        self.conn
+            .query_row(
+                "SELECT 1 FROM task_artifacts WHERE task_id = ?1 AND sha256 = ?2 LIMIT 1",
+                params![task_id, sha256],
+                |_| Ok(()),
+            )
+            .optional()
+            .map(|found| found.is_some())
+            .map_err(sqlite("read a task's artifacts"))
+    }
+
+    /// The actions worker phones reported for one task, by device and number.
+    pub fn ledger_for_task(&self, task_id: &str) -> Result<Vec<LedgerRow>, StorageError> {
+        let what = "read the ledger";
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT device_id, seq, task_id, attempt, action, target, duration_ms, ok, at, received_at \
+                 FROM ledger WHERE task_id = ?1 ORDER BY device_id, seq",
+            )
+            .map_err(sqlite(what))?;
+        let rows = statement
+            .query_map(params![task_id], |row| {
+                Ok(LedgerRow {
+                    device_id: row.get(0)?,
+                    seq: count(row.get(1)?),
+                    task_id: row.get(2)?,
+                    attempt: row.get(3)?,
+                    action: row.get(4)?,
+                    target: row.get(5)?,
+                    duration_ms: count(row.get(6)?),
+                    ok: row.get(7)?,
+                    at: row.get(8)?,
+                    received_at: row.get(9)?,
+                })
+            })
+            .map_err(sqlite(what))?;
+        rows.collect::<Result<_, _>>().map_err(sqlite(what))
+    }
+
+    /// The highest ledger number stored for a device. Zero when none is.
+    pub fn ledger_high(&self, device_id: &str) -> Result<u64, StorageError> {
+        self.conn
+            .query_row(
+                "SELECT COALESCE(MAX(seq), 0) FROM ledger WHERE device_id = ?1",
+                params![device_id],
+                |row| row.get::<_, i64>(0).map(count),
+            )
+            .map_err(sqlite("read the ledger"))
+    }
+
+    /// The power group of every device that has one, by device.
+    pub fn power_groups(&self) -> Result<BTreeMap<String, String>, StorageError> {
+        let what = "read the power groups";
+        let mut statement = self
+            .conn
+            .prepare("SELECT id, power_group FROM devices WHERE power_group IS NOT NULL")
+            .map_err(sqlite(what))?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(sqlite(what))?;
+        rows.collect::<Result<_, _>>().map_err(sqlite(what))
+    }
+
     /// Whether a message with this id from this device was stored before.
     pub fn message_seen(&self, device_id: &str, msg_id: &str) -> Result<bool, StorageError> {
         self.conn
@@ -1034,6 +1195,81 @@ impl Writer<'_> {
             .map_err(sqlite("forget old messages"))
     }
 
+    /// Stores an artifact's record. False when the same content was stored before: the first
+    /// record stays.
+    pub fn put_artifact(&self, artifact: &ArtifactRow) -> Result<bool, StorageError> {
+        let changed = self
+            .conn
+            .execute(
+                "INSERT OR IGNORE INTO artifacts (sha256, size_bytes, media_type, received_from, created_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    artifact.sha256,
+                    int(artifact.size_bytes),
+                    artifact.media_type,
+                    artifact.received_from,
+                    artifact.created_at,
+                ],
+            )
+            .map_err(sqlite("store an artifact"))?;
+        Ok(changed > 0)
+    }
+
+    /// Notes that a task made (`output`) or was given (`input`) an artifact under a name. A
+    /// repeat changes nothing.
+    pub fn link_artifact(
+        &self,
+        task_id: &str,
+        attempt: u32,
+        sha256: &str,
+        name: &str,
+        role: &str,
+    ) -> Result<(), StorageError> {
+        self.conn
+            .execute(
+                "INSERT OR IGNORE INTO task_artifacts (task_id, attempt, role, name, sha256) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![task_id, attempt, role, name, sha256],
+            )
+            .map_err(sqlite("link an artifact to a task"))?;
+        Ok(())
+    }
+
+    /// Stores one entry of a phone's ledger. False when that device's entry with that number
+    /// was stored before.
+    pub fn append_ledger(&self, entry: &LedgerRow) -> Result<bool, StorageError> {
+        let changed = self
+            .conn
+            .execute(
+                "INSERT OR IGNORE INTO ledger (device_id, seq, task_id, attempt, action, target, duration_ms, ok, at, received_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    entry.device_id,
+                    int(entry.seq),
+                    entry.task_id,
+                    entry.attempt,
+                    entry.action,
+                    entry.target,
+                    int(entry.duration_ms),
+                    entry.ok,
+                    entry.at,
+                    entry.received_at,
+                ],
+            )
+            .map_err(sqlite("store a ledger entry"))?;
+        Ok(changed > 0)
+    }
+
+    /// Puts a device in a power group, or takes it out with `None`.
+    pub fn set_power_group(&self, device_id: &str, group: Option<&str>) -> Result<(), StorageError> {
+        self.conn
+            .execute(
+                "UPDATE devices SET power_group = ?2 WHERE id = ?1",
+                params![device_id, group],
+            )
+            .map_err(sqlite("store a power group"))?;
+        Ok(())
+    }
+
     pub fn put_setting(&self, key: &str, value: &str, at: i64) -> Result<(), StorageError> {
         self.conn
             .execute(
@@ -1236,4 +1472,14 @@ mod tests {
         );
         assert_eq!(utc_stamp(1_735_689_600_000), "20250101T000000Z");
     }
+}
+
+/// A count as SQLite stores it. Nothing this program counts comes near the largest it holds.
+fn int(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+/// A count read back. A negative one cannot have been written by this program.
+fn count(value: i64) -> u64 {
+    u64::try_from(value).unwrap_or(0)
 }
