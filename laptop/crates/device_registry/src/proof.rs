@@ -6,27 +6,9 @@ use p256::ecdsa::signature::Verifier;
 use p256::ecdsa::{Signature, VerifyingKey};
 use p256::pkcs8::{DecodePublicKey, EncodePublicKey};
 
-/// What a proof starts with, so that a signature made for anything else can never pass as one.
-const PROOF_LABEL: &[u8] = b"geeg-proof-v1";
-
-/// The bytes a device signs: the label, a zero byte, the challenge, the laptop certificate's
-/// fingerprint, the device's id as its 32 ASCII characters, and the version as four bytes,
-/// big-endian. Every part has a fixed length, so no two different inputs give the same bytes.
-pub fn proof_message(
-    nonce: &[u8; 32],
-    fingerprint: &[u8; 32],
-    device_id: &DeviceId,
-    version: u32,
-) -> Vec<u8> {
-    let mut message = Vec::with_capacity(PROOF_LABEL.len() + 1 + 32 + 32 + 32 + 4);
-    message.extend_from_slice(PROOF_LABEL);
-    message.push(0);
-    message.extend_from_slice(nonce);
-    message.extend_from_slice(fingerprint);
-    message.extend_from_slice(device_id.as_str().as_bytes());
-    message.extend_from_slice(&version.to_be_bytes());
-    message
-}
+/// The bytes a device signs. They are defined beside the other pairing values, where the worker
+/// and the laptop both find them.
+pub use geeg_protocol::pairing::proof_message;
 
 /// Reads a P-256 public key from DER SubjectPublicKeyInfo. Only the one standard form is taken,
 /// with the point uncompressed: a device's id is a hash of these bytes, so one key must not

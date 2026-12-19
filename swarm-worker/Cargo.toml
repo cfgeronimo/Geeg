@@ -1,0 +1,40 @@
+[package]
+name = "geeg-worker"
+description = "The worker for swarm phones: it runs inside Termux, takes work only from the laptop it is paired with, and keeps a ledger of what it did"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "geeg-worker"
+path = "src/main.rs"
+
+[dependencies]
+# The same message types and pairing values as the laptop (ADR 0004, point 5).
+geeg-protocol = { path = "../laptop/crates/protocol" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+sha2 = { workspace = true }
+getrandom = { workspace = true }
+p256 = { workspace = true }
+tokio = { workspace = true, features = ["process"] }
+rustls = { workspace = true }
+tokio-rustls = { workspace = true }
+tokio-tungstenite = { workspace = true }
+futures-util = { workspace = true }
+
+# On a phone: a clock that counts through sleep, free space, and stopping a task's processes.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.6", features = ["time", "fs", "process"] }
+
+[dev-dependencies]
+geeg-core = { path = "../laptop/crates/core" }
+geeg-transport = { path = "../laptop/crates/transport" }
+geeg-secrets = { path = "../laptop/crates/secrets" }
+geeg-storage = { path = "../laptop/crates/storage" }
+geeg-orchestrator = { path = "../laptop/crates/orchestrator" }
+
+[lints]
+workspace = true

@@ -225,9 +225,10 @@ pub(crate) async fn put(
                 "Content-Range is written: bytes start-end/total.",
             );
         }
-        // No range: the whole artifact in this request.
+        // No range: the whole artifact in this request. An empty one has no bytes at all.
         None => match length {
-            Some(0) | None => {
+            Some(0) => (0, 0, 0),
+            None => {
                 return error_response(
                     StatusCode::BAD_REQUEST,
                     ErrorCode::BadMessage,
@@ -237,7 +238,7 @@ pub(crate) async fn put(
             Some(length) => (0, length - 1, length),
         },
     };
-    if length.is_some_and(|length| length != end - start + 1) {
+    if total > 0 && length.is_some_and(|length| length != end - start + 1) {
         return error_response(
             StatusCode::BAD_REQUEST,
             ErrorCode::BadMessage,
@@ -267,6 +268,12 @@ pub(crate) async fn put(
     let mut body = body;
     let mut offset = start;
     let mut held = None;
+    if total == 0 {
+        match tokio::task::block_in_place(|| store.write(&sha256, 0, 0, limit, &[])) {
+            Ok(now_held) => held = Some(now_held),
+            Err(error) => return store_failed(&error),
+        }
+    }
     loop {
         let frame = match tokio::time::timeout(shared.slow, body.frame()).await {
             Ok(Some(Ok(frame))) => frame,

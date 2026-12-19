@@ -1,8 +1,8 @@
-# One Cargo workspace for the laptop app's Rust code (docs/adr/0003-laptop-stack.md).
-# The worker joins it at Gate 4.
+# One Cargo workspace for the laptop app's Rust code and the worker for swarm phones
+# (docs/adr/0003-laptop-stack.md, ADR 0004).
 [workspace]
 resolver = "3"
-members = ["laptop/crates/*", "laptop/src-tauri"]
+members = ["laptop/crates/*", "laptop/src-tauri", "swarm-worker"]
 
 [workspace.package]
 version = "0.1.0"

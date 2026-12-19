@@ -66,3 +66,27 @@ pub fn device_id(public_key_der: &[u8]) -> String {
         .map(|byte| format!("{byte:02x}"))
         .collect()
 }
+
+/// What a session proof starts with, so that a signature made for anything else can never pass
+/// as one.
+const PROOF_LABEL: &[u8] = b"geeg-proof-v1";
+
+/// The bytes a device signs to open a session (`docs/PROTOCOL.md`, section 4): the label, a zero
+/// byte, the challenge, the laptop certificate's fingerprint, the device's id as its 32 ASCII
+/// characters, and the version as four bytes, big-endian. Every part has a fixed length, so no
+/// two different inputs give the same bytes.
+pub fn proof_message(
+    nonce: &[u8; 32],
+    fingerprint: &[u8; 32],
+    device_id: &crate::types::DeviceId,
+    version: u32,
+) -> Vec<u8> {
+    let mut message = Vec::with_capacity(PROOF_LABEL.len() + 1 + 32 + 32 + 32 + 4);
+    message.extend_from_slice(PROOF_LABEL);
+    message.push(0);
+    message.extend_from_slice(nonce);
+    message.extend_from_slice(fingerprint);
+    message.extend_from_slice(device_id.as_str().as_bytes());
+    message.extend_from_slice(&version.to_be_bytes());
+    message
+}
