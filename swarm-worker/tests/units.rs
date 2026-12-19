@@ -456,13 +456,25 @@ fn a_late_acknowledgement_still_renews_from_when_its_own_heartbeat_left() {
     // Found by the tester (s11): with a round trip longer than the time between heartbeats, every
     // answer arrived after the next heartbeat had left, and the worker applied none of them.
     let mut beats = Beats::default();
-    let (first, second, third) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    let (first, second, third) = (
+        uuid::Uuid::new_v4(),
+        uuid::Uuid::new_v4(),
+        uuid::Uuid::new_v4(),
+    );
     beats.sent(first, 1_000);
     beats.sent(second, 11_000);
     beats.sent(third, 21_000);
     assert_eq!(beats.last_sent_at(), Some(21_000));
-    assert_eq!(beats.answered(Some(first)), Some(1_000), "an older heartbeat's answer counts");
-    assert_eq!(beats.answered(Some(uuid::Uuid::new_v4())), None, "an answer to nothing sent does not");
+    assert_eq!(
+        beats.answered(Some(first)),
+        Some(1_000),
+        "an older heartbeat's answer counts"
+    );
+    assert_eq!(
+        beats.answered(Some(uuid::Uuid::new_v4())),
+        None,
+        "an answer to nothing sent does not"
+    );
     assert_eq!(beats.answered(None), None);
     // Only the recent ones are kept.
     for n in 0..8 {
@@ -484,8 +496,14 @@ fn a_damaged_upload_may_be_tried_again_and_one_too_large_may_not() {
     let damaged = refusal_error(409, "artifact_hash_mismatch", "out.txt");
     assert_eq!(damaged.code, ErrorCode::ArtifactHashMismatch);
     assert!(damaged.retryable);
-    assert!(refusal_error(0, "changed", "out.txt").retryable, "the file changed while it went");
-    assert!(refusal_error(503, "internal", "out.txt").retryable, "refused for now");
+    assert!(
+        refusal_error(0, "changed", "out.txt").retryable,
+        "the file changed while it went"
+    );
+    assert!(
+        refusal_error(503, "internal", "out.txt").retryable,
+        "refused for now"
+    );
     let large = refusal_error(413, "artifact_too_large", "out.txt");
     assert_eq!(large.code, ErrorCode::ArtifactTooLarge);
     assert!(!large.retryable);

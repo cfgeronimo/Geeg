@@ -83,7 +83,10 @@ fn work_that_needs_shizuku_waits_while_the_phone_says_shizuku_stopped() {
     sim.status(1, stopped.clone());
     sim.status(2, stopped);
     let effects = sim.submit(work(1).needs("shizuku", None));
-    assert!(offers(&effects).is_empty(), "no phone with Shizuku stopped is offered it");
+    assert!(
+        offers(&effects).is_empty(),
+        "no phone with Shizuku stopped is offered it"
+    );
     assert_eq!(sim.state(1), State::Queued, "it waits; it does not fail");
     let effects = sim.status(
         2,

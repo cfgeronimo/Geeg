@@ -140,10 +140,7 @@ impl Database {
                 .conn
                 .prepare(&format!("SELECT * FROM {table}"))
                 .map_err(sqlite(what))?;
-            let columns: Vec<String> = statement
-                .column_names()
-                .map(str::to_string)
-                .collect();
+            let columns: Vec<String> = statement.column_names().map(str::to_string).collect();
             let mut rows = statement.query([]).map_err(sqlite(what))?;
             while let Some(row) = rows.next().map_err(sqlite(what))? {
                 let mut fields = Map::new();

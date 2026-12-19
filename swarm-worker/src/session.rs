@@ -86,7 +86,10 @@ impl Beats {
     /// When the heartbeat an acknowledgement answers was sent, if it is one of the recent ones.
     pub fn answered(&self, re: Option<Uuid>) -> Option<u64> {
         let re = re?;
-        self.sent.iter().find(|(id, _)| *id == re).map(|(_, at)| *at)
+        self.sent
+            .iter()
+            .find(|(id, _)| *id == re)
+            .map(|(_, at)| *at)
     }
 }
 
