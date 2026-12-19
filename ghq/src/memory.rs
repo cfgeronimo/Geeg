@@ -8,7 +8,7 @@
 //! AI Town (a16z-infra/ai-town, MIT): memories are written by the app after something happens,
 //! and model calls are rate-limited.
 //!
-//! PICKS (GHQ.md, "Memory"):
+//! PICKS (`GHQ.md`, section 15):
 //! - The memory stream IS the agent's record history (`profile::Record::history`). The app writes
 //!   it from events, so remembering costs zero tokens.
 //! - Importance comes from a fixed table by kind (`importance`), not from a model call as in

@@ -1,4 +1,4 @@
-//! What a room is, written down: the room's manifest (`ROOMS.md`, section 2).
+//! What a room is, written down: the room's manifest (`GHQ.md`, section 2).
 //!
 //! A manifest is plain data. It names the room's job, where it runs, which model is plugged in,
 //! which tools it has, how big its workspace may grow, how its commands are contained, what its

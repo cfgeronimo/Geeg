@@ -1,4 +1,4 @@
-//! The room's screen: what the agent is doing, as it does it (`ROOMS.md`, section 7).
+//! The room's screen: what the agent is doing, as it does it (`GHQ.md`, section 7).
 //!
 //! Every movement of data in the room is one event: a task arriving, the context sent to the
 //! model, the model's reply, each tool call and its result, each file read or written, each

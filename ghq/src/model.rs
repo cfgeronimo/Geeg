@@ -1,4 +1,4 @@
-//! The model plug: one trait every model fits behind (`ROOMS.md`, section 3).
+//! The model plug: one trait every model fits behind (`GHQ.md`, section 3).
 //!
 //! A room talks to its model only through `ModelPort`. Swapping the model means plugging in
 //! another `ModelPort`; nothing else in the room changes. Three adapters come with the crate:

@@ -1,0 +1,48 @@
+# GHQ
+
+A building seen from above where each AI agent lives and works: one agent per worker phone, on
+that phone's own model. Standalone; it leaves Geeg's files alone. Design and every pick: `GHQ.md`.
+Every action an agent can take: `ACTIONS.md`.
+
+## Run it on the laptop
+
+From the repo root (uses the repo's Rust toolchain):
+
+```
+cd ghq
+cargo build --release
+target\release\ghq init      # writes catalog\ (8 agents + life.json); never overwrites
+target\release\ghq check     # checks every file and pings each phone's model server once
+target\release\ghq run       # console at http://127.0.0.1:8790/
+```
+
+On the laptop, start it with `target\release\ghqw.exe` instead of `ghq run`: same thing with no
+console window (it takes the same options).
+
+`ghq run --demo` runs every agent on a scripted stand-in with a small task now and then, for
+watching the building without any phone.
+
+Options: `--catalog DIR`, `--data DIR`, `--bind ADDR`, `--hour-ms N` (real ms per building hour).
+Set `GHQ_TOKEN` to require `Authorization: Bearer <token>` on every POST.
+
+## Send it work
+
+```
+POST http://127.0.0.1:8790/api/tasks
+{"goal": "Write a test for the parser", "sensitivity": "work", "source": "geeg", "specialty": "testing"}
+```
+
+Name an agent with `"room": "forge"`. Worker phones only take `work` tasks.
+
+## Change things
+
+- An agent: its file in `catalog/` (model, persona, tools, limits, style), or the character page.
+- The economy, hunger, memory: `catalog/life.json`.
+- The building: Customize in the console (kept in `data/layout.json`).
+
+## Test
+
+```
+cargo test
+cargo clippy --all-targets
+```

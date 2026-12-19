@@ -1,8 +1,10 @@
-//! Geeg Rooms: each agent works in a room built for its model and its task (`ROOMS.md`).
+//! GHQ: a building where each AI agent has an office for its work and a room of its own (`GHQ.md`).
 //!
-//! A room is a manifest (`spec`), a model behind one plug (`model`), a workspace folder
-//! (`workspace`), a set of tools (`tools`), a sandbox for commands (`sandbox`), and a screen that
-//! shows every movement of data with its reason (`screen`). `room` runs one task at a time.
+//! An agent is a manifest (`spec`), a model behind one plug (`model`), an office workspace
+//! (`workspace`), tools (`tools`), a sandbox for commands (`sandbox`), and a screen that shows
+//! every movement of data with its reason (`screen`). `office` runs one task at a time; `hq` runs
+//! every office side by side; `building`, `profile`, `life` and `memory` are the world around them,
+//! all app-side; `server` and `console/` are what the owner sees.
 
 pub mod actions;
 pub mod building;

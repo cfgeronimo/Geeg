@@ -1,4 +1,4 @@
-//! How a room's commands are contained (`ROOMS.md`, section 6).
+//! How a room's commands are contained (`GHQ.md`, section 6).
 //!
 //! `ProcessSandbox` is always there: the command runs as a child process in the room's `work/`
 //! folder, with a scrubbed environment, a wall-clock limit and an output cap. It is not a wall:
@@ -6,7 +6,7 @@
 //! first unless the owner pre-approved `shell.run` for the room.
 //!
 //! `Container` and `Vm` are the stronger kinds. They need software on the device that is not
-//! installed, so they report that plainly instead of running anything (`ROOMS.md`, "What needs
+//! installed, so they report that plainly instead of running anything (`GHQ.md`, section 19, "What needs
 //! installing").
 
 use std::io::Read;

@@ -1,5 +1,5 @@
 //! The room's workspace: one folder the agent may read and write, and nothing outside it
-//! (`ROOMS.md`, section 5).
+//! (`GHQ.md`, section 5).
 //!
 //! Layout, the same in every room so a model learns it once:
 //!

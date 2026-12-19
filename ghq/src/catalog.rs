@@ -1,9 +1,9 @@
-//! The nine rooms that come with Geeg Rooms, and loading rooms from manifest files
-//! (`ROOMS.md`, section 9, "The rooms as shipped").
+//! The agents that come with GHQ, and loading agents from manifest files
+//! (`GHQ.md`, section 9, "The rooms as shipped").
 //!
-//! Every value here is a pick made to fill a gap, written down in `ROOMS.md` with the reason. Each
+//! Every value here is a pick made to fill a gap, written down in `GHQ.md` with the reason. Each
 //! room is also a JSON file in `catalog/`; edit the file to change a room, and the program reads
-//! the file, not this code. This code only writes the files the first time (`geeg-rooms init`).
+//! the file, not this code. This code only writes the files the first time (`ghq init`).
 
 use std::path::Path;
 

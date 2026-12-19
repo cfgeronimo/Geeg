@@ -1,4 +1,4 @@
-//! The room's tools (`ROOMS.md`, section 4).
+//! The room's tools (`GHQ.md`, section 4).
 //!
 //! The same small set is in every room, so any model learns it once. Each tool has a class:
 //! read-only tools run straight away; side-effect tools ask first unless the owner pre-approved

@@ -1,4 +1,4 @@
-//! One room at work (`ROOMS.md`, section 8).
+//! One room at work (`GHQ.md`, section 8).
 //!
 //! A task enters a room as one synchronized action: the room takes it only when idle, places its
 //! inputs, runs the agent loop to an end, and hands back one outcome. Every step goes on the
