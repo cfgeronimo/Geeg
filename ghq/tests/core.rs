@@ -60,6 +60,8 @@ fn task(id: &str, goal: &str, sensitivity: Sensitivity) -> TaskPacket {
         room: None,
         specialty: None,
         max_turns: None,
+        parent: None,
+        depth: 0,
     }
 }
 

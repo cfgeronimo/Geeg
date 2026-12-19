@@ -136,6 +136,8 @@ fn standard_tools(shell: bool) -> Vec<ToolGrant> {
         ToolGrant::granted("fs.edit"),
         ToolGrant::granted("artifact.save"),
         ToolGrant::ask("todo.set"),
+        // Hand-offs stay inside GHQ, keep the task's sensitivity and stop after two in a row.
+        ToolGrant::granted("handoff"),
         ToolGrant::ask("done"),
     ];
     if shell {

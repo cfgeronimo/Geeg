@@ -213,6 +213,20 @@ impl Workspace {
         Ok((data[..keep].to_vec(), full))
     }
 
+    /// Reads a whole file, up to the per-file limit, for copying it on (a hand-off).
+    pub fn read_full(&self, relative: &str) -> Result<(Vec<u8>, u64), WorkspaceError> {
+        let path = self.resolve(relative)?;
+        let full = fs::metadata(&path)?.len();
+        if full > self.spec.max_file_bytes {
+            return Err(PathRefused::TooBig {
+                bytes: full,
+                limit: self.spec.max_file_bytes,
+            }
+            .into());
+        }
+        Ok((fs::read(&path)?, full))
+    }
+
     /// Writes a file the room itself places, such as a task's input. Not counted against the
     /// agent's per-file limit, but still kept inside the workspace.
     pub fn place(&self, relative: &str, content: &[u8]) -> Result<PathBuf, WorkspaceError> {

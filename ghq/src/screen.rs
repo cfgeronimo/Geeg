@@ -31,6 +31,8 @@ pub enum EventKind {
     Trimmed,
     Checkpoint,
     ModelPlugged,
+    Waiting,
+    Handoff,
     TaskFinished,
     Error,
 }

@@ -4,6 +4,7 @@
 //! (`workspace`), a set of tools (`tools`), a sandbox for commands (`sandbox`), and a screen that
 //! shows every movement of data with its reason (`screen`). `room` runs one task at a time.
 
+pub mod hq;
 pub mod model;
 pub mod office;
 pub mod sandbox;

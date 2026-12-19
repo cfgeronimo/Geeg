@@ -53,6 +53,12 @@ pub struct TaskPacket {
     /// Fewer turns than the room's limit, if the sender wants.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_turns: Option<u32>,
+    /// The task this one was handed on from, if any. Set by GHQ, not by the sender.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// How many hand-offs led here. Set by GHQ.
+    #[serde(default)]
+    pub depth: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +101,9 @@ pub struct Outcome {
     pub usage: Usage,
     pub started_ms: u64,
     pub ended_ms: u64,
+    /// Tasks this agent handed to others; GHQ sends them when this task ends.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handoffs: Vec<TaskPacket>,
 }
 
 /// What the room is doing, for its screen and its character's animation.
@@ -274,6 +283,19 @@ impl Office {
         label
     }
 
+    /// Puts a line on the screen from outside the task loop, such as waiting for a turn.
+    pub fn note(&self, kind: EventKind, purpose: &str, preview_text: &str) {
+        if kind == EventKind::Waiting {
+            self.set_activity(Activity::Waiting);
+        }
+        self.record(Movement::new(kind, purpose, preview_text));
+    }
+
+    /// Records a new binding in the office's own copy of the manifest, before `plug`.
+    pub fn set_binding(&mut self, binding: crate::spec::ModelBinding) {
+        self.spec.model = binding;
+    }
+
     fn record(&self, m: Movement<'_>) {
         let now = (self.clock)();
         let mut board = self.board.lock().expect("board");
@@ -333,6 +355,7 @@ impl Office {
             usage: Usage::default(),
             started_ms,
             ended_ms: started_ms,
+            handoffs: Vec::new(),
         };
         {
             let mut board = self.board.lock().expect("board");
@@ -574,6 +597,10 @@ impl Office {
                         });
                     }
                     Effect::Done(summary) => finished = Some(summary),
+                    Effect::Handoff { agent, specialty, goal, files } => {
+                        let packet = self.handoff_packet(packet, outcome.handoffs.len(), agent, specialty, goal, &files);
+                        outcome.handoffs.push(packet);
+                    }
                     Effect::None => {}
                 }
                 match style {
@@ -606,6 +633,43 @@ impl Office {
             Status::Stopped,
             format!("stopped after {max_turns} turns without calling done"),
         ))
+    }
+
+    /// A task for another agent, carrying copies of the files named. Sensitivity, parent and
+    /// depth are set by GHQ when it sends it.
+    fn handoff_packet(
+        &self,
+        parent: &TaskPacket,
+        n: usize,
+        agent: Option<String>,
+        specialty: Option<String>,
+        goal: String,
+        files: &[String],
+    ) -> TaskPacket {
+        let files = files
+            .iter()
+            .filter_map(|path| {
+                let (data, _) = self.workspace.read_full(path).ok()?;
+                let name = path.rsplit('/').next().unwrap_or(path).to_owned();
+                Some(InputFile {
+                    name,
+                    content: String::from_utf8_lossy(&data).into_owned(),
+                })
+            })
+            .collect();
+        TaskPacket {
+            id: format!("{}-h{}", parent.id, n + 1),
+            goal,
+            sensitivity: parent.sensitivity,
+            source: format!("handoff:{}", self.spec.id),
+            files,
+            data: None,
+            room: agent,
+            specialty,
+            max_turns: None,
+            parent: Some(parent.id.clone()),
+            depth: parent.depth + 1,
+        }
     }
 
     fn place_inputs(&self, packet: &TaskPacket) -> Result<Vec<String>, (Status, String)> {

@@ -54,6 +54,11 @@ const BUILTINS: &[(&str, ToolClass, &str)] = &[
         "Replace your short step list; shown on the room's screen.",
     ),
     (
+        "handoff",
+        ToolClass::SideEffect,
+        "Give part of the work to another agent, by agent or specialty, with files.",
+    ),
+    (
         "done",
         ToolClass::ReadOnly,
         "Finish the task with a short summary of the result.",
@@ -102,6 +107,11 @@ fn parameters(name: &str) -> Value {
             json!({"items": {"type": "array", "items": {"type": "string"}, "maxItems": 12}}),
             vec!["items"],
         ),
+        "handoff" => (
+            json!({"agent": s("agent id"), "specialty": s("or a kind of work"), "goal": s("what to do"),
+                   "files": {"type": "array", "items": {"type": "string"}, "maxItems": 8}}),
+            vec!["goal"],
+        ),
         "done" => (json!({"summary": s("the result, briefly")}), vec!["summary"]),
         _ => (json!({}), vec![]),
     };
@@ -143,6 +153,12 @@ pub enum Effect {
     Todo(Vec<String>),
     Artifact { name: String, sha256: String, bytes: u64 },
     Done(String),
+    Handoff {
+        agent: Option<String>,
+        specialty: Option<String>,
+        goal: String,
+        files: Vec<String>,
+    },
 }
 
 impl ToolOutcome {
@@ -225,6 +241,31 @@ pub fn run(name: &str, args: &Value, ws: &Workspace, sandbox: &dyn Sandbox) -> T
                 ok: true,
                 touched: "todo".into(),
                 effect: Effect::Todo(items),
+            }
+        }
+        "handoff" => {
+            let goal = arg(args, "goal").unwrap_or("").trim().to_owned();
+            let agent = arg(args, "agent").map(str::to_owned).filter(|s| !s.is_empty());
+            let specialty = arg(args, "specialty").map(str::to_owned).filter(|s| !s.is_empty());
+            if goal.is_empty() || (agent.is_none() && specialty.is_none()) {
+                return ToolOutcome::fail("needs goal, and agent or specialty", "handoff".into());
+            }
+            let files: Vec<String> = args
+                .get("files")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).take(8).map(str::to_owned).collect())
+                .unwrap_or_default();
+            for f in &files {
+                if let Err(e) = ws.resolve(f) {
+                    return ToolOutcome::fail(format!("{f}: {e}"), "handoff".into());
+                }
+            }
+            let to = agent.clone().or(specialty.clone()).unwrap_or_default();
+            ToolOutcome {
+                text: format!("handed to {to}; it starts when this task ends"),
+                ok: true,
+                touched: format!("handoff → {to}"),
+                effect: Effect::Handoff { agent, specialty, goal, files },
             }
         }
         "done" => {
