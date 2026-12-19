@@ -614,30 +614,41 @@ fn an_agent_plans_its_free_time_from_its_memories_in_one_small_call() {
     let model = Scripted::new(4096, ToolCallStyle::Text)
         .say("PLAN: lift, then read.\nPLACES: Library first, then the gym. Maybe break room.");
     let mut office = build(room_spec("study"), Box::new(model), "free-time");
-    let (plan, picks) = office
+    let day = office
         .plan_day(menu, "- finished a hard parser task")
         .unwrap();
-    assert_eq!(plan.as_deref(), Some("lift, then read."));
+    assert_eq!(day.plan.as_deref(), Some("lift, then read."));
     assert_eq!(
-        picks,
+        day.places,
         vec!["library", "gym", "break_room"],
         "in the order the agent named them"
     );
+    let model = Scripted::new(4096, ToolCallStyle::Text).say("PLAN: out.\nPLACES: moon, gym, mars");
+    let mut office = build(room_spec("study"), Box::new(model), "free-time-off");
+    let day = office.plan_day(menu, "").unwrap();
+    assert_eq!(
+        (day.places.len(), day.off_menu),
+        (1, 2),
+        "two names were not on the menu"
+    );
     let model = Scripted::new(4096, ToolCallStyle::Text).say("I would rather sleep.");
     let mut office = build(room_spec("study"), Box::new(model), "free-time-none");
-    let (plan, picks) = office.plan_day(menu, "").unwrap();
+    let day = office.plan_day(menu, "").unwrap();
     assert!(
-        plan.is_none() && picks.is_empty(),
+        day.plan.is_none() && day.places.is_empty(),
         "nothing usable, routine stays"
     );
-    // A reflection keeps at most two insights.
-    let model = Scripted::new(4096, ToolCallStyle::Text)
-        .say("1. I do best on short tasks.\n- I should read more.\n- A third one.\nok");
+    // A reflection keeps at most two insights, each citing memories that are on the list.
+    let model = Scripted::new(4096, ToolCallStyle::Text).say(
+        "1, 2: I do best on short tasks.\n- 3: I should read more.\n9: A made-up one.\nno evidence for this one",
+    );
     let mut office = build(room_spec("study"), Box::new(model), "reflect");
+    let (kept, dropped) = office.reflect("1. a\n2. b\n3. c", 3).unwrap();
     assert_eq!(
-        office.reflect("- did things").unwrap(),
+        kept,
         vec!["I do best on short tasks.", "I should read more."]
     );
+    assert_eq!(dropped, 2);
     let menu = ghq::hq::FREE_TIME_MENU;
     assert_eq!(
         parse_places("my room, then the break-room, then my room", menu),
@@ -648,4 +659,60 @@ fn an_agent_plans_its_free_time_from_its_memories_in_one_small_call() {
         Vec::<String>::new(),
         "whole words only"
     );
+}
+
+/// Fails once as if the server were down, then answers; keeps every system prompt it saw.
+struct Flaky {
+    failed: bool,
+    systems: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl ModelPort for Flaky {
+    fn info(&self) -> ModelInfo {
+        ModelInfo {
+            label: "flaky".into(),
+            context_tokens: 4096,
+            tool_calls: ToolCallStyle::Text,
+        }
+    }
+    fn complete(&mut self, request: &ModelRequest) -> Result<ModelReply, ModelError> {
+        self.systems
+            .lock()
+            .unwrap()
+            .push(request.messages[0].content.clone());
+        if !self.failed {
+            self.failed = true;
+            return Err(ModelError::Unreachable("timed out".into()));
+        }
+        Ok(ModelReply {
+            text: "OK".into(),
+            tool_calls: vec![],
+            usage: Usage {
+                input_tokens: 30,
+                output_tokens: 1,
+                cached_tokens: 0,
+                estimated: false,
+            },
+            stop: StopReason::Finished,
+        })
+    }
+}
+
+#[test]
+fn every_small_call_carries_who_i_am_and_a_passing_outage_is_tried_once_more() {
+    let systems = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let model = Flaky {
+        failed: false,
+        systems: systems.clone(),
+    };
+    let mut office = build(room_spec("forge"), Box::new(model), "identity");
+    office.set_identity("You have learned: I like short jobs.".into());
+    assert_eq!(office.probe().unwrap(), "OK");
+    let seen = systems.lock().unwrap();
+    assert_eq!(seen.len(), 2, "one failure, one retry");
+    assert!(seen.iter().all(|s| s.contains("I like short jobs.")));
+    let report = office.take_call_report().unwrap();
+    assert!(report.retried && report.error.is_none());
+    assert_eq!((report.tokens_in, report.tokens_out), (30, 1));
+    assert!(office.take_call_report().is_none(), "taken once");
 }

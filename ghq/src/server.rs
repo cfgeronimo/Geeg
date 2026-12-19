@@ -47,8 +47,18 @@ pub struct App {
     pub built: Mutex<Vec<crate::places::Built>>,
     /// The calendar, events and opinions (`world`).
     pub world: Mutex<crate::world::World>,
+    /// Real talks between agents, their log and today's counts. Locked last.
+    pub talks: Mutex<crate::talk::Talks>,
     /// Building-hour and building-day bookkeeping for the world's hourly and daily steps.
     world_clock: Mutex<WorldClock>,
+}
+
+/// Two agents the world step picked for a real talk.
+pub struct TalkStart {
+    pub a: String,
+    pub b: String,
+    pub place: String,
+    pub day: u64,
 }
 
 /// What the world step has already done, so each thing happens once.
@@ -64,6 +74,10 @@ struct WorldClock {
     /// Holidays already paid out, by building day.
     holiday_paid: Option<u64>,
     upkeep_paid: Option<u64>,
+    /// (day, a, b): pairs that already have today's "spent an hour together" memory.
+    together: std::collections::BTreeSet<(u64, String, String)>,
+    /// The building hour a talk was last started in.
+    talk_hour: Option<u64>,
 }
 
 /// What the app is started with.
@@ -168,6 +182,7 @@ impl App {
             designs,
             built: Mutex::new(built),
             world: Mutex::new(crate::world::World::load(&data_dir.join("world.json"))),
+            talks: Mutex::new(crate::talk::Talks::load(&data_dir.join("talks.json"))),
             world_clock: Mutex::default(),
         })
     }
@@ -191,11 +206,27 @@ impl App {
             if let Some(hirer) = hirer {
                 let paid = life.hire_paid(&hirer, &agent, &outcome, &self.rules);
                 let w = &self.rules.world;
-                let by = if paid > 0.0 { w.hire_good } else { w.hire_bad };
-                self.world
-                    .lock()
-                    .expect("world")
-                    .nudge_both(&hirer, &agent, by, w);
+                let good = outcome.status == crate::office::Status::Succeeded && paid > 0.0;
+                let by = if good { w.hire_good } else { w.hire_bad };
+                let mut world = self.world.lock().expect("world");
+                world.nudge_both(&hirer, &agent, by, w);
+                let how = if good {
+                    "it went well"
+                } else {
+                    "it did not go well"
+                };
+                world.people.push((
+                    hirer.clone(),
+                    agent.clone(),
+                    "teamwork",
+                    format!("hired {agent} for part of a job; {how}"),
+                ));
+                world.people.push((
+                    agent.clone(),
+                    hirer.clone(),
+                    "teamwork",
+                    format!("did part of a job for {hirer}; {how}"),
+                ));
                 continue;
             }
             let factor = if rush {
@@ -326,20 +357,40 @@ impl App {
             } else {
                 String::new()
             };
-            let memories = crate::memory::as_lines(
-                &crate::memory::recall(
+            let recalled = crate::memory::recall(
+                &rec.history,
+                now,
+                half_life,
+                &query,
+                self.rules.memories_in_prompt,
+            );
+            let identity = crate::memory::who_i_am(&rec.history);
+            let thought = if plan_due {
+                let mut memories = crate::memory::as_lines(&recalled, self.rules.memory_line_chars);
+                // One older memory the scores would not bring back (seeded by day and agent).
+                if let Some(old) = crate::memory::older_memory(
                     &rec.history,
                     now,
-                    half_life,
-                    &query,
-                    self.rules.memories_in_prompt,
-                ),
-                self.rules.memory_line_chars,
-            );
-            if self
-                .hq
-                .think(&a.id(), reflect_due, memories, self.free_time_menu())
-            {
+                    self.ms_per_hour * 24,
+                    &recalled,
+                    crate::world::seed(&format!("{day}/{}", a.id())),
+                ) {
+                    memories.push_str(&format!(
+                        "\n- From longer ago: {}",
+                        crate::screen::preview(&old.text, self.rules.memory_line_chars)
+                    ));
+                }
+                crate::hq::Thought::Plan {
+                    memories,
+                    menu: self.free_time_menu(),
+                }
+            } else {
+                crate::hq::Thought::Reflect {
+                    numbered: crate::memory::as_numbered(&recalled, self.rules.memory_line_chars),
+                    count: recalled.len(),
+                }
+            };
+            if self.hq.think(&a.id(), thought, identity) {
                 if plan_due {
                     chose[i] = day;
                 } else {
@@ -373,9 +424,18 @@ impl App {
             }
         }
         let news = std::mem::take(&mut life.news);
+        let people = std::mem::take(&mut self.world.lock().expect("world").people);
         for (agent, kind, text) in news {
             if let Some(a) = self.hq.agent(&agent) {
                 a.record.lock().expect("record").note(now, kind, text);
+            }
+        }
+        for (agent, other, kind, text) in people {
+            if let Some(a) = self.hq.agent(&agent) {
+                a.record
+                    .lock()
+                    .expect("record")
+                    .note_about(now, kind, text, &other);
             }
         }
     }
@@ -385,6 +445,8 @@ impl App {
         let _ = life.save(&self.data_dir.join("life.json"));
         let world = self.world.lock().expect("world").clone();
         let _ = world.save(&self.data_dir.join("world.json"));
+        let talks = self.talks.lock().expect("talks").clone();
+        let _ = talks.save(&self.data_dir.join("talks.json"));
         for a in self.hq.agents() {
             let rec = a.record.lock().expect("record").clone();
             let _ = crate::profile::Records::at(&self.hq.memory_dir()).save(&a.id(), &rec);
@@ -408,6 +470,8 @@ impl App {
 
     /// Starts the building's clock (10 steps a second) and the phone checks (every 30 s).
     pub fn start_background(self: &Arc<App>, health_every: Duration) {
+        /// A model that did not answer is asked again after this long.
+        const REASK: Duration = Duration::from_secs(300);
         let app = self.clone();
         std::thread::spawn(move || {
             let mut last = Instant::now();
@@ -424,7 +488,9 @@ impl App {
                     .step(now, dt, &signals);
                 app.hq.tick();
                 app.live(dt);
-                app.world_step();
+                if let Some(t) = app.world_step() {
+                    App::start_talk(&app, t);
+                }
                 if saved.elapsed() > Duration::from_secs(10) {
                     app.save_life();
                     saved = Instant::now();
@@ -433,7 +499,19 @@ impl App {
         });
         let app = self.clone();
         std::thread::spawn(move || {
+            // Every model is asked one real question at start; one that failed is asked again
+            // after `REASK` (a model change asks on its own, in `Hq::plug`).
+            for a in app.hq.agents() {
+                app.hq.probe(&a.id());
+            }
+            let mut asked: Vec<Instant> = vec![Instant::now(); app.hq.agents().len()];
             loop {
+                for (i, a) in app.hq.agents().iter().enumerate() {
+                    let failed = a.answers.lock().expect("answers").state == "no_answer";
+                    if failed && asked[i].elapsed() >= REASK && app.hq.probe(&a.id()) {
+                        asked[i] = Instant::now();
+                    }
+                }
                 let bindings: Vec<ModelBinding> = app
                     .hq
                     .agents()
@@ -487,7 +565,8 @@ impl App {
                 json!({
                     "id": spec.id, "name": spec.name, "placement": spec.placement.label(),
                     "specialties": spec.specialties, "style": spec.style, "model": st.model,
-                    "health": health.get(i), "queue": a.queue_len(), "busy": a.is_busy(),
+                    "health": health.get(i), "answers": *a.answers.lock().expect("answers"),
+                    "queue": a.queue_len(), "busy": a.is_busy(),
                     "status": {"activity": st.activity, "since_ms": st.since_ms, "task": st.task,
                         "goal": st.goal, "source": st.source, "turn": st.turn, "todo": st.todo,
                         "said": st.said, "tokens_in": st.tokens_in, "tokens_out": st.tokens_out,
@@ -534,9 +613,31 @@ impl App {
                 |(who, score, label)| json!({"agent": who, "score": score.round(), "label": label}),
             )
             .collect();
+        let record = a.record.lock().expect("record").clone();
+        // A card about each other agent, as the agent itself would use it in a talk.
+        let cards: Vec<Value> = {
+            let world = self.world.lock().expect("world");
+            let talks = self.talks.lock().expect("talks");
+            self.hq
+                .agents()
+                .iter()
+                .filter(|o| o.id() != id)
+                .map(|o| {
+                    let other = o.id();
+                    let name = o.spec.lock().expect("spec").name.clone();
+                    let label = world.label(id, &other, &self.rules.world);
+                    json!({
+                        "agent": other, "name": name, "label": label,
+                        "score": world.opinion(id, &other).round(),
+                        "card": crate::memory::card(&record.history, &other, &name, label,
+                            talks.last_said(&other, id)),
+                    })
+                })
+                .collect()
+        };
+        let answers = a.answers.lock().expect("answers").clone();
         let spec = a.spec.lock().expect("spec").clone();
         let board = a.board.lock().expect("board");
-        let record = a.record.lock().expect("record").clone();
         let building = self.building.lock().expect("building");
         let i = self.hq.agents().iter().position(|x| x.id() == id)?;
         let idle: Vec<(String, f32)> = building.walkers[i]
@@ -553,6 +654,8 @@ impl App {
             "memories": crate::memory::recall(&record.history, (self.clock)(),
                 (self.rules.memory_half_life_hours * self.ms_per_hour as f64) as u64, "", 8),
             "opinions": opinions, "owned": owned, "bets": bets,
+            "cards": cards, "calls": record.calls, "answers": answers,
+            "who_i_am": crate::memory::who_i_am(&record.history),
         }))
     }
 }
@@ -1020,6 +1123,26 @@ impl App {
                         "shop": self.rules.market.shop}),
                 )
             }
+            (Method::Get, ["api", "talks"]) => {
+                let talks = self.talks.lock().expect("talks");
+                let log: Vec<&crate::talk::Talk> = talks.log.iter().rev().take(60).collect();
+                respond(req, 200, &json!({"talks": log, "rules": self.rules.talk}))
+            }
+            (Method::Post, ["api", "talks", id, "rate"]) => {
+                #[derive(Deserialize)]
+                struct Rate {
+                    up: bool,
+                }
+                let r: Rate = match read_body(&mut req) {
+                    Ok(r) => r,
+                    Err(e) => return error(req, 400, &e),
+                };
+                if self.talks.lock().expect("talks").rate(id, r.up) {
+                    respond(req, 200, &json!({"ok": true}))
+                } else {
+                    error(req, 404, "there is no such talk")
+                }
+            }
             (Method::Post, ["api", "sports"]) => {
                 // The owner (or a script) adds an event, or its result, to data/sports.json.
                 let e: crate::market::SportsEvent = match read_body(&mut req) {
@@ -1161,7 +1284,8 @@ impl App {
     /// The world's turn, after life's: events move walkers; once a building hour, opinions
     /// grow, bets are placed and settled, and birthday presents are given; once a building day,
     /// the storyteller rolls, holidays are paid, and each agent may go shopping. Zero tokens.
-    pub fn world_step(&self) {
+    pub fn world_step(&self) -> Option<TalkStart> {
+        let mut talk: Option<TalkStart> = None;
         let now = (self.clock)();
         let hour_abs = now / self.ms_per_hour;
         let day = hour_abs / 24;
@@ -1228,6 +1352,43 @@ impl App {
         for i in turned_away {
             b.walkers[i].plan = None;
         }
+        // At most one new real talk a building hour, picked from mid-hour on, when agents have
+        // reached their places: two idle agents standing in the same room.
+        let into_hour = now % self.ms_per_hour;
+        if clock.talk_hour != Some(hour_abs) && into_hour * 10 >= self.ms_per_hour * 4 {
+            let mut by_place: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+            for (i, w) in b.walkers.iter().enumerate() {
+                if !w.working
+                    && !w.walking
+                    && b.layout
+                        .place(&w.place)
+                        .is_some_and(|p| p.kind != crate::building::PlaceKind::Corridor)
+                {
+                    by_place.entry(w.place.clone()).or_default().push(i);
+                }
+            }
+            'pick: for (place, who) in &by_place {
+                for (x, &i) in who.iter().enumerate() {
+                    for &j in &who[x + 1..] {
+                        let (a, c) = (&b.walkers[i].agent, &b.walkers[j].agent);
+                        if self.may_talk(day, a, c) {
+                            clock.talk_hour = Some(hour_abs);
+                            talk = Some(TalkStart {
+                                a: a.clone(),
+                                b: c.clone(),
+                                place: b
+                                    .layout
+                                    .place(place)
+                                    .map(|p| p.name.clone())
+                                    .unwrap_or_default(),
+                                day,
+                            });
+                            break 'pick;
+                        }
+                    }
+                }
+            }
+        }
         let new_hour = clock.hour != Some(hour_abs);
         clock.hour = Some(hour_abs);
         let mut buys: Vec<(String, String)> = Vec::new();
@@ -1249,6 +1410,25 @@ impl App {
                         let (a, c) = (&b.walkers[i], &b.walkers[j]);
                         let shared = a.likes.iter().any(|k| c.likes.contains(k));
                         world.together(&a.agent, &c.agent, shared, w_rules);
+                        // The first hour together each day is remembered, by both.
+                        if clock
+                            .together
+                            .insert((day, a.agent.clone(), c.agent.clone()))
+                        {
+                            let place = b
+                                .layout
+                                .place(&a.place)
+                                .map(|p| p.name.clone())
+                                .unwrap_or_default();
+                            for (me, other) in [(&a.agent, &c.agent), (&c.agent, &a.agent)] {
+                                world.people.push((
+                                    me.clone(),
+                                    other.clone(),
+                                    "together",
+                                    format!("spent an hour with {other} in the {place}"),
+                                ));
+                            }
+                        }
                     }
                 }
             }
@@ -1276,6 +1456,18 @@ impl App {
                     if life.gift(&w.agent, &host, self.rules.market.birthday_gift) > 0.0 {
                         clock.gifted.insert((day, w.agent.clone()));
                         world.nudge_both(&w.agent, &host, w_rules.gift, w_rules);
+                        world.people.push((
+                            w.agent.clone(),
+                            host.clone(),
+                            "gift",
+                            format!("gave {host} a birthday present"),
+                        ));
+                        world.people.push((
+                            host.clone(),
+                            w.agent.clone(),
+                            "gift",
+                            format!("got a birthday present from {}", w.agent),
+                        ));
                     }
                 }
             }
@@ -1346,6 +1538,7 @@ impl App {
             .into_iter()
             .chain(std::mem::take(&mut life.news))
             .collect();
+        let people = std::mem::take(&mut world.people);
         drop(clock);
         drop(world);
         drop(b);
@@ -1355,6 +1548,166 @@ impl App {
                 a.record.lock().expect("record").note(now, kind, text);
             }
         }
+        for (agent, other, kind, text) in people {
+            if let Some(a) = self.hq.agent(&agent) {
+                a.record
+                    .lock()
+                    .expect("record")
+                    .note_about(now, kind, text, &other);
+            }
+        }
+        talk
+    }
+
+    /// Whether two agents may start a real talk: talks are on, neither is in one or over its
+    /// daily cap, both think with their own model (`free_time_choice`), and both models answer.
+    fn may_talk(&self, day: u64, a: &str, b: &str) -> bool {
+        let rules = &self.rules.talk;
+        if !self.talks.lock().expect("talks").may_talk(day, a, b, rules) {
+            return false;
+        }
+        [a, b].iter().all(|id| {
+            self.hq.agent(id).is_some_and(|h| {
+                let adapter = h.spec.lock().expect("spec").model.adapter;
+                let allowed = match self.rules.free_time_choice.as_str() {
+                    "all" => true,
+                    "local" => matches!(
+                        adapter,
+                        crate::spec::AdapterKind::OpenaiCompatible
+                            | crate::spec::AdapterKind::Scripted
+                    ),
+                    _ => false,
+                };
+                allowed
+                    && !h.is_busy()
+                    && h.queue_len() == 0
+                    && h.answers.lock().expect("answers").state == "answers"
+            })
+        })
+    }
+
+    /// Runs a real talk on its own thread: two lines each, one small call per line, in turn.
+    /// It stops early (and is logged as cut) if either gets work or a line fails; the scripted
+    /// lines carry on as before. At the end both keep an outcome line, what the other last said
+    /// is kept for their cards, and their opinions move by the talk's zero-token score.
+    pub fn start_talk(app: &Arc<App>, t: TalkStart) {
+        app.talks.lock().expect("talks").start(t.day, &t.a, &t.b);
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let name = |id: &str| {
+                app.hq
+                    .agent(id)
+                    .map(|h| h.spec.lock().expect("spec").name.clone())
+                    .unwrap_or_else(|| id.to_owned())
+            };
+            let rules = app.rules.talk.clone();
+            let mut lines: Vec<crate::talk::Line> = Vec::new();
+            let mut cut: Option<String> = None;
+            for k in 0..rules.lines_each * 2 {
+                let (sp, li) = if k % 2 == 0 {
+                    (&t.a, &t.b)
+                } else {
+                    (&t.b, &t.a)
+                };
+                let Some(h) = app.hq.agent(sp) else {
+                    cut = Some(format!("{sp} is gone"));
+                    break;
+                };
+                let label = {
+                    let w = app.world.lock().expect("world");
+                    w.label(sp, li, &app.rules.world)
+                };
+                let last = app
+                    .talks
+                    .lock()
+                    .expect("talks")
+                    .last_said(li, sp)
+                    .map(str::to_owned);
+                let (card, identity) = {
+                    let rec = h.record.lock().expect("record");
+                    (
+                        crate::memory::card(&rec.history, li, &name(li), label, last.as_deref()),
+                        crate::memory::who_i_am(&rec.history),
+                    )
+                };
+                let so_far: Vec<(String, String)> = lines
+                    .iter()
+                    .map(|l| (name(&l.speaker), l.text.clone()))
+                    .collect();
+                let prompt = crate::talk::prompt(&name(li), &t.place, &card, &so_far);
+                let (tx, rx) = std::sync::mpsc::channel();
+                if !app
+                    .hq
+                    .think(sp, crate::hq::Thought::Say { prompt, reply: tx }, identity)
+                {
+                    cut = Some(format!("{} got work", name(sp)));
+                    break;
+                }
+                match rx.recv_timeout(Duration::from_secs(240)) {
+                    Ok(Ok((text, model))) => {
+                        if let Some(i) = app.hq.agents().iter().position(|x| x.id() == *sp) {
+                            let mut b = app.building.lock().expect("building");
+                            for w in b.walkers.iter_mut() {
+                                w.talk_line = None;
+                            }
+                            b.walkers[i].talk_line = Some(text.clone());
+                        }
+                        lines.push(crate::talk::Line {
+                            speaker: sp.clone(),
+                            model,
+                            text,
+                        });
+                    }
+                    Ok(Err(e)) => {
+                        cut = Some(e);
+                        break;
+                    }
+                    Err(_) => {
+                        cut = Some("no answer in time".into());
+                        break;
+                    }
+                }
+            }
+            {
+                let mut b = app.building.lock().expect("building");
+                for w in b.walkers.iter_mut() {
+                    if w.agent == t.a || w.agent == t.b {
+                        w.talk_line = None;
+                    }
+                }
+            }
+            let score = crate::talk::score(&lines);
+            let now = (app.clock)();
+            if lines.len() >= 2 {
+                app.world.lock().expect("world").nudge_both(
+                    &t.a,
+                    &t.b,
+                    f64::from(score) * rules.opinion_per_point,
+                    &app.rules.world,
+                );
+                for (me, other) in [(&t.a, &t.b), (&t.b, &t.a)] {
+                    if let Some(h) = app.hq.agent(me) {
+                        let line = crate::talk::outcome_line(other, &t.place, &lines);
+                        h.record
+                            .lock()
+                            .expect("record")
+                            .note_about(now, "talk", line, other);
+                    }
+                }
+            }
+            let talk = crate::talk::Talk {
+                id: format!("{now}-{}-{}", t.a, t.b),
+                at_ms: now,
+                a: t.a.clone(),
+                b: t.b.clone(),
+                place: t.place.clone(),
+                lines,
+                score,
+                rating: None,
+                cut,
+            };
+            app.talks.lock().expect("talks").finish(talk, rules.keep);
+        });
     }
 
     /// The calendar and what is happening, for the console's top bar.

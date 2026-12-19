@@ -25,9 +25,10 @@ pub fn importance(kind: &str) -> u32 {
     match kind {
         "level_up" | "milestone" | "reflection" => 8,
         "task_failed" => 7,
-        "graded" | "model" => 6,
-        "task_done" => 5,
-        "handoff" | "plan" => 3,
+        "graded" | "model" | "opinion" | "birthday" => 6,
+        "task_done" | "teamwork" | "talk" => 5,
+        "gift" | "holiday" | "missed" => 4,
+        "handoff" | "plan" | "together" => 3,
         "paid" | "free_time" => 2,
         "meal" => 1,
         _ => 2,
@@ -86,6 +87,136 @@ pub fn as_lines(memories: &[&Entry], max_chars: usize) -> String {
         .map(|e| format!("- {}", crate::screen::preview(&e.text, max_chars)))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Memories as numbered prompt lines (`1. ...`), for a reflection that must cite them.
+pub fn as_numbered(memories: &[&Entry], max_chars: usize) -> String {
+    memories
+        .iter()
+        .enumerate()
+        .map(|(i, e)| format!("{}. {}", i + 1, crate::screen::preview(&e.text, max_chars)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Reads a reflection that cites its evidence: lines like `3, 7: insight`. An insight is kept
+/// only when every number it names is on the list (1 to `count`) and it names at least one; the
+/// rest are dropped as made up. Returns (kept insights, dropped count).
+pub fn parse_evidenced(reply: &str, count: usize) -> (Vec<String>, u32) {
+    let mut kept = Vec::new();
+    let mut dropped = 0u32;
+    for line in reply.lines() {
+        let l = line.trim().trim_start_matches(['-', '*', '•', ' ']).trim();
+        if l.is_empty() {
+            continue;
+        }
+        let Some((nums, insight)) = l.split_once(':') else {
+            if l.len() >= 8 {
+                dropped += 1;
+            }
+            continue;
+        };
+        let cited: Vec<&str> = nums
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|t| !t.is_empty())
+            .collect();
+        let insight = insight.trim();
+        let upper = nums.trim().to_ascii_uppercase();
+        if upper == "PLAN" || upper == "PLACES" || insight.len() < 8 {
+            continue;
+        }
+        let ok = !cited.is_empty()
+            && nums
+                .chars()
+                .all(|c| c.is_ascii_digit() || " ,&and".contains(c))
+            && cited
+                .iter()
+                .all(|t| t.parse::<usize>().is_ok_and(|n| (1..=count).contains(&n)));
+        if ok && kept.len() < 2 {
+            kept.push(crate::screen::preview(insight, 160));
+        } else if !ok {
+            dropped += 1;
+        }
+    }
+    (kept, dropped)
+}
+
+/// "Who I am now": the two newest insights and the current goal (today's plan), one short line
+/// added to every small call so the agent stays itself. Empty for a new agent.
+pub fn who_i_am(history: &[Entry]) -> String {
+    let insights: Vec<&str> = history
+        .iter()
+        .rev()
+        .filter(|e| e.kind == "reflection")
+        .take(2)
+        .map(|e| e.text.as_str())
+        .collect();
+    let goal = history
+        .iter()
+        .rev()
+        .find(|e| e.kind == "plan")
+        .map(|e| e.text.as_str());
+    let mut parts = Vec::new();
+    if !insights.is_empty() {
+        parts.push(format!("You have learned: {}", insights.join(" ")));
+    }
+    if let Some(g) = goal {
+        parts.push(format!("Today you mean to: {g}"));
+    }
+    crate::screen::preview(&parts.join(" "), 240)
+}
+
+/// One older memory, to bring back something the scores would not: picked by `seed` among lines
+/// older than `older_than_ms` that are not already in `shown`. Zero tokens.
+pub fn older_memory<'a>(
+    history: &'a [Entry],
+    now_ms: u64,
+    older_than_ms: u64,
+    shown: &[&Entry],
+    seed: u64,
+) -> Option<&'a Entry> {
+    let pool: Vec<&Entry> = history
+        .iter()
+        .filter(|e| now_ms.saturating_sub(e.at_ms) > older_than_ms)
+        .filter(|e| !shown.iter().any(|s| std::ptr::eq(*s, *e)))
+        .filter(|e| e.kind != "meal" && e.kind != "paid")
+        .collect();
+    (!pool.is_empty()).then(|| pool[(seed % pool.len() as u64) as usize])
+}
+
+/// The card one agent keeps about another: how it feels about them, the last three things they
+/// did together, and the last thing the other said to it. Built by the app from the record and
+/// the opinion score; about 40 tokens when it goes into a call.
+pub fn card(
+    history: &[Entry],
+    other: &str,
+    other_name: &str,
+    label: &str,
+    last_said: Option<&str>,
+) -> String {
+    let feel = match label {
+        "friend" => "a friend",
+        "rival" => "a rival",
+        _ => "someone you know a little",
+    };
+    let together: Vec<String> = history
+        .iter()
+        .rev()
+        .filter(|e| e.about.as_deref() == Some(other))
+        .take(3)
+        .map(|e| crate::screen::preview(&e.text, 60))
+        .collect();
+    let mut s = format!("{other_name} is {feel}.");
+    if !together.is_empty() {
+        s.push_str(&format!(" Lately: {}.", together.join("; ")));
+    }
+    if let Some(l) = last_said {
+        s.push_str(&format!(
+            " Last said to you: \"{}\"",
+            crate::screen::preview(l, 60)
+        ));
+    }
+    s
 }
 
 /// Reads a reflection reply: up to two short insights, one per line, list marks removed.

@@ -253,10 +253,35 @@ impl Approver for QueueApprover {
 enum Command {
     Task(TaskPacket),
     Plug(ModelBinding, String),
+    /// A small call outside any task, with the agent's "who I am now" line.
+    Think(Thought, String),
+    /// Check that the model answers.
+    Probe,
+}
+
+/// A small call the app asks an idle agent to make.
+pub enum Thought {
     /// Plan the free time of the day, from these remembered lines, choosing from this menu.
-    PlanDay(String, Vec<String>),
-    /// Reflect on these remembered lines.
-    Reflect(String),
+    Plan { memories: String, menu: Vec<String> },
+    /// Reflect on these numbered lines (`count` of them), citing them.
+    Reflect { numbered: String, count: usize },
+    /// Say one line in a talk; the line (or why not) goes back on `reply`.
+    Say {
+        prompt: String,
+        /// The line and the label of the model that said it.
+        reply: Sender<Result<(String, String), String>>,
+    },
+}
+
+/// Whether the agent's model answers a real question (`Command::Probe`), apart from whether
+/// its server is reachable (`net::check`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Answers {
+    /// `not_asked`, `answers` or `no_answer`.
+    pub state: String,
+    pub at_ms: u64,
+    /// The reply's first words, or the failure's own words.
+    pub detail: String,
 }
 
 /// The places an agent may choose for its free time.
@@ -280,6 +305,10 @@ pub struct AgentHandle {
     manifest: Option<PathBuf>,
     /// The agent's life record, for its character page.
     pub record: Mutex<Record>,
+    /// Whether its model answers a real question.
+    pub answers: Mutex<Answers>,
+    /// A check is waiting in the queue.
+    probing: AtomicUsize,
 }
 
 impl AgentHandle {
@@ -438,6 +467,11 @@ impl Hq {
                 sender: Mutex::new(tx),
                 manifest,
                 record: Mutex::new(record),
+                answers: Mutex::new(Answers {
+                    state: "not_asked".into(),
+                    ..Answers::default()
+                }),
+                probing: AtomicUsize::new(0),
             });
             spawn_office(
                 office,
@@ -611,21 +645,38 @@ impl Hq {
         self.flush_handoffs();
     }
 
-    /// Asks an idle agent to plan its free time from `memories`, or to reflect on them. Skipped
-    /// when it has any work: a task comes first.
-    pub fn think(&self, agent: &str, reflect: bool, memories: String, menu: Vec<String>) -> bool {
+    /// Asks an idle agent for a small call (a plan, a reflection or a line in a talk), with its
+    /// "who I am now" line. Skipped when it has any work: a task comes first.
+    pub fn think(&self, agent: &str, thought: Thought, identity: String) -> bool {
         let Some(handle) = self.agent(agent) else {
             return false;
         };
         if handle.is_busy() || handle.queue_len() > 0 {
             return false;
         }
-        let command = if reflect {
-            Command::Reflect(memories)
-        } else {
-            Command::PlanDay(memories, menu)
+        handle
+            .sender
+            .lock()
+            .expect("sender")
+            .send(Command::Think(thought, identity))
+            .is_ok()
+    }
+
+    /// Asks the agent's model one real question, at most 8 tokens out (in turn with its queue).
+    /// Skipped while a check is already waiting.
+    pub fn probe(&self, agent: &str) -> bool {
+        let Some(handle) = self.agent(agent) else {
+            return false;
         };
-        handle.sender.lock().expect("sender").send(command).is_ok()
+        if handle.probing.swap(1, Ordering::SeqCst) == 1 {
+            return false;
+        }
+        handle
+            .sender
+            .lock()
+            .expect("sender")
+            .send(Command::Probe)
+            .is_ok()
     }
 
     /// Free-time choices made since the last call.
@@ -678,7 +729,10 @@ impl Hq {
             .lock()
             .expect("sender")
             .send(Command::Plug(binding, why.to_owned()))
-            .map_err(|_| format!("the {agent} office has stopped"))
+            .map_err(|_| format!("the {agent} office has stopped"))?;
+        // A new model is asked one real question.
+        self.probe(agent);
+        Ok(())
     }
 
     /// Changes an agent's persona and writes it to the manifest file. Takes effect at once: the
@@ -711,6 +765,46 @@ fn new_id(now: u64) -> String {
     format!("t{now:x}-{}", N.fetch_add(1, Ordering::SeqCst))
 }
 
+fn worker_slot(office: &Office) -> Option<u8> {
+    match office.spec().placement {
+        Placement::Worker { slot } => Some(slot),
+        Placement::Laptop => None,
+    }
+}
+
+/// Adds one small call to the model's counts on the character page.
+fn count_call(rec: &mut Record, label: &str, report: Option<crate::office::CallReport>) {
+    let Some(r) = report else {
+        return;
+    };
+    let c = rec.calls_of(label);
+    c.calls += 1;
+    c.retried += u64::from(r.retried);
+    c.empty += u64::from(r.empty);
+    c.tokens_in += r.tokens_in;
+    c.tokens_out += r.tokens_out;
+    if let Some(e) = r.error {
+        c.failed += 1;
+        c.last_error = e;
+    }
+}
+
+/// A small call failed (after its one retry): the agent keeps its routine for the day, the miss
+/// goes in its record with the failure's own words, and the model counts as not answering until
+/// the next check.
+fn missed(rec: &mut Record, handle: &AgentHandle, now: u64, what: &str, error: &str) {
+    rec.note(
+        now,
+        "missed",
+        format!("could not {what}, so it keeps the usual routine: {error}"),
+    );
+    *handle.answers.lock().expect("answers") = Answers {
+        state: "no_answer".into(),
+        at_ms: now,
+        detail: error.to_owned(),
+    };
+}
+
 #[allow(clippy::too_many_arguments)]
 fn spawn_office(
     mut office: Office,
@@ -740,69 +834,135 @@ fn spawn_office(
                     rec.model_plugged((shared.clock)(), &label);
                     let _ = records.save(&id, &rec);
                 }
-                thinking @ (Command::PlanDay(..) | Command::Reflect(_)) => {
-                    let slot = match office.spec().placement {
-                        Placement::Worker { slot } => Some(slot),
-                        Placement::Laptop => None,
-                    };
+                Command::Probe => {
+                    handle.probing.store(0, Ordering::SeqCst);
+                    let slot = worker_slot(&office);
                     if let Some(slot) = slot {
                         power.acquire(slot);
                     }
-                    let id = office.spec().id.clone();
-                    let thought = match &thinking {
-                        Command::PlanDay(m, menu) => {
-                            let menu: Vec<&str> = menu.iter().map(String::as_str).collect();
-                            office.plan_day(&menu, m).map(Ok)
-                        }
-                        Command::Reflect(m) => office.reflect(m).map(Err),
-                        _ => unreachable!(),
-                    };
+                    let result = office.probe();
                     if let Some(slot) = slot {
                         power.release(slot);
                     }
                     let now = (shared.clock)();
+                    let label = office.model_label();
                     let mut rec = handle.record.lock().expect("record");
+                    count_call(&mut rec, &label, office.take_call_report());
+                    *handle.answers.lock().expect("answers") = match &result {
+                        Ok(text) => Answers {
+                            state: "answers".into(),
+                            at_ms: now,
+                            detail: text.clone(),
+                        },
+                        Err(e) => Answers {
+                            state: "no_answer".into(),
+                            at_ms: now,
+                            detail: e.clone(),
+                        },
+                    };
+                    let _ = records.save(&office.spec().id, &rec);
+                }
+                Command::Think(thought, identity) => {
+                    office.set_identity(identity);
+                    let slot = worker_slot(&office);
+                    if let Some(slot) = slot {
+                        power.acquire(slot);
+                    }
+                    let id = office.spec().id.clone();
+                    let label = office.model_label();
+                    let now = (shared.clock)();
                     match thought {
-                        Ok(Ok((plan, places))) => {
-                            if let Some(plan) = plan {
-                                rec.note(now, "plan", plan);
+                        Thought::Plan { memories, menu } => {
+                            let menu: Vec<&str> = menu.iter().map(String::as_str).collect();
+                            let result = office.plan_day(&menu, &memories);
+                            if let Some(slot) = slot {
+                                power.release(slot);
                             }
-                            if places.is_empty() {
-                                rec.note(now, "free_time", "kept the usual routine".into());
-                            } else {
-                                rec.note(
-                                    now,
-                                    "free_time",
-                                    format!("chose its free time: {}", places.join(", ")),
-                                );
-                                choices.lock().expect("choices").push((id.clone(), places));
+                            let mut rec = handle.record.lock().expect("record");
+                            count_call(&mut rec, &label, office.take_call_report());
+                            match result {
+                                Ok(day) => {
+                                    let c = rec.calls_of(&label);
+                                    c.plans += 1;
+                                    c.plans_usable += u64::from(day.plan.is_some());
+                                    c.places_off_menu += u64::from(day.off_menu);
+                                    if let Some(plan) = day.plan {
+                                        rec.note(now, "plan", plan);
+                                    }
+                                    if day.places.is_empty() {
+                                        rec.note(now, "free_time", "kept the usual routine".into());
+                                    } else {
+                                        rec.note(
+                                            now,
+                                            "free_time",
+                                            format!(
+                                                "chose its free time: {}",
+                                                day.places.join(", ")
+                                            ),
+                                        );
+                                        choices
+                                            .lock()
+                                            .expect("choices")
+                                            .push((id.clone(), day.places));
+                                    }
+                                }
+                                Err(e) => missed(&mut rec, &handle, now, "plan its day", &e),
                             }
+                            let _ = records.save(&id, &rec);
                         }
-                        Ok(Err(insights)) => {
-                            if insights.is_empty() {
-                                // Nothing usable: reset the pile anyway, so it does not ask again
-                                // at once.
-                                rec.importance_since_reflection = 0;
+                        Thought::Reflect { numbered, count } => {
+                            let result = office.reflect(&numbered, count);
+                            if let Some(slot) = slot {
+                                power.release(slot);
                             }
-                            for i in insights {
-                                // An insight it already holds is not a new one.
-                                let known = rec.history.iter().any(|e| {
-                                    e.kind == "reflection" && e.text.eq_ignore_ascii_case(&i)
-                                });
-                                if known {
+                            let mut rec = handle.record.lock().expect("record");
+                            count_call(&mut rec, &label, office.take_call_report());
+                            match result {
+                                Ok((insights, dropped)) => {
+                                    let c = rec.calls_of(&label);
+                                    c.reflections += 1;
+                                    c.insights_dropped += u64::from(dropped);
+                                    if insights.is_empty() {
+                                        // Nothing usable: reset the pile anyway, so it does not
+                                        // ask again at once.
+                                        rec.importance_since_reflection = 0;
+                                    }
+                                    for i in insights {
+                                        // An insight it already holds is not a new one.
+                                        let known = rec.history.iter().any(|e| {
+                                            e.kind == "reflection"
+                                                && e.text.eq_ignore_ascii_case(&i)
+                                        });
+                                        if known {
+                                            rec.importance_since_reflection = 0;
+                                        } else {
+                                            rec.calls_of(&label).insights_kept += 1;
+                                            rec.note(now, "reflection", i);
+                                        }
+                                    }
+                                }
+                                Err(e) => {
                                     rec.importance_since_reflection = 0;
-                                } else {
-                                    rec.note(now, "reflection", i);
+                                    missed(&mut rec, &handle, now, "reflect", &e);
                                 }
                             }
+                            let _ = records.save(&id, &rec);
                         }
-                        Err(e) => rec.note(
-                            now,
-                            "free_time",
-                            format!("could not think it over ({e}); kept the usual routine"),
-                        ),
+                        Thought::Say { prompt, reply } => {
+                            let result = office.say(&prompt);
+                            if let Some(slot) = slot {
+                                power.release(slot);
+                            }
+                            let mut rec = handle.record.lock().expect("record");
+                            count_call(&mut rec, &label, office.take_call_report());
+                            rec.calls_of(&label).talks += 1;
+                            if let Err(e) = &result {
+                                missed(&mut rec, &handle, now, "say its line in a talk", e);
+                            }
+                            drop(rec);
+                            let _ = reply.send(result.map(|l| (l, label)));
+                        }
                     }
-                    let _ = records.save(&id, &rec);
                 }
                 Command::Task(packet) => {
                     handle.busy.fetch_add(1, Ordering::SeqCst);

@@ -84,6 +84,8 @@ pub struct LifeRules {
     pub market: crate::market::MarketRules,
     /// The calendar, the storyteller's events, opinions and rituals (`world`).
     pub world: crate::world::WorldRules,
+    /// Short real talks between agents (`talk`).
+    pub talk: crate::talk::TalkRules,
 }
 
 impl Default for LifeRules {
@@ -136,6 +138,7 @@ impl Default for LifeRules {
             memory_half_life_hours: 12.0,
             market: crate::market::MarketRules::default(),
             world: crate::world::WorldRules::default(),
+            talk: crate::talk::TalkRules::default(),
         }
     }
 }

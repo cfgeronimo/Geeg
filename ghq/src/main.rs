@@ -5,6 +5,8 @@
 //! ghq check                load catalog/, list any problem, and check each model server once
 //! ghq actions              print every agent action as Markdown (ACTIONS.md)
 //! ghq economy              simulate 120 building days of the economy at several workloads
+//! ghq toolshape [--apply]  10 prompts, both tool-call ways, on each phone; --apply keeps the
+//!                          better way in each agent's settings file
 //! ghq [run] [options]      start the building and its console
 //!
 //! options:
@@ -116,6 +118,7 @@ fn main() {
             }
             i32::from(!problems.is_empty())
         }
+        "toolshape" => toolshape(&catalog_dir, args.iter().any(|a| a == "--apply")),
         "run" => run(&args, &catalog_dir, &data_dir),
         other => {
             eprintln!("unknown command {other}; try init, check, actions, economy or run");
@@ -123,6 +126,87 @@ fn main() {
         }
     };
     std::process::exit(code);
+}
+
+/// Tries both ways of asking for tools on each local model, one phone at a time, and with
+/// `apply` keeps the better way in that agent's settings file (only `model.tool_calls` changes).
+fn toolshape(catalog_dir: &Path, apply: bool) -> i32 {
+    use ghq::spec::ToolCallStyle;
+    let (agents, problems) = catalog::load_dir(catalog_dir);
+    for p in &problems {
+        println!("problem: {p}");
+    }
+    let mut code = 0;
+    for a in &agents {
+        if a.model.adapter != AdapterKind::OpenaiCompatible {
+            println!("{:<12} skipped (not a local model server)", a.id);
+            continue;
+        }
+        let mut scores = Vec::new();
+        let mut errors = Vec::new();
+        for style in [ToolCallStyle::Native, ToolCallStyle::Text] {
+            let mut binding = a.model.clone();
+            binding.tool_calls = style;
+            let mut model = ghq::hq::ModelFactory::build(&HttpModels, &a.id, &binding);
+            let (n, err) = ghq::toolshape::trial(model.as_mut(), style);
+            scores.push(n);
+            if let Some(e) = err {
+                errors.push(format!("{style:?}: {e}"));
+            }
+        }
+        let best = ghq::toolshape::pick(scores[0], scores[1], a.model.tool_calls);
+        println!(
+            "{:<12} native {}/10, text {}/10 -> {:?}{}",
+            a.id,
+            scores[0],
+            scores[1],
+            best,
+            if errors.is_empty() {
+                String::new()
+            } else {
+                format!("  (errors: {})", errors.join("; "))
+            }
+        );
+        if apply && best != a.model.tool_calls {
+            match set_tool_calls(catalog_dir, &a.id, best) {
+                Ok(path) => println!("{:<12} kept {:?} in {}", a.id, best, path.display()),
+                Err(e) => {
+                    println!("{:<12} could not save: {e}", a.id);
+                    code = 1;
+                }
+            }
+        }
+    }
+    code
+}
+
+/// Changes only `model.tool_calls` in the agent's own settings file.
+fn set_tool_calls(
+    catalog_dir: &Path,
+    id: &str,
+    style: ghq::spec::ToolCallStyle,
+) -> Result<PathBuf, String> {
+    let entries = std::fs::read_dir(catalog_dir).map_err(|e| e.to_string())?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|x| x.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        if v.get("id").and_then(|x| x.as_str()) != Some(id) {
+            continue;
+        }
+        v["model"]["tool_calls"] = serde_json::to_value(style).map_err(|e| e.to_string())?;
+        let out = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())? + "\n";
+        std::fs::write(&path, out).map_err(|e| e.to_string())?;
+        return Ok(path);
+    }
+    Err(format!("no settings file for {id}"))
 }
 
 fn run(args: &[String], catalog_dir: &Path, data_dir: &Path) -> i32 {

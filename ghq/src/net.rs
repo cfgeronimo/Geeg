@@ -77,10 +77,15 @@ pub fn demo_script(agent: &str, binding: &ModelBinding) -> Scripted {
         .slow(1800)
         .chatting(&[
             "PLAN: a workout, then some reading before bed.\nPLACES: gym, library, room",
-            "Short, clean tasks suit me best.\nI should read more between jobs.",
+            "[memory numbers]1, 2: Short, clean tasks suit me best.\n2, 3: I should read more between jobs.",
             "PLAN: eat early and sit in the courtyard.\nPLACES: cafeteria, courtyard, break room",
-            "I work well when the inbox is clear.",
+            "[memory numbers]1: I work well when the inbox is clear.",
             "PLAN: go out to the park after work.\nPLACES: amusement park, arcade, cafeteria",
+            "[single word OK]OK",
+            "[Say one short line]Good to see you. Busy day?",
+            "[Say one short line]Busy, but good. Thanks for the help earlier.",
+            "[Say one short line]Any time. Glad we work well together.",
+            "[Say one short line]Same here. Let's grab lunch later.",
         ]);
     for n in 0..200 {
         s = s

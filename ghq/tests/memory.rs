@@ -5,6 +5,8 @@ use ghq::profile::{Entry, Record};
 
 fn entry(at_ms: u64, kind: &str, text: &str) -> Entry {
     Entry {
+        about: None,
+        times: 1,
         at_ms,
         kind: kind.into(),
         text: text.into(),

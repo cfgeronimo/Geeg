@@ -149,7 +149,24 @@ fn a_repeated_send_queues_nothing_new() {
 
 #[test]
 fn work_spreads_to_the_least_busy_agent() {
-    let hq = start(Arc::default(), "spread");
+    // The first agent stays busy for a moment, so the second task cannot find it free again.
+    let scripts = Arc::new(Scripts::default());
+    for id in [
+        "forge",
+        "study",
+        "lab",
+        "archive",
+        "garden",
+        "dock",
+        "observatory",
+        "studio",
+    ] {
+        scripts.queue(
+            id,
+            Scripted::new(4096, ToolCallStyle::Text).slow(400).say("ok"),
+        );
+    }
+    let hq = start(scripts, "spread");
     let mut agents = Vec::new();
     for _ in 0..2 {
         let mut p = packet("Write code.", Sensitivity::Work);
@@ -329,4 +346,93 @@ fn a_personal_task_cannot_be_handed_to_a_phone() {
     assert!(hq.task("mine-h1").is_none());
     let summary = hq.task("mine").unwrap().outcome.unwrap().summary;
     assert!(summary.contains("could not be sent"), "{summary}");
+}
+
+fn wait_for(mut ok: impl FnMut() -> bool) {
+    let until = Instant::now() + Duration::from_secs(15);
+    while !ok() {
+        assert!(Instant::now() < until, "timed out");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_model_is_asked_one_real_question_and_a_failure_is_retried_once_then_kept() {
+    let scripts = Arc::new(Scripts::default());
+    scripts.queue(
+        "forge",
+        Scripted::new(4096, ToolCallStyle::Text)
+            .labelled("down")
+            .fail(ModelError::Unreachable("connection refused".into()))
+            .fail(ModelError::Unreachable("connection refused".into())),
+    );
+    let hq = start(scripts, "probe");
+    // The stand-in that answers "ok".
+    assert!(hq.probe("study"));
+    let study = hq.agent("study").unwrap();
+    wait_for(|| study.answers.lock().unwrap().state == "answers");
+    assert_eq!(study.answers.lock().unwrap().detail, "ok");
+    // The one that is down: tried twice, then shown as not answering, with its own words.
+    assert!(hq.probe("forge"));
+    let forge = hq.agent("forge").unwrap();
+    wait_for(|| forge.answers.lock().unwrap().state == "no_answer");
+    assert!(
+        forge
+            .answers
+            .lock()
+            .unwrap()
+            .detail
+            .contains("connection refused")
+    );
+    let rec = forge.record.lock().unwrap();
+    let c = &rec.calls["down"];
+    assert_eq!((c.calls, c.failed, c.retried), (1, 1, 1));
+    assert!(c.last_error.contains("connection refused"));
+}
+
+#[test]
+fn a_failed_plan_keeps_the_routine_and_records_the_real_error() {
+    let scripts = Arc::new(Scripts::default());
+    scripts.queue(
+        "lab",
+        Scripted::new(4096, ToolCallStyle::Text)
+            .labelled("refuses")
+            .fail(ModelError::Refused("401 Invalid API Key".into())),
+    );
+    let hq = start(scripts, "missed");
+    let thought = Thought::Plan {
+        memories: String::new(),
+        menu: vec!["gym".into()],
+    };
+    assert!(hq.think("lab", thought, "You have learned: x.".into()));
+    let lab = hq.agent("lab").unwrap();
+    wait_for(|| lab.record.lock().unwrap().latest("missed").is_some());
+    let rec = lab.record.lock().unwrap();
+    let missed = rec.latest("missed").unwrap();
+    assert!(
+        missed.text.contains("keeps the usual routine") && missed.text.contains("Invalid API Key")
+    );
+    // A refused key is not a passing outage: no retry.
+    assert_eq!(rec.calls["refuses"].retried, 0);
+    assert!(hq.take_choices().is_empty());
+}
+
+#[test]
+fn an_agent_says_one_line_in_a_talk_and_the_model_is_named() {
+    let scripts = Arc::new(Scripts::default());
+    scripts.queue(
+        "study",
+        Scripted::new(4096, ToolCallStyle::Text)
+            .labelled("talker")
+            .chatting(&["[Say one short line]SAY: \"Hello there, Forge.\""]),
+    );
+    let hq = start(scripts, "say");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let prompt = ghq::talk::prompt("Forge", "Library", "Forge is a friend.", &[]);
+    assert!(hq.think("study", Thought::Say { prompt, reply: tx }, String::new()));
+    let (line, model) = rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+    assert_eq!(line, "Hello there, Forge.");
+    assert_eq!(model, "talker");
+    let study = hq.agent("study").unwrap();
+    assert_eq!(study.record.lock().unwrap().calls["talker"].talks, 1);
 }

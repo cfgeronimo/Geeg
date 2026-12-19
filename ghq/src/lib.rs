@@ -23,6 +23,8 @@ pub mod sandbox;
 pub mod screen;
 pub mod server;
 pub mod spec;
+pub mod talk;
 pub mod tools;
+pub mod toolshape;
 pub mod workspace;
 pub mod world;

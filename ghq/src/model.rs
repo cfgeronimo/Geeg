@@ -763,17 +763,36 @@ impl ModelPort for Scripted {
         if request.tools.is_empty() && !self.chat.is_empty() {
             // A prompt that asks for places gets the next reply that names places; any other
             // gets the next that does not, so plans and reflections each get a fitting answer.
-            let wants_places = request
+            // A reply may start with `[words]`: it is only for prompts that contain those words.
+            let prompt = request
                 .messages
                 .last()
-                .is_some_and(|m| m.content.contains("PLACES:"));
+                .map(|m| m.content.clone())
+                .unwrap_or_default();
+            let wants_places = prompt.contains("PLACES:");
+            let marker = |r: &str| -> Option<String> {
+                r.strip_prefix('[')
+                    .and_then(|x| x.split_once(']'))
+                    .map(|(m, _)| m.to_owned())
+            };
             let n = self.chat.len();
-            let pick = (0..n)
-                .map(|k| (self.chat_next + k) % n)
-                .find(|&i| self.chat[i].contains("PLACES:") == wants_places)
+            let order: Vec<usize> = (0..n).map(|k| (self.chat_next + k) % n).collect();
+            let pick = order
+                .iter()
+                .copied()
+                .find(|&i| marker(&self.chat[i]).is_some_and(|m| prompt.contains(&m)))
+                .or_else(|| {
+                    order.iter().copied().find(|&i| {
+                        marker(&self.chat[i]).is_none()
+                            && self.chat[i].contains("PLACES:") == wants_places
+                    })
+                })
                 .unwrap_or(self.chat_next % n);
             self.chat_next = pick + 1;
-            let text = self.chat[pick].clone();
+            let text = match marker(&self.chat[pick]) {
+                Some(m) => self.chat[pick][m.len() + 2..].trim().to_owned(),
+                None => self.chat[pick].clone(),
+            };
             return Ok(ModelReply {
                 usage: Usage {
                     input_tokens: estimate_tokens(

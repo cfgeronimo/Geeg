@@ -232,9 +232,9 @@ fn opinions_grow_into_friendships_and_rivalries() {
     assert_eq!(w.label("forge", "study", &rules), "friend");
     assert_eq!(w.label("study", "forge", &rules), "friend");
     assert!(
-        w.news
+        w.people
             .iter()
-            .any(|n| n.0 == "forge" && n.2.contains("friend"))
+            .any(|n| n.0 == "forge" && n.1 == "study" && n.3.contains("friend"))
     );
     w.nudge_both("forge", "lab", rules.rival_at, &rules);
     assert_eq!(w.label("lab", "forge", &rules), "rival");

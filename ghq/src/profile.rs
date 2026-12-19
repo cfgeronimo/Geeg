@@ -39,6 +39,44 @@ pub struct Entry {
     pub at_ms: u64,
     pub kind: String,
     pub text: String,
+    /// The other agent this memory is about, if any (for the card about that agent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    /// How many times the same line happened, when repeats were folded into one.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub times: u32,
+}
+
+fn one() -> u32 {
+    1
+}
+
+fn is_one(n: &u32) -> bool {
+    *n == 1
+}
+
+/// How one model did on the small calls (plans, reflections, talks, checks), for the character
+/// page. Counted by the app: zero tokens.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CallStats {
+    pub calls: u64,
+    pub failed: u64,
+    pub retried: u64,
+    pub empty: u64,
+    /// Day plans: asked, with a usable plan line, and place names that were not on the menu.
+    pub plans: u64,
+    pub plans_usable: u64,
+    pub places_off_menu: u64,
+    /// Reflections: asked, insights kept, insights dropped for citing no real memory.
+    pub reflections: u64,
+    pub insights_kept: u64,
+    pub insights_dropped: u64,
+    pub talks: u64,
+    pub tokens_in: u64,
+    pub tokens_out: u64,
+    /// The last failure's own words.
+    #[serde(default)]
+    pub last_error: String,
 }
 
 /// What the agent has done over its life.
@@ -66,6 +104,9 @@ pub struct Record {
     /// When the agent last reflected, and how many times on that building day.
     #[serde(default)]
     pub reflections: (u64, u32),
+    /// Small model calls, by model label.
+    #[serde(default)]
+    pub calls: BTreeMap<String, CallStats>,
 }
 
 const KEEP: usize = 300;
@@ -101,10 +142,24 @@ impl Record {
 
     /// Adds a line to the story, for things noticed outside a task (meals, pay, gym).
     pub fn note(&mut self, at_ms: u64, kind: &str, text: String) {
-        self.push(at_ms, kind, text);
+        self.push_about(at_ms, kind, text, None);
+    }
+
+    /// A memory about another agent.
+    pub fn note_about(&mut self, at_ms: u64, kind: &str, text: String, other: &str) {
+        self.push_about(at_ms, kind, text, Some(other.to_owned()));
+    }
+
+    /// The stats for a model's small calls.
+    pub fn calls_of(&mut self, model: &str) -> &mut CallStats {
+        self.calls.entry(model.to_owned()).or_default()
     }
 
     fn push(&mut self, at_ms: u64, kind: &str, text: String) {
+        self.push_about(at_ms, kind, text, None);
+    }
+
+    fn push_about(&mut self, at_ms: u64, kind: &str, text: String, about: Option<String>) {
         if kind == "reflection" {
             self.importance_since_reflection = 0;
         } else {
@@ -114,10 +169,11 @@ impl Record {
             at_ms,
             kind: kind.into(),
             text,
+            about,
+            times: 1,
         });
         if self.history.len() > KEEP {
-            let cut = self.history.len() - KEEP;
-            self.history.drain(..cut);
+            trim(&mut self.history, KEEP);
         }
     }
 
@@ -174,6 +230,47 @@ impl Record {
             self.push(at_ms, "model", format!("now works with {label}"));
         }
     }
+}
+
+/// Brings a full record back to `keep` lines (`GHQ.md`, section 15). First, repeats of the
+/// same line (same kind, text and person) are folded into the newest one, with a count. Then,
+/// while still too long, the line that matters least goes: lowest importance plus recency
+/// (halving every 24 hours before the newest line). A reflection is never dropped.
+pub fn trim(history: &mut Vec<Entry>, keep: usize) {
+    let mut seen: BTreeMap<(String, String, Option<String>), usize> = BTreeMap::new();
+    let mut folded: Vec<Entry> = Vec::with_capacity(history.len());
+    for e in history.drain(..) {
+        let key = (e.kind.clone(), e.text.clone(), e.about.clone());
+        if let Some(&i) = seen.get(&key) {
+            let old = &mut folded[i];
+            old.times += e.times;
+            old.at_ms = old.at_ms.max(e.at_ms);
+        } else {
+            seen.insert(key, folded.len());
+            folded.push(e);
+        }
+    }
+    folded.sort_by_key(|e| e.at_ms);
+    let newest = folded.iter().map(|e| e.at_ms).max().unwrap_or(0);
+    let score = |e: &Entry| {
+        let age = newest.saturating_sub(e.at_ms) as f64;
+        f64::from(crate::memory::importance(&e.kind)) / 10.0 + 0.5f64.powf(age / 86_400_000.0)
+    };
+    while folded.len() > keep {
+        let lowest = folded
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.kind != "reflection")
+            .min_by(|a, b| score(a.1).total_cmp(&score(b.1)).then(a.0.cmp(&b.0)))
+            .map(|(i, _)| i);
+        match lowest {
+            Some(i) => {
+                folded.remove(i);
+            }
+            None => break,
+        }
+    }
+    *history = folded;
 }
 
 fn short(text: &str) -> String {

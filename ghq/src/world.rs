@@ -280,6 +280,9 @@ pub struct World {
     /// Lines for the agents' records: (agent, kind, text), taken by the caller.
     #[serde(skip)]
     pub news: Vec<(String, &'static str, String)>,
+    /// Memories about another agent: (agent, other, kind, text), taken by the caller.
+    #[serde(skip)]
+    pub people: Vec<(String, String, &'static str, String)>,
 }
 
 impl World {
@@ -401,7 +404,8 @@ impl World {
                 } else {
                     format!("{y} is now a rival")
                 };
-                self.news.push((x.to_owned(), "opinion", text));
+                self.people
+                    .push((x.to_owned(), y.to_owned(), "opinion", text));
             }
         }
     }

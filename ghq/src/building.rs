@@ -615,6 +615,8 @@ pub struct Walker {
     pub doing: String,
     /// A short line said aloud, if any.
     pub bubble: Option<String>,
+    /// A line from a real talk (`talk`), shown in place of the scripted lines while it lasts.
+    pub talk_line: Option<String>,
     pub walking: bool,
     pub working: bool,
     /// Place kind → seconds spent there while idle. Feeds the character page.
@@ -676,6 +678,7 @@ impl Building {
                     place: format!("room-{id}"),
                     doing: "rests".into(),
                     bubble: None,
+                    talk_line: None,
                     walking: false,
                     working: false,
                     idle_seconds: BTreeMap::new(),
@@ -966,7 +969,7 @@ impl Building {
         }
         self.chat_at = now_ms + 6000;
         for w in &mut self.walkers {
-            w.bubble = None;
+            w.bubble = w.talk_line.clone();
         }
         let mut by_place: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for (i, w) in self.walkers.iter().enumerate() {
@@ -975,7 +978,8 @@ impl Building {
             }
         }
         for (place, who) in by_place {
-            if who.len() < 2 {
+            // A real talk here wins over the scripted lines.
+            if who.len() < 2 || who.iter().any(|&i| self.walkers[i].talk_line.is_some()) {
                 continue;
             }
             let Some(kind) = self.layout.place(&place).map(|p| p.kind) else {

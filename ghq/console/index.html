@@ -72,6 +72,12 @@
   #world { font-size: 12px; color: var(--mute); }
   #world b { color: var(--text); font-weight: 600; }
   #world .ev { margin-left: 8px; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; }
+  .ans { font-size: 10px; border-radius: 8px; padding: 0 6px; border: 1px solid var(--line); color: var(--mute); }
+  .ans.answers { color: var(--ok); border-color: var(--ok); }
+  .ans.no_answer { color: var(--bad); border-color: var(--bad); }
+  #talkbox { position: absolute; left: 12px; bottom: 12px; width: 440px; display: none; max-height: 75%; overflow-y: auto; }
+  .talk .l { font-size: 12px; margin: 2px 0; }
+  .talk .l b { font-weight: 600; }
   #econbox { position: absolute; left: 12px; bottom: 12px; width: 420px; display: none; max-height: 75%; overflow-y: auto; }
   table.t { width: 100%; border-collapse: collapse; font-size: 12px; }
   table.t td { padding: 2px 4px; border-bottom: 1px dashed #232832; }
@@ -90,6 +96,7 @@
       <button id="btnEdit" title="Move, add or take out furniture">Customize</button>
       <button id="btnBuild" title="Build a new place with the building fund">Build</button>
       <button id="btnEcon" title="Coins in and out, the shop, and play-coin sports bets">Economy</button>
+      <button id="btnTalks" title="Real talks between agents, to rate">Talks</button>
       <button id="btnSend" class="primary">New task</button>
     </div>
   </header>
@@ -126,6 +133,11 @@
       <input id="spTitle" placeholder="title, e.g. Home v Away" style="width:100%;margin-top:6px">
       <input id="spOpts" placeholder="options, comma separated, e.g. Home, Away" style="width:100%;margin-top:6px">
       <div class="row" style="margin-top:6px"><label class="hint">Result</label><select id="spResult"><option value="">not played yet</option><option value="0">first option won</option><option value="1">second option won</option><option value="2">third option won</option></select><button id="spSave">Save event</button></div>
+    </div>
+    <div id="talkbox" class="card">
+      <div class="row" style="justify-content:space-between"><b>Talks</b><button id="closeTalks">Close</button></div>
+      <div class="hint">Short real talks: two lines each, from each agent's own model. Rate them so the owner's view is kept with each talk.</div>
+      <div id="talkList"></div>
     </div>
     <div id="toast" role="status"></div>
     <aside id="drawer" aria-label="Details"></aside>
@@ -440,10 +452,23 @@ function renderRoster() {
   $("roster").innerHTML = state.agents.map((a) => `
     <div class="who ${selected?.type === "agent" && selected.id === a.id ? "sel" : ""}" data-agent="${esc(a.id)}" tabindex="0" role="button" aria-label="${esc(a.name)}">
       <div class="badge" style="background:${esc(a.style.accent)};color:${esc(a.style.background)}">${esc(a.style.glyph)}</div>
-      <div><div class="n">${esc(a.name)} <span class="dot" title="model server: ${esc(a.health)}" style="background:${healthDot(a.health)}"></span> <span class="hint">${esc(a.placement)}</span></div>
+      <div><div class="n">${esc(a.name)} <span class="dot" title="model server: ${esc(a.health)}" style="background:${healthDot(a.health)}"></span> <span class="ans ${esc(a.answers?.state)}" title="${esc(answersTitle(a.answers))}">${esc(answersMark(a.answers))}</span> <span class="hint">${esc(a.placement)}</span></div>
       <div class="d">${esc(a.walker?.doing || "")}</div></div>
       <span class="mood" title="${esc(a.mood_why)}">${esc(a.mood)}</span>
     </div>`).join("");
+}
+function answersMark(x) { return { answers: "answers", no_answer: "no answer", not_asked: "not asked yet" }[x?.state] || ""; }
+function answersTitle(x) { return x?.detail ? `model: ${x.detail}` : "whether the model answers a real question"; }
+function callsTable(calls) {
+  const rows = Object.entries(calls || {});
+  if (!rows.length) return '<span class="hint">No small calls yet.</span>';
+  return `<table class="t">${rows.map(([m, c]) => `<tr><td colspan="2"><b>${esc(m)}</b></td></tr>
+    <tr><td>calls (failed, retried, empty)</td><td>${c.calls} (${c.failed}, ${c.retried}, ${c.empty})</td></tr>
+    <tr><td>plans usable / asked · places off the menu</td><td>${c.plans_usable}/${c.plans} · ${c.places_off_menu}</td></tr>
+    <tr><td>insights kept / dropped · reflections</td><td>${c.insights_kept}/${c.insights_dropped} · ${c.reflections}</td></tr>
+    <tr><td>talk lines</td><td>${c.talks}</td></tr>
+    <tr><td>tokens in / out</td><td>${c.tokens_in} / ${c.tokens_out}</td></tr>
+    ${c.last_error ? `<tr><td colspan="2" class="hint">last failure: ${esc(c.last_error)}</td></tr>` : ""}`).join("")}</table>`;
 }
 function renderCounts() {
   const busy = state.agents.filter((a) => a.busy).length, q = state.agents.reduce((n, a) => n + a.queue, 0);
@@ -520,6 +545,13 @@ async function refreshDrawer() {
         <div>Believes</div><div>${esc(s.persona.belief || "nothing in particular")}</div>
         <div>Ritual</div><div>${s.persona.ritual ? `${esc(s.persona.ritual.name)}: ${esc(s.persona.ritual.action)} <span class="hint">(${esc(String(s.persona.ritual.place).replace(/_/g, " "))}, ${s.persona.ritual.hour}:00)</span>` : '<span class="hint">none</span>'}</div>
       </div>
+      <h3>Who they are now</h3>
+      <div style="font-size:13px">${j.who_i_am ? esc(j.who_i_am) : '<span class="hint">Nothing learned yet.</span>'}</div>
+      <h3>Model</h3>
+      <div class="kv"><div>Answers</div><div>${esc(answersMark(j.answers))} <span class="hint">${esc(j.answers?.detail || "")}</span></div></div>
+      ${callsTable(j.calls)}
+      <h3>Cards about the others</h3>
+      <div>${(j.cards || []).map((c) => `<div class="card" style="padding:6px 8px;font-size:12px"><b>${esc(c.name)}</b> <span class="hint">${esc(c.label)} ${c.score > 0 ? "+" : ""}${c.score}</span><div>${esc(c.card)}</div></div>`).join("")}</div>
       <h3>Friends and rivals</h3>
       <div class="kv">${(j.opinions || []).filter((o) => o.label !== "neutral").map((o) => `<div>${esc(o.label === "friend" ? "Friend" : "Rival")}</div><div>${esc(agentById(o.agent)?.name || o.agent)} <span class="hint">${o.score > 0 ? "+" : ""}${o.score}</span></div>`).join("") || '<div>Nobody yet</div><div class="hint">Opinions grow from time spent together, shared work and presents.</div>'}</div>
       <h3>Owns</h3>
@@ -692,6 +724,20 @@ async function showEcon() {
     <h3 style="font-size:12px;color:var(--mute);margin:14px 0 6px">Decor shop</h3><div class="hint">${shop}</div>
     <h3 style="font-size:12px;color:var(--mute);margin:14px 0 6px">Sports events</h3><table class="t">${sports || '<tr><td class="hint">None yet. Add one below.</td><td></td></tr>'}</table>`;
 }
+async function showTalks() {
+  const j = await api("/api/talks");
+  const nm = (id) => agentById(id)?.name || id;
+  $("talkList").innerHTML = j.talks.map((t) => `<div class="card talk" style="padding:8px">
+    <div class="row" style="justify-content:space-between"><span><b>${esc(nm(t.a))}</b> and <b>${esc(nm(t.b))}</b> <span class="hint">in the ${esc(t.place)} · score ${t.score}${t.cut ? " · cut: " + esc(t.cut) : ""}</span></span>
+    <span><button data-rate="${esc(t.id)}" data-up="1" title="Good talk" ${t.rating === true ? 'class="on"' : ""}>👍</button> <button data-rate="${esc(t.id)}" data-up="0" title="Poor talk" ${t.rating === false ? 'class="on"' : ""}>👎</button></span></div>
+    ${t.lines.map((l) => `<div class="l"><b>${esc(nm(l.speaker))}:</b> ${esc(l.text)} <span class="hint">${esc(l.model)}</span></div>`).join("")}</div>`).join("") || '<span class="hint">No talks yet. Two idle agents on their own models start one when they meet, at most three a day each.</span>';
+}
+$("btnTalks").onclick = () => { $("sendbox").style.display = "none"; $("buildbox").style.display = "none"; $("econbox").style.display = "none"; $("talkbox").style.display = "block"; showTalks().catch((e) => toast(e.message)); };
+$("closeTalks").onclick = () => { $("talkbox").style.display = "none"; };
+document.addEventListener("click", async (e) => {
+  const el = e.target.closest("[data-rate]"); if (!el) return;
+  await api(`/api/talks/${encodeURIComponent(el.dataset.rate)}/rate`, { up: el.dataset.up === "1" }).then(showTalks).catch((x) => toast(x.message));
+});
 $("btnEcon").onclick = () => { $("sendbox").style.display = "none"; $("buildbox").style.display = "none"; $("econbox").style.display = "block"; showEcon().catch((e) => toast(e.message)); };
 $("closeEcon").onclick = () => { $("econbox").style.display = "none"; };
 $("spSave").onclick = () => {

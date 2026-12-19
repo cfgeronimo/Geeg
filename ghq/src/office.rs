@@ -13,6 +13,7 @@
 //! It ends when the model calls `done`, answers without a tool call, or a limit is reached.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -238,6 +239,42 @@ pub struct Office {
     sandbox: Box<dyn Sandbox>,
     board: SharedBoard,
     clock: Clock,
+    identity: String,
+    last_call: Option<CallReport>,
+}
+
+/// What one small call did, for the counts on the character page.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CallReport {
+    pub tokens_in: u64,
+    pub tokens_out: u64,
+    pub retried: bool,
+    pub empty: bool,
+    /// The failure's own words, if it failed.
+    pub error: Option<String>,
+}
+
+/// A day plan as read from the model's reply.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DayPlan {
+    pub plan: Option<String>,
+    pub places: Vec<String>,
+    /// Place names it gave that are not on the menu.
+    pub off_menu: u32,
+}
+
+/// Wait before the one retry of a small call.
+pub const RETRY_AFTER: Duration = Duration::from_secs(2);
+
+/// An outage that may pass: no answer, or the server's own 5xx.
+fn temporary(e: &ModelError) -> bool {
+    match e {
+        ModelError::Unreachable(_) => true,
+        ModelError::Refused(r) => ["500", "502", "503", "504", "loading"]
+            .iter()
+            .any(|c| r.contains(c)),
+        _ => false,
+    }
 }
 
 impl Office {
@@ -256,6 +293,8 @@ impl Office {
             sandbox,
             board,
             clock,
+            identity: String::new(),
+            last_call: None,
         }
     }
 
@@ -285,8 +324,25 @@ impl Office {
         label
     }
 
-    /// One small model call outside any task (day plan or reflection), shown on the screen with
-    /// its purpose and counted in the office's tokens like any other call.
+    /// The plugged model's label, for counting its calls.
+    pub fn model_label(&self) -> String {
+        self.model.info().label
+    }
+
+    /// "Who I am now", added to every small call until changed (`memory::who_i_am`).
+    pub fn set_identity(&mut self, line: String) {
+        self.identity = line;
+    }
+
+    /// What the last small call did, taken once by the caller for the character page's counts.
+    pub fn take_call_report(&mut self) -> Option<CallReport> {
+        self.last_call.take()
+    }
+
+    /// One small model call outside any task (day plan, reflection, a line in a talk, a check),
+    /// shown on the screen with its purpose and counted in the office's tokens like any other
+    /// call. A temporary outage (no answer, or a 5xx) is tried once more after `RETRY_AFTER`;
+    /// anything else, such as a refused key, is not.
     fn small_call(
         &mut self,
         user: String,
@@ -295,12 +351,17 @@ impl Office {
         label: &str,
     ) -> Result<String, String> {
         let p = &self.spec.persona;
-        let system = format!(
-            "You are {}. {} Traits: {}. Answer briefly, in the exact form asked.",
+        let mut system = format!(
+            "You are {}. {} Traits: {}.",
             self.spec.name,
             p.bio,
             p.traits.join(", ")
         );
+        if !self.identity.trim().is_empty() {
+            system.push(' ');
+            system.push_str(&self.identity);
+        }
+        system.push_str(" Answer briefly, in the exact form asked.");
         let request = ModelRequest {
             messages: vec![Message::system(system), Message::user(user)],
             tools: Vec::new(),
@@ -315,7 +376,30 @@ impl Office {
                 .bytes(sending as u64)
                 .tokens(estimate_tokens(sending)),
         );
-        let reply = self.model.complete(&request).map_err(|e| e.to_string())?;
+        let mut report = CallReport::default();
+        let mut result = self.model.complete(&request);
+        if let Err(e) = &result
+            && temporary(e)
+        {
+            report.retried = true;
+            self.record(Movement::new(
+                EventKind::Waiting,
+                "the model did not answer; one more try after a short wait",
+                &e.to_string(),
+            ));
+            std::thread::sleep(RETRY_AFTER);
+            result = self.model.complete(&request);
+        }
+        let reply = match result {
+            Ok(r) => r,
+            Err(e) => {
+                let text = e.to_string();
+                report.error = Some(text.clone());
+                self.record(Movement::new(EventKind::Error, purpose, &text));
+                self.last_call = Some(report);
+                return Err(text);
+            }
+        };
         {
             let mut board = self.board.lock().expect("board");
             board.status.tokens_in += reply.usage.input_tokens;
@@ -324,18 +408,18 @@ impl Office {
         self.record(
             Movement::new(EventKind::ModelReply, purpose, &reply.text).tokens(reply.usage.total()),
         );
+        report.tokens_in = reply.usage.input_tokens;
+        report.tokens_out = reply.usage.output_tokens;
+        report.empty = reply.text.trim().is_empty();
+        self.last_call = Some(report);
         Ok(reply.text)
     }
 
     /// The agent plans its own day from what it remembers: one small call, at most once a
     /// building day, never while it has work. It answers with a plan line and place names from
-    /// `menu`. Anything off the menu is ignored, so a bad answer costs nothing but the call.
-    /// `memories` are lines the app picked (`memory::recall`), so the prompt stays small.
-    pub fn plan_day(
-        &mut self,
-        menu: &[&str],
-        memories: &str,
-    ) -> Result<(Option<String>, Vec<String>), String> {
+    /// `menu`. Anything off the menu is ignored (and counted), so a bad answer costs nothing but
+    /// the call. `memories` are lines the app picked (`memory::recall`, plus one older line).
+    pub fn plan_day(&mut self, menu: &[&str], memories: &str) -> Result<DayPlan, String> {
         let remembered = if memories.trim().is_empty() {
             String::new()
         } else {
@@ -364,22 +448,73 @@ impl Office {
             .any(|l| l.trim().starts_with("PLAN:") || l.trim().starts_with("Plan:"))
             .then(|| crate::memory::parse_plan_line(&text))
             .flatten();
-        Ok((plan, parse_places(places_part, menu)))
+        let places = parse_places(places_part, menu);
+        let named = places_part
+            .split([',', ';'])
+            .filter(|p| !p.trim().is_empty())
+            .count();
+        Ok(DayPlan {
+            off_menu: named.saturating_sub(places.len()) as u32,
+            plan,
+            places,
+        })
     }
 
-    /// The agent thinks over what has happened and keeps up to two insights about itself. One
-    /// small call, only when enough has happened (see `memory`).
-    pub fn reflect(&mut self, memories: &str) -> Result<Vec<String>, String> {
+    /// The agent thinks over what has happened and keeps up to two insights about itself, each
+    /// citing the numbered memories it comes from. An insight that cites a number not on the
+    /// list (or none) is dropped as made up. One small call, only when enough has happened.
+    /// Returns the kept insights and how many were dropped.
+    pub fn reflect(&mut self, numbered: &str, count: usize) -> Result<(Vec<String>, u32), String> {
         let user = format!(
-            "What has happened to you lately:\n{memories}\nWhat do you learn about yourself or your work? Write 1 or 2 short insights, one per line."
+            "Your memories, numbered:\n{numbered}\nWhich two memory numbers matter most, and what do they teach you about yourself or your work? Reply with 1 or 2 lines like:\n3, 5: what you learn"
         );
         let text = self.small_call(
             user,
             60,
-            "the agent reflects on its recent memories (rare; capped per day)",
+            "the agent reflects on its recent memories, citing them (rare; capped per day)",
             "reflection",
         )?;
-        Ok(crate::memory::parse_insights(&text))
+        Ok(crate::memory::parse_evidenced(&text, count))
+    }
+
+    /// One line in a talk with another agent: at most 24 tokens out.
+    pub fn say(&mut self, prompt: &str) -> Result<String, String> {
+        let text = self.small_call(
+            prompt.to_owned(),
+            24,
+            "the agent says one line in a short talk with another agent (capped per day)",
+            "talk",
+        )?;
+        let line = text
+            .lines()
+            .map(|l| {
+                l.trim()
+                    .trim_start_matches("SAY:")
+                    .trim()
+                    .trim_matches('"')
+                    .trim()
+            })
+            .find(|l| !l.is_empty())
+            .unwrap_or("")
+            .to_owned();
+        if line.is_empty() {
+            return Err("the model said nothing".into());
+        }
+        Ok(crate::screen::preview(&line, 140))
+    }
+
+    /// Does the model answer at all? One question, at most 8 tokens out.
+    pub fn probe(&mut self) -> Result<String, String> {
+        let text = self.small_call(
+            "Reply with the single word OK.".into(),
+            8,
+            "check that the model answers (at start, after a model change, after a failed call)",
+            "check",
+        )?;
+        if text.trim().is_empty() {
+            return Err("the model answered with nothing".into());
+        }
+        Ok(crate::screen::preview(text.trim(), 40))
     }
 
     /// Puts a line on the screen from outside the task loop, such as waiting for a turn.

@@ -301,7 +301,7 @@ Licenses were checked on the projects' own repository files.
 
 ## 18. What is real and what is a stand-in
 
-- **Tested:** 74 automated tests (office, tools, sandbox, routing, power rule, approvals,
+- **Tested:** 83 automated tests (office, tools, sandbox, routing, power rule, approvals,
   hand-offs, model swap, building, walking, routines, layout changes, pay, fund, meals, hunger
   with no safety net, gym and library, memory, plans, reflections, places, the economy
   simulation, action coverage, hiring, the shop and resale, tickets, play-coin bets, presents,
@@ -378,4 +378,42 @@ anywhere in this section.
   piled up and the whole economy ran at 0.7 to 0.8 coins out per coin in; with it, 0.94 to 1.00.
 - **Order when idle:** an owner's "go here" first, then duty, then an event, then the ritual at
   its hour, then the agent's own free-time choice.
+
+## 22. Minds after 1.0: real answers, people, talks
+
+From the 12-change list (research pass on sim agents and small local models). Token figures are
+per call; every number is in `catalog/life.json`.
+
+1. **Phone keys:** each agent reads its own phone's key file when it calls (`model.auth_file`);
+   the key is never copied into GHQ.
+2. **Does it answer:** every model is asked one real question (reply OK, 8 tokens out at most) at
+   start, after a model change, and every 5 minutes after a failed call. The roster shows
+   *answers / no answer* apart from the server dot (*reachable*). ~10 tokens.
+3. **Counts per model** on the character page: calls, failures, retries, empty replies, usable
+   plans, place names not on the menu, insights kept and dropped, talk lines, tokens. Zero tokens.
+4. **Failure:** a passing outage (no answer, or a 5xx) is tried once more after 2 s; then the
+   agent keeps its routine for the day and its record says why, in the failure's own words.
+5. **Memories about people:** the app writes one when two agents spend their first hour of the
+   day together, work together (hiring), give a present, or become friends or rivals. Zero tokens.
+6. **Cards:** for each other agent, friend / rival / neutral from the opinion score, the last
+   three things about them, and the last line they said. ~40 tokens when used in a talk.
+7. **A full record** (300 lines) first folds repeats into one line with a count, then drops the
+   line with the lowest importance plus recency. A reflection is never dropped.
+8. **Who I am now:** the two newest insights and today's plan, added to every small call. ~30
+   tokens in.
+9. **Reflection with evidence:** memories go in numbered; the model answers `3, 5: insight`; an
+   insight that cites a number not on the list, or none, is dropped and counted.
+10. **One older memory** (more than a building day old, not already shown, picked by day and
+    agent) goes into the day plan. ~20 tokens in.
+11. **Talks:** from mid-hour, two idle agents on their own models in the same room may talk: two
+    lines each, one call per line, 24 tokens out at most, each from its persona, who-I-am line,
+    card and the talk so far. At most one new talk a building hour and 3 a day per agent; a talk
+    stops if either gets work. Both keep an outcome line; cards and opinions follow a zero-token
+    score (warm words minus cold words, repeats count down). Every talk is logged with the model
+    that said each line, in `data/talks.json`, and the owner can rate it with a thumb in the
+    **Talks** panel. The fixed lines stay as the fallback.
+12. **Tool-call shape:** `ghq toolshape` sends the same 10 prompts both ways (native fields and
+    the written `CALL` form) to each phone, one phone at a time, 64 tokens out at most each;
+    `--apply` keeps the way that is right more often in that agent's settings (a tie keeps the
+    current way).
 
