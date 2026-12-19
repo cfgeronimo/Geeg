@@ -1,9 +1,10 @@
 # Phase 2 final report
 
-Written on the night of 2026-12-18 to 2026-12-19, at the end of Gate 7. Gate 7 is hardening: backup, export and import; a check of
-the Windows UI; a restart-persistence test; a regression run of the frozen evaluation set; and this
-report (`docs/PHASE2_SPEC.md`, "Gates"). It gives the decision on Gate 7, where Phase 2 stands
-against its acceptance list, and what is left for the owner.
+Written on the night of 2026-12-18 to 2026-12-19, at the end of Gate 7. Gate 7 is hardening:
+backup, export and import; a check of the Windows UI; a restart-persistence test; a regression run
+of the frozen evaluation set; and this report (`docs/PHASE2_SPEC.md`, "Gates"). It gives the
+decision on Gate 7, where Phase 2 stands against its acceptance list, and what is left for the
+owner.
 
 ## Decision
 
@@ -33,7 +34,7 @@ line's work tree.
 | Backup and restore | `storage`, `core`, the app, Settings | A backup restored under the same account brings back what it held; a damaged backup, one from another account, or one that names a file outside itself is refused with nothing changed |
 | Export and import | The same | An export read into a new folder brings back every row and artifact, under a new key, exactly as they went out, except what an import does not trust: phones, grants, MCP servers and tool settings, and the tasks that had not ended, which are canceled at the first start. No key of any kind is in the export |
 | Windows UI | `scripts/e2e/uicheck.mjs` | The nine screens by keyboard, at 100 and 150 percent, against the look rules, with their empty, loading and error states: no problem found; screenshots in `docs/gate7-ui-check/` |
-| Regression | `geeg-eval`, `tester/` | The frozen set held every check in 100 of 100 runs, against 90 in the Gate 6 baseline, and after the open points below every task of it succeeds (`docs/TESTER_REPORT.md`) |
+| Regression | `geeg-eval`, `tester/` | The frozen set held every check in 100 of 100 runs, against 90 in the Gate 6 baseline; since the two open points below were fixed, every task of it succeeds (`docs/TESTER_REPORT.md`) |
 | Memory | The keyboard runs | The figures below, against `docs/ARCHITECTURE.md`, section 18 |
 
 Gate 7 also fixed the three defects the tester's baseline found: a worker that lost its lease on
@@ -47,27 +48,26 @@ set succeeds.
 
 ### Evidence
 
-From `scripts\check.ps1 -E2e` on commit `40d80bf`, the head of the code, run on 2026-12-18 from
-23:33 to 00:21 on 2026-12-19, and its `e2e` step run again on its own from 00:23 to 00:26. Every
-step passed. The run took long because other work on the laptop held the lock between the steps.
+From `scripts\check.ps1 -E2e` on commit `779e9bb`, the head of the code, run on 2026-12-19 from
+00:39 to 00:50. Every step passed, in one run.
 
 | Step | Result |
 |---|---|
-| `disk` | Drive C: had about 82 GB free |
+| `disk` | Drive C: had about 78 GB free |
 | `guard` | `app/`, `docs/SPEC.md` and `docs/DECISIONS.md` are the same as on `main` |
 | `secrets` | No key-shaped string and no 0.5 credential file name in the tree |
 | `scripts` | 42 passed, 0 failed |
 | `phase1` | 174 run, 0 failed, 0 skipped: the same as `docs/TEST_BASELINE.md` |
 | `ui` | 146 passed, 0 failed. The type check and the build pass |
 | `fmt`, `clippy` | Clean, with warnings as errors |
-| `rust` | 636 passed, 0 failed. Three more are not tests: a diagnostic, a fixture writer, and the copy of the app that the restart test kills |
-| `tester` | 113 passed, 0 failed, none skipped |
+| `rust` | 638 passed, 0 failed. Three more are not tests: a diagnostic, a fixture writer, and the copy of the app that the restart test kills |
+| `tester` | 114 passed, 0 failed, none skipped |
 | `bridge` | 60 run, 0 failed, 0 skipped. One of them is the Kotlin bridge against the real listener |
-| `e2e` | The first slice five of five, the stand-in phone seven of seven, the agent task four of four, in the run of its own. In the full run its fifth step timed out (below, "Crashes and slips") |
+| `e2e` | The first slice five of five, the stand-in phone seven of seven, the agent task four of four |
 
 Gate 6 ended with 611 Rust tests. Gate 7 adds 5 for the database's side of backup and export, 5
 for the restart, backup, export and import in the core, 2 for the app's commands, 5 for the
-three fixes, and 8 for the fixes from the review.
+three fixes, 8 for the fixes from the review, and 2 for the tester's open points.
 
 The UI check (`docs/gate7-ui-check/CHECKLIST.md`) ran on `6c5da08`: no problem at either scale,
 on any screen. Since then the screens are the same; only the words of the restore and import
@@ -96,7 +96,7 @@ or kept as a known limit in ADR 0018.
 
 | Finding | What was done |
 |---|---|
-| Important: an import trusted every row. A crafted export could start a program at the next start (an MCP server switched on), let shell commands run without asking (a tool's class), add a phone that answers approvals, or resume an agent task with the owner's key | An import now unpairs every phone, withdraws every grant, switches every MCP server off, drops the tools' settings, and cancels every task that had not ended, through the engine, so the log records it. The question before the import and the notice after it say so |
+| Important: an import trusted every row. A crafted export could start a program at the next start (an MCP server switched on), let shell commands run without asking (a tool's class), add a phone that answers approvals, or resume an agent task with the owner's key | An import now unpairs every phone, withdraws every grant, switches every MCP server off, drops the tools' settings, and cancels every task that had not ended, at the first start and before any routing, by one event in the orchestrator's log. The question before the import and the notice after it say so |
 | Important: a restore or an import cut off by a crash could leave the data folder without its database or its key, and the next start then made an empty one | The swap is written down first in `replacing.json`; one that fails is undone at once, one cut off is undone at the next start, before the database opens |
 | Important: a failed restore left its partial copy in the data folder, which on a full disk kept the app from starting | Every failure before the swap removes the half-made folder |
 | Important: one missing or damaged artifact stopped every backup and every export | It is left out and named, in the manifest or the export, and the owner is told how many |
@@ -113,10 +113,10 @@ or kept as a known limit in ADR 0018.
 
 | What | Value | Budget |
 |---|---|---|
-| The idle app, one window, with the listener running | 406.7 MB (424.4 MB in the full run, with other work on the laptop) | 600 MB |
-| An agent run waiting for the owner | at most 83 MB more (340.7 MB with the board just open, 423.1 MB with the run waiting, the run's panel and dialog included) | 150 MB a run |
+| The idle app, one window, with the listener running | 415.1 MB (from 406.7 to 424.4 MB in the other runs of the night) | 600 MB |
+| An agent run waiting for the owner | 69 MB more (339.5 MB with the board just open, 408.3 MB with the run waiting, the run's panel and dialog included); at most 83 MB in any run of the night | 150 MB a run |
 | The tester, during a run | at most 303 MB | 1 GB |
-| The full check with the three keyboard runs | About 9 minutes when nothing else runs | |
+| The full check with the three keyboard runs | About 11 minutes when nothing else runs | |
 
 ## Phase 2 against its acceptance list
 
@@ -170,11 +170,11 @@ Gate 2. One job ran over its time, the Phase 1 tests below. Slips, for the recor
 - Two of the tester's own tests leaned on things that changed: a scenario that the fixes made pass,
   and a line-ending conversion done twice after git rewrote the file. Both tests were made
   independent of them.
-- The first full check of the review fixes failed in `phase1`, which `app/` alone decides and which
-  is unchanged: one Phase 1 test read a request that was not its own, and the Gradle daemon was
-  sent something that was not Gradle's (a letter `G`, as an HTTP request begins), then hung until
-  the wrapper stopped it. Another program on the laptop was sending HTTP to local ports. The next
-  run passed it, 174 of 174.
+- The first full check of the review fixes (`40d80bf`) failed in `phase1`, which `app/` alone
+  decides and which is unchanged: one Phase 1 test read a request that was not its own, and the
+  Gradle daemon was sent something that was not Gradle's (a letter `G`, as an HTTP request begins),
+  then hung until the wrapper stopped it. Another program on the laptop was sending HTTP to local
+  ports. The next run passed it, 174 of 174.
 - In that next run the fifth step of the first keyboard run timed out: it waits up to 120 seconds
   for a task to finish after the app is killed, and the keyboard runs do not take the lock, so
   another line's emulator build ran beside it. Run again on its own a minute later, the step took
