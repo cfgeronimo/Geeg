@@ -9,7 +9,7 @@
 //! stops the task. Tasks go on running while the connection is down, as long as their leases
 //! hold.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -57,6 +57,44 @@ const PROGRESS_EVERY_MS: u64 = 5_000;
 
 /// A result answered with a retryable error is sent again after this long.
 const RESEND_AFTER_MS: u64 = 5_000;
+
+/// How many recent heartbeats an acknowledgement may answer.
+const BEATS_KEPT: usize = 8;
+
+/// The heartbeats sent lately. On a slow link one round trip can take longer than the time
+/// between two heartbeats, so the answer to a heartbeat may arrive after the next one left; it
+/// still renews, counted from when its own heartbeat was sent (found by the tester, `s11`).
+#[derive(Debug, Default)]
+pub struct Beats {
+    sent: VecDeque<(Uuid, u64)>,
+}
+
+impl Beats {
+    /// A heartbeat left at `at` on the phone's clock.
+    pub fn sent(&mut self, id: Uuid, at: u64) {
+        self.sent.push_back((id, at));
+        while self.sent.len() > BEATS_KEPT {
+            self.sent.pop_front();
+        }
+    }
+
+    /// When the newest heartbeat left.
+    pub fn last_sent_at(&self) -> Option<u64> {
+        self.sent.back().map(|(_, at)| *at)
+    }
+
+    /// When the heartbeat an acknowledgement answers was sent, if it is one of the recent ones.
+    pub fn answered(&self, re: Option<Uuid>) -> Option<u64> {
+        let re = re?;
+        self.sent.iter().find(|(id, _)| *id == re).map(|(_, at)| *at)
+    }
+}
+
+/// Until when a lease holds after a renewal that answers a heartbeat sent at `sent_at`. A late
+/// answer to an older heartbeat never shortens it.
+pub fn renewed_until(current: u64, sent_at: u64, lease_ms: u64) -> u64 {
+    current.max(sent_at + lease_ms)
+}
 
 /// Ledger entries in one message.
 const LEDGER_BATCH: usize = 100;
@@ -536,7 +574,7 @@ impl Worker {
             self.prepare(&artifacts, pending, ready_tx.clone());
         }
         let mut ledger_sent = self.send_ledger(&mut sink, 0).await;
-        let mut beat: Option<(Uuid, u64)> = None;
+        let mut beats = Beats::default();
         let mut next_beat = boot_ms();
         let mut heard = boot_ms();
         let mut resend: BTreeMap<Uuid, u64> = BTreeMap::new();
@@ -564,8 +602,8 @@ impl Worker {
                             }
                         }
                         Some(Kind::HeartbeatAck) => {
-                            if let (Some((id, sent)), Ok(ack)) = (beat, frame.body_as::<HeartbeatAck>())
-                                && frame.re == Some(id)
+                            if let (Some(sent), Ok(ack)) =
+                                (beats.answered(frame.re), frame.body_as::<HeartbeatAck>())
                             {
                                 self.renewed(&ack, sent);
                             }
@@ -639,12 +677,12 @@ impl Worker {
                         .map(|lease| lease.lease_ms / 3)
                         .min()
                         .map_or(beat_ms, |third| third.clamp(500, beat_ms));
-                    if let Some((_, sent)) = beat {
+                    if let Some(sent) = beats.last_sent_at() {
                         next_beat = next_beat.min(sent + interval);
                     }
                     if now >= next_beat {
                         let frame = Frame::new(Kind::Heartbeat, &self.heartbeat());
-                        beat = Some((frame.msg_id, now));
+                        beats.sent(frame.msg_id, now);
                         next_beat = now + interval;
                         if !send_on(&mut sink, &frame).await {
                             return Ok(End::Lost);
@@ -759,7 +797,7 @@ impl Worker {
         for lease_id in &ack.renewed {
             if let Some(lease) = self.leases.get_mut(lease_id) {
                 // Counted from when the heartbeat was sent: the worker gives up first.
-                lease.valid_until = sent_at + lease.lease_ms;
+                lease.valid_until = renewed_until(lease.valid_until, sent_at, lease.lease_ms);
                 if let Some(watch) = self.lease_watch.get(lease_id) {
                     watch.send_replace(lease.valid_until);
                 }

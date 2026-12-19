@@ -1419,6 +1419,7 @@ impl Engine {
                 .storage_free_mb
                 .map(|mb| mb / STORAGE_STEP_MB * STORAGE_STEP_MB),
             free_slots: Some(beat.free_slots),
+            shizuku_running: beat.shizuku_running,
         };
         let known = self
             .orchestrator

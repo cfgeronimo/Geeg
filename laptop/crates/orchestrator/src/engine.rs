@@ -979,6 +979,15 @@ impl Orchestrator {
         {
             return Ready::No;
         }
+        // Installed is not running: Shizuku that the phone says stopped cannot serve the task.
+        if status.and_then(|s| s.shizuku_running) == Some(false)
+            && envelope
+                .required_capabilities
+                .iter()
+                .any(|need| need.name == "shizuku")
+        {
+            return Ready::No;
+        }
         for need in &envelope.required_capabilities {
             if !READINGS.contains(&need.name.as_str()) {
                 continue;

@@ -10,6 +10,7 @@ use geeg_protocol::types::{Action, ArtifactPolicy, ErrorCode, Inputs, LeaseId, T
 use geeg_worker::identity::Identity;
 use geeg_worker::platform::{Fixed, Platform, heat_level};
 use geeg_worker::runner::{self, Job, inside};
+use geeg_worker::session::{Beats, renewed_until};
 use geeg_worker::store::{Done, Ledger, State};
 use p256::ecdsa::signature::Verifier;
 use p256::ecdsa::{Signature, VerifyingKey};
@@ -448,4 +449,32 @@ fn two_workers_cannot_share_a_folder() {
     assert!(home.lock().is_err());
     drop(first);
     assert!(home.lock().is_ok());
+}
+
+#[test]
+fn a_late_acknowledgement_still_renews_from_when_its_own_heartbeat_left() {
+    // Found by the tester (s11): with a round trip longer than the time between heartbeats, every
+    // answer arrived after the next heartbeat had left, and the worker applied none of them.
+    let mut beats = Beats::default();
+    let (first, second, third) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    beats.sent(first, 1_000);
+    beats.sent(second, 11_000);
+    beats.sent(third, 21_000);
+    assert_eq!(beats.last_sent_at(), Some(21_000));
+    assert_eq!(beats.answered(Some(first)), Some(1_000), "an older heartbeat's answer counts");
+    assert_eq!(beats.answered(Some(uuid::Uuid::new_v4())), None, "an answer to nothing sent does not");
+    assert_eq!(beats.answered(None), None);
+    // Only the recent ones are kept.
+    for n in 0..8 {
+        beats.sent(uuid::Uuid::new_v4(), 30_000 + n);
+    }
+    assert_eq!(beats.answered(Some(first)), None);
+}
+
+#[test]
+fn a_late_answer_never_shortens_a_lease() {
+    // Valid until 41 s after a renewal answering the heartbeat of 11 s; the late answer to the
+    // heartbeat of 1 s would make it 31 s, and does not.
+    assert_eq!(renewed_until(41_000, 1_000, 30_000), 41_000);
+    assert_eq!(renewed_until(41_000, 21_000, 30_000), 51_000);
 }

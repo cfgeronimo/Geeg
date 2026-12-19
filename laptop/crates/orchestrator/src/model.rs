@@ -174,6 +174,10 @@ pub struct DeviceStatus {
     pub storage_free_mb: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub free_slots: Option<u32>,
+    /// Whether Shizuku runs now. The manifest says only whether it is installed; a phone whose
+    /// heartbeat says it stopped is not offered work that needs it (found by the tester, `s13`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shizuku_running: Option<bool>,
 }
 
 /// How far a device is trusted. The owner sets it; a device cannot claim one.

@@ -69,6 +69,33 @@ fn a_battery_that_fills_again_lets_the_task_go() {
 }
 
 #[test]
+fn work_that_needs_shizuku_waits_while_the_phone_says_shizuku_stopped() {
+    // Found by the tester (s13): the manifest says Shizuku is installed; the heartbeat says
+    // whether it runs. Routing used only the first.
+    let mut sim = Sim::with(vec![
+        with_capability(worker(1), "shizuku", 1.0),
+        with_capability(worker(2), "shizuku", 1.0),
+    ]);
+    let stopped = DeviceStatus {
+        shizuku_running: Some(false),
+        ..DeviceStatus::default()
+    };
+    sim.status(1, stopped.clone());
+    sim.status(2, stopped);
+    let effects = sim.submit(work(1).needs("shizuku", None));
+    assert!(offers(&effects).is_empty(), "no phone with Shizuku stopped is offered it");
+    assert_eq!(sim.state(1), State::Queued, "it waits; it does not fail");
+    let effects = sim.status(
+        2,
+        DeviceStatus {
+            shizuku_running: Some(true),
+            ..DeviceStatus::default()
+        },
+    );
+    assert_eq!(offers(&effects), [(device_id(2), task_id(1))]);
+}
+
+#[test]
 fn a_hot_device_gets_no_work_until_it_cools() {
     let mut device = worker(1);
     device.policy.thermal_max = Some(2);
