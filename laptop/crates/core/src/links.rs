@@ -12,7 +12,7 @@ use geeg_device_registry::{
     Code, Desk, Paired, PairingError, Stage, choose_version, device_info, read_manifest,
     verify_proof,
 };
-use geeg_orchestrator::{DeviceInfo, Effect, Event, Task, Tier};
+use geeg_orchestrator::{DeviceInfo, DeviceStatus, Effect, Event, Task, Tier};
 use geeg_protocol::messages::{
     Challenge, Frame, Heartbeat, HeartbeatAck, Hello, Kind, MAX_FRAME_BYTES, Manifest, PairConfirm,
     PairDone, PairLaptopConfirmed, PairReady, PairStart, Proof, SnapshotTask, SyncSnapshot,
@@ -23,6 +23,7 @@ use geeg_protocol::schema::{self, Schema};
 use geeg_protocol::types::{DeviceId, ErrorCode, Millis, Origin, ProtocolError, State, TaskId};
 use geeg_storage::{Database, DeviceRow};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::engine::Engine;
@@ -34,9 +35,9 @@ pub type LinkId = u64;
 /// A connection has this long to sign in. A pairing has its own five minutes.
 const SIGN_IN_MS: Millis = 10_000;
 
-/// Gate 3 sends no offers to phones: every phone counts as running no tasks. Gate 4 turns this
-/// on, with the worker's own messages.
-const PHONES_TAKE_OFFERS: bool = false;
+/// Free storage is kept to this many megabytes, so that a heartbeat that reports a few
+/// megabytes more or less is no change worth storing.
+const STORAGE_STEP_MB: u64 = 64;
 
 /// The most tasks in one snapshot.
 const SNAPSHOT_TASKS: usize = 200;
@@ -58,7 +59,7 @@ const SNAPSHOT_APPROVALS: usize = 100;
 /// listener on the network (ADR 0008, point 4).
 const SETTING_EXPOSED: &str = "listener.exposed";
 
-const NOT_PAIRED: &str = "This device is not paired with this laptop.";
+pub(crate) const NOT_PAIRED: &str = "This device is not paired with this laptop.";
 
 /// Something for the transport to do on a connection, without having been asked by it.
 #[derive(Clone, Debug, PartialEq)]
@@ -115,7 +116,7 @@ impl Reply {
         }
     }
 
-    fn one(frame: Frame) -> Reply {
+    pub(crate) fn one(frame: Frame) -> Reply {
         Reply {
             frames: vec![frame],
             ..Reply::default()
@@ -163,10 +164,12 @@ pub(crate) struct Known {
     pub manifest: Manifest,
     /// `None` once the device is unpaired.
     pub tier: Option<WireTier>,
+    /// The power group the owner put it in.
+    pub group: Option<String>,
 }
 
 impl Known {
-    fn from_row(row: DeviceRow) -> Result<Known, CoreError> {
+    fn from_row(row: DeviceRow, group: Option<String>) -> Result<Known, CoreError> {
         let corrupt = || CoreError::Corrupt(format!("device {}", row.id));
         let manifest: Manifest = serde_json::from_str(&row.manifest).map_err(|_| corrupt())?;
         let tier = match (row.tier.as_str(), row.public_key.is_some()) {
@@ -179,6 +182,7 @@ impl Known {
             row,
             manifest,
             tier,
+            group,
         })
     }
 }
@@ -188,6 +192,9 @@ pub(crate) struct Session {
     pub link: LinkId,
     /// What the last heartbeat said. Not kept past the session.
     pub heartbeat: Option<Heartbeat>,
+    pub heartbeat_at: Option<Millis>,
+    /// SHA-256 of the session token. The token itself is not kept.
+    pub token_hash: [u8; 32],
 }
 
 /// Everything the core holds about phones.
@@ -213,8 +220,10 @@ impl Devices {
     /// Reads the paired devices back. Every one starts offline: phones connect by themselves.
     pub(crate) fn load(db: &mut Database, now: Millis) -> Result<Devices, CoreError> {
         let mut known = BTreeMap::new();
+        let mut groups = db.power_groups()?;
         for row in db.devices()? {
-            let device = Known::from_row(row)?;
+            let group = groups.remove(&row.id);
+            let device = Known::from_row(row, group)?;
             known.insert(device.manifest.device_id.clone(), device);
         }
         let exposed = db.setting(SETTING_EXPOSED)?.is_some();
@@ -240,8 +249,59 @@ impl Devices {
         self.known
             .values()
             .filter(|device| device.row.last_seen_at.is_some())
-            .filter_map(|device| Some(routing_info(&device.manifest, device.tier?)))
+            .filter_map(|device| {
+                Some(routing_info(
+                    &device.manifest,
+                    device.tier?,
+                    device.group.clone(),
+                ))
+            })
             .collect()
+    }
+
+    /// The tier of a device that is paired now.
+    pub(crate) fn tier_of(&self, device_id: &DeviceId) -> Option<WireTier> {
+        self.known.get(device_id).and_then(|device| device.tier)
+    }
+
+    pub(crate) fn manifest_of(&self, device_id: &DeviceId) -> Option<&Manifest> {
+        self.known.get(device_id).map(|device| &device.manifest)
+    }
+
+    /// The device whose open session has this token.
+    pub(crate) fn device_by_token(&self, token: &[u8]) -> Option<DeviceId> {
+        let hash: [u8; 32] = Sha256::digest(token).into();
+        self.sessions
+            .iter()
+            .find(|(_, session)| session.token_hash == hash)
+            .map(|(id, _)| id.clone())
+    }
+
+    pub(crate) fn set_group(&mut self, device_id: &DeviceId, group: Option<String>) {
+        if let Some(device) = self.known.get_mut(device_id) {
+            device.group = group;
+        }
+    }
+
+    /// What routing is told about a paired device now.
+    pub(crate) fn routing_of(&self, device_id: &DeviceId) -> Option<DeviceInfo> {
+        let device = self.known.get(device_id)?;
+        Some(routing_info(
+            &device.manifest,
+            device.tier?,
+            device.group.clone(),
+        ))
+    }
+
+    /// Sends a frame on a device's open session. False when it has none: the frame is lost.
+    pub(crate) fn push_to(&mut self, device_id: &DeviceId, frame: Frame) -> bool {
+        match self.sessions.get(device_id).map(|session| session.link) {
+            Some(link) => {
+                self.push(link, frame);
+                true
+            }
+            None => false,
+        }
     }
 
     /// The device a paired phone's task state goes to, if the task came from one.
@@ -314,12 +374,10 @@ fn local_offset_min() -> i32 {
     chrono::Local::now().offset().local_minus_utc() / 60
 }
 
-/// What routing is told about a phone.
-fn routing_info(manifest: &Manifest, tier: WireTier) -> DeviceInfo {
+/// What routing is told about a phone: what its manifest says, its tier, and its power group.
+fn routing_info(manifest: &Manifest, tier: WireTier, group: Option<String>) -> DeviceInfo {
     let mut info = device_info(manifest, tier, local_offset_min());
-    if !PHONES_TAKE_OFFERS {
-        info.slots = 0;
-    }
+    info.policy.group = group;
     info
 }
 
@@ -530,8 +588,23 @@ impl Engine {
             .known
             .values()
             .map(|device| {
-                let session = self.devices.sessions.get(&device.manifest.device_id);
+                let id = &device.manifest.device_id;
+                let session = self.devices.sessions.get(id);
                 let beat = session.and_then(|session| session.heartbeat.as_ref());
+                let routing = device
+                    .tier
+                    .map(|tier| routing_info(&device.manifest, tier, device.group.clone()));
+                let mut running: Vec<(u64, TaskId)> = self
+                    .orchestrator
+                    .tasks()
+                    .filter(|task| {
+                        task.lease
+                            .as_ref()
+                            .is_some_and(|lease| lease.device_id == *id)
+                    })
+                    .map(|task| (task.seq, task.envelope.task_id))
+                    .collect();
+                running.sort();
                 DeviceView {
                     id: device.manifest.device_id.clone(),
                     name: device.row.name.clone(),
@@ -554,6 +627,17 @@ impl Engine {
                     network: beat
                         .and_then(|beat| beat.network)
                         .map(|network| network.as_str().to_string()),
+                    thermal_level: beat.and_then(|beat| beat.thermal_level),
+                    storage_free_mb: beat.and_then(|beat| beat.storage_free_mb),
+                    free_slots: beat.map(|beat| beat.free_slots),
+                    shizuku_running: beat.and_then(|beat| beat.shizuku_running),
+                    last_heartbeat_at: session.and_then(|session| session.heartbeat_at),
+                    slots: routing.as_ref().map_or(0, |info| info.slots),
+                    capabilities: routing
+                        .map(|info| info.capabilities.into_keys().collect())
+                        .unwrap_or_default(),
+                    running: running.into_iter().map(|(_, id)| id).collect(),
+                    power_group: device.group.clone(),
                 }
             })
             .collect();
@@ -868,8 +952,17 @@ impl Engine {
                 )
             })?;
         let token = random_bytes().map_err(|_| internal())?;
-        self.open_session(now, link, &device_id, tier, manifest, proof.manifest)
-            .map_err(|_| internal())?;
+        let max_artifact_bytes = self.artifact_limit.min(manifest.limits.max_artifact_bytes);
+        self.open_session(
+            now,
+            link,
+            &device_id,
+            tier,
+            manifest,
+            proof.manifest,
+            &token,
+        )
+        .map_err(|_| internal())?;
         let welcome = Welcome {
             session_token: encode_base64(&token),
             heartbeat_interval_ms: u64::try_from(self.config.heartbeat_ms).unwrap_or(10_000),
@@ -877,8 +970,7 @@ impl Engine {
             tier,
             limits: WelcomeLimits {
                 max_frame_bytes: MAX_FRAME_BYTES as u64,
-                // Artifacts travel from Gate 4.
-                max_artifact_bytes: 0,
+                max_artifact_bytes,
             },
         };
         Ok(Reply {
@@ -889,6 +981,7 @@ impl Engine {
     }
 
     /// Stores the device's new manifest and tells the orchestrator it is here, as one write.
+    #[allow(clippy::too_many_arguments)]
     fn open_session(
         &mut self,
         now: Millis,
@@ -897,6 +990,7 @@ impl Engine {
         tier: WireTier,
         manifest: Manifest,
         mut manifest_json: Value,
+        token: &[u8; 32],
     ) -> Result<(), CoreError> {
         // An older connection of the same device is finished: the newest one is the device.
         if let Some(old) = self.devices.sessions.remove(device_id) {
@@ -914,7 +1008,12 @@ impl Engine {
         row.key_storage = manifest.key_storage.as_str().to_string();
         row.manifest = manifest_json.to_string();
         row.last_seen_at = Some(now);
-        let device = routing_info(&manifest, tier);
+        let group = self
+            .devices
+            .known
+            .get(device_id)
+            .and_then(|device| device.group.clone());
+        let device = routing_info(&manifest, tier, group.clone());
         self.apply_with(now, Event::DeviceSeen { device }, |w| w.put_device(&row))?;
         self.devices.known.insert(
             device_id.clone(),
@@ -922,6 +1021,7 @@ impl Engine {
                 row,
                 manifest,
                 tier: Some(tier),
+                group,
             },
         );
         self.devices.sessions.insert(
@@ -929,6 +1029,8 @@ impl Engine {
             Session {
                 link,
                 heartbeat: None,
+                heartbeat_at: None,
+                token_hash: Sha256::digest(token).into(),
             },
         );
         self.devices.links.insert(
@@ -1098,12 +1200,19 @@ impl Engine {
             "device.paired",
             json!({ "device.id": row.id, "tier": tier_name(paired.tier) }),
         );
+        // Pairing again keeps the power group the owner chose.
+        let group = self
+            .devices
+            .known
+            .get(&paired.device_id)
+            .and_then(|device| device.group.clone());
         self.devices.known.insert(
             paired.device_id.clone(),
             Known {
                 row,
                 manifest: paired.manifest,
                 tier: Some(paired.tier),
+                group,
             },
         );
         Ok(PairDone {
@@ -1200,15 +1309,11 @@ impl Engine {
                 );
                 Ok(Reply::nothing())
             }
-            Kind::TaskClaim
-            | Kind::TaskDecline
-            | Kind::TaskProgress
-            | Kind::TaskResult
-            | Kind::LedgerAppend => Ok(Reply::error(
-                to,
-                ErrorCode::PolicyBlocked,
-                "This laptop does not give work to phones yet.",
-            )),
+            Kind::TaskClaim => self.on_claim(now, device_id, frame),
+            Kind::TaskDecline => self.on_decline(now, device_id, frame),
+            Kind::TaskProgress => self.on_progress(now, device_id, frame),
+            Kind::TaskResult => self.on_result(now, device_id, frame),
+            Kind::LedgerAppend => self.on_ledger(now, device_id, frame),
             _ => Ok(Reply::error(
                 to,
                 ErrorCode::BadMessage,
@@ -1247,8 +1352,33 @@ impl Engine {
                 leases: beat.leases.clone(),
             },
         )?;
+        // What the phone says about its power, heat, slots and storage is stored only when it
+        // changed: routing waits on it, and a replay must see it too.
+        let status = DeviceStatus {
+            battery_pct: beat.battery_pct,
+            charging: beat.charging,
+            thermal_level: beat.thermal_level,
+            storage_free_mb: beat
+                .storage_free_mb
+                .map(|mb| mb / STORAGE_STEP_MB * STORAGE_STEP_MB),
+            free_slots: Some(beat.free_slots),
+        };
+        let known = self
+            .orchestrator
+            .device(device_id)
+            .and_then(|device| device.status.as_ref());
+        if known != Some(&status) {
+            self.apply(
+                now,
+                Event::DeviceStatus {
+                    device_id: device_id.clone(),
+                    status,
+                },
+            )?;
+        }
         if let Some(session) = self.devices.sessions.get_mut(device_id) {
             session.heartbeat = Some(beat);
+            session.heartbeat_at = Some(now);
         }
         let ack = effects
             .into_iter()

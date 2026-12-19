@@ -171,7 +171,10 @@ fn a_ledger_entry_is_stored_once_and_never_changed() {
     assert_eq!(rows.iter().map(|r| r.seq).collect::<Vec<_>>(), [1, 2]);
     assert_eq!(rows[0], entry(1, "t1"));
     assert_eq!(db.ledger_high(WORKER).unwrap(), 2);
-    assert_eq!(db.ledger_high("cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd").unwrap(), 0);
+    assert_eq!(
+        db.ledger_high("cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd").unwrap(),
+        0
+    );
 
     let other = raw_connection(&path);
     for sql in ["UPDATE ledger SET ok = 0", "DELETE FROM ledger"] {
@@ -275,8 +278,16 @@ fn an_artifact_over_the_limit_is_refused_before_a_byte_is_written() {
 #[test]
 fn a_name_that_is_not_a_hash_is_refused_so_no_path_can_be_named() {
     let store = store();
-    for bad in ["../geeg-harness.db", "ABCD", &"g".repeat(64), &"A".repeat(64)] {
-        assert!(matches!(store.status(bad), Err(ArtifactError::BadName)), "{bad}");
+    for bad in [
+        "../geeg-harness.db",
+        "ABCD",
+        &"g".repeat(64),
+        &"A".repeat(64),
+    ] {
+        assert!(
+            matches!(store.status(bad), Err(ArtifactError::BadName)),
+            "{bad}"
+        );
         assert!(matches!(
             store.write(bad, 0, 1, LIMIT, b"x"),
             Err(ArtifactError::BadName)
@@ -310,7 +321,10 @@ fn a_sweep_removes_old_unfinished_parts_and_keeps_finished_artifacts() {
     let half = sha256_hex(b"never finished");
     store.write(&half, 0, 14, LIMIT, b"never").unwrap();
     // Nothing is old yet.
-    assert_eq!(store.sweep(SystemTime::now() - Duration::from_secs(3600)), 0);
+    assert_eq!(
+        store.sweep(SystemTime::now() - Duration::from_secs(3600)),
+        0
+    );
     assert_eq!(store.sweep(SystemTime::now() + Duration::from_secs(1)), 1);
     assert_eq!(store.status(&half).unwrap().received_bytes, 0);
     assert!(store.status(&done).unwrap().complete);

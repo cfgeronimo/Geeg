@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use geeg_protocol::messages::{
     ArtifactStatus, DeclineReason, Frame, Kind, LedgerAck, LedgerAppend, LedgerEntry, Outcome,
-    Packet, TaskCancel, TaskClaim, TaskDecline, TaskOffer, TaskProgress, TaskResult, packet_of,
+    TaskCancel, TaskClaim, TaskDecline, TaskOffer, TaskProgress, TaskResult, packet_of,
 };
 use geeg_protocol::schema::{Schema, validate, validate_frame};
 use geeg_protocol::types::{
@@ -42,7 +42,10 @@ fn round_trip<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(
     rebuilt.body = serde_json::to_value(&body).unwrap();
     let written = serde_json::to_value(&rebuilt).unwrap();
     validate_frame(&written).unwrap_or_else(|e| panic!("{file} written again: {e}"));
-    assert_eq!(written["body"], original["body"], "{file}: the body changed");
+    assert_eq!(
+        written["body"], original["body"],
+        "{file}: the body changed"
+    );
     let again: T = Frame::from_value(written).unwrap().body_as().unwrap();
     assert_eq!(again, body, "{file}");
     body
@@ -148,7 +151,12 @@ fn a_packet_carries_only_the_listed_fields() {
     let envelope = full_envelope();
     let packet = packet_of(&envelope, 1_060_000).expect("a work task has a packet");
     let written = serde_json::to_value(&packet).unwrap();
-    let keys: BTreeSet<&str> = written.as_object().unwrap().keys().map(String::as_str).collect();
+    let keys: BTreeSet<&str> = written
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
     let listed: BTreeSet<&str> = [
         "task_id",
         "kind",
@@ -163,7 +171,11 @@ fn a_packet_carries_only_the_listed_fields() {
     ]
     .into_iter()
     .collect();
-    assert!(keys.is_subset(&listed), "unlisted fields: {:?}", keys.difference(&listed));
+    assert!(
+        keys.is_subset(&listed),
+        "unlisted fields: {:?}",
+        keys.difference(&listed)
+    );
 
     // Nothing the worker must not see appears anywhere in it, under any name.
     let text = written.to_string();
@@ -179,7 +191,10 @@ fn a_packet_carries_only_the_listed_fields() {
         "\"personal\"",
         "45000",
     ] {
-        assert!(!text.contains(secret), "the packet carries {secret}: {text}");
+        assert!(
+            !text.contains(secret),
+            "the packet carries {secret}: {text}"
+        );
     }
     assert_eq!(packet.kind, TaskKind::Work);
     assert_eq!(packet.goal, envelope.goal);
@@ -216,10 +231,19 @@ fn an_agent_task_or_one_without_inputs_has_no_packet() {
 #[test]
 fn the_time_left_counts_down_to_zero_and_never_below() {
     let envelope = full_envelope();
-    assert_eq!(packet_of(&envelope, 1_000_000).unwrap().remaining_s, Some(600));
+    assert_eq!(
+        packet_of(&envelope, 1_000_000).unwrap().remaining_s,
+        Some(600)
+    );
     // Part of a second left counts as none: a worker must not start on time it does not have.
-    assert_eq!(packet_of(&envelope, 1_599_500).unwrap().remaining_s, Some(0));
-    assert_eq!(packet_of(&envelope, 9_000_000).unwrap().remaining_s, Some(0));
+    assert_eq!(
+        packet_of(&envelope, 1_599_500).unwrap().remaining_s,
+        Some(0)
+    );
+    assert_eq!(
+        packet_of(&envelope, 9_000_000).unwrap().remaining_s,
+        Some(0)
+    );
 
     let mut open_ended = full_envelope();
     open_ended.deadline_s = None;

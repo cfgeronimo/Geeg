@@ -5,15 +5,20 @@ use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 
 use geeg_orchestrator::{
-    Cause, Config, Decision, Disposition, Effect, Event, Orchestrator, Outcome, ResultReport, Task,
+    Cause, Config, Decision, Disposition, Effect, Event, Orchestrator, Outcome, PowerPolicy,
+    ResultReport, Task,
 };
 use geeg_protocol::schema::{self, Schema};
 use geeg_protocol::types::{
-    Action, DeviceId, Envelope, Inputs, Millis, Origin, Requirement, Sensitivity, State, TaskId,
-    TaskKind,
+    Action, ArtifactPolicy, DeviceId, Envelope, Inputs, Millis, Origin, Requirement, Sensitivity,
+    State, TaskId, TaskKind,
 };
+use std::sync::Arc;
+
 use geeg_secrets::{Protector, load_or_create_key};
-use geeg_storage::{Database, EventRow, StorageError, TaskRow, Writer};
+use geeg_storage::{
+    ArtifactError, ArtifactStore, Database, EventRow, StorageError, TaskRow, Writer,
+};
 use geeg_telemetry::{EventFile, Redactor};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -41,6 +46,8 @@ pub struct Paths {
     pub event_file: PathBuf,
     /// Held locked while an engine runs, so that only one does.
     pub lock_file: PathBuf,
+    /// The folder of artifacts, each named by its SHA-256.
+    pub artifact_dir: PathBuf,
 }
 
 impl Paths {
@@ -50,6 +57,7 @@ impl Paths {
             key_file: dir.join("geeg-harness.key"),
             event_file: dir.join("logs").join("events.jsonl"),
             lock_file: dir.join("geeg-harness.lock"),
+            artifact_dir: dir.join("artifacts"),
         }
     }
 }
@@ -61,17 +69,27 @@ pub struct Options {
     pub config: Config,
     /// How long an approval request waits for an answer before it expires (ADR 0010).
     pub approval_ms: Millis,
+    /// The largest artifact the laptop takes (`docs/PROTOCOL.md`, section 11).
+    pub artifact_limit_bytes: u64,
 }
 
 impl Default for Options {
     fn default() -> Options {
         Options {
             fake_device: false,
-            config: Config::default(),
+            // Every phone the app sees is a real phone, so the power policy is on (ADR 0004).
+            config: Config {
+                power: Some(PowerPolicy::default()),
+                ..Config::default()
+            },
             approval_ms: 15 * 60 * 1_000,
+            artifact_limit_bytes: 256 * 1024 * 1024,
         }
     }
 }
+
+/// An unfinished artifact older than this is deleted when the core starts.
+const PARTIAL_KEPT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
 /// A message for a phone that must arrive. It is put in the outbox in the same write as the
 /// change it tells of, and stays there until the phone acknowledges it.
@@ -110,7 +128,7 @@ pub struct Engine {
     /// written again only when it differs from this.
     written: BTreeMap<TaskId, (String, bool)>,
     /// Log entries made since they were last taken.
-    fresh: Vec<LogEntry>,
+    pub(crate) fresh: Vec<LogEntry>,
     pub(crate) stopped: Option<String>,
     /// Removes anything shaped like a key from what is stored and written.
     pub(crate) redactor: Redactor,
@@ -119,6 +137,11 @@ pub struct Engine {
     events: Option<EventFile>,
     /// When the engine last saw the time. A long gap means the laptop slept.
     last_seen_at: Millis,
+    /// The files of artifacts. Shared with the transport, which writes the bytes.
+    pub(crate) artifacts: Arc<ArtifactStore>,
+    pub(crate) artifact_limit: u64,
+    /// When progress was last kept for each task, so that a chatty phone fills nothing.
+    pub(crate) progress_kept_at: BTreeMap<TaskId, Millis>,
     /// Locked for as long as this engine lives. The operating system frees it if the process dies.
     _lock: File,
 }
@@ -257,6 +280,14 @@ impl Engine {
         let key = load_or_create_key(&paths.key_file, protector)?;
         let mut db = Database::open(&paths.database, key.expose(), now)?;
         drop(key);
+        let artifacts = ArtifactStore::open(&paths.artifact_dir).map_err(|error| match error {
+            ArtifactError::Io { what, kind } => CoreError::Storage(StorageError::Io { what, kind }),
+            other => CoreError::Corrupt(other.to_string()),
+        })?;
+        // A transfer nobody finished within a day is not coming back.
+        if let Some(before) = std::time::SystemTime::now().checked_sub(PARTIAL_KEPT) {
+            artifacts.sweep(before);
+        }
         let devices = Devices::load(&mut db, now)?;
         let mut approvals = BTreeMap::new();
         for row in db.approvals_pending()? {
@@ -301,6 +332,9 @@ impl Engine {
             redactor,
             events,
             last_seen_at: now,
+            artifacts: Arc::new(artifacts),
+            artifact_limit: options.artifact_limit_bytes,
+            progress_kept_at: BTreeMap::new(),
             _lock: lock,
         };
         let task_count = engine.written.len();
@@ -329,6 +363,47 @@ impl Engine {
                 "The idempotency key looks like a secret. Use a plain id.".to_string(),
             ));
         }
+        let command = request
+            .command
+            .as_deref()
+            .map(str::trim)
+            .filter(|command| !command.is_empty())
+            .map(|command| self.redactor.redact(command));
+        let inputs = match &command {
+            Some(command) => {
+                let mut args = serde_json::Map::new();
+                args.insert("command".to_string(), Value::String(command.clone()));
+                Inputs {
+                    action: Action::Shell,
+                    args: Some(args),
+                    input_artifacts: Vec::new(),
+                }
+            }
+            None => Inputs {
+                action: Action::Probe,
+                args: None,
+                input_artifacts: Vec::new(),
+            },
+        };
+        let mut collect = Vec::new();
+        for name in &request.collect {
+            let name = name.trim();
+            if name.is_empty() {
+                continue;
+            }
+            if !is_plain_file_name(name) {
+                return Err(CoreError::BadRequest(format!(
+                    "\"{name}\" is not a file in the task's own folder. Use a name such as report.txt or out/report.txt."
+                )));
+            }
+            if !collect.iter().any(|seen: &String| seen == name) {
+                collect.push(name.to_string());
+            }
+        }
+        let artifact_policy = (!collect.is_empty()).then_some(ArtifactPolicy {
+            max_bytes: None,
+            required_names: collect,
+        });
         let envelope = Envelope {
             task_id: TaskId(Uuid::new_v4()),
             idempotency_key: request.idempotency_key,
@@ -340,13 +415,13 @@ impl Engine {
             kind: TaskKind::Work,
             task_class: "manual".to_string(),
             // The owner's own words. They go to a worker phone only when the owner says so.
-            sensitivity: Sensitivity::Personal,
+            sensitivity: if request.worker {
+                Sensitivity::Work
+            } else {
+                Sensitivity::Personal
+            },
             goal,
-            inputs: Some(Inputs {
-                action: Action::Probe,
-                args: None,
-                input_artifacts: Vec::new(),
-            }),
+            inputs: Some(inputs),
             constraints: Vec::new(),
             required_capabilities: vec![Requirement::named("shell")],
             forbidden_capabilities: Vec::new(),
@@ -355,7 +430,7 @@ impl Engine {
             created_at: now,
             budget: None,
             approval_policy: None,
-            artifact_policy: None,
+            artifact_policy,
             lease: None,
             retry: None,
             idempotent: request.idempotent.unwrap_or(true),
@@ -683,18 +758,40 @@ impl Engine {
             self.devices.outbox_changed(&note.device_id);
         }
         for effect in &effects {
-            // Three heartbeats were missed: the connection is finished, and the phone opens a
-            // new one when it can.
-            if let Effect::DeviceChanged {
-                device_id,
-                online: false,
-            } = effect
-            {
-                self.devices.went_silent(device_id);
+            match effect {
+                // Three heartbeats were missed: the connection is finished, and the phone opens
+                // a new one when it can.
+                Effect::DeviceChanged {
+                    device_id,
+                    online: false,
+                } => self.devices.went_silent(device_id),
+                // Offers and cancels go to a phone that is connected now, and only then: an
+                // offer that cannot be delivered runs out like one nobody claimed.
+                Effect::Offer {
+                    device_id,
+                    task_id,
+                    attempt,
+                    lease_id,
+                    lease_ms,
+                } => self.send_offer(now, device_id, *task_id, *attempt, *lease_id, *lease_ms),
+                Effect::CancelSent { device_id, task_id } => self.send_cancel(device_id, *task_id),
+                _ => {}
             }
         }
         Ok(effects)
     }
+}
+
+/// A file named relative to a task's own folder, which cannot leave it.
+pub(crate) fn is_plain_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && !name.starts_with(['/', '\\'])
+        && !name.contains(':')
+        && name
+            .split(['/', '\\'])
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+        && !name.chars().any(char::is_control)
 }
 
 /// Writes what one effect means for the log and for the record of tries.

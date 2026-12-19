@@ -708,19 +708,11 @@ fn a_device_is_offline_after_three_missed_heartbeats_and_its_connection_is_close
 }
 
 #[test]
-fn a_workers_own_messages_are_not_taken_yet() {
+fn a_message_only_the_laptop_sends_is_a_mistake_from_a_phone() {
     let mut bench = Bench::bare();
     let mut worker = Phone::worker(0x44);
     bench.pair(&mut worker, WireTier::Worker);
     bench.sign_in(&mut worker);
-    let (id, text) = frame(
-        "task.claim",
-        json!({ "task_id": Uuid::new_v4(), "attempt": 1, "lease_id": Uuid::new_v4() }),
-    );
-    let reply = bench.send_text(&worker, &text);
-    assert_eq!(error_code(&reply), "policy_blocked");
-    assert_eq!(one(&reply, Kind::Error).re, Some(id));
-    assert!(!reply.close);
     // A message only the laptop sends is a mistake from a phone.
     let reply = bench.send(
         &worker,

@@ -87,8 +87,14 @@ fn a_workers_own_limits_become_its_policy_with_its_hours_on_the_utc_clock() {
     assert_eq!(info.policy.thermal_max, Some(3));
     let hours = info.policy.hours.expect("the example has hours");
     assert_eq!((hours.start_min, hours.end_min), (7 * 60, 22 * 60 + 30));
-    assert_eq!(info.policy.group, None, "a group is the owner's choice, not the phone's");
+    assert_eq!(
+        info.policy.group, None,
+        "a group is the owner's choice, not the phone's"
+    );
     // West of UTC the hours move the other way, past midnight if need be.
-    let west = device_info(&manifest, WireTier::Worker, -9 * 60).policy.hours.unwrap();
+    let west = device_info(&manifest, WireTier::Worker, -9 * 60)
+        .policy
+        .hours
+        .unwrap();
     assert_eq!((west.start_min, west.end_min), (17 * 60, 8 * 60 + 30));
 }

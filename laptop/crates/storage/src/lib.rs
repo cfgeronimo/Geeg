@@ -702,6 +702,37 @@ impl Database {
         rows.collect::<Result<_, _>>().map_err(sqlite(what))
     }
 
+    /// The newest `limit` rows of one kind about one task, oldest first.
+    pub fn task_events(
+        &self,
+        task_id: &str,
+        kind: &str,
+        limit: u32,
+    ) -> Result<Vec<EventRow>, StorageError> {
+        let what = "read a task's log";
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT seq, at, kind, task_id, body FROM events WHERE task_id = ?1 AND kind = ?2 \
+                 ORDER BY seq DESC LIMIT ?3",
+            )
+            .map_err(sqlite(what))?;
+        let rows = statement
+            .query_map(params![task_id, kind, limit], |row| {
+                Ok(EventRow {
+                    seq: row.get(0)?,
+                    at: row.get(1)?,
+                    kind: row.get(2)?,
+                    task_id: row.get(3)?,
+                    body: row.get(4)?,
+                })
+            })
+            .map_err(sqlite(what))?;
+        let mut rows: Vec<EventRow> = rows.collect::<Result<_, _>>().map_err(sqlite(what))?;
+        rows.reverse();
+        Ok(rows)
+    }
+
     pub fn artifact(&self, sha256: &str) -> Result<Option<ArtifactRow>, StorageError> {
         self.conn
             .query_row(
@@ -1260,7 +1291,11 @@ impl Writer<'_> {
     }
 
     /// Puts a device in a power group, or takes it out with `None`.
-    pub fn set_power_group(&self, device_id: &str, group: Option<&str>) -> Result<(), StorageError> {
+    pub fn set_power_group(
+        &self,
+        device_id: &str,
+        group: Option<&str>,
+    ) -> Result<(), StorageError> {
         self.conn
             .execute(
                 "UPDATE devices SET power_group = ?2 WHERE id = ?1",
@@ -1452,6 +1487,16 @@ fn utc_stamp(ms: i64) -> String {
     )
 }
 
+/// A count as SQLite stores it. Nothing this program counts comes near the largest it holds.
+fn int(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+/// A count read back. A negative one cannot have been written by this program.
+fn count(value: i64) -> u64 {
+    u64::try_from(value).unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::utc_stamp;
@@ -1472,14 +1517,4 @@ mod tests {
         );
         assert_eq!(utc_stamp(1_735_689_600_000), "20250101T000000Z");
     }
-}
-
-/// A count as SQLite stores it. Nothing this program counts comes near the largest it holds.
-fn int(value: u64) -> i64 {
-    i64::try_from(value).unwrap_or(i64::MAX)
-}
-
-/// A count read back. A negative one cannot have been written by this program.
-fn count(value: i64) -> u64 {
-    u64::try_from(value).unwrap_or(0)
 }

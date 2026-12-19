@@ -231,12 +231,7 @@ fn a_listed_group_has_one_member_in_a_wave() {
 fn a_phone_that_is_already_working_does_not_count_as_a_start() {
     let mut sim = Sim::with_config(
         power(),
-        vec![
-            with_slots(worker(1), 2),
-            worker(2),
-            worker(3),
-            worker(4),
-        ],
+        vec![with_slots(worker(1), 2), worker(2), worker(3), worker(4)],
     );
     let effects = sim.submit_all((1..=3).map(work).collect());
     assert_eq!(offers(&effects).len(), 3, "phones 1 to 3 start");
@@ -260,11 +255,12 @@ fn the_power_policy_keeps_real_phones_above_forty_percent_unless_they_charge() {
 fn the_power_policy_does_not_hold_back_the_laptop_itself() {
     let mut sim = Sim::with_config(
         power(),
-        (1..=5)
-            .map(|n| with_tier(worker(n), Tier::Local))
-            .collect(),
+        (1..=5).map(|n| with_tier(worker(n), Tier::Local)).collect(),
     );
-    assert_eq!(offers(&sim.submit_all((1..=5).map(work).collect())).len(), 5);
+    assert_eq!(
+        offers(&sim.submit_all((1..=5).map(work).collect())).len(),
+        5
+    );
 }
 
 #[test]

@@ -92,7 +92,11 @@ fn check_name(sha: &str) -> Result<(), ArtifactError> {
         && sha
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    if ok { Ok(()) } else { Err(ArtifactError::BadName) }
+    if ok {
+        Ok(())
+    } else {
+        Err(ArtifactError::BadName)
+    }
 }
 
 /// The folder of artifacts. It is safe to share between threads.
@@ -297,9 +301,7 @@ fn hash_of(path: &Path) -> Result<String, ArtifactError> {
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(io("read an artifact"))?;
+        let read = file.read(&mut buffer).map_err(io("read an artifact"))?;
         if read == 0 {
             break;
         }

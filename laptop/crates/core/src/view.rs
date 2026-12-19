@@ -28,6 +28,16 @@ pub struct NewTask {
     /// Seconds the task may take from now.
     #[serde(default)]
     pub deadline_s: Option<u64>,
+    /// The owner allows a worker phone to run it. A task typed on the laptop is the owner's own
+    /// words: without this it never leaves the laptop's own devices.
+    #[serde(default)]
+    pub worker: bool,
+    /// A shell command to run. Without one the task is a read-only probe.
+    #[serde(default)]
+    pub command: Option<String>,
+    /// Files the task must produce, by their names in its folder. Each comes back as an artifact.
+    #[serde(default)]
+    pub collect: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +159,67 @@ pub struct DeviceView {
     pub battery_pct: Option<u8>,
     pub charging: Option<bool>,
     pub network: Option<String>,
+    pub thermal_level: Option<u32>,
+    pub storage_free_mb: Option<u64>,
+    pub free_slots: Option<u32>,
+    pub shizuku_running: Option<bool>,
+    /// When the open session's last heartbeat arrived.
+    pub last_heartbeat_at: Option<Millis>,
+    /// How many tasks it runs at once. Zero for a bridge.
+    pub slots: u32,
+    /// What it can do, by the names routing uses.
+    pub capabilities: Vec<String>,
+    /// The tasks it holds a lease on now.
+    pub running: Vec<TaskId>,
+    /// The power group the owner put it in.
+    pub power_group: Option<String>,
+}
+
+/// An artifact one task made or was given.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactView {
+    pub task_id: TaskId,
+    pub attempt: u32,
+    /// `input` or `output`.
+    pub role: String,
+    pub name: String,
+    pub sha256: String,
+    pub size_bytes: u64,
+    pub media_type: Option<String>,
+}
+
+/// One action a worker phone reported.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LedgerView {
+    pub device_id: DeviceId,
+    pub seq: u64,
+    pub attempt: u32,
+    pub action: String,
+    pub target: String,
+    pub duration_ms: u64,
+    pub ok: bool,
+    /// The phone's own clock. Information only.
+    pub at: Millis,
+    pub received_at: Millis,
+}
+
+/// What a request for an artifact wants to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArtifactOp {
+    /// Ask how much of it the laptop holds.
+    Head,
+    /// Send part of it.
+    Put,
+    /// Fetch part of it.
+    Get,
+}
+
+/// What a phone may do with an artifact, once the core has said yes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArtifactGrant {
+    pub device_id: DeviceId,
+    /// The largest artifact it may send.
+    pub limit_bytes: u64,
 }
 
 /// How far the open pairing has come.

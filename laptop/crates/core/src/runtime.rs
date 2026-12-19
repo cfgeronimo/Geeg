@@ -11,11 +11,12 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use geeg_protocol::messages::Frame;
-use geeg_protocol::types::Millis;
+use geeg_protocol::types::{DeviceId, Millis, TaskId};
+use geeg_storage::ArtifactStore;
 
 use crate::engine::Engine;
 use crate::links::{LinkId, Push, Reply};
-use crate::view::{CoreError, LogEntry};
+use crate::view::{ArtifactGrant, ArtifactOp, CoreError, LogEntry};
 
 /// Called with each log entry, in order. It answers false to stop being called.
 pub type Sink = Box<dyn FnMut(&LogEntry) -> bool + Send>;
@@ -163,6 +164,42 @@ impl Runtime {
     /// The messages waiting for the phone on this connection, after the number given.
     pub fn link_outbox(&self, link: LinkId, after_seq: i64) -> Vec<(i64, Frame)> {
         self.call(|engine, now| engine.link_outbox(now, link, after_seq))
+    }
+
+    /// The files of artifacts. The bytes are written and read outside the engine's lock.
+    pub fn artifact_store(&self) -> Arc<ArtifactStore> {
+        self.call(|engine, _| engine.artifact_store())
+    }
+
+    /// Whether the phone with this session token may do `op` on an artifact.
+    pub fn artifact_access(
+        &self,
+        token: &[u8],
+        sha256: &str,
+        op: ArtifactOp,
+        task: Option<TaskId>,
+    ) -> Result<ArtifactGrant, CoreError> {
+        self.call(|engine, now| engine.artifact_access(now, token, sha256, op, task))
+    }
+
+    /// A phone's artifact is complete and its hash checked.
+    pub fn artifact_stored(
+        &self,
+        device_id: &DeviceId,
+        sha256: &str,
+        media_type: Option<&str>,
+    ) -> Result<(), CoreError> {
+        self.call(|engine, now| engine.artifact_stored(now, device_id, sha256, media_type))
+    }
+
+    /// A phone's artifact was refused.
+    pub fn artifact_refused(
+        &self,
+        device_id: &DeviceId,
+        sha256: &str,
+        reason: &str,
+    ) -> Result<(), CoreError> {
+        self.call(|engine, now| engine.artifact_refused(now, device_id, sha256, reason))
     }
 
     /// A phone's connection closed. Its sink is dropped.

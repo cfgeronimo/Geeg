@@ -212,7 +212,7 @@ fn a_key_in_a_submitted_goal_is_removed_and_a_secret_as_the_key_is_refused() {
 }
 
 #[test]
-fn a_phone_is_given_no_work_at_gate_3() {
+fn work_from_the_n30_goes_to_a_worker_phone_and_the_bridge_takes_none() {
     let mut bench = Bench::bare();
     let mut bridge = Phone::bridge(0x11);
     let mut worker = Phone::worker(0x44);
@@ -221,30 +221,32 @@ fn a_phone_is_given_no_work_at_gate_3() {
     bench.sign_in(&mut bridge);
     bench.sign_in(&mut worker);
     bench.pushes_for(worker.link);
+    bench.pushes_for(bridge.link);
 
-    // Work that a worker phone could run, going by its manifest and its tier.
+    // Work that a worker phone can run, going by its manifest and its tier.
     let mut body = submission("n30-1", "report the kernel version");
     body["sensitivity"] = json!("work");
     let task = accepted(&bench.send(&bridge, "task.submit", body));
-    for _ in 0..5 {
-        bench.heartbeat(&bridge);
-        bench.heartbeat(&worker);
-        bench.run(1);
-    }
-    let view = bench.task(task.task_id);
-    assert_eq!(view.state, State::Failed);
-    assert_eq!(view.error.unwrap().code, ErrorCode::NoCapableDevice);
+    let offered: Vec<_> = bench
+        .pushes_for(worker.link)
+        .into_iter()
+        .filter(|push| matches!(push, Push::Frame(frame) if frame.kind() == Some(Kind::TaskOffer)))
+        .collect();
+    assert_eq!(offered.len(), 1, "the worker is offered the task");
+    assert_eq!(bench.state(task.task_id), State::Assigned);
     assert!(
-        bench.pushes_for(worker.link).is_empty(),
-        "no offer was sent"
+        !bench.pushes_for(bridge.link).iter().any(
+            |push| matches!(push, Push::Frame(frame) if frame.kind() == Some(Kind::TaskOffer))
+        ),
+        "the bridge takes no offers"
     );
-    assert!(
-        bench
-            .engine
-            .orchestrator()
-            .devices()
-            .all(|device| device.info.slots == 0)
-    );
+    let slots: Vec<u32> = bench
+        .engine
+        .orchestrator()
+        .devices()
+        .map(|device| device.info.slots)
+        .collect();
+    assert!(slots.contains(&0) && slots.contains(&2), "{slots:?}");
 }
 
 #[test]
