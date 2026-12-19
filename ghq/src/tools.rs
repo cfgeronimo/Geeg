@@ -17,7 +17,11 @@ use crate::workspace::{OUT, Workspace};
 
 /// The built-in tools: name, class, and what the model is told.
 const BUILTINS: &[(&str, ToolClass, &str)] = &[
-    ("fs.list", ToolClass::ReadOnly, "List a folder in the workspace."),
+    (
+        "fs.list",
+        ToolClass::ReadOnly,
+        "List a folder in the workspace.",
+    ),
     (
         "fs.read",
         ToolClass::ReadOnly,
@@ -112,7 +116,10 @@ fn parameters(name: &str) -> Value {
                    "files": {"type": "array", "items": {"type": "string"}, "maxItems": 8}}),
             vec!["goal"],
         ),
-        "done" => (json!({"summary": s("the result, briefly")}), vec!["summary"]),
+        "done" => (
+            json!({"summary": s("the result, briefly")}),
+            vec!["summary"],
+        ),
         _ => (json!({}), vec![]),
     };
     json!({"type": "object", "properties": props, "required": required})
@@ -151,7 +158,11 @@ pub struct ToolOutcome {
 pub enum Effect {
     None,
     Todo(Vec<String>),
-    Artifact { name: String, sha256: String, bytes: u64 },
+    Artifact {
+        name: String,
+        sha256: String,
+        bytes: u64,
+    },
     Done(String),
     Handoff {
         agent: Option<String>,
@@ -189,7 +200,10 @@ fn arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
 pub fn run(name: &str, args: &Value, ws: &Workspace, sandbox: &dyn Sandbox) -> ToolOutcome {
     if let Some(raw) = args.get("_unparsed").and_then(Value::as_str) {
         return ToolOutcome::fail(
-            format!("the arguments were not JSON: {}", crate::screen::preview(raw, 80)),
+            format!(
+                "the arguments were not JSON: {}",
+                crate::screen::preview(raw, 80)
+            ),
             name.to_owned(),
         );
     }
@@ -245,15 +259,25 @@ pub fn run(name: &str, args: &Value, ws: &Workspace, sandbox: &dyn Sandbox) -> T
         }
         "handoff" => {
             let goal = arg(args, "goal").unwrap_or("").trim().to_owned();
-            let agent = arg(args, "agent").map(str::to_owned).filter(|s| !s.is_empty());
-            let specialty = arg(args, "specialty").map(str::to_owned).filter(|s| !s.is_empty());
+            let agent = arg(args, "agent")
+                .map(str::to_owned)
+                .filter(|s| !s.is_empty());
+            let specialty = arg(args, "specialty")
+                .map(str::to_owned)
+                .filter(|s| !s.is_empty());
             if goal.is_empty() || (agent.is_none() && specialty.is_none()) {
                 return ToolOutcome::fail("needs goal, and agent or specialty", "handoff".into());
             }
             let files: Vec<String> = args
                 .get("files")
                 .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_str).take(8).map(str::to_owned).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .take(8)
+                        .map(str::to_owned)
+                        .collect()
+                })
                 .unwrap_or_default();
             for f in &files {
                 if let Err(e) = ws.resolve(f) {
@@ -265,7 +289,12 @@ pub fn run(name: &str, args: &Value, ws: &Workspace, sandbox: &dyn Sandbox) -> T
                 text: format!("handed to {to}; it starts when this task ends"),
                 ok: true,
                 touched: format!("handoff → {to}"),
-                effect: Effect::Handoff { agent, specialty, goal, files },
+                effect: Effect::Handoff {
+                    agent,
+                    specialty,
+                    goal,
+                    files,
+                },
             }
         }
         "done" => {
@@ -412,13 +441,16 @@ fn search(ws: &Workspace, args: &Value) -> ToolOutcome {
         hits.join("\n")
     };
     if hits.len() >= MAX_HITS {
-        text.push_str(&format!("\n[stopped at {MAX_HITS} matches; narrow the search]"));
+        text.push_str(&format!(
+            "\n[stopped at {MAX_HITS} matches; narrow the search]"
+        ));
     }
     ToolOutcome::ok(text, format!("{path} ~ {needle}"))
 }
 
 fn edit(ws: &Workspace, args: &Value) -> ToolOutcome {
-    let (Some(path), Some(old), Some(new)) = (arg(args, "path"), arg(args, "old"), arg(args, "new"))
+    let (Some(path), Some(old), Some(new)) =
+        (arg(args, "path"), arg(args, "old"), arg(args, "new"))
     else {
         return ToolOutcome::fail("needs path, old and new", "fs.edit".into());
     };
@@ -458,14 +490,12 @@ fn artifact(ws: &Workspace, args: &Value) -> ToolOutcome {
         Ok(d) => d,
         Err(e) => return ToolOutcome::fail(e.to_string(), path.to_owned()),
     };
-    let name = arg(args, "name")
-        .map(str::to_owned)
-        .unwrap_or_else(|| {
-            source
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "result".into())
-        });
+    let name = arg(args, "name").map(str::to_owned).unwrap_or_else(|| {
+        source
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "result".into())
+    });
     if name.contains(['/', '\\']) || name.starts_with('.') {
         return ToolOutcome::fail("name must be a plain file name", path.to_owned());
     }
@@ -536,7 +566,8 @@ pub mod text_protocol {
             let arguments = if json.is_empty() {
                 serde_json::json!({})
             } else {
-                serde_json::from_str(json).unwrap_or_else(|_| serde_json::json!({"_unparsed": json}))
+                serde_json::from_str(json)
+                    .unwrap_or_else(|_| serde_json::json!({"_unparsed": json}))
             };
             calls.push(ToolCall {
                 id: format!("t{}", first_id + calls.len()),

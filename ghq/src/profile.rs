@@ -25,6 +25,8 @@ pub enum Mood {
     Tired,
     /// Waiting for the owner's answer.
     Waiting,
+    /// Hungry and thinking about food.
+    Hungry,
     /// Nothing to do, nothing wrong.
     Relaxed,
     /// New here, or just given a new model.
@@ -91,6 +93,11 @@ impl Record {
             .sum()
     }
 
+    /// Adds a line to the story, for things noticed outside a task (meals, pay, gym).
+    pub fn note(&mut self, at_ms: u64, kind: &str, text: String) {
+        self.push(at_ms, kind, text);
+    }
+
     fn push(&mut self, at_ms: u64, kind: &str, text: String) {
         self.history.push(Entry {
             at_ms,
@@ -134,7 +141,11 @@ impl Record {
             self.push(at, "level_up", format!("reached level {after}"));
         }
         if self.streak == 5 || self.streak == 10 || self.streak == 25 {
-            self.push(at, "milestone", format!("{} tasks in a row done well", self.streak));
+            self.push(
+                at,
+                "milestone",
+                format!("{} tasks in a row done well", self.streak),
+            );
         }
     }
 
@@ -158,6 +169,9 @@ pub struct MoodInputs {
     pub working: bool,
     pub waiting_for_owner: bool,
     pub now_ms: u64,
+    /// From the agent's vitals (`life`).
+    pub tired: bool,
+    pub hungry: bool,
 }
 
 /// The mood and the reason for it, in words.
@@ -170,14 +184,26 @@ pub fn mood(record: &Record, inputs: &MoodInputs) -> (Mood, String) {
     if turns >= 60 {
         return (Mood::Tired, format!("{turns} model turns in the last hour"));
     }
+    if inputs.tired {
+        return (Mood::Tired, "low on energy after a lot of work".into());
+    }
+    if inputs.hungry && !inputs.working {
+        return (Mood::Hungry, "hungry; heading for food".into());
+    }
     if inputs.working {
         return (Mood::Focused, "on a task".into());
     }
     if record.streak <= -2 {
-        return (Mood::Frustrated, format!("the last {} tasks failed", -record.streak));
+        return (
+            Mood::Frustrated,
+            format!("the last {} tasks failed", -record.streak),
+        );
     }
     if record.streak >= 3 {
-        return (Mood::Proud, format!("{} tasks in a row done well", record.streak));
+        return (
+            Mood::Proud,
+            format!("{} tasks in a row done well", record.streak),
+        );
     }
     if record.tasks_done + record.tasks_failed == 0 {
         return (Mood::Curious, "no tasks yet".into());
@@ -214,7 +240,10 @@ impl Records {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec(record).map_err(std::io::Error::other)?)?;
+        std::fs::write(
+            &tmp,
+            serde_json::to_vec(record).map_err(std::io::Error::other)?,
+        )?;
         std::fs::rename(tmp, path)
     }
 }

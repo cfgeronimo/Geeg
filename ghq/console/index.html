@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GHQ</title>
+<style>
+  :root {
+    --bg: #0d0f12; --panel: #15181d; --panel2: #1c2027; --line: #2a2f38; --text: #e7e9ee;
+    --mute: #9aa3b2; --accent: #e0b04a; --ok: #6fcf8a; --bad: #f06a6a; --warn: #f2c14e;
+    font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+  button:hover { border-color: #3a414d; }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button.primary { background: var(--accent); color: #1a1406; border-color: var(--accent); font-weight: 600; }
+  input, select, textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  label { font-size: 12px; color: var(--mute); display: block; margin: 8px 0 4px; }
+  #app { display: grid; grid-template-columns: 248px 1fr; grid-template-rows: 48px 1fr; height: 100%; }
+  header { grid-column: 1 / 3; display: flex; align-items: center; gap: 12px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 16px; margin: 0; letter-spacing: .08em; }
+  header .grow { flex: 1; }
+  header .stat { font-size: 12px; color: var(--mute); }
+  #roster { border-right: 1px solid var(--line); background: var(--panel); overflow-y: auto; }
+  .who { display: grid; grid-template-columns: 28px 1fr auto; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .who:hover, .who.sel { background: var(--panel2); }
+  .badge { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; }
+  .who .n { font-size: 13px; font-weight: 600; }
+  .who .d { font-size: 11px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .mood { font-size: 10px; padding: 2px 6px; border-radius: 10px; background: var(--panel2); color: var(--mute); }
+  #stage { position: relative; overflow: hidden; }
+  #map { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; }
+  #map.drag { cursor: grabbing; }
+  #mini { position: absolute; right: 12px; bottom: 12px; border: 1px solid var(--line); border-radius: 8px; background: #000a; cursor: zoom-in; }
+  #bigmap { position: absolute; inset: 24px; border: 1px solid var(--line); border-radius: 10px; background: #0b0d10f2; display: none; }
+  #bigmap canvas { width: 100%; height: 100%; }
+  #bigmap button { position: absolute; top: 10px; right: 10px; }
+  #drawer { position: absolute; top: 0; right: 0; bottom: 0; width: 420px; background: var(--panel); border-left: 1px solid var(--line); transform: translateX(100%); transition: transform .18s ease-out; overflow-y: auto; padding: 14px; }
+  #drawer.open { transform: none; }
+  @media (prefers-reduced-motion: reduce) { #drawer { transition: none; } }
+  #drawer h2 { margin: 0 0 4px; font-size: 18px; }
+  #drawer h3 { margin: 18px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--mute); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 10px; font-size: 13px; }
+  .kv div:nth-child(odd) { color: var(--mute); }
+  .feed { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11.5px; line-height: 1.45; }
+  .feed .e { padding: 3px 0; border-bottom: 1px dashed #232832; }
+  .feed .k { color: var(--accent); }
+  .feed .p { color: var(--mute); }
+  .files { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  .files a { color: var(--text); text-decoration: none; display: block; padding: 2px 0; }
+  .files a:hover { color: var(--accent); }
+  pre.view { background: #0a0c0f; border: 1px solid var(--line); border-radius: 6px; padding: 10px; max-height: 340px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
+  .chips span { font-size: 11px; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 2px 8px; margin: 0 4px 4px 0; display: inline-block; }
+  .card { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin: 8px 0; }
+  #approvals { position: absolute; left: 12px; top: 12px; width: 340px; }
+  #approvals .card { border-color: var(--warn); }
+  #sendbox { position: absolute; left: 12px; bottom: 12px; width: 360px; display: none; }
+  #toast { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: var(--panel2); border: 1px solid var(--line); padding: 8px 12px; border-radius: 8px; display: none; font-size: 13px; }
+  .hint { font-size: 12px; color: var(--mute); }
+  .bar { height: 6px; background: var(--bg); border-radius: 3px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+  .tl { font-size: 12px; border-left: 2px solid var(--line); padding-left: 10px; }
+  .tl div { margin: 0 0 6px; }
+  .tl b { color: var(--mute); font-weight: 500; font-size: 11px; display: block; }
+  .seg button.on { border-color: var(--accent); color: var(--accent); }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>GHQ</h1>
+    <span class="stat" id="clock"></span>
+    <span class="grow"></span>
+    <span class="stat" id="counts"></span>
+    <div class="seg row">
+      <button id="btnEdit" title="Move, add or take out furniture">Customize</button>
+      <button id="btnSend" class="primary">New task</button>
+    </div>
+  </header>
+  <nav id="roster" aria-label="Agents"></nav>
+  <main id="stage">
+    <canvas id="map" aria-label="The building, seen from above"></canvas>
+    <canvas id="mini" width="222" height="132" title="Open the full map"></canvas>
+    <div id="bigmap"><canvas id="bigc"></canvas><button id="closeBig">Close map</button></div>
+    <div id="approvals"></div>
+    <div id="sendbox" class="card">
+      <div class="row" style="justify-content:space-between"><b>New task</b><button id="closeSend">Close</button></div>
+      <label for="goal">What should be done</label>
+      <textarea id="goal" rows="3" style="width:100%"></textarea>
+      <label>Whose words are these?</label>
+      <div class="row">
+        <label style="margin:0;color:var(--text)"><input type="radio" name="sens" value="work" checked> Work (any agent)</label>
+        <label style="margin:0;color:var(--text)"><input type="radio" name="sens" value="personal"> Personal (laptop only)</label>
+      </div>
+      <label for="target">Send to</label>
+      <select id="target" style="width:100%"></select>
+      <div class="row" style="margin-top:10px"><button id="doSend" class="primary">Send task</button><span class="hint" id="sendNote"></span></div>
+    </div>
+    <div id="toast" role="status"></div>
+    <aside id="drawer" aria-label="Details"></aside>
+  </main>
+</div>
+<script>
+"use strict";
+const T = 24;                         // pixels per tile at zoom 1
+let layout = null, decor = [], state = null, prevState = null, stateAt = 0, prevAt = 0;
+let selected = null;                  // {type:'agent'|'object'|'place', id}
+let editMode = false, dragObj = null, token = localStorage.getItem("ghq-token") || "";
+const cam = { x: 0, y: 0, z: 1, fitted: false };
+const map = document.getElementById("map"), ctx = map.getContext("2d");
+const mini = document.getElementById("mini"), mctx = mini.getContext("2d");
+const big = document.getElementById("bigc"), bctx = big.getContext("2d");
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// ---------- data ----------
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  if (body !== undefined && token) opt.headers["X-GHQ-Token"] = token;
+  const r = await fetch(path, opt);
+  if (r.status === 401) {
+    const t = prompt("This GHQ asks for its token to make changes:");
+    if (t) { token = t; localStorage.setItem("ghq-token", t); return api(path, body); }
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+  return j;
+}
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 3200); }
+async function loadLayout() { const j = await api("/api/layout"); layout = j.layout; decor = j.decor; buildFloorCache(); if (!cam.fitted) fit(); }
+async function poll() {
+  try {
+    const s = await api("/api/state");
+    const first = !state;
+    prevState = state; prevAt = stateAt; state = s; stateAt = performance.now();
+    if (first) buildFloorCache();   // offices and rooms take their owners' colours
+    renderRoster(); renderApprovals(); renderCounts();
+    if (selected && $("drawer").classList.contains("open") && performance.now() - (poll.last || 0) > 1500) { poll.last = performance.now(); refreshDrawer(); }
+  } catch (e) { $("counts").textContent = "connection lost: " + e.message; }
+  setTimeout(poll, 500);   // two looks a second; positions are smoothed in between
+}
+
+// ---------- looks ----------
+const placeLook = {
+  gym:        { floor: "#24282e", accent: "#ff8a5b", name: "Gym", pattern: "rubber" },
+  library:    { floor: "#3a2a1c", accent: "#e6c27a", name: "Library", pattern: "wood" },
+  break_room: { floor: "#2b3340", accent: "#7fb4ff", name: "Break room", pattern: "tile" },
+  cafeteria:  { floor: "#3b3530", accent: "#f2c14e", name: "Cafeteria", pattern: "check" },
+  courtyard:  { floor: "#24402a", accent: "#9be37a", name: "Courtyard", pattern: "grass" },
+  corridor:   { floor: "#202329", accent: "#c9ced8", name: "Corridor", pattern: "plain" },
+};
+function agentById(id) { return state?.agents.find((a) => a.id === id); }
+function styleOf(ownerId) { const a = agentById(ownerId); return a ? a.style : null; }
+function hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; }
+function shade(hex, f) { const n = parseInt(hex.slice(1), 16); const c = (v) => Math.max(0, Math.min(255, Math.round(v * f))); return `rgb(${c(n >> 16 & 255)},${c(n >> 8 & 255)},${c(n & 255)})`; }
+function rnd(seed) { let s = 0; for (const ch of seed) s = (s * 31 + ch.charCodeAt(0)) | 0; return () => ((s = (s * 1103515245 + 12345) | 0) >>> 0) / 4294967296; }
+
+// The static floor, walls and lighting are drawn once into an offscreen canvas at 2x, then
+// copied each frame: the frame loop only draws furniture and people.
+let floorCache = null;
+const FS = 2;
+function buildFloorCache() {
+  if (!layout) return;
+  const c = document.createElement("canvas");
+  c.width = layout.width * T * FS; c.height = layout.height * T * FS;
+  const g = c.getContext("2d"); g.scale(FS, FS);
+  g.fillStyle = "#08090b"; g.fillRect(0, 0, layout.width * T, layout.height * T);
+  for (const p of layout.places) drawFloor(g, p);
+  drawWalls(g);
+  for (const p of layout.places) drawLight(g, p);
+  floorCache = c;
+}
+function placeColors(p) {
+  if (p.kind === "office" || p.kind === "room") {
+    const st = styleOf(p.owner) || { surface: "#222", accent: "#ccc", background: "#111" };
+    return p.kind === "office"
+      ? { floor: st.surface, accent: st.accent, pattern: "wood" }
+      : { floor: shade(st.surface, 1.35), accent: st.accent, pattern: "carpet" };
+  }
+  return placeLook[p.kind] || placeLook.corridor;
+}
+function drawFloor(g, p) {
+  const look = placeColors(p);
+  const x = p.x0 * T, y = p.y0 * T, w = (p.x1 - p.x0 + 1) * T, h = (p.y1 - p.y0 + 1) * T;
+  g.fillStyle = look.floor; g.fillRect(x, y, w, h);
+  const r = rnd(p.id);
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+  if (look.pattern === "wood") {
+    for (let yy = y; yy < y + h; yy += 8) {
+      g.fillStyle = hexOr(look.floor, 0.9 + r() * 0.2); g.fillRect(x, yy, w, 7);
+      g.fillStyle = "rgba(0,0,0,.18)"; g.fillRect(x, yy + 7, w, 1);
+      for (let xx = x + r() * 60; xx < x + w; xx += 50 + r() * 40) { g.fillRect(xx, yy, 1, 7); }
+    }
+  } else if (look.pattern === "carpet") {
+    for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(255,255,255,${r() * .035})`; g.fillRect(x + r() * w, y + r() * h, 2, 2); }
+    g.strokeStyle = hexA(rgbToHex(look.accent), .22); g.lineWidth = 3; g.strokeRect(x + 10, y + 10, w - 20, h - 20);
+  } else if (look.pattern === "tile") {
+    g.strokeStyle = "rgba(255,255,255,.06)"; g.lineWidth = 1;
+    for (let xx = x; xx < x + w; xx += T) { g.beginPath(); g.moveTo(xx, y); g.lineTo(xx, y + h); g.stroke(); }
+    for (let yy = y; yy < y + h; yy += T) { g.beginPath(); g.moveTo(x, yy); g.lineTo(x + w, yy); g.stroke(); }
+  } else if (look.pattern === "check") {
+    for (let yy = 0; yy < h; yy += T) for (let xx = 0; xx < w; xx += T) if (((xx + yy) / T) % 2 === 0) { g.fillStyle = "rgba(255,255,255,.05)"; g.fillRect(x + xx, y + yy, T, T); }
+  } else if (look.pattern === "grass") {
+    for (let i = 0; i < 1400; i++) { g.fillStyle = `rgba(${120 + r() * 60},${180 + r() * 60},${90 + r() * 40},${.06 + r() * .08})`; g.fillRect(x + r() * w, y + r() * h, 1.5, 3); }
+    g.fillStyle = "rgba(210,190,150,.25)"; g.fillRect(x + w / 2 - 10, y, 20, h);
+  } else if (look.pattern === "rubber") {
+    for (let i = 0; i < 700; i++) { g.fillStyle = `rgba(255,255,255,${r() * .05})`; g.fillRect(x + r() * w, y + r() * h, 1.5, 1.5); }
+  }
+  g.restore();
+}
+function hexOr(color, f) { return color.startsWith("#") ? shade(color, f) : color; }
+function rgbToHex(c) { if (c.startsWith("#")) return c; const m = c.match(/\d+/g) || [0, 0, 0]; return "#" + m.slice(0, 3).map((v) => (+v).toString(16).padStart(2, "0")).join(""); }
+function drawWalls(g) {
+  // Walls cast a soft shadow onto the floors below them.
+  g.save();
+  g.shadowColor = "rgba(0,0,0,.55)"; g.shadowBlur = 10; g.shadowOffsetX = 3; g.shadowOffsetY = 5;
+  for (let y = 0; y < layout.height; y++) {
+    const row = layout.rows[y];
+    for (let x = 0; x < layout.width; x++) {
+      if (row[x] !== "#") continue;
+      const open = (dx, dy) => { const r = layout.rows[y + dy]; return r && r[x + dx] && r[x + dx] !== "#"; };
+      if (!(open(1, 0) || open(-1, 0) || open(0, 1) || open(0, -1) || open(1, 1) || open(-1, -1) || open(1, -1) || open(-1, 1))) continue;
+      g.fillStyle = "#3b3f47"; g.fillRect(x * T, y * T, T, T);
+    }
+  }
+  g.restore();
+  for (let y = 0; y < layout.height; y++) for (let x = 0; x < layout.width; x++) {
+    const ch = layout.rows[y][x];
+    if (ch === "#") {
+      const open = (dx, dy) => { const r = layout.rows[y + dy]; return r && r[x + dx] && r[x + dx] !== "#"; };
+      if (!(open(1, 0) || open(-1, 0) || open(0, 1) || open(0, -1) || open(1, 1) || open(-1, -1) || open(1, -1) || open(-1, 1))) continue;
+      g.fillStyle = "#4a4f58"; g.fillRect(x * T, y * T, T, T - 4);
+      g.fillStyle = "#5a606b"; g.fillRect(x * T, y * T, T, 3);
+    } else if (ch === "+") {
+      g.fillStyle = "#6b4f2e"; g.fillRect(x * T + 2, y * T + 2, T - 4, T - 4);
+      g.fillStyle = "rgba(255,230,180,.18)"; g.fillRect(x * T + 2, y * T + 2, T - 4, 3);
+    }
+  }
+}
+function drawLight(g, p) {
+  // A warm ceiling light per place, in the place's own accent, and a soft dark edge.
+  const look = placeColors(p);
+  const cx = (p.x0 + p.x1 + 1) / 2 * T, cy = (p.y0 + p.y1 + 1) / 2 * T;
+  const rad = Math.max(p.x1 - p.x0, p.y1 - p.y0) * T * 0.75;
+  g.save(); g.beginPath(); g.rect(p.x0 * T, p.y0 * T, (p.x1 - p.x0 + 1) * T, (p.y1 - p.y0 + 1) * T); g.clip();
+  g.globalCompositeOperation = "lighter";
+  const grad = g.createRadialGradient(cx, cy, 4, cx, cy, rad);
+  grad.addColorStop(0, hexA(rgbToHex(look.accent), p.kind === "corridor" ? .05 : .16)); grad.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = grad; g.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+  g.globalCompositeOperation = "source-over";
+  const v = g.createRadialGradient(cx, cy, rad * .5, cx, cy, rad * 1.3);
+  v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, "rgba(0,0,0,.35)");
+  g.fillStyle = v; g.fillRect(p.x0 * T, p.y0 * T, (p.x1 - p.x0 + 1) * T, (p.y1 - p.y0 + 1) * T);
+  g.restore();
+}
+
+// ---------- furniture ----------
+const ACTIVE_STATION = { thinking: "desk", reading: "bookshelf", typing: "computer", running: "terminal", waiting: "door_bell", succeeded: "outbox", failed: "outbox", starting: "inbox_tray" };
+function objectActive(o) {
+  if (!state) return false;
+  const owner = o.place.startsWith("office-") ? o.place.slice(7) : null;
+  if (!owner) return false;
+  const a = agentById(owner);
+  return a && a.busy && ACTIVE_STATION[a.status.activity] === o.kind;
+}
+function rr(g, x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
+function drawObject(g, o, t) {
+  const x = o.x * T, y = o.y * T, s = T, active = objectActive(o);
+  const accent = (o.place.startsWith("office-") || o.place.startsWith("room-")) ? (styleOf(o.place.split("-").slice(1).join("-"))?.accent || "#ccc") : (placeLook[(layout.places.find((p) => p.id === o.place) || {}).kind]?.accent || "#ccc");
+  g.save();
+  g.shadowColor = "rgba(0,0,0,.5)"; g.shadowBlur = 6; g.shadowOffsetX = 2; g.shadowOffsetY = 3;
+  const k = o.kind;
+  const box = (fill, inset = 3, r = 3) => { g.fillStyle = fill; rr(g, x + inset, y + inset, s - inset * 2, s - inset * 2, r); g.fill(); };
+  if (k === "desk") { box("#6b4a2b", 2); g.shadowBlur = 0; g.fillStyle = "#222"; g.fillRect(x + 7, y + 6, 10, 7); g.fillStyle = active ? accent : "#444"; g.fillRect(x + 8, y + 7, 8, 5); }
+  else if (k === "computer") { box("#2b2f36", 3); g.shadowBlur = 0; g.fillStyle = active ? hexA(rgbToHex(accent), .9) : "#1b3a4a"; g.fillRect(x + 6, y + 6, 12, 9); if (active) { g.fillStyle = "#fff8"; for (let i = 0; i < 3; i++) g.fillRect(x + 7, y + 7 + i * 3, 3 + ((t / 120 + i * 3) % 8), 1); } }
+  else if (k === "bookshelf" || k === "shelf" || k === "bookcase") { box("#4a3320", 2, 2); g.shadowBlur = 0; const cols = ["#b5543c", "#3f7d9c", "#c9a44a", "#5b8a4a", "#8a4a7a"]; for (let i = 0; i < 5; i++) { g.fillStyle = cols[(i + o.x) % 5]; g.fillRect(x + 4 + i * 3.3, y + 5, 2.6, 14); } }
+  else if (k === "terminal") { box("#111", 3); g.shadowBlur = 0; g.fillStyle = active ? "#6fcf8a" : "#1f5130"; for (let i = 0; i < 4; i++) g.fillRect(x + 6, y + 7 + i * 3, active ? 4 + ((t / 90 + i * 5) % 9) : 6, 1.5); }
+  else if (k === "whiteboard") { box("#eceff3", 2, 2); g.shadowBlur = 0; g.strokeStyle = accent; g.lineWidth = 1; for (let i = 0; i < 3; i++) { g.beginPath(); g.moveTo(x + 6, y + 8 + i * 4); g.lineTo(x + 16 - i * 2, y + 8 + i * 4); g.stroke(); } }
+  else if (k === "inbox_tray" || k === "outbox") { box(k === "outbox" ? "#3e4a3a" : "#3a3f4a", 5); g.shadowBlur = 0; g.fillStyle = "#e9e2cf"; g.fillRect(x + 8, y + 8, 8, 6); if (active) { g.fillStyle = accent; g.fillRect(x + 8, y + 15, 8, 2); } }
+  else if (k === "door_bell") { g.fillStyle = active ? "#f2c14e" : "#6b6252"; g.beginPath(); g.arc(x + s / 2, y + s / 2, active ? 6 + Math.sin(t / 150) : 5, 0, 7); g.fill(); }
+  else if (k === "bed") { box(shade(rgbToHex(accent), .55), 1, 4); g.shadowBlur = 0; g.fillStyle = "#e8e4da"; g.fillRect(x + 4, y + 3, 16, 6); }
+  else if (k === "armchair" || k === "couch" || k === "reading_chair" || k === "beanbag") { box(shade(rgbToHex(accent), .7), 3, 7); g.shadowBlur = 0; g.fillStyle = "rgba(255,255,255,.12)"; g.fillRect(x + 6, y + 6, 12, 4); }
+  else if (k === "window") { g.fillStyle = "rgba(160,210,255,.55)"; g.fillRect(x + 2, y + 2, s - 4, 6); }
+  else if (k === "plant") { g.fillStyle = "#5a3d2a"; g.beginPath(); g.arc(x + 12, y + 14, 5, 0, 7); g.fill(); g.shadowBlur = 2; g.fillStyle = "#4f9a4a"; for (let i = 0; i < 5; i++) { g.beginPath(); g.arc(x + 12 + Math.cos(i * 1.3) * 5, y + 10 + Math.sin(i * 1.3) * 4, 4, 0, 7); g.fill(); } }
+  else if (k === "trophy_shelf") { box("#3d2f22", 3); g.shadowBlur = 0; g.fillStyle = "#e0b04a"; for (let i = 0; i < 3; i++) g.fillRect(x + 6 + i * 5, y + 8, 3, 6); }
+  else if (k === "treadmill") { box("#2a2d33", 2); g.shadowBlur = 0; g.fillStyle = "#15171a"; g.fillRect(x + 6, y + 4, 12, 16); }
+  else if (k === "weights") { g.fillStyle = "#555b66"; g.fillRect(x + 4, y + 11, 16, 2); g.fillStyle = "#2b2e33"; g.fillRect(x + 3, y + 7, 4, 10); g.fillRect(x + 17, y + 7, 4, 10); }
+  else if (k === "mat") { box(hexA(rgbToHex(accent), .55), 2, 3); }
+  else if (k === "coffee_machine") { box("#2b2b2e", 4); g.shadowBlur = 0; g.fillStyle = "#c33"; g.fillRect(x + 9, y + 8, 6, 2); }
+  else if (k === "game_table" || k === "table") { g.fillStyle = k === "table" ? "#7a5a3b" : "#2f5b3b"; g.beginPath(); g.arc(x + 12, y + 12, 9, 0, 7); g.fill(); }
+  else if (k === "counter") { box("#5c4a3a", 1, 2); }
+  else if (k === "bench") { box("#6b4f33", 5, 2); }
+  else if (k === "fountain") { g.fillStyle = "#4b5563"; g.beginPath(); g.arc(x + 12, y + 12, 11, 0, 7); g.fill(); g.shadowBlur = 0; g.fillStyle = "#5fb0e8"; g.beginPath(); g.arc(x + 12, y + 12, 8, 0, 7); g.fill(); g.strokeStyle = "rgba(255,255,255,.5)"; g.beginPath(); g.arc(x + 12, y + 12, 2 + (t / 200 % 6), 0, 7); g.stroke(); }
+  else if (k === "lamp") { g.fillStyle = "#f6e2a8"; g.beginPath(); g.arc(x + 12, y + 12, 5, 0, 7); g.fill(); }
+  else if (k === "rug") { g.shadowBlur = 0; g.fillStyle = hexA(rgbToHex(accent), .35); rr(g, x - 6, y - 4, s + 12, s + 8, 6); g.fill(); }
+  else if (k === "painting") { box("#8a6a3a", 4, 1); g.shadowBlur = 0; g.fillStyle = accent; g.fillRect(x + 7, y + 7, 10, 10); }
+  else if (k === "aquarium") { box("#1d3c55", 2, 2); g.shadowBlur = 0; g.fillStyle = "#f2a64e"; g.fillRect(x + 6 + (t / 300 % 10), y + 10, 3, 2); }
+  else if (k === "record_player") { box("#2b2b2e", 4); g.shadowBlur = 0; g.fillStyle = "#111"; g.beginPath(); g.arc(x + 12, y + 12, 6, 0, 7); g.fill(); }
+  else { box("#555", 4); }
+  g.restore();
+  if (active) { g.save(); g.globalCompositeOperation = "lighter"; const gr = g.createRadialGradient(x + 12, y + 12, 2, x + 12, y + 12, 30); gr.addColorStop(0, hexA(rgbToHex(accent), .35)); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(x - 20, y - 20, 64, 64); g.restore(); }
+  if (selected?.type === "object" && selected.id === o.id) { g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.strokeRect(x + .5, y + .5, s - 1, s - 1); }
+}
+
+// ---------- people ----------
+function walkerPos(i) {
+  const cur = state.agents[i].walker; if (!cur) return null;
+  const prev = prevState?.agents?.[i]?.walker;
+  if (!prev) return { x: cur.x, y: cur.y };
+  const f = Math.min(1, (performance.now() - stateAt) / Math.max(1, stateAt - prevAt));
+  return { x: prev.x + (cur.x - prev.x) * f, y: prev.y + (cur.y - prev.y) * f };
+}
+const MOOD_MARK = { focused: "•••", proud: "★", frustrated: "✕", tired: "z", waiting: "!", relaxed: "~", curious: "?" };
+function drawAgent(g, a, pos, t) {
+  const x = (pos.x + .5) * T, y = (pos.y + .5) * T, st = a.style, w = a.walker;
+  const bob = w.walking ? Math.sin(t / 90) * 1.5 : 0;
+  g.save();
+  g.fillStyle = "rgba(0,0,0,.45)"; g.beginPath(); g.ellipse(x + 2, y + 6, 9, 5, 0, 0, 7); g.fill();
+  g.shadowColor = "rgba(0,0,0,.5)"; g.shadowBlur = 6; g.shadowOffsetY = 2;
+  g.fillStyle = st.accent; g.beginPath(); g.ellipse(x, y + bob, 9, 7.5, 0, 0, 7); g.fill();
+  g.shadowBlur = 0;
+  g.fillStyle = shade(st.accent, .7); g.beginPath(); g.arc(x - 8, y + bob + 1, 3, 0, 7); g.arc(x + 8, y + bob + 1, 3, 0, 7); g.fill();
+  g.fillStyle = "#e9c8a6"; g.beginPath(); g.arc(x, y - 1 + bob, 5.5, 0, 7); g.fill();
+  g.fillStyle = shade(st.background, 1.2); g.beginPath(); g.arc(x, y - 2.5 + bob, 5.6, Math.PI, 0); g.fill();
+  g.restore();
+  // Name and state.
+  g.font = "600 9px system-ui"; g.textAlign = "center";
+  g.fillStyle = "rgba(0,0,0,.6)"; const label = `${st.glyph} ${a.name}`; const tw = g.measureText(label).width + 8;
+  rr(g, x - tw / 2, y + 10, tw, 12, 6); g.fill();
+  g.fillStyle = st.text; g.fillText(label, x, y + 19);
+  const mark = a.busy ? ({ thinking: "…", reading: "≡", typing: "⌨", running: "›_", waiting: "!" }[a.status.activity] || "•") : MOOD_MARK[a.mood];
+  if (mark) { g.font = "700 10px system-ui"; g.fillStyle = a.status.activity === "waiting" ? "#f2c14e" : "#fff"; g.fillText(mark, x + 12, y - 8); }
+  const bubble = a.walker.bubble || (a.busy && a.status.said ? a.status.said.slice(0, 48) : null);
+  if (bubble) {
+    g.font = "10px system-ui"; const bw = Math.min(200, g.measureText(bubble).width + 12);
+    g.fillStyle = "rgba(250,250,245,.95)"; rr(g, x - bw / 2, y - 34, bw, 16, 6); g.fill();
+    g.beginPath(); g.moveTo(x - 3, y - 18); g.lineTo(x + 3, y - 18); g.lineTo(x, y - 13); g.fill();
+    g.fillStyle = "#1a1a1a"; g.fillText(bubble.length > 34 ? bubble.slice(0, 33) + "…" : bubble, x, y - 23);
+  }
+  if (selected?.type === "agent" && selected.id === a.id) { g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, 14, 0, 7); g.stroke(); }
+}
+
+// ---------- the frame ----------
+function fit() {
+  if (!layout) return;
+  const r = map.getBoundingClientRect();
+  cam.z = Math.min(r.width / (layout.width * T), r.height / (layout.height * T)) * 0.98;
+  cam.x = (r.width - layout.width * T * cam.z) / 2; cam.y = (r.height - layout.height * T * cam.z) / 2; cam.fitted = true;
+}
+function frame(t) {
+  const dpr = window.devicePixelRatio || 1, r = map.getBoundingClientRect();
+  if (map.width !== Math.round(r.width * dpr) || map.height !== Math.round(r.height * dpr)) { map.width = Math.round(r.width * dpr); map.height = Math.round(r.height * dpr); }
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = "#08090b"; ctx.fillRect(0, 0, map.width, map.height);
+  if (layout && floorCache) {
+    ctx.setTransform(dpr * cam.z, 0, 0, dpr * cam.z, dpr * cam.x, dpr * cam.y);
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(floorCache, 0, 0, layout.width * T, layout.height * T);
+    for (const o of layout.objects) drawObject(ctx, o, t);
+    if (state) {
+      ctx.font = "600 11px system-ui"; ctx.textAlign = "left";
+      for (const p of layout.places) { if (p.kind === "corridor") continue; ctx.fillStyle = "rgba(255,255,255,.55)"; ctx.fillText(p.name, p.x0 * T + 6, p.y0 * T + 14); }
+      state.agents.forEach((a, i) => { const pos = walkerPos(i); if (pos) drawAgent(ctx, a, pos, t); });
+    }
+    if (editMode) { ctx.strokeStyle = "rgba(255,255,255,.05)"; for (let x = 0; x <= layout.width; x++) { ctx.beginPath(); ctx.moveTo(x * T, 0); ctx.lineTo(x * T, layout.height * T); ctx.stroke(); } for (let y = 0; y <= layout.height; y++) { ctx.beginPath(); ctx.moveTo(0, y * T); ctx.lineTo(layout.width * T, y * T); ctx.stroke(); } }
+  }
+  drawMini(mctx, mini.width, mini.height, false);
+  if ($("bigmap").style.display === "block") { const br = big.getBoundingClientRect(); if (big.width !== br.width * dpr) { big.width = br.width * dpr; big.height = br.height * dpr; } drawMini(bctx, big.width, big.height, true); }
+  requestAnimationFrame(frame);
+}
+function drawMini(g, W, H, labels) {
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
+  if (!layout) return;
+  const z = Math.min(W / layout.width, H / layout.height), ox = (W - layout.width * z) / 2, oy = (H - layout.height * z) / 2;
+  for (const p of layout.places) {
+    const c = placeColors(p);
+    g.fillStyle = p.kind === "corridor" ? "#2a2e36" : hexOr(rgbToHex(c.floor), 1.4);
+    g.fillRect(ox + p.x0 * z, oy + p.y0 * z, (p.x1 - p.x0 + 1) * z, (p.y1 - p.y0 + 1) * z);
+    if (labels && p.kind !== "corridor") { g.fillStyle = "#fff9"; g.font = `${Math.max(10, z * .9)}px system-ui`; g.fillText(p.name, ox + p.x0 * z + 4, oy + p.y0 * z + z * 1.2); }
+  }
+  if (state) state.agents.forEach((a, i) => {
+    const pos = walkerPos(i); if (!pos) return;
+    g.fillStyle = a.style.accent; g.beginPath(); g.arc(ox + (pos.x + .5) * z, oy + (pos.y + .5) * z, labels ? z * .7 : 2.6, 0, 7); g.fill();
+    if (labels) { g.fillStyle = "#fff"; g.font = `600 ${Math.max(10, z * .8)}px system-ui`; g.fillText(a.name, ox + (pos.x + 1.4) * z, oy + (pos.y + .8) * z); }
+  });
+  if (!labels) {
+    // The part of the building the big view shows now.
+    const r = map.getBoundingClientRect();
+    g.strokeStyle = "#fff8"; g.lineWidth = 1;
+    g.strokeRect(ox + (-cam.x / cam.z / T) * z, oy + (-cam.y / cam.z / T) * z, (r.width / cam.z / T) * z, (r.height / cam.z / T) * z);
+  }
+}
+
+// ---------- panels ----------
+function healthDot(h) { return { ok: "var(--ok)", unreachable: "var(--bad)", no_key: "var(--warn)" }[h] || "#555"; }
+function renderRoster() {
+  $("roster").innerHTML = state.agents.map((a) => `
+    <div class="who ${selected?.type === "agent" && selected.id === a.id ? "sel" : ""}" data-agent="${esc(a.id)}" tabindex="0" role="button" aria-label="${esc(a.name)}">
+      <div class="badge" style="background:${esc(a.style.accent)};color:${esc(a.style.background)}">${esc(a.style.glyph)}</div>
+      <div><div class="n">${esc(a.name)} <span class="dot" title="model server: ${esc(a.health)}" style="background:${healthDot(a.health)}"></span> <span class="hint">${esc(a.placement)}</span></div>
+      <div class="d">${esc(a.walker?.doing || "")}</div></div>
+      <span class="mood" title="${esc(a.mood_why)}">${esc(a.mood)}</span>
+    </div>`).join("");
+}
+function renderCounts() {
+  const busy = state.agents.filter((a) => a.busy).length, q = state.agents.reduce((n, a) => n + a.queue, 0);
+  $("counts").textContent = `${busy} working · ${q} queued · ${state.approvals.length} waiting for you · phones running ${state.power.length} · building fund ${state.fund.toFixed(1)} coins`;
+  $("clock").textContent = "building hour " + String(state.agents[0]?.hour ?? 0).padStart(2, "0") + ":00";
+}
+function renderApprovals() {
+  $("approvals").innerHTML = state.approvals.map((p) => `
+    <div class="card"><b>${esc(agentById(p.agent)?.name || p.agent)}</b> asks to use <b>${esc(p.tool)}</b>
+      <pre class="view" style="max-height:90px">${esc(p.args)}</pre>
+      <div class="row"><button class="primary" data-approve="${p.id}">Allow once</button><button data-deny="${p.id}">Deny</button></div></div>`).join("");
+}
+document.addEventListener("click", async (e) => {
+  const el = e.target.closest("[data-agent],[data-approve],[data-deny],[data-file],[data-visit],[data-remove],[data-grade]");
+  if (!el) return;
+  if (el.dataset.agent) select({ type: "agent", id: el.dataset.agent });
+  if (el.dataset.approve) await api(`/api/approvals/${el.dataset.approve}`, { approve: true }).catch((x) => toast(x.message));
+  if (el.dataset.deny) await api(`/api/approvals/${el.dataset.deny}`, { approve: false }).catch((x) => toast(x.message));
+  if (el.dataset.file) showFile(el.dataset.owner, el.dataset.file);
+  if (el.dataset.visit) { const who = $("visitWho").value; await api(`/api/agents/${who}/visit`, { object: el.dataset.visit, minutes: 10 }).then(() => toast("On the way. A task still comes first.")).catch((x) => toast(x.message)); }
+  if (el.dataset.grade) await api(`/api/tasks/${el.dataset.grade}/grade`, { stars: +el.dataset.stars }).then((j) => toast(`Graded: ${j.change >= 0 ? "+" : ""}${j.change.toFixed(1)} coins`)).catch((x) => toast(x.message));
+  if (el.dataset.remove) await api("/api/layout/remove", { id: el.dataset.remove }).then((j) => { layout = j; buildFloorCache(); select(null); }).catch((x) => toast(x.message));
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { select(null); $("bigmap").style.display = "none"; $("sendbox").style.display = "none"; }
+  if (e.key === "Enter" && e.target.dataset?.agent) select({ type: "agent", id: e.target.dataset.agent });
+});
+
+function select(sel) { selected = sel; const d = $("drawer"); if (!sel) { d.classList.remove("open"); return; } d.classList.add("open"); refreshDrawer(); }
+async function refreshDrawer() {
+  if (!selected) return;
+  const d = $("drawer");
+  if (selected.type === "agent") {
+    const j = await api(`/api/agents/${selected.id}`).catch(() => null); if (!j) return;
+    const a = agentById(selected.id); const s = j.spec, st = j.status, rec = j.record;
+    const lvlXp = j.xp; const need = levelNeed(j.level, j.xp);
+    const keepScroll = d.scrollTop;
+    d.innerHTML = `
+      <div class="row" style="justify-content:space-between"><div class="row"><div class="badge" style="width:40px;height:40px;font-size:20px;background:${esc(s.style.accent)};color:${esc(s.style.background)}">${esc(s.style.glyph)}</div>
+      <div><h2>${esc(s.name)}</h2><div class="hint">${esc(s.placement.on === "worker" ? "Phone P" + s.placement.slot : "Laptop")} · ${esc(s.style.theme)}</div></div></div><button onclick="select(null)">Close</button></div>
+      <p style="font-size:13px">${esc(s.persona.bio)}</p>
+      <div class="chips">${s.persona.traits.map((t) => `<span>${esc(t)}</span>`).join("")}</div>
+      <h3>Right now</h3>
+      <div class="kv">
+        <div>Mood</div><div><b>${esc(a?.mood)}</b> <span class="hint">${esc(a?.mood_why)}</span></div>
+        <div>Doing</div><div>${esc(a?.walker?.doing)}</div>
+        <div>Where</div><div>${esc(placeName(a?.walker?.place))}</div>
+        <div>Activity</div><div>${esc(st.activity)}${st.turn ? " · turn " + st.turn : ""}</div>
+        <div>Task</div><div>${esc(st.goal || "none")}</div>
+        <div>From</div><div>${esc(st.source || "")}</div>
+        <div>Model</div><div>${esc(st.model)} <span class="dot" style="background:${healthDot(a?.health)}"></span> ${esc(a?.health)}</div>
+        <div>Queue</div><div>${a?.queue ?? 0}</div>
+      </div>
+      ${st.todo.length ? `<h3>Whiteboard</h3><ol style="font-size:13px;margin:0;padding-left:18px">${st.todo.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>` : ""}
+      <h3>Stats</h3>
+      ${a ? statBars(a.vitals) : ""}
+      <h3>Level ${j.level}</h3>
+      <div class="bar" title="${lvlXp} experience"><i style="width:${Math.round(need.into / need.size * 100)}%"></i></div>
+      <div class="kv" style="margin-top:8px">
+        <div>Done well</div><div>${rec.tasks_done} (${rec.clean_runs} quick)</div>
+        <div>Failed</div><div>${rec.tasks_failed}</div>
+        <div>Streak</div><div>${rec.streak}</div>
+        <div>Tokens</div><div>${rec.tokens.toLocaleString()}</div>
+        <div>Skills</div><div>${Object.entries(rec.skill).map(([k, v]) => `${esc(k)} ${v}`).join(" · ") || "none yet"}</div>
+        <div>Free time</div><div>${j.free_time.sort((x, y) => y[1] - x[1]).slice(0, 3).map(([k, v]) => `${esc(k)} ${Math.round(v / 60)} min`).join(" · ") || "none yet"}</div>
+      </div>
+      <h3>Tasks for you</h3>
+      <div>${state.tasks.filter((t) => t.agent === s.id && t.outcome).slice(0, 6).map((t) => `<div class="card" style="padding:8px"><div style="font-size:12px">${esc(t.goal)}</div><div class="hint">${esc(t.outcome.status)} · ${t.outcome.turns} turns · ${esc(t.outcome.summary.slice(0, 80))}</div><div class="row" style="margin-top:4px">${[1, 2, 3, 4, 5].map((n) => `<button data-grade="${esc(t.id)}" data-stars="${n}" title="${n} stars">${"★".repeat(n)}</button>`).join("")}</div></div>`).join("") || '<span class="hint">No finished tasks in view.</span>'}</div>
+      <h3>Office computer</h3>
+      <div class="files">${j.files.map((f) => `<a href="#" data-owner="${esc(s.id)}" data-file="${esc(f.path)}">${esc(f.path)} <span class="hint">${f.bytes} B</span></a>`).join("") || '<span class="hint">No files yet.</span>'}</div>
+      <pre class="view" id="fileView" style="display:none"></pre>
+      <h3>Live screen</h3>
+      <div class="feed">${j.events.slice(-40).reverse().map((e) => `<div class="e"><span class="k">${esc(e.kind)}</span> ${esc(e.preview)}<div class="p">${esc(e.purpose)}${e.tokens ? " · " + e.tokens + " tokens" : ""}</div></div>`).join("")}</div>
+      <h3>Their story</h3>
+      <div class="tl">${rec.history.slice(-25).reverse().map((h) => `<div><b>${new Date(h.at_ms).toLocaleString()} · ${esc(h.kind)}</b>${esc(h.text)}</div>`).join("") || '<span class="hint">Nothing yet.</span>'}</div>
+      <h3>Settings</h3>
+      <label>Bio</label><textarea id="pBio" rows="2" style="width:100%">${esc(s.persona.bio)}</textarea>
+      <label>Traits (comma separated)</label><input id="pTraits" style="width:100%" value="${esc(s.persona.traits.join(", "))}">
+      <label>Likes (gym, library, break_room, cafeteria, courtyard, room)</label><input id="pLikes" style="width:100%" value="${esc(s.persona.likes.join(", "))}">
+      <label>Lines it says (one per line)</label><textarea id="pLines" rows="3" style="width:100%">${esc(s.persona.lines.join("\n"))}</textarea>
+      <div class="row" style="margin-top:8px"><button id="savePersona">Save persona</button></div>
+      <label>Model (plugged in now: ${esc(s.model.adapter)} · ${esc(s.model.model)})</label>
+      <div class="row"><select id="mAdapter"><option>openai_compatible</option><option>anthropic</option><option>gateway</option><option>scripted</option></select>
+      <input id="mModel" placeholder="model name" value="${esc(s.model.model)}" style="flex:1"></div>
+      <input id="mEndpoint" placeholder="http://127.0.0.1:18091" value="${esc(s.model.endpoint)}" style="width:100%;margin-top:6px">
+      <div class="row" style="margin-top:6px"><input id="mCtx" type="number" value="${s.model.context_tokens}" title="context tokens" style="width:110px"><input id="mOut" type="number" value="${s.model.max_output_tokens}" title="max output tokens" style="width:110px">
+      <select id="mStyle"><option value="text">written tools</option><option value="native">native tools</option></select></div>
+      <input id="mAuth" placeholder="key variable name (optional)" value="${esc(s.model.auth_env || "")}" style="width:100%;margin-top:6px">
+      <div class="row" style="margin-top:8px"><button id="plug">Plug in this model</button><span class="hint">Takes effect between tasks.</span></div>`;
+    $("mAdapter").value = s.model.adapter; $("mStyle").value = s.model.tool_calls;
+    $("savePersona").onclick = () => api(`/api/agents/${s.id}/persona`, {
+      bio: $("pBio").value, traits: splitList($("pTraits").value), likes: splitList($("pLikes").value),
+      lines: $("pLines").value.split("\n").map((x) => x.trim()).filter(Boolean),
+    }).then(() => toast("Saved.")).catch((x) => toast(x.message));
+    $("plug").onclick = () => api(`/api/agents/${s.id}/plug`, { binding: { ...s.model, adapter: $("mAdapter").value, model: $("mModel").value, endpoint: $("mEndpoint").value, context_tokens: +$("mCtx").value, max_output_tokens: +$("mOut").value, tool_calls: $("mStyle").value, auth_env: $("mAuth").value || null }, why: "the owner plugged in another model" })
+      .then(() => toast("Plugged in. It starts with the next task.")).catch((x) => toast(x.message));
+    d.scrollTop = keepScroll;
+  } else if (selected.type === "object") {
+    const o = layout.objects.find((x) => x.id === selected.id); if (!o) return select(null);
+    const owner = o.place.startsWith("office-") ? o.place.slice(7) : null;
+    const users = state.agents.filter((a) => a.walker?.target === o.id).map((a) => a.name);
+    let real = "";
+    if (o.uses.type === "station" && owner) {
+      const j = await api(`/api/agents/${owner}`).catch(() => null);
+      if (j) {
+        const tools = o.uses.tools;
+        const evs = j.events.filter((e) => tools.some((t) => e.preview.startsWith(t + " ") || e.preview.startsWith(t + "→")) || (tools.includes("model") && (e.kind === "model_call" || e.kind === "model_reply")) || (tools.includes("approval") && e.kind.startsWith("approval")) || (tools.includes("task") && (e.kind === "task_received" || e.kind === "input_placed")) || (tools.includes("done") && (e.kind === "task_finished" || e.preview.startsWith("handoff"))));
+        real = (o.kind === "computer" ? `<h3>Files on this computer</h3><div class="files">${j.files.map((f) => `<a href="#" data-owner="${esc(owner)}" data-file="${esc(f.path)}">${esc(f.path)} <span class="hint">${f.bytes} B</span></a>`).join("") || '<span class="hint">No files yet.</span>'}</div><pre class="view" id="fileView" style="display:none"></pre>` : "")
+          + (o.kind === "whiteboard" ? `<h3>On the board</h3><ol style="font-size:13px">${j.status.todo.map((x) => `<li>${esc(x)}</li>`).join("") || "<li class='hint'>Empty</li>"}</ol>` : "")
+          + `<h3>What happened here</h3><div class="feed">${evs.slice(-30).reverse().map((e) => `<div class="e"><span class="k">${esc(e.kind)}</span> ${esc(e.preview)}<div class="p">${esc(e.purpose)}</div></div>`).join("") || '<span class="hint">Nothing yet.</span>'}</div>`;
+      }
+    }
+    d.innerHTML = `<div class="row" style="justify-content:space-between"><h2>${esc(o.kind.replace(/_/g, " "))}</h2><button onclick="select(null)">Close</button></div>
+      <div class="kv"><div>Place</div><div>${esc(placeName(o.place))}</div><div>For</div><div>${o.uses.type === "station" ? "a real station: " + esc(o.uses.tools.join(", ")) : esc(o.uses.action)}</div><div>Used by</div><div>${esc(users.join(", ") || "nobody")}</div></div>
+      ${real}
+      <h3>Send someone here</h3><div class="row"><select id="visitWho">${state.agents.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("")}</select><button data-visit="${esc(o.id)}">Go for 10 minutes</button></div>
+      ${editMode ? `<h3>Customize</h3><p class="hint">Drag it on the map to move it.</p>${o.uses.type === "routine" ? `<button data-remove="${esc(o.id)}">Take it out</button>` : '<p class="hint">Stations stay, so every office keeps every tool.</p>'}` : ""}`;
+  } else if (selected.type === "place") {
+    const p = layout.places.find((x) => x.id === selected.id); if (!p) return select(null);
+    const here = state.agents.filter((a) => a.walker?.place === p.id).map((a) => a.name);
+    d.innerHTML = `<div class="row" style="justify-content:space-between"><h2>${esc(p.name)}</h2><button onclick="select(null)">Close</button></div>
+      <div class="kv"><div>Here now</div><div>${esc(here.join(", ") || "nobody")}</div><div>Things</div><div>${layout.objects.filter((o) => o.place === p.id).length}</div></div>
+      ${editMode ? `<h3>Add something</h3><div class="row"><select id="addKind">${decor.map((k) => `<option>${esc(k)}</option>`).join("")}</select><button id="addBtn">Add, then click a spot</button></div><p class="hint">Each piece costs ${state.prices.furniture} coins from the building fund (${state.fund.toFixed(1)} now). Finished tasks fill it.</p>` : '<p class="hint">Turn on Customize to change this place.</p>'}`;
+    if (editMode) $("addBtn").onclick = () => { pendingAdd = { place: p.id, kind: $("addKind").value }; toast("Click a free spot in " + p.name); };
+  }
+}
+let pendingAdd = null;
+function levelNeed(level, xp) { let need = 50, total = 0; for (let l = 1; l < level; l++) { total += need; need += 50; } return { into: Math.max(0, xp - total), size: need }; }
+function statBars(v) {
+  const bar = (label, val, max, color, note) => `<div class="kv" style="grid-template-columns:70px 1fr 60px;align-items:center;margin:3px 0"><div>${label}</div><div class="bar"><i style="width:${Math.max(0, Math.min(100, val / max * 100))}%;background:${color}"></i></div><div class="hint">${note}</div></div>`;
+  return bar("Coins", Math.min(v.coins, 100), 100, "#e0b04a", v.coins.toFixed(1))
+    + bar("Hunger", v.hunger, 100, v.hunger >= 60 ? "#f06a6a" : "#c9a36a", Math.round(v.hunger) + "%")
+    + bar("Energy", v.energy, 100, v.energy < 25 ? "#f06a6a" : "#6fcf8a", Math.round(v.energy) + "%")
+    + bar("Body", v.body, 100, "#ff8a5b", v.body.toFixed(1))
+    + bar("Mind", v.mind, 100, "#b59cff", v.mind.toFixed(1))
+    + `<div class="hint">${v.meals} meals · earned ${v.earned.toFixed(1)} coins in all</div>`;
+}
+function splitList(s) { return s.split(",").map((x) => x.trim()).filter(Boolean); }
+function placeName(id) { return layout?.places.find((p) => p.id === id)?.name || id || ""; }
+async function showFile(owner, path) {
+  const j = await api(`/api/agents/${owner}/file?path=${encodeURIComponent(path)}`).catch((x) => ({ text: x.message }));
+  const v = $("fileView"); if (v) { v.style.display = "block"; v.textContent = j.text; }
+}
+
+// ---------- the map: pan, zoom, pick, drag ----------
+function toTile(ev) { const r = map.getBoundingClientRect(); return { x: ((ev.clientX - r.left - cam.x) / cam.z) / T, y: ((ev.clientY - r.top - cam.y) / cam.z) / T }; }
+let panning = null, moved = false;
+map.addEventListener("mousedown", (ev) => {
+  moved = false;
+  const p = toTile(ev);
+  if (editMode) { const o = layout.objects.find((o) => o.x === Math.floor(p.x) && o.y === Math.floor(p.y)); if (o) { dragObj = { o, from: { x: o.x, y: o.y } }; return; } }
+  panning = { x: ev.clientX, y: ev.clientY, cx: cam.x, cy: cam.y }; map.classList.add("drag");
+});
+window.addEventListener("mousemove", (ev) => {
+  if (dragObj) { const p = toTile(ev); dragObj.o.x = Math.floor(p.x); dragObj.o.y = Math.floor(p.y); moved = true; return; }
+  if (!panning) return; const dx = ev.clientX - panning.x, dy = ev.clientY - panning.y; if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+  cam.x = panning.cx + dx; cam.y = panning.cy + dy;
+});
+window.addEventListener("mouseup", async (ev) => {
+  map.classList.remove("drag");
+  if (dragObj) {
+    const { o, from } = dragObj; dragObj = null;
+    if (moved && (o.x !== from.x || o.y !== from.y)) {
+      try { layout = await api("/api/layout/move", { id: o.id, x: o.x, y: o.y }); buildFloorCache(); toast("Moved."); }
+      catch (e) { o.x = from.x; o.y = from.y; toast(e.message); }
+      return;
+    }
+    select({ type: "object", id: o.id }); return;
+  }
+  if (panning && !moved && ev.target === map) pick(ev);
+  panning = null;
+});
+map.addEventListener("wheel", (ev) => {
+  ev.preventDefault(); const r = map.getBoundingClientRect(); const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+  const f = Math.exp(-ev.deltaY * 0.0015), nz = Math.max(0.3, Math.min(4, cam.z * f));
+  cam.x = mx - (mx - cam.x) * nz / cam.z; cam.y = my - (my - cam.y) * nz / cam.z; cam.z = nz;
+}, { passive: false });
+async function pick(ev) {
+  const p = toTile(ev);
+  if (pendingAdd) {
+    const add = { ...pendingAdd, x: Math.floor(p.x), y: Math.floor(p.y) }; pendingAdd = null;
+    try { layout = await api("/api/layout/add", add); buildFloorCache(); toast("Added."); } catch (e) { toast(e.message); }
+    return;
+  }
+  if (state) for (let i = 0; i < state.agents.length; i++) { const w = walkerPos(i); if (w && Math.hypot(w.x + .5 - p.x, w.y + .5 - p.y) < .8) return select({ type: "agent", id: state.agents[i].id }); }
+  const o = layout.objects.find((o) => o.x === Math.floor(p.x) && o.y === Math.floor(p.y)); if (o) return select({ type: "object", id: o.id });
+  const pl = layout.places.find((pl) => pl.kind !== "corridor" && p.x >= pl.x0 && p.x < pl.x1 + 1 && p.y >= pl.y0 && p.y < pl.y1 + 1); if (pl) return select({ type: "place", id: pl.id });
+  select(null);
+}
+mini.addEventListener("click", () => { $("bigmap").style.display = "block"; });
+$("closeBig").onclick = () => { $("bigmap").style.display = "none"; };
+big.addEventListener("click", (ev) => {
+  // Clicking the big map moves the main view there.
+  const r = big.getBoundingClientRect(), z = Math.min(r.width / layout.width, r.height / layout.height);
+  const ox = (r.width - layout.width * z) / 2, oy = (r.height - layout.height * z) / 2;
+  const tx = (ev.clientX - r.left - ox) / z, ty = (ev.clientY - r.top - oy) / z, mr = map.getBoundingClientRect();
+  cam.z = Math.max(cam.z, 1.2); cam.x = mr.width / 2 - tx * T * cam.z; cam.y = mr.height / 2 - ty * T * cam.z;
+  $("bigmap").style.display = "none";
+});
+window.addEventListener("resize", () => { if (layout) fit(); });
+$("btnEdit").onclick = () => { editMode = !editMode; $("btnEdit").classList.toggle("on", editMode); toast(editMode ? "Customize is on: drag furniture, or click a place to add something." : "Customize is off."); if (selected) refreshDrawer(); };
+$("btnSend").onclick = () => {
+  const s = $("sendbox"); s.style.display = s.style.display === "block" ? "none" : "block";
+  const specs = [...new Set(state.agents.flatMap((a) => a.specialties))];
+  $("target").innerHTML = `<option value="">Whoever is free</option>` + specs.map((k) => `<option value="kind:${esc(k)}">Any ${esc(k)} agent</option>`).join("") + state.agents.map((a) => `<option value="agent:${esc(a.id)}">${esc(a.name)}</option>`).join("");
+  $("goal").focus();
+};
+$("closeSend").onclick = () => { $("sendbox").style.display = "none"; };
+$("doSend").onclick = async () => {
+  const goal = $("goal").value.trim(); if (!goal) { $("sendNote").textContent = "Say what should be done."; return; }
+  const t = $("target").value, body = { goal, sensitivity: document.querySelector("input[name=sens]:checked").value, source: "console" };
+  if (t.startsWith("kind:")) body.specialty = t.slice(5); if (t.startsWith("agent:")) body.agent = t.slice(6);
+  try { const r = await api("/api/tasks", body); $("sendNote").textContent = `Sent to ${r.agent}.`; $("goal").value = ""; } catch (e) { $("sendNote").textContent = e.message; }
+};
+
+loadLayout().then(() => { poll(); requestAnimationFrame(frame); });
+</script>
+</body>
+</html>

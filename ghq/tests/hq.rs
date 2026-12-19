@@ -32,7 +32,12 @@ struct Scripts(Mutex<HashMap<String, Vec<Scripted>>>);
 
 impl Scripts {
     fn queue(&self, agent: &str, s: Scripted) {
-        self.0.lock().unwrap().entry(agent.into()).or_default().push(s);
+        self.0
+            .lock()
+            .unwrap()
+            .entry(agent.into())
+            .or_default()
+            .push(s);
     }
 }
 
@@ -59,7 +64,11 @@ fn start(scripts: Arc<Scripts>, name: &str) -> Arc<Hq> {
     let mut config = HqConfig::new(temp_dir(name));
     config.power.start_gap_ms = 0;
     config.approval_timeout = Duration::from_millis(300);
-    let agents = catalog::default_rooms().into_iter().map(|a| (a, None)).collect();
+    let agents = catalog::default_rooms()
+        .into_iter()
+        .chain([catalog::workshop()])
+        .map(|a| (a, None))
+        .collect();
     Hq::start(agents, Arc::new(Factory(scripts)), config, system_clock()).unwrap()
 }
 
@@ -108,7 +117,9 @@ fn tasks_go_to_an_agent_that_does_the_work() {
 fn personal_tasks_only_reach_the_laptop() {
     let hq = start(Arc::default(), "personal");
     for _ in 0..3 {
-        let r = hq.submit(packet("My own words.", Sensitivity::Personal)).unwrap();
+        let r = hq
+            .submit(packet("My own words.", Sensitivity::Personal))
+            .unwrap();
         assert_eq!(r.agent, "workshop");
     }
     let mut p = packet("My own words.", Sensitivity::Personal);
@@ -116,7 +127,10 @@ fn personal_tasks_only_reach_the_laptop() {
     assert!(hq.submit(p).unwrap_err().contains("work tasks only"));
     let mut p = packet("My own words.", Sensitivity::Personal);
     p.specialty = Some("data".into());
-    assert!(hq.submit(p).is_err(), "only phones do data work, and none may see this");
+    assert!(
+        hq.submit(p).is_err(),
+        "only phones do data work, and none may see this"
+    );
 }
 
 #[test]
@@ -199,10 +213,16 @@ fn approvals_are_answered_or_run_out() {
     };
     assert_eq!(first.tool, "shell.run");
     assert!(hq.approvals.answer(first.id, true));
-    assert!(!hq.approvals.answer(first.id, true), "an answer counts once");
+    assert!(
+        !hq.approvals.answer(first.id, true),
+        "an answer counts once"
+    );
     let rec = wait_end(&hq, &r.task);
     assert_eq!(rec.outcome.unwrap().summary, "tried both");
-    assert!(hq.approvals.pending().is_empty(), "the unanswered one expired");
+    assert!(
+        hq.approvals.pending().is_empty(),
+        "the unanswered one expired"
+    );
     let board = hq.agent("forge").unwrap().board.clone();
     let answers: Vec<String> = board
         .lock()
@@ -233,17 +253,27 @@ fn a_model_swap_takes_effect_between_tasks_and_lasts() {
         .collect();
     let mut config = HqConfig::new(temp_dir("plug-data"));
     config.power.start_gap_ms = 0;
-    let hq = Hq::start(agents, Arc::new(Factory(Arc::default())), config, system_clock()).unwrap();
+    let hq = Hq::start(
+        agents,
+        Arc::new(Factory(Arc::default())),
+        config,
+        system_clock(),
+    )
+    .unwrap();
     let mut binding = hq.agent("dock").unwrap().spec.lock().unwrap().model.clone();
     binding.model = "qwen-coder-1.5b".into();
-    hq.plug("dock", binding, "the owner tried another model").unwrap();
+    hq.plug("dock", binding, "the owner tried another model")
+        .unwrap();
     let mut p = packet("Sort this.", Sensitivity::Work);
     p.room = Some("dock".into());
     let r = hq.submit(p).unwrap();
     let rec = wait_end(&hq, &r.task);
     assert_eq!(rec.outcome.unwrap().model, "stand-in:qwen-coder-1.5b");
-    let text = std::fs::read_to_string(dir.join("6-dock.json")).unwrap();
-    assert!(text.contains("qwen-coder-1.5b"), "the swap was written to the manifest");
+    let text = std::fs::read_to_string(dir.join("5-dock.json")).unwrap();
+    assert!(
+        text.contains("qwen-coder-1.5b"),
+        "the swap was written to the manifest"
+    );
     let mut bad = hq.agent("dock").unwrap().spec.lock().unwrap().model.clone();
     bad.max_output_tokens = 0;
     assert!(hq.plug("dock", bad, "bad").is_err());
@@ -283,7 +313,10 @@ fn an_agent_can_hand_work_to_another() {
 fn a_personal_task_cannot_be_handed_to_a_phone() {
     let scripts = Arc::new(Scripts::default());
     let workshop = Scripted::new(200_000, ToolCallStyle::Native)
-        .call("handoff", json!({"agent": "forge", "goal": "Use my words."}))
+        .call(
+            "handoff",
+            json!({"agent": "forge", "goal": "Use my words."}),
+        )
         .call("done", json!({"summary": "tried"}));
     scripts.queue("workshop", workshop);
     let hq = start(scripts, "handoff-personal");

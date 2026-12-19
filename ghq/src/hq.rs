@@ -17,12 +17,15 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{ModelPort, ToolCall};
-use crate::profile::{Record, Records};
 use crate::office::{Approver, Board, Clock, Office, Outcome, SharedBoard, Status, TaskPacket};
+use crate::profile::{Record, Records};
 use crate::sandbox;
 use crate::screen::{EventKind, Movement, Screen, preview};
 use crate::spec::{AgentSpec, ModelBinding, Placement};
 use crate::workspace::Workspace;
+
+/// Free-time choices waiting for the app: (agent id, the places it picked). Read once per building day.
+type Choices = Arc<Mutex<Vec<(String, Vec<String>)>>>;
 
 /// Builds the model a binding names. The real one speaks HTTP (`net::HttpModels`); tests pass a
 /// scripted one.
@@ -114,7 +117,9 @@ impl PowerGate {
         if st.running.len() >= self.rule.max_phones {
             return Some(500);
         }
-        if self.rule.one_of.contains(&slot) && st.running.iter().any(|s| self.rule.one_of.contains(s)) {
+        if self.rule.one_of.contains(&slot)
+            && st.running.iter().any(|s| self.rule.one_of.contains(s))
+        {
             return Some(500);
         }
         if let Some(last) = st.last_start_ms {
@@ -248,7 +253,18 @@ impl Approver for QueueApprover {
 enum Command {
     Task(TaskPacket),
     Plug(ModelBinding, String),
+    ChooseFreeTime,
 }
+
+/// The places an agent may choose for its free time.
+pub const FREE_TIME_MENU: &[&str] = &[
+    "gym",
+    "library",
+    "break_room",
+    "cafeteria",
+    "courtyard",
+    "room",
+];
 
 /// One agent as the HQ holds it.
 pub struct AgentHandle {
@@ -321,8 +337,13 @@ impl Shared {
         t.0.insert(rec.id.clone(), rec);
         while t.1.len() > self.keep_tasks {
             // Only ended tasks are forgotten; a queued or running one stays readable.
-            let Some(oldest) = t.1.front().cloned() else { break };
-            if t.0.get(&oldest).is_some_and(|r| r.state != TaskState::Ended) {
+            let Some(oldest) = t.1.front().cloned() else {
+                break;
+            };
+            if t.0
+                .get(&oldest)
+                .is_some_and(|r| r.state != TaskState::Ended)
+            {
                 break;
             }
             t.1.pop_front();
@@ -340,6 +361,10 @@ pub struct Hq {
     config: HqConfig,
     /// Hand-offs waiting to be sent, filled by the offices' threads.
     handoffs: Arc<Mutex<Vec<TaskPacket>>>,
+    /// Ended tasks not yet seen by the building (pay, hunger, energy).
+    ended: Arc<Mutex<Vec<(String, Outcome)>>>,
+    /// Free-time choices the agents made, not yet taken by the building.
+    choices: Choices,
 }
 
 impl Hq {
@@ -360,16 +385,29 @@ impl Hq {
         let power = Arc::new(PowerGate::new(config.power.clone(), clock.clone()));
         let handoffs = Arc::new(Mutex::new(Vec::new()));
         let records = Arc::new(Records::new(&config.data_dir));
+        let ended = Arc::new(Mutex::new(Vec::new()));
+        let choices = Arc::new(Mutex::new(Vec::new()));
         let mut handles = Vec::new();
         for (spec, manifest) in agents {
             let root = config.data_dir.join("offices").join(&spec.id);
             let ws = Workspace::open(&root, spec.workspace)?;
-            let screen = Screen::open(&ws.private_dir(), spec.screen.live_events, spec.screen.preview_chars)?;
+            let screen = Screen::open(
+                &ws.private_dir(),
+                spec.screen.live_events,
+                spec.screen.preview_chars,
+            )?;
             let model = factory.build(&spec.id, &spec.model);
             let model_label = model.info().label;
             let board = Board::new(screen, model_label.clone());
             let sb = sandbox::for_spec(spec.sandbox);
-            let office = Office::new(spec.clone(), ws.clone(), model, sb, board.clone(), clock.clone());
+            let office = Office::new(
+                spec.clone(),
+                ws.clone(),
+                model,
+                sb,
+                board.clone(),
+                clock.clone(),
+            );
             let (tx, rx) = channel();
             let mut record = records.load(&spec.id);
             record.model_plugged(clock(), &model_label);
@@ -393,6 +431,8 @@ impl Hq {
                 factory.clone(),
                 handoffs.clone(),
                 records.clone(),
+                ended.clone(),
+                choices.clone(),
             );
             handles.push(handle);
         }
@@ -404,6 +444,8 @@ impl Hq {
             factory,
             config,
             handoffs,
+            ended,
+            choices,
         }))
     }
 
@@ -483,7 +525,13 @@ impl Hq {
         let may_see: Vec<&Arc<AgentHandle>> = self
             .agents
             .iter()
-            .filter(|a| a.spec.lock().expect("spec").placement.admits(packet.sensitivity))
+            .filter(|a| {
+                a.spec
+                    .lock()
+                    .expect("spec")
+                    .placement
+                    .admits(packet.sensitivity)
+            })
             .collect();
         if may_see.is_empty() {
             return Err("no agent may take this task".into());
@@ -494,7 +542,14 @@ impl Hq {
                 let skilled: Vec<&Arc<AgentHandle>> = may_see
                     .iter()
                     .copied()
-                    .filter(|a| a.spec.lock().expect("spec").specialties.iter().any(|s| s == kind))
+                    .filter(|a| {
+                        a.spec
+                            .lock()
+                            .expect("spec")
+                            .specialties
+                            .iter()
+                            .any(|s| s == kind)
+                    })
                     .collect();
                 if skilled.is_empty() {
                     return Err(format!("no agent that may take this task does {kind} work"));
@@ -508,13 +563,15 @@ impl Hq {
 
     /// Hand-offs the offices asked for, sent as new tasks.
     fn flush_handoffs(&self) {
-        let waiting: Vec<TaskPacket> = std::mem::take(&mut *self.handoffs.lock().expect("handoffs"));
+        let waiting: Vec<TaskPacket> =
+            std::mem::take(&mut *self.handoffs.lock().expect("handoffs"));
         for packet in waiting {
             let parent = packet.parent.clone().unwrap_or_default();
             if packet.depth > self.config.max_handoff_depth {
                 self.shared.update(&parent, |r| {
                     if let Some(o) = r.outcome.as_mut() {
-                        o.summary.push_str(" (a hand-off was dropped: too many hand-offs in a row)");
+                        o.summary
+                            .push_str(" (a hand-off was dropped: too many hand-offs in a row)");
                     }
                 });
                 continue;
@@ -523,7 +580,8 @@ impl Hq {
             if let Err(e) = self.submit(packet) {
                 self.shared.update(&parent, |r| {
                     if let Some(o) = r.outcome.as_mut() {
-                        o.summary.push_str(&format!(" (a hand-off could not be sent: {e})"));
+                        o.summary
+                            .push_str(&format!(" (a hand-off could not be sent: {e})"));
                     }
                 });
             }
@@ -535,6 +593,33 @@ impl Hq {
         self.flush_handoffs();
     }
 
+    /// Asks an idle agent to choose its free time. Skipped when it has any work: a task comes
+    /// first.
+    pub fn choose_free_time(&self, agent: &str) -> bool {
+        let Some(handle) = self.agent(agent) else {
+            return false;
+        };
+        if handle.is_busy() || handle.queue_len() > 0 {
+            return false;
+        }
+        handle
+            .sender
+            .lock()
+            .expect("sender")
+            .send(Command::ChooseFreeTime)
+            .is_ok()
+    }
+
+    /// Free-time choices made since the last call.
+    pub fn take_choices(&self) -> Vec<(String, Vec<String>)> {
+        std::mem::take(&mut *self.choices.lock().expect("choices"))
+    }
+
+    /// Tasks that ended since the last call, with their agent.
+    pub fn take_ended(&self) -> Vec<(String, Outcome)> {
+        std::mem::take(&mut *self.ended.lock().expect("ended"))
+    }
+
     pub fn task(&self, id: &str) -> Option<TaskRecord> {
         self.shared.tasks.lock().expect("tasks").0.get(id).cloned()
     }
@@ -542,18 +627,28 @@ impl Hq {
     /// The newest tasks first.
     pub fn recent_tasks(&self, n: usize) -> Vec<TaskRecord> {
         let t = self.shared.tasks.lock().expect("tasks");
-        t.1.iter().rev().take(n).filter_map(|id| t.0.get(id).cloned()).collect()
+        t.1.iter()
+            .rev()
+            .take(n)
+            .filter_map(|id| t.0.get(id).cloned())
+            .collect()
     }
 
     /// Swaps an agent's model. It takes effect between tasks, in order with the agent's queue,
     /// and is written to the agent's manifest file so it lasts.
     pub fn plug(&self, agent: &str, binding: ModelBinding, why: &str) -> Result<(), String> {
-        let handle = self.agent(agent).ok_or_else(|| format!("there is no agent called {agent}"))?;
+        let handle = self
+            .agent(agent)
+            .ok_or_else(|| format!("there is no agent called {agent}"))?;
         let mut spec = handle.spec.lock().expect("spec").clone();
         spec.model = binding.clone();
         let problems = spec.check();
         if !problems.is_empty() {
-            return Err(problems.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "));
+            return Err(problems
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("; "));
         }
         if let Some(path) = &handle.manifest {
             let text = serde_json::to_string_pretty(&spec).map_err(|e| e.to_string())?;
@@ -566,6 +661,26 @@ impl Hq {
             .expect("sender")
             .send(Command::Plug(binding, why.to_owned()))
             .map_err(|_| format!("the {agent} office has stopped"))
+    }
+
+    /// Changes an agent's persona and writes it to the manifest file. Takes effect at once: the
+    /// persona is never part of a task, so nothing waits.
+    pub fn edit_persona(
+        &self,
+        agent: &str,
+        persona: crate::spec::Persona,
+    ) -> Result<AgentSpec, String> {
+        let handle = self
+            .agent(agent)
+            .ok_or_else(|| format!("there is no agent called {agent}"))?;
+        let mut spec = handle.spec.lock().expect("spec").clone();
+        spec.persona = persona;
+        if let Some(path) = &handle.manifest {
+            let text = serde_json::to_string_pretty(&spec).map_err(|e| e.to_string())?;
+            std::fs::write(path, text + "\n").map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        *handle.spec.lock().expect("spec") = spec.clone();
+        Ok(spec)
     }
 
     pub fn factory(&self) -> &Arc<dyn ModelFactory> {
@@ -589,6 +704,8 @@ fn spawn_office(
     factory: Arc<dyn ModelFactory>,
     handoffs: Arc<Mutex<Vec<TaskPacket>>>,
     records: Arc<Records>,
+    ended: Arc<Mutex<Vec<(String, Outcome)>>>,
+    choices: Choices,
 ) {
     let name = format!("office-{}", office.spec().id);
     let (err_shared, err_handle) = (shared.clone(), handle.clone());
@@ -603,6 +720,39 @@ fn spawn_office(
                     let label = office.plug(model, &why);
                     let mut rec = handle.record.lock().expect("record");
                     rec.model_plugged((shared.clock)(), &label);
+                    let _ = records.save(&id, &rec);
+                }
+                Command::ChooseFreeTime => {
+                    let slot = match office.spec().placement {
+                        Placement::Worker { slot } => Some(slot),
+                        Placement::Laptop => None,
+                    };
+                    if let Some(slot) = slot {
+                        power.acquire(slot);
+                    }
+                    let picked = office.choose_free_time(FREE_TIME_MENU);
+                    if let Some(slot) = slot {
+                        power.release(slot);
+                    }
+                    let id = office.spec().id.clone();
+                    let now = (shared.clock)();
+                    let mut rec = handle.record.lock().expect("record");
+                    match picked {
+                        Ok(p) if !p.is_empty() => {
+                            rec.note(
+                                now,
+                                "free_time",
+                                format!("chose its free time: {}", p.join(", ")),
+                            );
+                            choices.lock().expect("choices").push((id.clone(), p));
+                        }
+                        Ok(_) => rec.note(now, "free_time", "kept the usual routine".into()),
+                        Err(e) => rec.note(
+                            now,
+                            "free_time",
+                            format!("could not choose ({e}); kept the usual routine"),
+                        ),
+                    }
                     let _ = records.save(&id, &rec);
                 }
                 Command::Task(packet) => {
@@ -640,6 +790,10 @@ fn spawn_office(
                         rec.task_ended(&outcome, &spec.specialties, clean);
                         let _ = records.save(&spec.id, &rec);
                     }
+                    ended
+                        .lock()
+                        .expect("ended")
+                        .push((office.spec().id.clone(), outcome.clone()));
                     shared.update(&packet.id, |r| {
                         r.state = TaskState::Ended;
                         r.outcome = Some(outcome);
@@ -654,7 +808,11 @@ fn spawn_office(
         let _ = err_handle.board.lock().map(|mut b| {
             let _ = b.screen.record(
                 now,
-                Movement::new(EventKind::Error, "the office could not start", &e.to_string()),
+                Movement::new(
+                    EventKind::Error,
+                    "the office could not start",
+                    &e.to_string(),
+                ),
             );
         });
     }
@@ -662,5 +820,8 @@ fn spawn_office(
 
 /// Whether an outcome ended well, for counts on the console.
 pub fn succeeded(record: &TaskRecord) -> bool {
-    record.outcome.as_ref().is_some_and(|o| o.status == Status::Succeeded)
+    record
+        .outcome
+        .as_ref()
+        .is_some_and(|o| o.status == Status::Succeeded)
 }

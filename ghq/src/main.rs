@@ -1,0 +1,207 @@
+//! `ghq`: starts the building, or helps set it up.
+//!
+//! ```text
+//! ghq init                 write the shipped agents to catalog/ (never overwrites a file)
+//! ghq check                load catalog/, list any problem, and check each model server once
+//! ghq actions              print every agent action as Markdown (ACTIONS.md)
+//! ghq [run] [options]      start the building and its console
+//!
+//! options:
+//!   --catalog DIR      agent manifests (default: catalog)
+//!   --data DIR         offices, records, layout changes (default: data)
+//!   --bind ADDR        console address (default: 127.0.0.1:8790)
+//!   --hour-ms N        real milliseconds per building hour (default: 150000, a 1-hour day)
+//!   --demo             every agent uses a scripted stand-in and gets a small task now and then
+//! ```
+//!
+//! A token for changes is read from the GHQ_TOKEN environment variable, if set.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use ghq::catalog;
+use ghq::hq::{Hq, HqConfig, ModelFactory};
+use ghq::net::{self, HttpModels};
+use ghq::office::{TaskPacket, system_clock};
+use ghq::server::{self, App};
+use ghq::spec::{AdapterKind, ModelBinding, Sensitivity};
+
+struct Demo;
+
+impl ModelFactory for Demo {
+    fn build(&self, agent: &str, binding: &ModelBinding) -> Box<dyn ghq::model::ModelPort> {
+        Box::new(net::demo_script(agent, binding))
+    }
+}
+
+fn arg(args: &[String], name: &str) -> Option<String> {
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let catalog_dir = PathBuf::from(arg(&args, "--catalog").unwrap_or_else(|| "catalog".into()));
+    let data_dir = PathBuf::from(arg(&args, "--data").unwrap_or_else(|| "data".into()));
+    let command = args
+        .first()
+        .filter(|a| !a.starts_with("--"))
+        .cloned()
+        .unwrap_or_else(|| "run".into());
+    let code = match command.as_str() {
+        "init" => match catalog::write_defaults(&catalog_dir) {
+            Ok(files) if files.is_empty() => {
+                println!(
+                    "{} already has every shipped agent; nothing written",
+                    catalog_dir.display()
+                );
+                0
+            }
+            Ok(files) => {
+                for f in files {
+                    println!("wrote {}", catalog_dir.join(f).display());
+                }
+                0
+            }
+            Err(e) => {
+                eprintln!("could not write {}: {e}", catalog_dir.display());
+                1
+            }
+        },
+        "actions" => {
+            print!("{}", ghq::actions::markdown());
+            0
+        }
+        "check" => {
+            let (agents, problems) = catalog::load_dir(&catalog_dir);
+            for p in &problems {
+                println!("problem: {p}");
+            }
+            for a in &agents {
+                let health = match a.model.adapter {
+                    AdapterKind::Scripted => net::Health::NotChecked,
+                    _ => net::check(&a.model),
+                };
+                println!(
+                    "{:<12} {:<8} {:<30} {:?}",
+                    a.id,
+                    a.placement.label(),
+                    a.model.model,
+                    health
+                );
+            }
+            i32::from(!problems.is_empty())
+        }
+        "run" => run(&args, &catalog_dir, &data_dir),
+        other => {
+            eprintln!("unknown command {other}; try init, check, actions or run");
+            2
+        }
+    };
+    std::process::exit(code);
+}
+
+fn run(args: &[String], catalog_dir: &Path, data_dir: &Path) -> i32 {
+    if !catalog_dir.exists()
+        && let Err(e) = catalog::write_defaults(catalog_dir)
+    {
+        eprintln!("could not write {}: {e}", catalog_dir.display());
+        return 1;
+    }
+    let (agents, problems) = catalog::load_dir(catalog_dir);
+    for p in &problems {
+        eprintln!("skipped: {p}");
+    }
+    if agents.is_empty() {
+        eprintln!("no agents to start");
+        return 1;
+    }
+    let with_files: Vec<_> = agents
+        .into_iter()
+        .map(|a| {
+            let path = std::fs::read_dir(catalog_dir).ok().and_then(|d| {
+                d.flatten().map(|e| e.path()).find(|p| {
+                    std::fs::read_to_string(p)
+                        .ok()
+                        .and_then(|t| serde_json::from_str::<ghq::spec::AgentSpec>(&t).ok())
+                        .is_some_and(|s| s.id == a.id)
+                })
+            });
+            (a, path)
+        })
+        .collect();
+    let demo = args.iter().any(|a| a == "--demo");
+    let factory: Arc<dyn ModelFactory> = if demo {
+        Arc::new(Demo)
+    } else {
+        Arc::new(HttpModels)
+    };
+    let clock = system_clock();
+    let mut config = HqConfig::new(data_dir.to_path_buf());
+    if demo {
+        config.power.start_gap_ms = 2_000;
+    }
+    let hq = match Hq::start(with_files, factory, config, clock.clone()) {
+        Ok(hq) => hq,
+        Err(e) => {
+            eprintln!("could not open the offices in {}: {e}", data_dir.display());
+            return 1;
+        }
+    };
+    let hour_ms = arg(args, "--hour-ms")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(150_000);
+    let token = std::env::var("GHQ_TOKEN")
+        .ok()
+        .filter(|t| !t.trim().is_empty());
+    let rules = ghq::life::LifeRules::load_or_write(&catalog_dir.join("life.json"));
+    let app = App::new(hq.clone(), data_dir, rules, hour_ms, token, clock, !demo);
+    app.start_background(Duration::from_secs(30));
+    if demo {
+        let hq = hq.clone();
+        std::thread::spawn(move || {
+            let goals = [
+                "Tidy the notes in your inbox.",
+                "Write a short summary.",
+                "Check the numbers.",
+                "Draft a plan.",
+            ];
+            let mut n = 0usize;
+            loop {
+                std::thread::sleep(Duration::from_secs(12));
+                let agents = hq.agents();
+                let agent = agents[n % agents.len()].id();
+                let _ = hq.submit(TaskPacket {
+                    id: String::new(),
+                    goal: goals[n % goals.len()].into(),
+                    sensitivity: Sensitivity::Work,
+                    source: "demo".into(),
+                    files: vec![],
+                    data: None,
+                    room: Some(agent),
+                    specialty: None,
+                    max_turns: None,
+                    parent: None,
+                    depth: 0,
+                });
+                n += 5;
+            }
+        });
+    }
+    let addr = arg(args, "--bind").unwrap_or_else(|| "127.0.0.1:8790".into());
+    println!(
+        "GHQ is open at http://{addr}/ ({} agents{})",
+        hq.agents().len(),
+        if demo { ", demo" } else { "" }
+    );
+    match server::serve(app, &addr) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}

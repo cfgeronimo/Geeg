@@ -36,6 +36,7 @@ fn clock() -> Clock {
 fn room_spec(id: &str) -> AgentSpec {
     catalog::default_rooms()
         .into_iter()
+        .chain([catalog::workshop()])
         .find(|r| r.id == id)
         .expect("room")
 }
@@ -70,11 +71,12 @@ fn task(id: &str, goal: &str, sensitivity: Sensitivity) -> TaskPacket {
 #[test]
 fn every_shipped_room_passes_its_check() {
     let rooms = catalog::default_rooms();
-    assert_eq!(rooms.len(), 9, "eight phone rooms and the workshop");
+    assert_eq!(rooms.len(), 8, "one agent per worker phone");
     for r in &rooms {
         assert!(r.check().is_empty(), "{}: {:?}", r.id, r.check());
     }
     assert!(catalog::workshop_local().check().is_empty());
+    assert!(catalog::workshop().check().is_empty());
     let slots: Vec<u8> = rooms
         .iter()
         .filter_map(|r| match r.placement {
@@ -111,7 +113,7 @@ fn manifests_round_trip_through_files() {
     assert_eq!(rooms, catalog::default_rooms());
     std::fs::write(dir.join("9-broken.json"), "{ not json").unwrap();
     let (rooms, problems) = catalog::load_dir(&dir);
-    assert_eq!(rooms.len(), 9);
+    assert_eq!(rooms.len(), 8);
     assert_eq!(problems.len(), 1);
 }
 
@@ -130,7 +132,10 @@ fn the_workspace_keeps_paths_inside() {
     let dir = temp_dir("ws");
     let ws = Workspace::open(&dir, room_spec("forge").workspace).unwrap();
     assert_eq!(ws.resolve("../x"), Err(PathRefused::LeavesWorkspace));
-    assert_eq!(ws.resolve("work/../../x"), Err(PathRefused::LeavesWorkspace));
+    assert_eq!(
+        ws.resolve("work/../../x"),
+        Err(PathRefused::LeavesWorkspace)
+    );
     assert_eq!(ws.resolve("/etc/passwd"), Err(PathRefused::Absolute));
     assert_eq!(ws.resolve(".room/screen.jsonl"), Err(PathRefused::Private));
     assert_eq!(ws.resolve(""), Err(PathRefused::Empty));
@@ -168,10 +173,16 @@ fn the_workspace_holds_its_limits() {
 fn nothing_moves_without_a_purpose() {
     use ghq::screen::Movement;
     let mut s = Screen::in_memory(3, 40);
-    assert!(s.record(1, Movement::new(EventKind::ToolCall, "  ", "x")).is_err());
+    assert!(
+        s.record(1, Movement::new(EventKind::ToolCall, "  ", "x"))
+            .is_err()
+    );
     for i in 0..5 {
-        s.record(i, Movement::new(EventKind::ToolCall, "because", "x").tokens(2))
-            .unwrap();
+        s.record(
+            i,
+            Movement::new(EventKind::ToolCall, "because", "x").tokens(2),
+        )
+        .unwrap();
     }
     assert_eq!(s.live().count(), 3, "the live view keeps only the newest");
     assert_eq!(s.last_seq(), 5);
@@ -209,7 +220,11 @@ fn the_written_tool_form_parses() {
     assert!(calls[2].arguments.get("_unparsed").is_some());
     let teach = text_protocol::instructions(&tools::specs(["fs.read", "done"].into_iter()));
     assert!(teach.contains("CALL <tool> <json>"));
-    assert!(teach.len() < 400, "the teaching text is sent every turn: {} chars", teach.len());
+    assert!(
+        teach.len() < 400,
+        "the teaching text is sent every turn: {} chars",
+        teach.len()
+    );
 }
 
 #[test]
@@ -218,11 +233,24 @@ fn edit_needs_text_that_occurs_once() {
     let ws = Workspace::open(&dir, room_spec("forge").workspace).unwrap();
     let sb = sandbox::ProcessSandbox::new(room_spec("forge").sandbox);
     ws.write("work/f.txt", b"a b a").unwrap();
-    let twice = tools::run("fs.edit", &json!({"path":"work/f.txt","old":"a","new":"c"}), &ws, &sb);
+    let twice = tools::run(
+        "fs.edit",
+        &json!({"path":"work/f.txt","old":"a","new":"c"}),
+        &ws,
+        &sb,
+    );
     assert!(!twice.ok && twice.text.contains("2 times"));
-    let once = tools::run("fs.edit", &json!({"path":"work/f.txt","old":"b","new":"c"}), &ws, &sb);
+    let once = tools::run(
+        "fs.edit",
+        &json!({"path":"work/f.txt","old":"b","new":"c"}),
+        &ws,
+        &sb,
+    );
     assert!(once.ok);
-    assert_eq!(std::fs::read_to_string(ws.root().join("work/f.txt")).unwrap(), "a c a");
+    assert_eq!(
+        std::fs::read_to_string(ws.root().join("work/f.txt")).unwrap(),
+        "a c a"
+    );
 }
 
 #[cfg(unix)]
@@ -313,7 +341,9 @@ fn the_openai_adapter_speaks_chat_completions() {
 fn the_openai_adapter_reports_a_server_error() {
     let answer = json!({"error": {"message": "model not loaded"}});
     let mut port = OpenAiCompatible::new(room_spec("forge").model, Canned(answer, vec![]));
-    let err = port.complete(&request(vec![Message::user("u")], vec![])).unwrap_err();
+    let err = port
+        .complete(&request(vec![Message::user("u")], vec![]))
+        .unwrap_err();
     assert_eq!(err, ModelError::Refused("model not loaded".into()));
 }
 
@@ -362,7 +392,9 @@ fn a_missing_key_fails_clearly_and_nothing_is_sent() {
     let mut binding = room_spec("workshop").model;
     binding.auth_env = Some("GHQ_TEST_KEY_THAT_IS_NOT_SET".into());
     let mut port = Anthropic::new(binding, Canned(json!({}), vec![]));
-    let err = port.complete(&request(vec![Message::user("u")], vec![])).unwrap_err();
+    let err = port
+        .complete(&request(vec![Message::user("u")], vec![]))
+        .unwrap_err();
     assert!(err.to_string().contains("GHQ_TEST_KEY_THAT_IS_NOT_SET"));
 }
 
@@ -372,7 +404,10 @@ fn a_missing_key_fails_clearly_and_nothing_is_sent() {
 fn a_task_runs_to_done_with_native_tools() {
     let model = Scripted::new(4096, ToolCallStyle::Native)
         .call("fs.read", json!({"path": "inbox/spec.md"}))
-        .call("fs.write", json!({"path": "work/answer.txt", "content": "42"}))
+        .call(
+            "fs.write",
+            json!({"path": "work/answer.txt", "content": "42"}),
+        )
         .call("artifact.save", json!({"path": "work/answer.txt"}))
         .call("done", json!({"summary": "the answer is 42"}));
     let mut spec = room_spec("forge");
@@ -399,7 +434,12 @@ fn a_task_runs_to_done_with_native_tools() {
     assert_eq!(board.status.activity, Activity::Succeeded);
     assert_eq!(board.status.tasks_done, 1);
     // The tool result for the read reached the model.
-    assert!(room.workspace().private_dir().join("checkpoint.json").exists());
+    assert!(
+        room.workspace()
+            .private_dir()
+            .join("checkpoint.json")
+            .exists()
+    );
 }
 
 #[test]
@@ -426,7 +466,10 @@ fn the_written_form_puts_results_back_as_one_message() {
     let mut room = build(room_spec("garden"), Box::new(model), "text2");
     let outcome = room.run(&task("t3", "Look around.", Sensitivity::Work), &mut DenyAll);
     assert_eq!(outcome.status, Status::Succeeded);
-    assert_eq!(outcome.summary, "Done: nothing to do.", "a plain answer ends the task");
+    assert_eq!(
+        outcome.summary, "Done: nothing to do.",
+        "a plain answer ends the task"
+    );
     let board = room.board();
     assert_eq!(board.lock().unwrap().status.todo, vec!["look", "answer"]);
 }
@@ -435,7 +478,10 @@ fn the_written_form_puts_results_back_as_one_message() {
 fn a_personal_task_never_enters_a_worker_room() {
     let model = Scripted::new(4096, ToolCallStyle::Text).say("should not be asked");
     let mut room = build(room_spec("study"), Box::new(model), "personal");
-    let outcome = room.run(&task("t4", "My diary says…", Sensitivity::Personal), &mut AllowAll);
+    let outcome = room.run(
+        &task("t4", "My diary says…", Sensitivity::Personal),
+        &mut AllowAll,
+    );
     assert_eq!(outcome.status, Status::Refused);
     assert_eq!(outcome.turns, 0, "the model was never called");
 }
@@ -452,7 +498,13 @@ fn commands_ask_first_and_a_no_is_respected() {
     assert_eq!(outcome.status, Status::Succeeded);
     assert!(!room.workspace().root().join("work/x").exists());
     let board = room.board();
-    let kinds: Vec<EventKind> = board.lock().unwrap().recent(100).iter().map(|e| e.kind).collect();
+    let kinds: Vec<EventKind> = board
+        .lock()
+        .unwrap()
+        .recent(100)
+        .iter()
+        .map(|e| e.kind)
+        .collect();
     assert!(kinds.contains(&EventKind::ApprovalAsked));
     assert!(kinds.contains(&EventKind::ApprovalAnswered));
 }
@@ -469,7 +521,11 @@ fn a_tool_the_room_lacks_is_refused_to_the_model() {
     assert_eq!(outcome.status, Status::Succeeded);
     let board = room.board();
     let b = board.lock().unwrap();
-    assert!(b.recent(50).iter().any(|e| e.preview.contains("not a tool in this room")));
+    assert!(
+        b.recent(50)
+            .iter()
+            .any(|e| e.preview.contains("not a tool in this room"))
+    );
 }
 
 #[test]
@@ -535,7 +591,11 @@ fn old_tool_results_are_shortened_to_fit_the_context() {
 fn plugging_a_new_model_is_recorded() {
     let mut room = build(room_spec("dock"), Box::new(Unplugged), "plug");
     let label = room.plug(
-        Box::new(Scripted::new(2048, ToolCallStyle::Text).labelled("stand-in").say("hi")),
+        Box::new(
+            Scripted::new(2048, ToolCallStyle::Text)
+                .labelled("stand-in")
+                .say("hi"),
+        ),
         "the owner swapped the model",
     );
     assert_eq!(label, "stand-in");

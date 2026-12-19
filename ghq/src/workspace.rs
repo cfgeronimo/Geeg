@@ -38,13 +38,19 @@ impl std::fmt::Display for PathRefused {
         match self {
             PathRefused::Empty => write!(f, "the path is empty"),
             PathRefused::Absolute => {
-                write!(f, "use a path relative to the workspace, such as work/notes.md")
+                write!(
+                    f,
+                    "use a path relative to the workspace, such as work/notes.md"
+                )
             }
             PathRefused::LeavesWorkspace => write!(f, "the path leaves the workspace"),
             PathRefused::Private => write!(f, ".room/ belongs to the room and is not readable"),
             PathRefused::ThroughLink => write!(f, "the path goes through a link"),
             PathRefused::TooBig { bytes, limit } => {
-                write!(f, "{bytes} bytes is over the {limit}-byte limit for one file")
+                write!(
+                    f,
+                    "{bytes} bytes is over the {limit}-byte limit for one file"
+                )
             }
             PathRefused::OverQuota {
                 used,

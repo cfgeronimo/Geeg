@@ -101,6 +101,9 @@ pub struct Outcome {
     pub usage: Usage,
     pub started_ms: u64,
     pub ended_ms: u64,
+    /// The kind of work, for the pay table: the task's specialty, or the agent's first one.
+    #[serde(default)]
+    pub kind: String,
     /// Tasks this agent handed to others; GHQ sends them when this task ends.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub handoffs: Vec<TaskPacket>,
@@ -276,11 +279,63 @@ impl Office {
         let now = (self.clock)();
         let mut board = self.board.lock().expect("board");
         board.status.model = label.clone();
-        let _ = board.screen.record(
-            now,
-            Movement::new(EventKind::ModelPlugged, why, &label),
-        );
+        let _ = board
+            .screen
+            .record(now, Movement::new(EventKind::ModelPlugged, why, &label));
         label
+    }
+
+    /// The agent chooses its own free time: one tiny call, at most once a building day, never
+    /// while it has work. It answers with place names from `menu`, in order. Anything it says that
+    /// is not on the menu is ignored, so a bad answer costs nothing but the call.
+    pub fn choose_free_time(&mut self, menu: &[&str]) -> Result<Vec<String>, String> {
+        let p = &self.spec.persona;
+        let system = format!(
+            "You are {}. {} Traits: {}. Answer with place names only.",
+            self.spec.name,
+            p.bio,
+            p.traits.join(", ")
+        );
+        let user = format!(
+            "Your free time today: pick up to 4 places in the order you want them, from: {}. Reply like: gym, library",
+            menu.join(", ")
+        );
+        let request = ModelRequest {
+            messages: vec![Message::system(system), Message::user(user)],
+            tools: Vec::new(),
+            max_output_tokens: 24,
+            temperature_milli: 700,
+            thinking: false,
+            purpose: "the agent chooses how to spend its free time (once a building day)".into(),
+        };
+        let sending: usize = request.messages.iter().map(Message::weight).sum();
+        self.record(
+            Movement::new(EventKind::ModelCall, &request.purpose, "free-time choice")
+                .bytes(sending as u64)
+                .tokens(estimate_tokens(sending)),
+        );
+        let reply = self.model.complete(&request).map_err(|e| e.to_string())?;
+        let lower = reply.text.to_ascii_lowercase().replace([' ', '-'], "_");
+        let mut picks: Vec<(usize, String)> = menu
+            .iter()
+            .filter_map(|m| lower.find(m).map(|at| (at, (*m).to_owned())))
+            .collect();
+        picks.sort();
+        let picks: Vec<String> = picks.into_iter().map(|(_, m)| m).take(4).collect();
+        {
+            let mut board = self.board.lock().expect("board");
+            board.status.tokens_in += reply.usage.input_tokens;
+            board.status.tokens_out += reply.usage.output_tokens;
+        }
+        self.record(
+            Movement::new(
+                EventKind::ModelReply,
+                "the agent's own choice of free time",
+                &picks.join(", "),
+            )
+            .tokens(reply.usage.total()),
+        );
+        Ok(picks)
     }
 
     /// Puts a line on the screen from outside the task loop, such as waiting for a turn.
@@ -355,6 +410,11 @@ impl Office {
             usage: Usage::default(),
             started_ms,
             ended_ms: started_ms,
+            kind: packet
+                .specialty
+                .clone()
+                .or_else(|| self.spec.specialties.first().cloned())
+                .unwrap_or_default(),
             handoffs: Vec::new(),
         };
         {
@@ -588,7 +648,11 @@ impl Office {
                 let (text, effect) = self.call_tool(packet, call, &reason, approver);
                 match effect {
                     Effect::Todo(items) => self.board.lock().expect("board").status.todo = items,
-                    Effect::Artifact { name, sha256, bytes } => {
+                    Effect::Artifact {
+                        name,
+                        sha256,
+                        bytes,
+                    } => {
                         outcome.artifacts.retain(|a| a.name != name);
                         outcome.artifacts.push(Artifact {
                             name,
@@ -597,8 +661,20 @@ impl Office {
                         });
                     }
                     Effect::Done(summary) => finished = Some(summary),
-                    Effect::Handoff { agent, specialty, goal, files } => {
-                        let packet = self.handoff_packet(packet, outcome.handoffs.len(), agent, specialty, goal, &files);
+                    Effect::Handoff {
+                        agent,
+                        specialty,
+                        goal,
+                        files,
+                    } => {
+                        let packet = self.handoff_packet(
+                            packet,
+                            outcome.handoffs.len(),
+                            agent,
+                            specialty,
+                            goal,
+                            &files,
+                        );
                         outcome.handoffs.push(packet);
                     }
                     Effect::None => {}
@@ -761,14 +837,22 @@ impl Office {
                 if yes { "approved" } else { "denied" },
             ));
             if !yes {
-                let text = "error: the owner denied this call. Try another way or finish.".to_owned();
+                let text =
+                    "error: the owner denied this call. Try another way or finish.".to_owned();
                 return (text, Effect::None);
             }
         }
         self.set_activity(Activity::for_tool(&call.name));
         let result = tools::run(&call.name, &call.arguments, &self.workspace, &*self.sandbox);
-        let (text, cut) = cut(&result.text, self.spec.limits.max_tool_result_bytes as usize);
-        let what = format!("{} → {}", result.touched, if result.ok { "ok" } else { "failed" });
+        let (text, cut) = cut(
+            &result.text,
+            self.spec.limits.max_tool_result_bytes as usize,
+        );
+        let what = format!(
+            "{} → {}",
+            result.touched,
+            if result.ok { "ok" } else { "failed" }
+        );
         self.record(
             Movement::new(
                 EventKind::ToolResult,
@@ -808,8 +892,8 @@ impl Office {
                 break;
             }
             let m = &mut messages[i];
-            let is_result = m.role == Role::Tool
-                || (m.role == Role::User && m.content.starts_with("RESULT "));
+            let is_result =
+                m.role == Role::Tool || (m.role == Role::User && m.content.starts_with("RESULT "));
             if is_result && m.content.len() > 120 {
                 let before = m.content.len();
                 let head: String = m.content.chars().take(80).collect();

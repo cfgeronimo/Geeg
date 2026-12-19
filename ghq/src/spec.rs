@@ -43,6 +43,24 @@ pub struct AgentSpec {
     #[serde(default)]
     pub screen: ScreenSpec,
     pub style: Style,
+    /// Who the agent is in the building. Used for its free time, its chat and its character page;
+    /// never sent with work, so it costs no tokens on tasks.
+    #[serde(default)]
+    pub persona: Persona,
+}
+
+/// The agent as a person. Edit it in the agent's manifest or on its character page.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Persona {
+    /// One or two sentences.
+    pub bio: String,
+    /// A few words, such as `patient` or `dry humour`.
+    pub traits: Vec<String>,
+    /// Free-time places it prefers, by kind: `gym`, `library`, `break_room`, `cafeteria`,
+    /// `courtyard`, `room`.
+    pub likes: Vec<String>,
+    /// Lines it says in shared places, in its own voice. Empty uses the building's lines.
+    pub lines: Vec<String>,
 }
 
 /// Where the room's agent runs.
@@ -292,7 +310,10 @@ impl AgentSpec {
             bad("name", "a room needs a name".to_owned());
         }
         if self.purpose.trim().is_empty() {
-            bad("purpose", "say in one sentence what the room is for".to_owned());
+            bad(
+                "purpose",
+                "say in one sentence what the room is for".to_owned(),
+            );
         }
         if self.specialties.is_empty() {
             bad("specialties", "name at least one kind of work".to_owned());
@@ -307,8 +328,10 @@ impl AgentSpec {
         if m.model.trim().is_empty() {
             bad("model.model", "name the model to plug in".to_owned());
         }
-        if matches!(m.adapter, AdapterKind::OpenaiCompatible | AdapterKind::Anthropic | AdapterKind::Gateway)
-            && !(m.endpoint.starts_with("http://") || m.endpoint.starts_with("https://"))
+        if matches!(
+            m.adapter,
+            AdapterKind::OpenaiCompatible | AdapterKind::Anthropic | AdapterKind::Gateway
+        ) && !(m.endpoint.starts_with("http://") || m.endpoint.starts_with("https://"))
         {
             bad(
                 "model.endpoint",
@@ -380,7 +403,10 @@ impl AgentSpec {
             bad("sandbox.wall_seconds", "must be 1 to 3600".to_owned());
         }
         if s.max_output_bytes < 256 {
-            bad("sandbox.max_output_bytes", "must be at least 256".to_owned());
+            bad(
+                "sandbox.max_output_bytes",
+                "must be at least 256".to_owned(),
+            );
         }
 
         let l = &self.limits;
@@ -427,7 +453,5 @@ impl AgentSpec {
 }
 
 fn is_hex_colour(value: &str) -> bool {
-    value.len() == 7
-        && value.starts_with('#')
-        && value[1..].chars().all(|c| c.is_ascii_hexdigit())
+    value.len() == 7 && value.starts_with('#') && value[1..].chars().all(|c| c.is_ascii_hexdigit())
 }

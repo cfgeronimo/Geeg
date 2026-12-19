@@ -149,11 +149,34 @@ pub const ROUTINE: &[(u8, PlaceKind, &str)] = &[
 
 /// Short lines agents say to each other, by place. Scripted: no model is asked.
 const CHAT: &[(PlaceKind, &[&str])] = &[
-    (PlaceKind::Gym, &["One more set?", "My context feels lighter already.", "Race you to the end."]),
-    (PlaceKind::Library, &["Found a good one.", "Quiet in here today.", "Read anything useful?"]),
-    (PlaceKind::BreakRoom, &["Coffee's fresh.", "Long queue this morning?", "Your move."]),
-    (PlaceKind::Cafeteria, &["Pass the salt?", "Busy day?", "Same as yesterday."]),
-    (PlaceKind::Courtyard, &["Nice out.", "Hear the fountain?", "Back to it soon."]),
+    (
+        PlaceKind::Gym,
+        &[
+            "One more set?",
+            "My context feels lighter already.",
+            "Race you to the end.",
+        ],
+    ),
+    (
+        PlaceKind::Library,
+        &[
+            "Found a good one.",
+            "Quiet in here today.",
+            "Read anything useful?",
+        ],
+    ),
+    (
+        PlaceKind::BreakRoom,
+        &["Coffee's fresh.", "Long queue this morning?", "Your move."],
+    ),
+    (
+        PlaceKind::Cafeteria,
+        &["Pass the salt?", "Busy day?", "Same as yesterday."],
+    ),
+    (
+        PlaceKind::Courtyard,
+        &["Nice out.", "Hear the fountain?", "Back to it soon."],
+    ),
 ];
 
 /// The map.
@@ -288,7 +311,13 @@ impl Layout {
             ("library", PlaceKind::Library, "Library", 18, 32),
             ("break-room", PlaceKind::BreakRoom, "Break room", 34, 48),
             ("cafeteria", PlaceKind::Cafeteria, "Cafeteria", 50, 63),
-            ("courtyard", PlaceKind::Courtyard, "Courtyard", 65, WIDTH - 2),
+            (
+                "courtyard",
+                PlaceKind::Courtyard,
+                "Courtyard",
+                65,
+                WIDTH - 2,
+            ),
         ];
         for (id, kind, name, x0, x1) in shared {
             carve(&mut grid, x0, 17, x1, 26);
@@ -384,7 +413,12 @@ impl Layout {
     }
 }
 
-fn add_routine_objects(objects: &mut Vec<Object>, place: &str, kind: PlaceKind, free: &mut Vec<(i32, i32)>) {
+fn add_routine_objects(
+    objects: &mut Vec<Object>,
+    place: &str,
+    kind: PlaceKind,
+    free: &mut Vec<(i32, i32)>,
+) {
     for (k, obj, action, count) in ROUTINE_OBJECTS {
         if *k != kind {
             continue;
@@ -444,6 +478,19 @@ pub struct Walker {
     /// Place kind → seconds spent there while idle. Feeds the character page.
     #[serde(skip)]
     pub idle_seconds: BTreeMap<PlaceKind, f32>,
+    /// Lines from the agent's persona, said in shared places.
+    #[serde(skip)]
+    pub lines: Vec<String>,
+    /// Free-time places the agent prefers, used in its flexible hours.
+    #[serde(skip)]
+    pub likes: Vec<PlaceKind>,
+    /// The agent's own plan for its free time, if it made one: hour → place.
+    pub plan: Option<Vec<(u8, PlaceKind)>>,
+    /// An object the owner sent it to, and until when.
+    pub visit: Option<(String, u64)>,
+    /// Walking speed factor, from the body stat.
+    #[serde(skip)]
+    pub speed: f32,
 }
 
 /// The building with everyone in it.
@@ -482,6 +529,11 @@ impl Building {
                     walking: false,
                     working: false,
                     idle_seconds: BTreeMap::new(),
+                    lines: Vec::new(),
+                    likes: Vec::new(),
+                    plan: None,
+                    visit: None,
+                    speed: 1.0,
                 }
             })
             .collect();
@@ -499,6 +551,31 @@ impl Building {
     pub fn hour(&self, now_ms: u64, index: usize) -> u8 {
         let base = now_ms / self.ms_per_hour;
         ((base + index as u64 * 3) % 24) as u8
+    }
+
+    /// Hours in which an agent may go where it likes instead of the routine.
+    pub const FLEX_HOURS: &'static [u8] = &[11, 13, 15, 16, 19];
+
+    /// What an idle agent does in an hour: its own plan if it made one, else a liked place in the
+    /// flexible hours, else the routine.
+    pub fn free_time(&self, i: usize, hour: u8) -> (PlaceKind, &'static str) {
+        let w = &self.walkers[i];
+        let base = Self::routine_at(hour);
+        if base.0 == PlaceKind::Office || base.0 == PlaceKind::Room && base.1 == "bed" {
+            return base;
+        }
+        let chosen = w
+            .plan
+            .as_ref()
+            .and_then(|plan| plan.iter().rev().find(|(h, _)| *h <= hour).map(|(_, k)| *k))
+            .or_else(|| {
+                let flex = Self::FLEX_HOURS.iter().position(|h| *h == hour)?;
+                (!w.likes.is_empty()).then(|| w.likes[flex % w.likes.len()])
+            });
+        match chosen {
+            Some(kind) => (kind, default_object(kind)),
+            None => base,
+        }
     }
 
     /// The routine step for an hour.
@@ -525,7 +602,13 @@ impl Building {
     }
 
     /// Picks the object an agent should be at, preferring one nobody else is using or heading to.
-    fn pick_object(&self, me: usize, place_kind: PlaceKind, place_id: Option<&str>, kind: &str) -> Option<&Object> {
+    fn pick_object(
+        &self,
+        me: usize,
+        place_kind: PlaceKind,
+        place_id: Option<&str>,
+        kind: &str,
+    ) -> Option<&Object> {
         let taken: Vec<&str> = self
             .walkers
             .iter()
@@ -540,7 +623,10 @@ impl Building {
             .filter(|o| o.kind == kind)
             .filter(|o| match place_id {
                 Some(p) => o.place == p,
-                None => self.layout.place(&o.place).is_some_and(|p| p.kind == place_kind),
+                None => self
+                    .layout
+                    .place(&o.place)
+                    .is_some_and(|p| p.kind == place_kind),
             })
             .collect();
         candidates
@@ -575,17 +661,28 @@ impl Building {
                 };
                 (obj.map(|o| o.id.clone()), doing.to_owned())
             } else {
+                let visit = self.walkers[i]
+                    .visit
+                    .clone()
+                    .filter(|(_, until)| *until > now_ms)
+                    .and_then(|(id, _)| self.layout.objects.iter().find(|o| o.id == id).cloned());
+                if visit.is_none() {
+                    self.walkers[i].visit = None;
+                }
                 let (kind, obj_kind) = if duty[i] {
                     (PlaceKind::Office, "desk")
                 } else {
-                    Self::routine_at(self.hour(now_ms, i))
+                    self.free_time(i, self.hour(now_ms, i))
                 };
                 let own = match kind {
                     PlaceKind::Room => Some(format!("room-{agent}")),
                     PlaceKind::Office => Some(format!("office-{agent}")),
                     _ => None,
                 };
-                let obj = self.pick_object(i, kind, own.as_deref(), obj_kind);
+                let obj = match &visit {
+                    Some(o) => Some(o),
+                    None => self.pick_object(i, kind, own.as_deref(), obj_kind),
+                };
                 let doing = obj
                     .map(|o| match &o.uses {
                         Use::Routine { action } => action.clone(),
@@ -610,9 +707,11 @@ impl Building {
                 w.bubble = None;
             }
             // Walk along the path at a steady speed.
-            let mut budget = WALK_SPEED * dt;
+            let mut budget = WALK_SPEED * w.speed * dt;
             while budget > 0.0 {
-                let Some(&(nx, ny)) = w.path.front() else { break };
+                let Some(&(nx, ny)) = w.path.front() else {
+                    break;
+                };
                 let (dx, dy) = (nx as f32 - w.x, ny as f32 - w.y);
                 let dist = (dx * dx + dy * dy).sqrt();
                 if dist <= budget {
@@ -689,19 +788,175 @@ impl Building {
             if who.len() < 2 {
                 continue;
             }
-            let Some(kind) = self.layout.place(&place).map(|p| p.kind) else { continue };
-            let Some((_, lines)) = CHAT.iter().find(|(k, _)| *k == kind) else { continue };
+            let Some(kind) = self.layout.place(&place).map(|p| p.kind) else {
+                continue;
+            };
+            let Some((_, lines)) = CHAT.iter().find(|(k, _)| *k == kind) else {
+                continue;
+            };
             let n = (now_ms / 6000) as usize;
             let speaker = who[n % who.len()];
-            self.walkers[speaker].bubble = Some(lines[n % lines.len()].to_owned());
+            let own = &self.walkers[speaker].lines;
+            let line = if own.is_empty() || n % 2 == 1 {
+                lines[n % lines.len()].to_owned()
+            } else {
+                own[n % own.len()].clone()
+            };
+            self.walkers[speaker].bubble = Some(line);
         }
+    }
+}
+
+/// The object an agent uses when it chooses a place for itself.
+pub fn default_object(kind: PlaceKind) -> &'static str {
+    match kind {
+        PlaceKind::Gym => "treadmill",
+        PlaceKind::Library => "reading_chair",
+        PlaceKind::BreakRoom => "couch",
+        PlaceKind::Cafeteria => "table",
+        PlaceKind::Courtyard => "bench",
+        PlaceKind::Room => "armchair",
+        PlaceKind::Office => "desk",
+        PlaceKind::Corridor => "bench",
+    }
+}
+
+/// A place kind from its name in a persona or a plan.
+pub fn place_kind(name: &str) -> Option<PlaceKind> {
+    Some(
+        match name
+            .trim()
+            .to_ascii_lowercase()
+            .replace([' ', '-'], "_")
+            .as_str()
+        {
+            "gym" => PlaceKind::Gym,
+            "library" => PlaceKind::Library,
+            "break_room" | "breakroom" => PlaceKind::BreakRoom,
+            "cafeteria" => PlaceKind::Cafeteria,
+            "courtyard" => PlaceKind::Courtyard,
+            "room" | "my_room" | "own_room" => PlaceKind::Room,
+            _ => return None,
+        },
+    )
+}
+
+/// Changes the owner made to the layout: objects moved, added or taken out. Kept in
+/// `data/building.json`. Stations can be moved but never taken out, so every office keeps every
+/// tool.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Overrides {
+    #[serde(default)]
+    pub moved: BTreeMap<String, (i32, i32)>,
+    #[serde(default)]
+    pub added: Vec<Added>,
+    #[serde(default)]
+    pub removed: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Added {
+    pub id: String,
+    pub kind: String,
+    pub place: String,
+    pub x: i32,
+    pub y: i32,
+}
+
+/// Decor the owner can add anywhere. It does nothing but can be used as a routine stop.
+pub const DECOR: &[(&str, &str)] = &[
+    ("plant", "waters the plant"),
+    ("lamp", "adjusts the lamp"),
+    ("rug", "stands on the rug"),
+    ("painting", "looks at the painting"),
+    ("bookcase", "browses the bookcase"),
+    ("aquarium", "watches the fish"),
+    ("record_player", "plays a record"),
+    ("beanbag", "sinks into the beanbag"),
+    ("trophy_shelf", "looks at past wins"),
+    ("armchair", "reads for fun"),
+];
+
+impl Layout {
+    /// Whether an object may stand on this tile of this place.
+    pub fn free_spot(
+        &self,
+        place: &str,
+        x: i32,
+        y: i32,
+        ignore: Option<&str>,
+    ) -> Result<(), String> {
+        let p = self.place(place).ok_or("no such place")?;
+        if !p.contains(x, y) || !self.walkable(x, y) {
+            return Err("that spot is not on the floor of this place".into());
+        }
+        if (x, y) == (p.door.0, p.door.1 + if p.door.1 < p.y0 { 1 } else { -1 }) {
+            return Err("that spot blocks the door".into());
+        }
+        if self
+            .objects
+            .iter()
+            .any(|o| Some(o.id.as_str()) != ignore && o.x == x && o.y == y)
+        {
+            return Err("something is already there".into());
+        }
+        Ok(())
+    }
+
+    /// Applies the owner's changes. A change that no longer fits is skipped and named.
+    pub fn apply(&mut self, overrides: &Overrides) -> Vec<String> {
+        let mut skipped = Vec::new();
+        self.objects.retain(|o| {
+            !overrides.removed.contains(&o.id) || matches!(o.uses, Use::Station { .. })
+        });
+        for a in &overrides.added {
+            let action = DECOR
+                .iter()
+                .map(|(k, act)| (*k, *act))
+                .chain(ROUTINE_OBJECTS.iter().map(|(_, k, act, _)| (*k, *act)))
+                .find(|(k, _)| *k == a.kind)
+                .map(|(_, act)| act.to_owned());
+            match (action, self.free_spot(&a.place, a.x, a.y, None)) {
+                (Some(action), Ok(())) => self.objects.push(Object {
+                    id: a.id.clone(),
+                    kind: a.kind.clone(),
+                    place: a.place.clone(),
+                    x: a.x,
+                    y: a.y,
+                    uses: Use::Routine { action },
+                }),
+                _ => skipped.push(a.id.clone()),
+            }
+        }
+        for (id, (x, y)) in &overrides.moved {
+            let Some(place) = self
+                .objects
+                .iter()
+                .find(|o| &o.id == id)
+                .map(|o| o.place.clone())
+            else {
+                skipped.push(id.clone());
+                continue;
+            };
+            if self.free_spot(&place, *x, *y, Some(id)).is_ok() {
+                if let Some(o) = self.objects.iter_mut().find(|o| &o.id == id) {
+                    o.x = *x;
+                    o.y = *y;
+                }
+            } else {
+                skipped.push(id.clone());
+            }
+        }
+        skipped
     }
 }
 
 fn doing_place(doing: &str) -> &str {
     match doing {
-"is on duty at the desk" => "its office",
-        "rests" | "reads for fun" | "looks outside" | "waters the plant" | "looks at past wins" => "its room",
+        "is on duty at the desk" => "its office",
+        "rests" | "reads for fun" | "looks outside" | "waters the plant" | "looks at past wins" => {
+            "its room"
+        }
         "runs" | "lifts" | "stretches" => "the gym",
         "reads" | "browses" => "the library",
         "makes coffee" | "relaxes" | "plays a game" => "the break room",

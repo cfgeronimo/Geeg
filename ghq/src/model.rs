@@ -324,7 +324,10 @@ fn openai_message(m: &Message) -> Value {
 }
 
 /// Reads a chat-completions answer.
-pub fn parse_openai_reply(answer: &Value, request: &ModelRequest) -> Result<ModelReply, ModelError> {
+pub fn parse_openai_reply(
+    answer: &Value,
+    request: &ModelRequest,
+) -> Result<ModelReply, ModelError> {
     if let Some(error) = answer.get("error") {
         let reason = error
             .get("message")
@@ -490,7 +493,10 @@ impl<T: Transport> Anthropic<T> {
         let mut body = Map::new();
         body.insert("model".into(), json!(self.binding.model));
         body.insert("max_tokens".into(), json!(request.max_output_tokens));
-        body.insert("temperature".into(), json!(f64::from(request.temperature_milli) / 1000.0));
+        body.insert(
+            "temperature".into(),
+            json!(f64::from(request.temperature_milli) / 1000.0),
+        );
         if !system.is_empty() {
             // Marked for caching: the instructions are the same every turn, so later turns read
             // them from the cache at a fraction of the price.
@@ -556,7 +562,11 @@ pub fn parse_anthropic_reply(answer: &Value) -> Result<ModelReply, ModelError> {
         _ => StopReason::Other,
     };
     let u = answer.get("usage");
-    let get = |k: &str| u.and_then(|u| u.get(k)).and_then(Value::as_u64).unwrap_or(0);
+    let get = |k: &str| {
+        u.and_then(|u| u.get(k))
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+    };
     let cached = get("cache_read_input_tokens");
     let usage = Usage {
         input_tokens: get("input_tokens") + cached + get("cache_creation_input_tokens"),
@@ -585,7 +595,10 @@ impl<T: Transport> ModelPort for Anthropic<T> {
         let key = token_from_env(&self.binding)?
             .ok_or_else(|| ModelError::Refused("no key is named for this model".into()))?;
         let body = self.body(request);
-        let url = format!("{}/v1/messages", self.binding.endpoint.trim_end_matches('/'));
+        let url = format!(
+            "{}/v1/messages",
+            self.binding.endpoint.trim_end_matches('/')
+        );
         let headers = vec![
             ("x-api-key".to_owned(), key),
             ("anthropic-version".to_owned(), "2023-06-01".to_owned()),
@@ -637,6 +650,8 @@ pub struct Scripted {
     style: ToolCallStyle,
     replies: VecDeque<Result<ModelReply, ModelError>>,
     pub seen: Vec<ModelRequest>,
+    /// Time each reply takes, so a demo can be watched.
+    delay: std::time::Duration,
 }
 
 impl Scripted {
@@ -647,7 +662,13 @@ impl Scripted {
             style,
             replies: VecDeque::new(),
             seen: Vec::new(),
+            delay: std::time::Duration::ZERO,
         }
+    }
+
+    pub fn slow(mut self, millis: u64) -> Self {
+        self.delay = std::time::Duration::from_millis(millis);
+        self
     }
 
     pub fn labelled(mut self, label: &str) -> Self {
@@ -709,6 +730,9 @@ impl ModelPort for Scripted {
 
     fn complete(&mut self, request: &ModelRequest) -> Result<ModelReply, ModelError> {
         self.seen.push(request.clone());
+        if !self.delay.is_zero() {
+            std::thread::sleep(self.delay);
+        }
         let mut reply = self
             .replies
             .pop_front()

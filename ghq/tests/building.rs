@@ -1,8 +1,8 @@
 //! Tests for the building (walking, stations, routines) and the character record.
 
 use ghq::building::*;
-use ghq::office::{Activity, Outcome, Status};
 use ghq::model::Usage;
+use ghq::office::{Activity, Outcome, Status};
 use ghq::profile::*;
 
 fn agents() -> Vec<(String, String)> {
@@ -21,13 +21,19 @@ fn every_agent_has_an_office_a_room_and_all_stations() {
         assert!(layout.place(&format!("room-{id}")).is_some());
         for (kind, _) in STATIONS {
             assert!(
-                layout.objects.iter().any(|o| o.place == office && o.kind == *kind),
+                layout
+                    .objects
+                    .iter()
+                    .any(|o| o.place == office && o.kind == *kind),
                 "{office} lacks {kind}"
             );
         }
     }
     for shared in ["gym", "library", "break-room", "cafeteria", "courtyard"] {
-        assert!(layout.objects.iter().any(|o| o.place == shared), "{shared} is empty");
+        assert!(
+            layout.objects.iter().any(|o| o.place == shared),
+            "{shared} is empty"
+        );
     }
 }
 
@@ -70,25 +76,25 @@ fn a_task_sends_the_agent_walking_to_its_office_station() {
             has_work: false,
             activity: Activity::Idle
         };
-        9
+        8
     ];
     b.step(0, 0.1, &idle);
     let mut sig = idle.clone();
-    sig[1] = Signal {
+    sig[0] = Signal {
         has_work: true,
         activity: Activity::Typing,
     };
-    let start = (b.walkers[1].x, b.walkers[1].y);
+    let start = (b.walkers[0].x, b.walkers[0].y);
     b.step(100, 0.1, &sig);
-    assert!(b.walkers[1].walking);
-    assert_eq!(b.walkers[1].doing, "heads to the office");
+    assert!(b.walkers[0].walking);
+    assert_eq!(b.walkers[0].doing, "heads to the office");
     // A tenth of a second moves at most 0.6 tiles: no jumping.
-    let moved = ((b.walkers[1].x - start.0).powi(2) + (b.walkers[1].y - start.1).powi(2)).sqrt();
+    let moved = ((b.walkers[0].x - start.0).powi(2) + (b.walkers[0].y - start.1).powi(2)).sqrt();
     assert!(moved <= WALK_SPEED * 0.1 + 0.01);
     for t in 0..400 {
         b.step(200 + t * 100, 0.1, &sig);
     }
-    let w = &b.walkers[1];
+    let w = &b.walkers[0];
     assert!(!w.walking);
     assert_eq!(w.place, "office-forge");
     assert_eq!(w.target.as_deref(), Some("office-forge/computer"));
@@ -103,7 +109,7 @@ fn idle_agents_follow_their_routine_and_some_stay_on_duty() {
             has_work: false,
             activity: Activity::Idle
         };
-        9
+        8
     ];
     for hour in 0..24u64 {
         let duty = b.on_duty(hour * 60_000, &idle);
@@ -130,6 +136,7 @@ fn outcome(status: Status, turns: u32, at: u64) -> Outcome {
         },
         started_ms: at,
         ended_ms: at,
+        kind: "coding".into(),
         handoffs: vec![],
     }
 }
@@ -141,6 +148,8 @@ fn the_record_grows_and_the_mood_follows_it() {
         working: false,
         waiting_for_owner: false,
         now_ms: now,
+        tired: false,
+        hungry: false,
     };
     assert_eq!(mood(&r, &calm(0)).0, Mood::Curious);
     let skills = vec!["coding".to_owned()];

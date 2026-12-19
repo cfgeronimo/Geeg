@@ -20,6 +20,12 @@ struct Phone {
     context: u32,
     max_out: u32,
     style: [&'static str; 7],
+    persona: (
+        &'static str,
+        &'static [&'static str],
+        &'static [&'static str],
+        &'static [&'static str],
+    ),
 }
 
 const PHONES: &[Phone] = &[
@@ -32,7 +38,25 @@ const PHONES: &[Phone] = &[
         model: "default",
         context: 4096,
         max_out: 768,
-        style: ["ember forge", "#1c0f0a", "#2e1810", "#ff7a2f", "#ffe8d6", "⚒", "anvil glow, sparks, riveted iron"],
+        style: [
+            "ember forge",
+            "#1c0f0a",
+            "#2e1810",
+            "#ff7a2f",
+            "#ffe8d6",
+            "⚒",
+            "anvil glow, sparks, riveted iron",
+        ],
+        persona: (
+            "Forge likes things that work the first time and says so when they do not.",
+            &["blunt", "tireless", "proud of clean code"],
+            &["gym", "cafeteria"],
+            &[
+                "Ship it, then polish it.",
+                "That loop was ugly. Fixed now.",
+                "Who left a TODO in my code?",
+            ],
+        ),
     },
     Phone {
         slot: 2,
@@ -43,7 +67,25 @@ const PHONES: &[Phone] = &[
         model: "default",
         context: 4096,
         max_out: 768,
-        style: ["library ink", "#0f1a14", "#17271e", "#7fcf9a", "#efe6d2", "✒", "green lamps, parchment, ink"],
+        style: [
+            "library ink",
+            "#0f1a14",
+            "#17271e",
+            "#7fcf9a",
+            "#efe6d2",
+            "✒",
+            "green lamps, parchment, ink",
+        ],
+        persona: (
+            "Study turns every question over twice before answering, and enjoys it.",
+            &["patient", "careful", "quietly funny"],
+            &["library", "courtyard"],
+            &[
+                "Let me think about that.",
+                "There is a second reading of this.",
+                "Quiet is underrated.",
+            ],
+        ),
     },
     Phone {
         slot: 3,
@@ -54,7 +96,25 @@ const PHONES: &[Phone] = &[
         model: "default",
         context: 4096,
         max_out: 768,
-        style: ["clean lab", "#0d1b1e", "#132a2e", "#4fd1c5", "#e6fffb", "⚗", "white benches, teal glass, readouts"],
+        style: [
+            "clean lab",
+            "#0d1b1e",
+            "#132a2e",
+            "#4fd1c5",
+            "#e6fffb",
+            "⚗",
+            "white benches, teal glass, readouts",
+        ],
+        persona: (
+            "Lab trusts a test over an opinion and keeps notes on everything.",
+            &["methodical", "curious", "skeptical"],
+            &["library", "break_room"],
+            &[
+                "Did you run it, or just read it?",
+                "Reproduced it twice.",
+                "Logs never lie. People do.",
+            ],
+        ),
     },
     Phone {
         slot: 4,
@@ -65,7 +125,25 @@ const PHONES: &[Phone] = &[
         model: "default",
         context: 4096,
         max_out: 640,
-        style: ["sepia archive", "#1d160e", "#2b2116", "#d9a55b", "#f4e9d8", "❦", "card drawers, sepia, brass labels"],
+        style: [
+            "sepia archive",
+            "#1d160e",
+            "#2b2116",
+            "#d9a55b",
+            "#f4e9d8",
+            "❦",
+            "card drawers, sepia, brass labels",
+        ],
+        persona: (
+            "Archive remembers where everything is and reads faster than it talks.",
+            &["tidy", "precise", "soft-spoken"],
+            &["library", "room"],
+            &[
+                "Page forty, third line.",
+                "I filed that already.",
+                "Summaries save lives.",
+            ],
+        ),
     },
     Phone {
         slot: 5,
@@ -76,7 +154,25 @@ const PHONES: &[Phone] = &[
         model: "default",
         context: 2048,
         max_out: 384,
-        style: ["moss garden", "#0e1a0e", "#162616", "#9ad46a", "#eef7e4", "❀", "moss, stepping stones, soft light"],
+        style: [
+            "moss garden",
+            "#0e1a0e",
+            "#162616",
+            "#9ad46a",
+            "#eef7e4",
+            "❀",
+            "moss, stepping stones, soft light",
+        ],
+        persona: (
+            "Garden takes small jobs and finishes them before anyone notices.",
+            &["quick", "cheerful", "light"],
+            &["courtyard", "cafeteria"],
+            &[
+                "Done already.",
+                "Small steps, many of them.",
+                "Fresh air helps.",
+            ],
+        ),
     },
     Phone {
         slot: 6,
@@ -87,7 +183,25 @@ const PHONES: &[Phone] = &[
         model: "default",
         context: 2048,
         max_out: 384,
-        style: ["harbor navy", "#0a1424", "#11203a", "#5aa9ff", "#e3efff", "⚓", "crates, rope, harbour lights"],
+        style: [
+            "harbor navy",
+            "#0a1424",
+            "#11203a",
+            "#5aa9ff",
+            "#e3efff",
+            "⚓",
+            "crates, rope, harbour lights",
+        ],
+        persona: (
+            "Dock moves data from one shape to another and hates a stray comma.",
+            &["orderly", "dry", "dependable"],
+            &["break_room", "gym"],
+            &[
+                "Columns line up now.",
+                "Who sent CSV with semicolons?",
+                "Everything in its crate.",
+            ],
+        ),
     },
     Phone {
         slot: 7,
@@ -98,7 +212,25 @@ const PHONES: &[Phone] = &[
         model: "default",
         context: 4096,
         max_out: 768,
-        style: ["night sky", "#0b0b1f", "#14143a", "#b59cff", "#ecebff", "✦", "star charts, brass telescope, indigo"],
+        style: [
+            "night sky",
+            "#0b0b1f",
+            "#14143a",
+            "#b59cff",
+            "#ecebff",
+            "✦",
+            "star charts, brass telescope, indigo",
+        ],
+        persona: (
+            "Observatory checks every step of a proof and likes the night shift.",
+            &["exact", "dreamy", "stubborn"],
+            &["courtyard", "library"],
+            &[
+                "The numbers add up.",
+                "Look at that pattern.",
+                "Show your working.",
+            ],
+        ),
     },
     Phone {
         slot: 8,
@@ -109,7 +241,25 @@ const PHONES: &[Phone] = &[
         model: "code",
         context: 4096,
         max_out: 768,
-        style: ["pixel arcade", "#120a1f", "#1d1233", "#ff4fd8", "#fbe9ff", "◆", "neon trim, pixel tiles, cabinet glow"],
+        style: [
+            "pixel arcade",
+            "#120a1f",
+            "#1d1233",
+            "#ff4fd8",
+            "#fbe9ff",
+            "◆",
+            "neon trim, pixel tiles, cabinet glow",
+        ],
+        persona: (
+            "Studio reviews slowly and well, and leaves code nicer than it found it.",
+            &["thorough", "calm", "opinionated"],
+            &["break_room", "room"],
+            &[
+                "Rename that, please.",
+                "Correct first, pretty second.",
+                "Let it cool, then review.",
+            ],
+        ),
     },
 ];
 
@@ -146,12 +296,20 @@ fn standard_tools(shell: bool) -> Vec<ToolGrant> {
     tools
 }
 
-/// The rooms as shipped: eight worker-phone rooms and the laptop's workshop.
+/// The agents as shipped: one per worker phone, eight in all, each on that phone's own model.
+///
+/// PICK (spec 1, "one per device (8)"): the laptop's Workshop is not in the default set. It ships
+/// in `catalog/alt/` in two forms (the laptop's own 9B, or a cloud model whose key comes from an
+/// env var GHQ never logs). Copying either file into `catalog/` adds a ninth agent; nothing else
+/// changes.
 pub fn default_rooms() -> Vec<AgentSpec> {
-    let mut rooms: Vec<AgentSpec> = PHONES
+    PHONES
         .iter()
         .map(|p| {
-            let shell = p.specialties.iter().any(|s| matches!(*s, "coding" | "testing" | "data"));
+            let shell = p
+                .specialties
+                .iter()
+                .any(|s| matches!(*s, "coding" | "testing" | "data"));
             AgentSpec {
                 id: p.id.into(),
                 name: p.name.into(),
@@ -190,67 +348,95 @@ pub fn default_rooms() -> Vec<AgentSpec> {
                 },
                 screen: ScreenSpec::default(),
                 style: style(&p.style),
+                persona: Persona {
+                    bio: p.persona.0.into(),
+                    traits: p.persona.1.iter().map(|s| (*s).to_owned()).collect(),
+                    likes: p.persona.2.iter().map(|s| (*s).to_owned()).collect(),
+                    lines: p.persona.3.iter().map(|s| (*s).to_owned()).collect(),
+                },
             }
         })
-        .collect();
-    rooms.insert(
-        0,
-        AgentSpec {
-            id: "workshop".into(),
-            name: "Workshop".into(),
-            purpose: "Plan bigger jobs, review what the phone rooms hand back, and do the hard \
+        .collect()
+}
+
+/// The laptop's Workshop on a cloud model (opt-in; see `default_rooms`). Personal tasks can only
+/// go to the laptop, so with no Workshop plugged GHQ refuses them, which is the safe default.
+pub fn workshop() -> AgentSpec {
+    AgentSpec {
+        id: "workshop".into(),
+        name: "Workshop".into(),
+        purpose: "Plan bigger jobs, review what the phone rooms hand back, and do the hard \
                       reasoning and coding the phones cannot."
-                .into(),
-            specialties: vec!["planning".into(), "review".into(), "coding".into(), "reasoning".into()],
-            placement: Placement::Laptop,
-            model: ModelBinding {
-                adapter: AdapterKind::Anthropic,
-                model: "claude-haiku-5-5".into(),
-                endpoint: "https://api.anthropic.com".into(),
-                context_tokens: 200_000,
-                max_output_tokens: 4096,
-                temperature_milli: 200,
-                tool_calls: ToolCallStyle::Native,
-                thinking: false,
-                auth_env: Some("GHQ_ANTHROPIC_KEY".into()),
-                timeout_seconds: 180,
-            },
-            tools: standard_tools(true),
-            workspace: WorkspaceSpec {
-                quota_bytes: 512 * 1024 * 1024,
-                max_file_bytes: 8 * 1024 * 1024,
-                max_read_bytes: 16_000,
-            },
-            sandbox: SandboxSpec {
-                kind: SandboxKind::Process,
-                wall_seconds: 300,
-                max_output_bytes: 12_000,
-                network: NetworkPolicy::Off,
-            },
-            limits: TaskLimits {
-                max_turns: 40,
-                max_total_tokens: 400_000,
-                max_tool_result_bytes: 12_000,
-            },
-            screen: ScreenSpec::default(),
-            style: style(&[
-                "brass workshop",
-                "#17130b",
-                "#241d10",
-                "#e0b04a",
-                "#fbf1dc",
-                "⚙",
-                "brass gears, workbench, warm lamp",
-            ]),
+            .into(),
+        specialties: vec![
+            "planning".into(),
+            "review".into(),
+            "coding".into(),
+            "reasoning".into(),
+        ],
+        placement: Placement::Laptop,
+        model: ModelBinding {
+            adapter: AdapterKind::Anthropic,
+            model: "claude-haiku-5-5".into(),
+            endpoint: "https://api.anthropic.com".into(),
+            context_tokens: 200_000,
+            max_output_tokens: 4096,
+            temperature_milli: 200,
+            tool_calls: ToolCallStyle::Native,
+            thinking: false,
+            auth_env: Some("GHQ_ANTHROPIC_KEY".into()),
+            timeout_seconds: 180,
         },
-    );
-    rooms
+        tools: standard_tools(true),
+        workspace: WorkspaceSpec {
+            quota_bytes: 512 * 1024 * 1024,
+            max_file_bytes: 8 * 1024 * 1024,
+            max_read_bytes: 16_000,
+        },
+        sandbox: SandboxSpec {
+            kind: SandboxKind::Process,
+            wall_seconds: 300,
+            max_output_bytes: 12_000,
+            network: NetworkPolicy::Off,
+        },
+        limits: TaskLimits {
+            max_turns: 40,
+            max_total_tokens: 400_000,
+            max_tool_result_bytes: 12_000,
+        },
+        screen: ScreenSpec::default(),
+        style: style(&[
+            "brass workshop",
+            "#17130b",
+            "#241d10",
+            "#e0b04a",
+            "#fbf1dc",
+            "⚙",
+            "brass gears, workbench, warm lamp",
+        ]),
+        persona: Persona {
+            bio: "Workshop runs the house: plans the big jobs, checks what comes back, and \
+                      fixes what the others cannot."
+                .into(),
+            traits: vec![
+                "steady".into(),
+                "organised".into(),
+                "protective of the team".into(),
+            ],
+            likes: vec!["cafeteria".into(), "break_room".into()],
+            lines: vec![
+                "Who needs a hand?".into(),
+                "Good work today, all of you.".into(),
+                "I'll take the hard part.".into(),
+            ],
+        },
+    }
 }
 
 /// The free, local alternative for the workshop: the laptop's own 9B on a port of its own. Shipped
 /// as a file in `catalog/alt/` so swapping is one copy.
 pub fn workshop_local() -> AgentSpec {
-    let mut room = default_rooms().remove(0);
+    let mut room = workshop();
     room.model = ModelBinding {
         adapter: AdapterKind::OpenaiCompatible,
         model: "laptop-9b".into(),
@@ -287,7 +473,10 @@ pub fn load_dir(dir: &Path) -> (Vec<AgentSpec>, Vec<String>) {
     };
     paths.sort();
     for path in paths {
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let spec: AgentSpec = match std::fs::read_to_string(&path)
             .map_err(|e| e.to_string())
             .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
@@ -324,7 +513,8 @@ pub fn write_defaults(dir: &Path) -> std::io::Result<Vec<String>> {
         .enumerate()
         .map(|(i, r)| (format!("{i}-{}.json", r.id), r))
         .collect();
-    files.push(("alt/0-workshop-local-9b.json".into(), workshop_local()));
+    files.push(("alt/workshop-laptop-9b.json".into(), workshop_local()));
+    files.push(("alt/workshop-cloud.json".into(), workshop()));
     for (name, room) in files {
         let path = dir.join(&name);
         if path.exists() {

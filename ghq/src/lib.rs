@@ -4,14 +4,18 @@
 //! (`workspace`), a set of tools (`tools`), a sandbox for commands (`sandbox`), and a screen that
 //! shows every movement of data with its reason (`screen`). `room` runs one task at a time.
 
+pub mod actions;
+pub mod building;
+pub mod catalog;
 pub mod hq;
+pub mod life;
 pub mod model;
+pub mod net;
 pub mod office;
 pub mod profile;
 pub mod sandbox;
 pub mod screen;
+pub mod server;
 pub mod spec;
 pub mod tools;
 pub mod workspace;
-pub mod building;
-pub mod catalog;
