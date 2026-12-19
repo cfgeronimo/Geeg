@@ -1,6 +1,6 @@
 import { type RefObject, useEffect, useId, useState } from "react";
 import type { Api } from "../api";
-import { batteryOf, kindOf, statusOf, when } from "../lib/labels";
+import { batteryOf, kindOf, loadOf, statusOf, when } from "../lib/labels";
 import { type DeviceView, type ListenerStatus, type PairingView, messageOf } from "../types";
 import { DeviceDetail } from "./DeviceDetail";
 import { UnpairDialog } from "./UnpairDialog";
@@ -197,6 +197,7 @@ export function DevicesPage({ api, pollMs, onPair, search, onFailure }: Props) {
                     <th scope="col">Kind</th>
                     <th scope="col">Model</th>
                     <th scope="col">Battery</th>
+                    <th scope="col">Tasks</th>
                     <th scope="col">Last seen</th>
                   </tr>
                 </thead>
@@ -214,6 +215,7 @@ export function DevicesPage({ api, pollMs, onPair, search, onFailure }: Props) {
                       <td>{kindOf(device)}</td>
                       <td>{device.model}</td>
                       <td className="num">{batteryOf(device)}</td>
+                      <td className="num">{loadOf(device)}</td>
                       <td className="num">{device.last_seen_at ? when(device.last_seen_at) : "Never"}</td>
                     </tr>
                   ))}
@@ -243,7 +245,13 @@ export function DevicesPage({ api, pollMs, onPair, search, onFailure }: Props) {
       </div>
 
       {open && over?.kind === "device" ? (
-        <DeviceDetail device={open} onUnpair={() => setOver({ kind: "unpair", id: open.id })} onClose={() => setOver(null)} />
+        <DeviceDetail
+          api={api}
+          device={open}
+          onUnpair={() => setOver({ kind: "unpair", id: open.id })}
+          onChanged={setDevices}
+          onClose={() => setOver(null)}
+        />
       ) : null}
       {open && over?.kind === "unpair" ? <UnpairDialog device={open} onConfirm={() => unpair(open)} onClose={() => setOver(null)} /> : null}
     </>

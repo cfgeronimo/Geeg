@@ -1,8 +1,10 @@
 //! `geeg-simhost`: a headless host for the orchestrator.
 //!
 //! It reads one JSON object per line from standard input and writes one per line to standard
-//! output. A line is an event with its time, `{"at": 2000, "event": "tick"}`, or the command
-//! `{"at": 2000, "cmd": "state"}`, which prints every task. The clock is the `at` of each line,
+//! output. A line is an event with its time, `{"at": 2000, "event": "tick"}`, or a command:
+//! `{"at": 2000, "cmd": "state"}` prints every task, and `{"at": 0, "cmd": "config", "config":
+//! {...}}`, before any event, sets the orchestrator's settings, such as the power policy for real
+//! phones, which a scenario turns on or off. The clock is the `at` of each line,
 //! so a script gives the same output every time. The tester drives it at Gate 6.
 //!
 //! Two words stand in for values a script cannot know in advance: `"lease_id": "$lease"` is the
@@ -55,6 +57,16 @@ fn step(orchestrator: &mut Orchestrator, line: &str) -> Result<Value, String> {
     fields.remove("at");
 
     if let Some(command) = fields.get("cmd").and_then(Value::as_str) {
+        if command == "config" {
+            if orchestrator.tasks().next().is_some() || orchestrator.devices().next().is_some() {
+                return Err("the settings are set before the first event".to_string());
+            }
+            let config: Config =
+                serde_json::from_value(fields.get("config").cloned().unwrap_or_default())
+                    .map_err(|error| format!("not settings: {error}"))?;
+            *orchestrator = Orchestrator::new(config.clone());
+            return Ok(json!({ "at": at, "config": config }));
+        }
         if command != "state" {
             return Err(format!("unknown command '{command}'"));
         }

@@ -61,3 +61,25 @@ export function timeLeft(until: number, now: number): string {
   const seconds = Math.max(0, Math.ceil((until - now) / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
+
+const HEAT = ["None", "Light", "Moderate", "Severe", "Critical"];
+
+/** A phone's heat level on Android's scale, in words with its number. */
+export function heatOf(device: DeviceView): string {
+  const level = device.thermal_level;
+  if (level === null) return "Not reported";
+  return `${HEAT[level] ?? "Level"} (${level})`;
+}
+
+/** How many tasks a phone holds of the ones it takes at once. */
+export function loadOf(device: DeviceView): string {
+  if (device.program !== "worker" || device.slots === 0) return "Takes none";
+  return `${device.running.length} of ${device.slots}`;
+}
+
+/** A size in bytes, as the owner reads it. */
+export function sizeOf(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}

@@ -1,6 +1,18 @@
 import { vi } from "vitest";
 import type { Api } from "../api";
-import type { AppStatus, ApprovalView, DeviceView, ListenerStatus, LogEntry, NewTask, PairingView, TaskView } from "../types";
+import type {
+  AppStatus,
+  ApprovalView,
+  ArtifactView,
+  DeviceView,
+  LedgerView,
+  ListenerStatus,
+  LogEntry,
+  NewTask,
+  PairingView,
+  ProgressView,
+  TaskView,
+} from "../types";
 
 let nextId = 1;
 
@@ -53,6 +65,15 @@ export function device(overrides: Partial<DeviceView> = {}): DeviceView {
     battery_pct: null,
     charging: null,
     network: null,
+    thermal_level: null,
+    storage_free_mb: null,
+    free_slots: null,
+    shizuku_running: null,
+    last_heartbeat_at: null,
+    slots: 0,
+    capabilities: [],
+    running: [],
+    power_group: null,
     ...overrides,
   };
 }
@@ -88,6 +109,12 @@ export type FakeApi = Api & {
   pairing: PairingView | null;
   listener: ListenerStatus;
   approvals: ApprovalView[];
+  /** What the core holds about each task's work on phones, by task id. */
+  artifacts: Record<string, ArtifactView[]>;
+  ledger: Record<string, LedgerView[]>;
+  progress: Record<string, ProgressView[]>;
+  /** The last task asked for. */
+  created: NewTask[];
 };
 
 /** A stand-in for the core that keeps tasks in memory. */
@@ -102,6 +129,18 @@ export function fakeApi(initial: TaskView[] = [], status: Partial<AppStatus> = {
     pairing: null,
     listener: { running: true, on_network: true, held: false, port: 47611, addresses: ["192.168.1.5"], fingerprint: "ab".repeat(32), problem: null },
     approvals: [],
+    artifacts: {},
+    ledger: {},
+    progress: {},
+    created: [],
+    taskArtifacts: vi.fn(async (id: string) => api.artifacts[id] ?? []),
+    taskLedger: vi.fn(async (id: string) => api.ledger[id] ?? []),
+    taskProgress: vi.fn(async (id: string) => api.progress[id] ?? []),
+    setPowerGroup: vi.fn(async (id: string, group: string | null) => {
+      if (!api.devices.some((d) => d.id === id && !d.unpaired)) throw { code: "not_found", message: "There is no such paired device." };
+      api.devices = api.devices.map((d) => (d.id === id ? { ...d, power_group: group } : d));
+      return [...api.devices];
+    }),
     listenerStatus: vi.fn(async () => api.listener),
     listDevices: vi.fn(async () => [...api.devices]),
     unpairDevice: vi.fn(async (id: string) => {
@@ -159,7 +198,14 @@ export function fakeApi(initial: TaskView[] = [], status: Partial<AppStatus> = {
       return found;
     }),
     createTask: vi.fn(async (request: NewTask) => {
-      const created = task({ goal: request.goal, state: "queued", idempotent: request.idempotent ?? true, priority: request.priority ?? 0 });
+      api.created.push(request);
+      const created = task({
+        goal: request.goal,
+        state: "queued",
+        idempotent: request.idempotent ?? true,
+        priority: request.priority ?? 0,
+        sensitivity: request.worker ? "work" : "personal",
+      });
       tasks.set(created.id, created);
       return { task: created, duplicate: false };
     }),

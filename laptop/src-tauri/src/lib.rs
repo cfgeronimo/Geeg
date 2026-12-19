@@ -11,8 +11,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use commands::{AppState, AppStatus, ListenerSettings, ListenerStatus, UiError};
 use geeg_core::{
-    ApprovalView, Created, DeviceView, Engine, LogEntry, NewTask, Options, PairingView, Paths,
-    Runtime, TaskView,
+    ApprovalView, ArtifactView, Created, DeviceView, Engine, LedgerView, LogEntry, NewTask,
+    Options, PairingView, Paths, Runtime, TaskView,
 };
 use geeg_orchestrator::Decision;
 use geeg_protocol::messages::{ApprovalDecision, WireTier};
@@ -144,6 +144,33 @@ fn device_list(state: State<'_, AppState>) -> Result<Vec<DeviceView>, UiError> {
 }
 
 #[tauri::command(async)]
+fn task_artifacts(state: State<'_, AppState>, id: String) -> Result<Vec<ArtifactView>, UiError> {
+    commands::task_artifacts(state.runtime()?, &id)
+}
+
+#[tauri::command(async)]
+fn task_ledger(state: State<'_, AppState>, id: String) -> Result<Vec<LedgerView>, UiError> {
+    commands::task_ledger(state.runtime()?, &id)
+}
+
+#[tauri::command(async)]
+fn task_progress(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<serde_json::Value>, UiError> {
+    commands::task_progress(state.runtime()?, &id)
+}
+
+#[tauri::command(async)]
+fn device_set_group(
+    state: State<'_, AppState>,
+    id: String,
+    group: Option<String>,
+) -> Result<Vec<DeviceView>, UiError> {
+    commands::device_set_group(state.runtime()?, &id, group)
+}
+
+#[tauri::command(async)]
 fn device_unpair(
     state: State<'_, AppState>,
     id: String,
@@ -209,10 +236,14 @@ pub fn run() {
             task_create,
             task_cancel,
             task_decide,
+            task_artifacts,
+            task_ledger,
+            task_progress,
             events_follow,
             events_unfollow,
             listener_status,
             device_list,
+            device_set_group,
             device_unpair,
             pairing_status,
             pairing_open,

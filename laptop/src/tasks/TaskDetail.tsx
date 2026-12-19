@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Api } from "../api";
-import { STATE_LABEL, isOpen, shortId, when } from "../lib/labels";
-import { type Decision, type TaskView, messageOf } from "../types";
+import { STATE_LABEL, isOpen, shortId, sizeOf, when } from "../lib/labels";
+import { type ArtifactView, type Decision, type DeviceView, type LedgerView, type ProgressView, type TaskView, messageOf } from "../types";
 import { Overlay } from "../ui/Overlay";
 import { ApprovalCard } from "./ApprovalCard";
 
@@ -14,28 +14,68 @@ interface Props {
   onClose: () => void;
 }
 
+/** The device that holds a task, by the name the owner knows it under. */
+function holderOf(id: string | null, devices: DeviceView[]): string {
+  if (!id) return "None";
+  const device = devices.find((candidate) => candidate.id === id);
+  if (!device) return `A device (${shortId(id)})`;
+  return device.tier === "worker" ? `${device.name}, a worker phone` : `${device.name}, your phone`;
+}
+
 /** One task, in a panel beside the board, with what the owner can do about it. */
 export function TaskDetail({ api, task, onChanged, onFailure, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const close = useRef<HTMLButtonElement>(null);
-  // A task that came from a phone names the phone, by the name the owner knows it under.
-  const [phone, setPhone] = useState<string | null>(null);
+  // Phones are named by the names the owner knows them under: the one a task came from, and the
+  // one that runs it.
+  const [devices, setDevices] = useState<DeviceView[]>([]);
   const from = task.origin_device_id;
+  const holder = task.device_id;
   useEffect(() => {
-    if (!from) return;
+    if (!from && !holder) return;
     let live = true;
     api
       .listDevices()
-      .then((devices) => {
-        if (live) setPhone(devices.find((device) => device.id === from)?.name ?? null);
+      .then((found) => {
+        if (live) setDevices(found);
       })
       .catch(() => {});
     return () => {
       live = false;
     };
-  }, [api, from]);
+  }, [api, from, holder]);
+  const phone = from ? (devices.find((device) => device.id === from)?.name ?? null) : null;
+
+  // What a phone did with the task: its files, the actions it reported, and its output so far.
+  // Asked again when the task changes, and every two seconds while a phone holds it.
+  const [artifacts, setArtifacts] = useState<ArtifactView[]>([]);
+  const [ledger, setLedger] = useState<LedgerView[]>([]);
+  const [progress, setProgress] = useState<ProgressView[]>([]);
+  const working = task.state === "assigned" || task.state === "running";
+  useEffect(() => {
+    if (task.kind !== "work") return;
+    let live = true;
+    async function read() {
+      try {
+        const [files, actions, reports] = await Promise.all([api.taskArtifacts(task.id), api.taskLedger(task.id), api.taskProgress(task.id)]);
+        if (!live) return;
+        setArtifacts(files);
+        setLedger(actions);
+        setProgress(reports);
+      } catch {
+        // The panel shows what it has; the next change asks again.
+      }
+    }
+    void read();
+    const timer = working ? window.setInterval(read, 2_000) : undefined;
+    return () => {
+      live = false;
+      if (timer !== undefined) window.clearInterval(timer);
+    };
+  }, [api, task.id, task.kind, task.updated_at, working]);
+  const output = [...progress].reverse().find((report) => report.output)?.output ?? null;
 
   async function act(work: () => Promise<TaskView>) {
     setBusy(true);
@@ -103,6 +143,72 @@ export function TaskDetail({ api, task, onChanged, onFailure, onClose }: Props) 
           </button>
         ) : null}
       </div>
+      {task.kind === "work" ? (
+        <section className="work" aria-label="Work on a phone">
+          {output ? (
+            <>
+              <h3 className="section-title">Output so far</h3>
+              <pre className="output" aria-label="Output so far">
+                {output}
+              </pre>
+            </>
+          ) : null}
+          <h3 className="section-title">Files</h3>
+          {artifacts.length === 0 ? (
+            <p className="field-hint">No file has come back yet.</p>
+          ) : (
+            <table className="tasks compact" aria-label="Files">
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Size</th>
+                  <th scope="col">SHA-256</th>
+                  <th scope="col">Try</th>
+                </tr>
+              </thead>
+              <tbody>
+                {artifacts.map((artifact) => (
+                  <tr key={`${artifact.attempt}-${artifact.role}-${artifact.name}`}>
+                    <td className="mono">{artifact.name}</td>
+                    <td className="num">{sizeOf(artifact.size_bytes)}</td>
+                    <td className="mono" title={artifact.sha256}>
+                      {artifact.sha256.slice(0, 12)}
+                    </td>
+                    <td className="num">{artifact.attempt}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {ledger.length > 0 ? (
+            <>
+              <h3 className="section-title">Actions on the phone</h3>
+              <table className="tasks compact" aria-label="Actions on the phone">
+                <thead>
+                  <tr>
+                    <th scope="col">No.</th>
+                    <th scope="col">Action</th>
+                    <th scope="col">On</th>
+                    <th scope="col">Took</th>
+                    <th scope="col">Worked</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ledger.map((entry) => (
+                    <tr key={`${entry.device_id}-${entry.seq}`}>
+                      <td className="num">{entry.seq}</td>
+                      <td className="mono">{entry.action}</td>
+                      <td className="mono">{entry.target}</td>
+                      <td className="num">{`${entry.duration_ms} ms`}</td>
+                      <td>{entry.ok ? "Yes" : "No"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          ) : null}
+        </section>
+      ) : null}
       <dl className="facts">
         {task.error ? (
           <>
@@ -133,7 +239,7 @@ export function TaskDetail({ api, task, onChanged, onFailure, onClose }: Props) 
         <dt>From</dt>
         <dd>{from ? (phone ? `${phone}, the owner's phone` : `A phone (${shortId(from)})`) : "This laptop"}</dd>
         <dt>Device</dt>
-        <dd className="mono">{task.device_id ?? "none"}</dd>
+        <dd>{holderOf(holder, devices)}</dd>
         <dt>Runs twice safely</dt>
         <dd>{task.idempotent ? "Yes" : "No: it must not run twice"}</dd>
         <dt>Priority</dt>

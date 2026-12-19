@@ -14,7 +14,12 @@ interface Props {
 /** Asks for a goal and creates the task. Enter sends it; Shift+Enter makes a new line. */
 export function NewTaskDialog({ api, onCreated, onFailure, onClose }: Props) {
   const goalId = useId();
+  const commandId = useId();
+  const collectId = useId();
   const [goal, setGoal] = useState("");
+  const [command, setCommand] = useState("");
+  const [collect, setCollect] = useState("");
+  const [worker, setWorker] = useState(false);
   const [once, setOnce] = useState(false);
   const [missing, setMissing] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -31,7 +36,18 @@ export function NewTaskDialog({ api, onCreated, onFailure, onClose }: Props) {
     setBusy(true);
     setProblem(null);
     try {
-      const created = await api.createTask({ goal: goal.trim(), idempotency_key: key, idempotent: !once });
+      const files = collect
+        .split(/[\s,]+/)
+        .map((name) => name.trim())
+        .filter((name) => name !== "");
+      const created = await api.createTask({
+        goal: goal.trim(),
+        idempotency_key: key,
+        idempotent: !once,
+        worker,
+        collect: files,
+        ...(command.trim() === "" ? {} : { command: command.trim() }),
+      });
       onCreated(created.task);
     } catch (failure) {
       setProblem(messageOf(failure));
@@ -76,6 +92,37 @@ export function NewTaskDialog({ api, onCreated, onFailure, onClose }: Props) {
         <p className={missing ? "field-error" : "field-hint"} id={`${goalId}-hint`}>
           {missing ? "Write what the task should do." : "What the task should do, in words."}
         </p>
+        <label className="field-label" htmlFor={commandId}>
+          Command
+        </label>
+        <input
+          id={commandId}
+          className="field mono"
+          value={command}
+          aria-describedby={`${commandId}-hint`}
+          onChange={(event) => setCommand(event.target.value)}
+        />
+        <p className="field-hint" id={`${commandId}-hint`}>
+          A shell command to run in the task's own folder. Leave it empty for a look at the device that changes nothing.
+        </p>
+        <label className="field-label" htmlFor={collectId}>
+          Files to bring back
+        </label>
+        <input
+          id={collectId}
+          className="field mono"
+          value={collect}
+          aria-describedby={`${collectId}-hint`}
+          onChange={(event) => setCollect(event.target.value)}
+        />
+        <p className="field-hint" id={`${collectId}-hint`}>
+          Names in the task's folder, such as report.txt, separated by commas. Each comes back to this laptop.
+        </p>
+        <label className="check">
+          <input type="checkbox" checked={worker} onChange={(event) => setWorker(event.target.checked)} />
+          A worker phone may run it
+        </label>
+        <p className="field-hint">Without it, the task stays on this laptop's own devices: your words never reach a worker phone unless you allow it.</p>
         <label className="check">
           <input type="checkbox" checked={once} onChange={(event) => setOnce(event.target.checked)} />
           This task must not run twice

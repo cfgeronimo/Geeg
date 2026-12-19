@@ -8,7 +8,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use geeg_core::{
-    ApprovalView, CoreError, Created, DeviceView, NewTask, PairingView, Runtime, Sink, TaskView,
+    ApprovalView, ArtifactView, CoreError, Created, DeviceView, LedgerView, NewTask, PairingView,
+    Runtime, Sink, TaskView,
 };
 use geeg_orchestrator::Decision;
 use geeg_protocol::messages::{ApprovalDecision, ApprovalScope, WireTier};
@@ -400,6 +401,39 @@ fn parse_device(text: &str) -> Result<DeviceId, UiError> {
 /// Every device that is or was paired, by name.
 pub fn device_list(runtime: &Runtime) -> Vec<DeviceView> {
     runtime.call(|engine, _| engine.devices())
+}
+
+/// The artifacts a task made or was given.
+pub fn task_artifacts(runtime: &Runtime, id: &str) -> Result<Vec<ArtifactView>, UiError> {
+    let id = parse_id(id)?;
+    Ok(runtime.call(|engine, _| engine.task_artifacts(id))?)
+}
+
+/// The actions worker phones reported for a task.
+pub fn task_ledger(runtime: &Runtime, id: &str) -> Result<Vec<LedgerView>, UiError> {
+    let id = parse_id(id)?;
+    Ok(runtime.call(|engine, _| engine.task_ledger(id))?)
+}
+
+/// What phones reported while they ran a task, the newest reports.
+pub fn task_progress(runtime: &Runtime, id: &str) -> Result<Vec<serde_json::Value>, UiError> {
+    let id = parse_id(id)?;
+    Ok(runtime.call(|engine, _| engine.task_progress(id))?)
+}
+
+/// Puts a phone in a power group, or takes it out with an empty name. Returns the devices as
+/// they are afterwards.
+pub fn device_set_group(
+    runtime: &Runtime,
+    id: &str,
+    group: Option<String>,
+) -> Result<Vec<DeviceView>, UiError> {
+    let id = parse_device(id)?;
+    let group = group.map(|text| text.trim().chars().take(64).collect::<String>());
+    Ok(runtime.call(|engine, now| {
+        engine.set_power_group(now, &id, group.as_deref().filter(|text| !text.is_empty()))?;
+        Ok::<_, CoreError>(engine.devices())
+    })?)
 }
 
 /// "Unpair device". Returns the devices as they are afterwards.

@@ -11,5 +11,12 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
+    // This laptop runs other heavy work beside the tests (docs/TEST_PLAN.md, section 3). One
+    // worker thread, and time enough per test, so that a busy processor slows the run down
+    // instead of failing it.
+    pool: "threads",
+    maxWorkers: 1,
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
   },
 });

@@ -49,6 +49,47 @@ export interface NewTask {
   priority?: number;
   idempotent?: boolean;
   deadline_s?: number;
+  /** The owner allows a worker phone to run it. Without this it stays on the laptop's own devices. */
+  worker?: boolean;
+  /** A shell command to run. Without one the task is a read-only probe. */
+  command?: string;
+  /** Files the task must bring back, by their names in its folder. */
+  collect?: string[];
+}
+
+/** A file a task made or was given. */
+export interface ArtifactView {
+  task_id: string;
+  attempt: number;
+  role: "input" | "output";
+  name: string;
+  sha256: string;
+  size_bytes: number;
+  media_type: string | null;
+}
+
+/** One action a worker phone reported. */
+export interface LedgerView {
+  device_id: string;
+  seq: number;
+  attempt: number;
+  action: string;
+  target: string;
+  duration_ms: number;
+  ok: boolean;
+  /** The phone's own clock. Information only. */
+  at: number;
+  received_at: number;
+}
+
+/** What a phone reported while it ran a task. */
+export interface ProgressView {
+  task_id: string;
+  attempt: number;
+  device_id: string;
+  note: string | null;
+  output: string | null;
+  at: number;
 }
 
 export interface Created {
@@ -92,6 +133,17 @@ export interface DeviceView {
   battery_pct: number | null;
   charging: boolean | null;
   network: string | null;
+  thermal_level: number | null;
+  storage_free_mb: number | null;
+  free_slots: number | null;
+  shizuku_running: boolean | null;
+  last_heartbeat_at: number | null;
+  /** How many tasks it runs at once. Zero for the owner's phone. */
+  slots: number;
+  capabilities: string[];
+  /** The tasks it holds now. */
+  running: string[];
+  power_group: string | null;
 }
 
 /** What a device is to the owner. A device cannot claim this itself. */
