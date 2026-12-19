@@ -1635,3 +1635,47 @@ pre.block.report {
 .folder-path {
   padding: 4px 0 12px;
 }
+
+/* Gate 7: backup, export, restore and import, and the notice of a restore at start. */
+.section-about p + p {
+  margin-top: 6px;
+}
+
+.section-notice {
+  margin: 8px 12px 0;
+}
+
+.data-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  padding: 10px 12px;
+}
+
+.data-actions .actions {
+  margin-top: 0;
+}
+
+.section-busy {
+  padding: 0 12px 10px;
+  color: var(--muted);
+}
+
+.section-busy:empty {
+  display: none;
+}
+
+.start-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--raised);
+}
+
+.start-notice p {
+  overflow-wrap: anywhere;
+}

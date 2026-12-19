@@ -7,13 +7,16 @@ import type {
   ApprovalView,
   ArtifactView,
   AuditView,
+  BackupInfo,
   Created,
   Decision,
   DeviceView,
+  ExportInfo,
   GrantView,
   LedgerView,
   ListenerStatus,
   LogEntry,
+  Made,
   McpServerConfig,
   McpServerView,
   MemoryInput,
@@ -105,6 +108,20 @@ export interface Api {
    * cancels; rejects with bad_request when the chosen folder is not the tester's.
    */
   chooseTesterFolder(): Promise<TesterView>;
+
+  // Gate 7: backup, export, restore and import.
+  /** The core opens the system's folder picker. Null when the owner closes it. */
+  pickFolder(): Promise<string | null>;
+  makeBackup(folder: string): Promise<Made>;
+  writeExport(folder: string): Promise<Made>;
+  /** Rejects, saying why, when the folder holds no backup this account and app can restore. */
+  checkBackup(folder: string): Promise<BackupInfo>;
+  /** Rejects, saying why, when the folder holds no export this app can import. */
+  checkExport(folder: string): Promise<ExportInfo>;
+  /** Stages the backup; the app then starts again by itself, within a second or two. */
+  restoreBackup(folder: string): Promise<void>;
+  /** Stages the export; the app then starts again by itself, within a second or two. */
+  importExport(folder: string): Promise<void>;
 }
 
 export const tauriApi: Api = {
@@ -159,4 +176,15 @@ export const tauriApi: Api = {
   forgetKey: (provider) => invoke<ProviderKeyView[]>("provider_key_remove", { provider }),
   testerRuns: () => invoke<TesterView>("tester_runs"),
   chooseTesterFolder: () => invoke<TesterView>("tester_choose_folder"),
+  pickFolder: () => invoke<string | null>("data_pick_folder"),
+  makeBackup: (folder) => invoke<Made>("data_backup", { folder }),
+  writeExport: (folder) => invoke<Made>("data_export", { folder }),
+  checkBackup: (folder) => invoke<BackupInfo>("data_check_backup", { folder }),
+  checkExport: (folder) => invoke<ExportInfo>("data_check_export", { folder }),
+  restoreBackup: async (folder) => {
+    await invoke<null>("data_restore", { folder });
+  },
+  importExport: async (folder) => {
+    await invoke<null>("data_import", { folder });
+  },
 };

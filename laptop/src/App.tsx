@@ -48,6 +48,10 @@ export function App({ api, pollMs = 2000 }: { api: Api; pollMs?: number }) {
   const auditSearch = useRef<HTMLInputElement>(null);
   // The palette's "read the tester's runs again" reaches the tester page through this count.
   const [testerRound, setTesterRound] = useState(0);
+  // What a restore or an import did at this start. Shown once: a notice the owner dismissed stays
+  // away when the status is read again.
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const startNotice = status?.notice && status.notice !== dismissed ? status.notice : null;
   // The palette's "Search tasks" may be run from another page, where the field does not exist
   // yet. The wish is kept and granted once the tasks are on the screen.
   const [searchWanted, setSearchWanted] = useState(0);
@@ -190,6 +194,26 @@ export function App({ api, pollMs = 2000 }: { api: Api; pollMs?: number }) {
           Commands <kbd>Ctrl K</kbd>
         </button>
       </header>
+
+      {/* Always there, so that a notice arriving with the status is announced. */}
+      <div aria-live="polite">
+        {startNotice ? (
+          <div className="start-notice">
+            <p role="status">{startNotice}</p>
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => {
+                setDismissed(startNotice);
+                // The button goes with the notice; the keyboard goes on from the page.
+                document.getElementById("main")?.focus();
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+        ) : null}
+      </div>
 
       <main className={route === "pair" ? "page page-narrow" : SCROLLING.has(route) ? "page page-scroll" : "page"} id="main" tabIndex={-1}>
         {route === "devices" ? <DevicesPage api={api} pollMs={pollMs} onPair={() => go("pair")} search={deviceSearch} onFailure={onFailure} /> : null}

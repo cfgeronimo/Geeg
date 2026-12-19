@@ -121,6 +121,42 @@ export interface AppStatus {
   version: string;
   fake_device: boolean;
   last_seq: number;
+  /** What a restore or an import did at this start, or why it could not be done. Shown once. */
+  notice?: string | null;
+}
+
+// Gate 7: backup, export, restore and import. Times are UTC epoch milliseconds.
+
+/** A backup or an export the core has just written. */
+export interface Made {
+  kind: "backup" | "export";
+  folder: string;
+  made_at: number;
+  files: number;
+  bytes: number;
+  /** The rows of an export. Zero for a backup. */
+  rows: number;
+  artifacts: number;
+}
+
+/** A backup the core has checked, before the owner decides to restore it. */
+export interface BackupInfo {
+  folder: string;
+  made_at: number;
+  schema_version: number;
+  files: number;
+  bytes: number;
+  artifacts: number;
+}
+
+/** An export the core has checked, before the owner decides to import it. */
+export interface ExportInfo {
+  folder: string;
+  made_at: number;
+  schema_version: number;
+  rows: number;
+  tables: Record<string, number>;
+  artifacts: number;
 }
 
 /** A phone that is or was paired. */

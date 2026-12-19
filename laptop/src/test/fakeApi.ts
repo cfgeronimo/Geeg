@@ -7,11 +7,14 @@ import type {
   ApprovalView,
   ArtifactView,
   AuditView,
+  BackupInfo,
   DeviceView,
+  ExportInfo,
   GrantView,
   LedgerView,
   ListenerStatus,
   LogEntry,
+  Made,
   McpServerConfig,
   McpServerView,
   MemoryInput,
@@ -343,6 +346,29 @@ export function testerRun(overrides: Partial<TesterRunView> = {}): TesterRunView
 /** What the folder picker does when the core opens it: the owner picks a folder, cancels, or picks one that is not the tester's. */
 export type Picker = { kind: "pick"; folder: string; runs: TesterRunView[] } | { kind: "cancel" } | { kind: "refuse"; message: string };
 
+/** A backup or an export the core has just written, for a test. */
+export function made(overrides: Partial<Made> = {}): Made {
+  return { kind: "backup", folder: "D:\\Backups\\geeg", made_at: 1_800_000_000_000, files: 12, bytes: 3_456_789, rows: 0, artifacts: 4, ...overrides };
+}
+
+/** A backup the core has checked, for a test. */
+export function backupInfo(overrides: Partial<BackupInfo> = {}): BackupInfo {
+  return { folder: "D:\\Backups\\geeg", made_at: 1_800_000_000_000, schema_version: 7, files: 12, bytes: 3_456_789, artifacts: 4, ...overrides };
+}
+
+/** An export the core has checked, for a test. */
+export function exportInfo(overrides: Partial<ExportInfo> = {}): ExportInfo {
+  return {
+    folder: "D:\\Exports\\geeg",
+    made_at: 1_800_000_000_000,
+    schema_version: 7,
+    rows: 1_234,
+    tables: { devices: 2, log: 1_100, memory: 12, tasks: 120 },
+    artifacts: 5,
+    ...overrides,
+  };
+}
+
 export type FakeApi = Api & {
   /** Changes a task as the core would, and says so on the session log. */
   change(id: string, patch: Partial<TaskView>): void;
@@ -374,6 +400,8 @@ export type FakeApi = Api & {
   tester: TesterView;
   /** What the folder picker does the next time it is opened. */
   picker: Picker;
+  /** The folder the data folder picker gives next, or null when the owner closes it. */
+  picked: string | null;
 };
 
 /** A stand-in for the core that keeps tasks in memory. */
@@ -416,6 +444,14 @@ export function fakeApi(initial: TaskView[] = [], status: Partial<AppStatus> = {
       if (picker.kind === "pick") api.tester = { ...api.tester, folder: picker.folder, runs: picker.runs, unreadable: [] };
       return copy(api.tester);
     }),
+    picked: null,
+    pickFolder: vi.fn(async () => api.picked),
+    makeBackup: vi.fn(async (folder: string) => made({ kind: "backup", folder })),
+    writeExport: vi.fn(async (folder: string) => made({ kind: "export", folder, files: 9, bytes: 812_345, rows: 1_234, artifacts: 5 })),
+    checkBackup: vi.fn(async (folder: string) => backupInfo({ folder })),
+    checkExport: vi.fn(async (folder: string) => exportInfo({ folder })),
+    restoreBackup: vi.fn(async () => {}),
+    importExport: vi.fn(async () => {}),
     taskArtifacts: vi.fn(async (id: string) => api.artifacts[id] ?? []),
     taskLedger: vi.fn(async (id: string) => api.ledger[id] ?? []),
     taskProgress: vi.fn(async (id: string) => api.progress[id] ?? []),
@@ -555,7 +591,7 @@ export function fakeApi(initial: TaskView[] = [], status: Partial<AppStatus> = {
       api.keys = api.keys.map((k) => (k.provider === provider ? { ...k, has_key: false } : k));
       return api.keys.map((k) => ({ ...k }));
     }),
-    status: vi.fn(async () => ({ ready: true, message: null, version: "0.1.0", fake_device: false, last_seq: 100, ...status })),
+    status: vi.fn(async () => ({ ready: true, message: null, version: "0.1.0", fake_device: false, last_seq: 100, notice: null, ...status })),
     listTasks: vi.fn(async () => [...tasks.values()]),
     getTask: vi.fn(async (id: string) => {
       const found = tasks.get(id);

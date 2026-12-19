@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Api } from "../api";
 import { type AgentSettings, type MemoryView, type ProviderKeyView, type SpendView, messageOf } from "../types";
+import { DataSection } from "./DataSection";
 import { MemorySection } from "./MemorySection";
 import { Models } from "./Models";
 import { Providers } from "./Providers";
@@ -145,6 +146,7 @@ export function SettingsPage({ api, pollMs, onFailure }: Props) {
             onNotice={setNotice}
             onFailure={onFailure}
           />
+          <DataSection api={api} onFailure={onFailure} />
           <Prices prices={settings.prices} />
         </>
       ) : null}

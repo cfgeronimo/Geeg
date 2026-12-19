@@ -12,13 +12,15 @@ interface Props {
   /** Does it. It rejects with what the core answered when that was refused; the dialog then says why. */
   onConfirm: () => Promise<void>;
   onClose: () => void;
+  /** The button looks destructive. Off for a question that only makes sure the owner knows. */
+  danger?: boolean;
 }
 
 /**
  * Asks before something that cannot simply be taken back, as the unpairing of a device does:
  * Cancel has the focus, and Escape cancels.
  */
-export function ConfirmDialog({ title, confirm, children, onConfirm, onClose }: Props) {
+export function ConfirmDialog({ title, confirm, children, onConfirm, onClose, danger = true }: Props) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -46,7 +48,7 @@ export function ConfirmDialog({ title, confirm, children, onConfirm, onClose }: 
         <button type="button" onClick={onClose} data-autofocus>
           Cancel
         </button>
-        <button type="button" className="danger" disabled={busy} onClick={() => void go()}>
+        <button type="button" className={danger ? "danger" : "primary"} disabled={busy} onClick={() => void go()}>
           {confirm}
         </button>
       </div>
