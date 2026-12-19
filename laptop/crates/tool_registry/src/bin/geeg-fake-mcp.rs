@@ -1,7 +1,9 @@
 //! A stand-in MCP server for the tests. It speaks JSON-RPC on its standard streams and reports
 //! the version given as its first argument (or `GEEG_FAKE_MCP_VERSION`). With `--silent` it
 //! never answers. It offers two tools: `echo`, which says it only reads, and `write_note`, which
-//! says nothing. It is not part of the app.
+//! says nothing. A third tool, `env_names`, is not listed: it gives back the names of the
+//! server's environment variables, one per line, and never their values. It is not part of the
+//! app.
 
 use std::io::{BufRead, Write};
 
@@ -75,6 +77,16 @@ fn main() {
                         "jsonrpc": "2.0", "id": id,
                         "result": { "content": [ { "type": "text", "text": "noted" } ] }
                     }),
+                    "env_names" => {
+                        let mut names: Vec<String> = std::env::vars_os()
+                            .map(|(name, _)| name.to_string_lossy().into_owned())
+                            .collect();
+                        names.sort();
+                        json!({
+                            "jsonrpc": "2.0", "id": id,
+                            "result": { "content": [ { "type": "text", "text": names.join("\n") } ] }
+                        })
+                    }
                     _ => json!({
                         "jsonrpc": "2.0", "id": id,
                         "result": { "content": [ { "type": "text", "text": "no such tool" } ], "isError": true }

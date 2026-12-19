@@ -6,6 +6,9 @@
 //! nothing is asked of it, and the owner is told. The client asks four things only: `initialize`,
 //! `tools/list`, `tools/call` and `ping`. Requests from the server get "method not found",
 //! except `ping`.
+//!
+//! A server is started with the laptop's environment less every variable that looks like a
+//! secret, as a shell command is: a provider key in the environment does not reach it.
 
 use std::fmt;
 use std::io::{BufRead, BufReader, Write};
@@ -118,6 +121,8 @@ fn spawn(config: &McpServerConfig) -> Result<Child, McpError> {
     let mut command = Command::new(&config.command);
     command
         .args(&config.args)
+        .env_clear()
+        .envs(crate::shell::scrubbed_env())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());

@@ -162,6 +162,8 @@ pub struct Engine {
     pub(crate) uploads: BTreeMap<DeviceId, Vec<(Millis, u64)>>,
     /// When unfinished uploads were last swept.
     swept_at: Millis,
+    /// What each agent run's model call on its way may cost at worst, by run.
+    pub(crate) spend_held: BTreeMap<String, crate::runs::SpendHeld>,
     /// Locked for as long as this engine lives. The operating system frees it if the process dies.
     _lock: File,
 }
@@ -393,6 +395,7 @@ impl Engine {
             progress_kept_at: BTreeMap::new(),
             uploads: BTreeMap::new(),
             swept_at: now,
+            spend_held: BTreeMap::new(),
             _lock: lock,
         };
         let task_count = engine.written.len();

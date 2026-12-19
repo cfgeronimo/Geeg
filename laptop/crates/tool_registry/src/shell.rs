@@ -3,8 +3,19 @@
 //! A command starts in the task's workspace. Phase 2 builds no sandbox, so a command can still
 //! reach outside it: every command is a side effect, and the owner's approval card warns when a
 //! command names a path outside the workspace, uses the network, installs packages, asks for
-//! raised privileges or deletes files. The command's environment carries no secret of the
-//! laptop's: variables that look like keys, tokens or passwords are left out.
+//! raised privileges or deletes files.
+//!
+//! The environment a command is started with leaves out variables that look like keys, tokens
+//! or passwords. That does not keep the keys from it: with no sandbox, a command can reach
+//! anything the owner's Windows account can. It can read the owner's stored environment
+//! variables, and it can unwrap the account's DPAPI files, such as the stored provider keys.
+//! This is why `shell_run` always asks the owner, unless a grant covers it.
+//!
+//! On Windows a command runs in a job object, and the processes it starts, and theirs, join that
+//! job. When the command ends, runs out of time or is canceled, the whole job is ended, so a
+//! process it left running does not outlive it or keep its output open. A process started for
+//! it by another service, such as the task scheduler, is not in the job, so the output is
+//! waited for only a short time once the command has ended.
 
 use std::io::{self, Read};
 use std::path::Path;
@@ -16,8 +27,15 @@ use std::time::{Duration, Instant};
 use geeg_telemetry::Redactor;
 use regex::Regex;
 
+use crate::job::Job;
+
 /// The most bytes of each stream kept: the end of it, where errors usually are.
 pub const OUTPUT_MAX: usize = 64 * 1024;
+
+/// How long the output readers are waited for once the command has ended. A process that
+/// escaped the job could hold the output open for good; after this the readers are left to end
+/// on their own.
+const READERS_GRACE: Duration = Duration::from_secs(2);
 
 /// How a command ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,7 +88,8 @@ impl ShellOutcome {
     }
 }
 
-/// The environment a command gets: the laptop's own, without anything that looks like a secret.
+/// The environment a command or an MCP server gets: the laptop's own, without anything that
+/// looks like a secret.
 pub fn scrubbed_env() -> Vec<(String, String)> {
     scrub(std::env::vars())
 }
@@ -116,6 +135,16 @@ fn drain(mut stream: impl Read + Send + 'static) -> (JoinHandle<()>, Kept) {
     (reader, kept)
 }
 
+/// Waits for a reader until `deadline`. A reader still running then is left to end on its own.
+fn finish(reader: JoinHandle<()>, deadline: Instant) {
+    while !reader.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if reader.is_finished() {
+        let _ = reader.join();
+    }
+}
+
 fn take(kept: &Kept) -> (String, bool) {
     let guard = kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let (bytes, mut truncated) = (&guard.0, guard.1);
@@ -158,16 +187,22 @@ fn program(command: &str) -> Command {
     }
 }
 
-/// Ends the command and everything it started.
-fn end_tree(child: &mut Child) {
-    #[cfg(windows)]
-    {
-        let _ = Command::new("taskkill")
-            .args(["/T", "/F", "/PID", &child.id().to_string()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+/// Ends the command and everything it started: the whole job, or without one, the command's
+/// process tree as taskkill finds it.
+fn end_tree(child: &mut Child, job: Option<&Job>) {
+    match job {
+        Some(job) => job.end_all(),
+        None => {
+            #[cfg(windows)]
+            {
+                let _ = Command::new("taskkill")
+                    .args(["/T", "/F", "/PID", &child.id().to_string()])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
     }
     let _ = child.kill();
 }
@@ -187,6 +222,9 @@ pub fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    // Every process the command starts joins its job. Dropping the job, also on an early
+    // return, ends them all.
+    let job = Job::around(&child);
     let stdout = child
         .stdout
         .take()
@@ -209,14 +247,20 @@ pub fn run(
             stopped = true;
         }
         if timed_out || stopped {
-            end_tree(&mut child);
+            end_tree(&mut child, job.as_ref());
             break child.wait().ok();
         }
         std::thread::sleep(Duration::from_millis(50));
     };
+    // What the command left running ends with it: a server started in the background, or a
+    // process that inherited the output streams and would keep them open.
+    if let Some(job) = &job {
+        job.end_all();
+    }
     // The readers end when every process that holds the streams has ended.
-    let _ = out_reader.join();
-    let _ = err_reader.join();
+    let deadline = Instant::now() + READERS_GRACE;
+    finish(out_reader, deadline);
+    finish(err_reader, deadline);
     let (stdout, cut_out) = take(&out);
     let (stderr, cut_err) = take(&err);
     Ok(ShellOutcome {

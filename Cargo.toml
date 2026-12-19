@@ -35,7 +35,7 @@ rcgen = { version = "=0.14.12", default-features = false, features = ["crypto", 
 p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["std", "sink"] }
 # Windows DPAPI (docs/adr/0007).
-windows = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole"] }
+windows = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_DataExchange", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Threading"] }
 # SQLite with SQLCipher, built from source with its own OpenSSL (docs/adr/0007).
 rusqlite = { version = "=0.44.0", features = ["bundled-sqlcipher-vendored-openssl"] }
 

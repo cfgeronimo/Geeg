@@ -15,7 +15,7 @@ use geeg_core::{
     AgentSettings, AgentSetup, ApprovalView, Engine, NewTask, Options, Paths, Runtime,
 };
 use geeg_model_gateway::{FakeModel, ModelRequest, Part, Scripted};
-use geeg_protocol::messages::{ApprovalDecision, ApprovalScope};
+use geeg_protocol::messages::{ApprovalDecision, ApprovalScope, ToolClass};
 use geeg_protocol::types::{ErrorCode, Millis, State, TaskId, TaskKind};
 use geeg_secrets::Dpapi;
 use serde_json::{Value, json};
@@ -760,6 +760,305 @@ fn work_for_phones_is_a_child_task_with_the_parents_sensitivity_and_is_collected
     assert_eq!(child.state, State::Failed);
     let summary = world.call(|engine, _| engine.task(id).unwrap().summary.unwrap());
     assert!(summary.contains("failed"), "{summary}");
+}
+
+// ---- found by the review ----
+
+/// The text of the first message: the task, as the run was given it.
+fn goal_of(request: &ModelRequest) -> String {
+    request
+        .messages
+        .first()
+        .map(geeg_model_gateway::Message::text)
+        .unwrap_or_default()
+}
+
+fn set_cap(world: &World, micros: u64) {
+    world
+        .call(|engine, now| {
+            let mut settings: AgentSettings = engine.agent_settings();
+            settings
+                .daily_caps
+                .insert(geeg_model_gateway::Provider::Anthropic, micros);
+            engine.set_agent_settings(now, settings)
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_call_on_its_way_counts_against_the_cap_when_another_run_checks() {
+    // The first run's planner call is held open; the second run checks the cap meanwhile. The
+    // cap leaves room for one planner call at its worst, not for two.
+    let gate = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+    let entered = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let model = FakeModel::new();
+    let (held, seen) = (gate.clone(), entered.clone());
+    model.respond_with(move |request| {
+        if is_planner(request) && goal_of(request).contains("First") {
+            seen.store(true, Ordering::SeqCst);
+            let (open, signal) = &*held;
+            let mut open = open.lock().unwrap();
+            while !*open {
+                open = signal.wait(open).unwrap();
+            }
+        }
+        Some(if is_planner(request) {
+            Scripted::text("1. Answer")
+        } else {
+            Scripted::text("Done.")
+        })
+    });
+    let world = World::new(model);
+    // With a cap of one micro-dollar the first run asks, and its request says what its planner
+    // call may cost at worst.
+    set_cap(&world, 1);
+    let first = world.agent_task("First task.", "cap-a");
+    world.wait_for("the first run to ask", |engine| {
+        engine
+            .approvals_pending()
+            .iter()
+            .any(|approval| approval.task_id == first)
+    });
+    let ask = world
+        .pending()
+        .into_iter()
+        .find(|a| a.task_id == first)
+        .unwrap();
+    let worst = ask.arguments["estimate_micros"].as_u64().unwrap();
+    world.answer(&ask, ApprovalDecision::Approve, ApprovalScope::Session);
+    world.wait_for("the first planner call to be on its way", |_| {
+        entered.load(Ordering::SeqCst)
+    });
+    set_cap(&world, worst + worst / 2);
+    let second = world.agent_task("Second task.", "cap-b");
+    world.wait_for("the second run to ask about the cap", |engine| {
+        engine
+            .approvals_pending()
+            .iter()
+            .any(|approval| approval.task_id == second && approval.tool == "spend_anthropic")
+    });
+    let (open, signal) = &*gate;
+    *open.lock().unwrap() = true;
+    signal.notify_all();
+    world.wait_state(first, State::Succeeded);
+    let ask = world
+        .pending()
+        .into_iter()
+        .find(|approval| approval.task_id == second)
+        .unwrap();
+    world.answer(&ask, ApprovalDecision::Approve, ApprovalScope::Session);
+    world.wait_state(second, State::Succeeded);
+}
+
+#[test]
+fn subagents_together_get_no_more_than_the_task_has_left() {
+    // The subagents wait in their first call until the test lets them go, so all of them hold
+    // their budgets while the task starts the next.
+    let gate = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+    let held = gate.clone();
+    let model = FakeModel::new();
+    model.respond_with(move |request| {
+        // A subagent makes no plan: its first call is its first turn.
+        if goal_of(request).contains("Part") {
+            let (open, signal) = &*held;
+            let mut open = open.lock().unwrap();
+            while !*open {
+                open = signal.wait(open).unwrap();
+            }
+        }
+        if is_planner(request) {
+            return Some(Scripted::text("1. Delegate"));
+        }
+        Some(
+            if goal_of(request).contains("Split the work") && request.messages.len() == 1 {
+                Scripted::tools(&[
+                    (
+                        "s1",
+                        "agent_spawn",
+                        json!({ "brief": "Part one.", "budget_share": 0.5 }),
+                    ),
+                    (
+                        "s2",
+                        "agent_spawn",
+                        json!({ "brief": "Part two.", "budget_share": 0.5 }),
+                    ),
+                    (
+                        "s3",
+                        "agent_spawn",
+                        json!({ "brief": "Part three.", "budget_share": 0.5 }),
+                    ),
+                    (
+                        "s4",
+                        "agent_spawn",
+                        json!({ "brief": "Part four.", "budget_share": 0.5 }),
+                    ),
+                ])
+            } else if goal_of(request).contains("Split the work") {
+                Scripted::text(&format!("Spawned: {}", last_results(request)))
+            } else {
+                Scripted::text("Part done.")
+            },
+        )
+    });
+    let world = World::new(model);
+    let id = world.call(|engine, now| {
+        engine
+            .create_task(
+                now,
+                NewTask {
+                    goal: "Split the work.".to_string(),
+                    idempotency_key: Uuid::new_v4().to_string(),
+                    kind: Some(TaskKind::Agent),
+                    task_class: Some("split".to_string()),
+                    budget_usd: Some(10.0),
+                    ..NewTask::default()
+                },
+            )
+            .unwrap()
+            .task
+            .id
+    });
+    // All four calls are answered: three subagents started, one refused.
+    world.wait_for("the four calls to be answered", |engine| {
+        engine.run_view(id).unwrap().is_some_and(|run| {
+            run.tool_calls.len() == 4 && run.tool_calls.iter().all(|call| call.ended_at.is_some())
+        })
+    });
+    let children: Vec<TaskId> = world.call(|engine, _| {
+        engine
+            .tasks()
+            .into_iter()
+            .filter(|task| task.parent_task_id == Some(id))
+            .map(|task| task.id)
+            .collect()
+    });
+    world.wait_for("the subagents' runs to exist", |engine| {
+        children
+            .iter()
+            .all(|child| engine.run_view(*child).unwrap().is_some())
+    });
+    let budgets: Vec<u64> = children
+        .iter()
+        .map(|child| {
+            world.call(|engine, _| {
+                engine
+                    .run_view(*child)
+                    .unwrap()
+                    .and_then(|run| run.budget_micros)
+                    .unwrap_or(0)
+            })
+        })
+        .collect();
+    let given: u64 = budgets.iter().sum();
+    let (open, signal) = &*gate;
+    *open.lock().unwrap() = true;
+    signal.notify_all();
+    world.wait_state(id, State::Succeeded);
+    // Half of what is left each time: about 5, then 2.5, then 1.25 of the 10 dollars, less what
+    // the task spent first. Each used to get half of the whole: 20 dollars for four.
+    assert!(
+        given <= 10_000_000,
+        "subagents were given {given} of a 10,000,000 budget"
+    );
+    assert!(given > 8_700_000 && given < 8_750_000, "{given}");
+    assert_eq!(
+        children.len(),
+        3,
+        "the fourth is refused: three at once at most"
+    );
+    let summary = world.call(|engine, _| engine.task(id).unwrap().summary.unwrap());
+    assert!(summary.contains("subagents going"), "{summary}");
+}
+
+#[test]
+fn runs_waiting_for_a_place_never_keep_a_subagent_from_starting() {
+    // Two places for runs of the owner's own tasks. One run delegates and waits for its
+    // subagent; five more tasks wait for a place. Holding their offers used to fill the
+    // device, so the subagent was never offered and the delegating run waited for ever.
+    let model = FakeModel::new();
+    model.respond_with(|request| {
+        if is_planner(request) {
+            return Some(Scripted::text("1. Go"));
+        }
+        let goal = goal_of(request);
+        let results = last_results(request);
+        Some(if goal.contains("Hold") {
+            if request.messages.len() == 1 {
+                Scripted::tools(&[(
+                    "w",
+                    "fs_write",
+                    json!({ "path": "held.txt", "content": "x" }),
+                )])
+            } else {
+                Scripted::text("Held.")
+            }
+        } else if goal.contains("Delegate") {
+            match request.messages.len() {
+                1 => Scripted::tools(&[("s", "agent_spawn", json!({ "brief": "Sub work." }))]),
+                3 => {
+                    let id = results
+                        .split_whitespace()
+                        .find_map(|word| Uuid::parse_str(word.trim_end_matches('.')).ok())
+                        .expect("the subagent's id");
+                    Scripted::tools(&[(
+                        "c",
+                        "agent_collect",
+                        json!({ "task_ids": [id.to_string()] }),
+                    )])
+                }
+                _ => Scripted::text(&format!("Collected: {results}")),
+            }
+        } else {
+            Scripted::text("Sub done.")
+        })
+    });
+    let world = World::new(model);
+    let delegate = world.agent_task("Delegate the work.", "delegate");
+    for n in 0..5 {
+        world.agent_task(&format!("Hold {n}."), &format!("hold-{n}"));
+    }
+    world.wait_state(delegate, State::Succeeded);
+}
+
+#[test]
+fn a_collect_tool_the_owner_made_a_side_effect_waits_for_the_owner() {
+    let model = one_call(
+        "agent_collect",
+        json!({ "task_ids": [Uuid::new_v4().to_string()] }),
+    );
+    let world = World::new(model);
+    world
+        .call(|engine, now| engine.set_tool_class(now, "agent_collect", ToolClass::SideEffect))
+        .unwrap();
+    let id = world.agent_task("Collect.", "collect");
+    world.wait_state(id, State::NeedsApproval);
+    assert_eq!(world.pending()[0].tool, "agent_collect");
+}
+
+#[test]
+fn a_side_effect_call_too_large_to_show_is_an_error_the_model_can_work_with() {
+    let content = "x".repeat(70 * 1024);
+    let world = World::new(one_call(
+        "fs_write",
+        json!({ "path": "big.txt", "content": content }),
+    ));
+    let id = world.agent_task("Write a big file.", "big");
+    world.wait_state(id, State::Succeeded);
+    let summary = world.call(|engine, _| engine.task(id).unwrap().summary.unwrap());
+    assert!(summary.contains("64 KiB"), "{summary}");
+    assert!(!world.workspace("big").join("big.txt").exists());
+    assert!(world.pending().is_empty());
+}
+
+#[test]
+fn more_runs_at_once_than_the_limit_is_refused() {
+    let world = World::new(one_call("fs_read", json!({ "path": "x" })));
+    let refused = world.call(|engine, now| {
+        let mut settings: AgentSettings = engine.agent_settings();
+        settings.max_runs = geeg_core::MAX_RUNS_LIMIT + 1;
+        engine.set_agent_settings(now, settings)
+    });
+    assert!(refused.is_err());
 }
 
 #[test]

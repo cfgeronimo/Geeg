@@ -16,7 +16,7 @@ mod runtime;
 mod view;
 mod work;
 
-pub use agents::AgentSetup;
+pub use agents::{AgentSetup, DEVICE_SLOTS, MAX_RUNS_LIMIT};
 
 pub use approvals::{ApprovalAsk, ApprovalState, ApprovalView};
 pub use engine::{Created, Engine, Options, Paths};

@@ -19,9 +19,10 @@ use geeg_model_gateway::{
 };
 use geeg_orchestrator::{DeclineReason, DeviceInfo, Effect, Event, Tier};
 use geeg_protocol::types::{DeviceId, LeaseId, Millis, State, TaskId};
+use geeg_storage::ArtifactStore;
 use geeg_tool_registry::registry::{
-    AGENT_SPAWN, ARTIFACT_SAVE, FS_LIST, FS_READ, FS_SEARCH, FS_WRITE, MEMORY_SEARCH, MEMORY_WRITE,
-    SHELL_RUN, TODO_UPDATE, WORKER_DISPATCH,
+    AGENT_COLLECT, AGENT_SPAWN, ARTIFACT_SAVE, FS_LIST, FS_READ, FS_SEARCH, FS_WRITE,
+    MEMORY_SEARCH, MEMORY_WRITE, SHELL_RUN, TODO_UPDATE, WORKER_COLLECT, WORKER_DISPATCH,
 };
 use geeg_tool_registry::{
     McpClient, McpServerConfig, ToolDef, ToolSource, Workspace, fs_tools, shell,
@@ -34,9 +35,22 @@ use crate::runtime::CoreHandle;
 #[derive(Clone)]
 pub struct AgentSetup {
     pub gateway: Arc<dyn ModelGateway>,
-    /// How many runs may be active at once (`docs/ARCHITECTURE.md`, section 18).
+    /// The most leases the device holds. It is raised to [`DEVICE_SLOTS`] when lower, so that a
+    /// run that waits for its subagents never keeps them from starting. How many runs of the
+    /// owner's own tasks are active at once is the setting `max_runs`.
     pub slots: u32,
 }
+
+/// The most runs of the owner's own tasks the setting allows at once.
+pub const MAX_RUNS_LIMIT: u32 = 4;
+
+/// The most subagents one run may have going at once.
+pub(crate) const CHILDREN_AT_ONCE: usize = 3;
+
+/// Leases the device may hold: every run the setting allows, each with its subagents and
+/// theirs (depth is at most two).
+pub const DEVICE_SLOTS: u32 =
+    MAX_RUNS_LIMIT * (1 + CHILDREN_AT_ONCE as u32 + (CHILDREN_AT_ONCE * CHILDREN_AT_ONCE) as u32);
 
 impl std::fmt::Debug for AgentSetup {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -75,21 +89,18 @@ impl McpServers {
     }
 
     pub fn put(&self, name: &str, client: McpClient) {
-        if let Some(old) = self
+        let old = self
             .lock()
-            .insert(name.to_string(), Arc::new(Mutex::new(client)))
-        {
-            old.lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .stop();
+            .insert(name.to_string(), Arc::new(Mutex::new(client)));
+        if let Some(old) = old {
+            stop_elsewhere(old);
         }
     }
 
     pub fn remove(&self, name: &str) {
-        if let Some(old) = self.lock().remove(name) {
-            old.lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .stop();
+        let old = self.lock().remove(name);
+        if let Some(old) = old {
+            stop_elsewhere(old);
         }
     }
 
@@ -106,6 +117,19 @@ impl McpServers {
                 .stop();
         }
     }
+}
+
+/// Stops a client that left the map on a thread of its own: a run may hold it for a call of up
+/// to five minutes, and the engine must not wait for that.
+fn stop_elsewhere(client: Arc<Mutex<McpClient>>) {
+    let _ = std::thread::Builder::new()
+        .name("geeg-mcp-stop".to_string())
+        .spawn(move || {
+            client
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .stop();
+        });
 }
 
 pub(crate) struct Agents {
@@ -128,7 +152,7 @@ impl Agents {
                 id: DeviceId::from_public_key(b"geeg harness agent runtime"),
                 tier: Tier::Local,
                 capabilities,
-                slots: setup.slots.max(1),
+                slots: setup.slots.max(DEVICE_SLOTS),
                 policy: Default::default(),
             },
             gateway: setup.gateway.clone(),
@@ -156,9 +180,31 @@ impl Agents {
             Effect::StateChanged { task_id, .. } => self.live.contains_key(task_id),
             _ => false,
         };
-        if mine {
-            self.inbox.push(effect.clone());
+        if !mine {
+            return;
         }
+        // A cancel reaches the run at once, not at the next tick: no tool or model call may start
+        // for a task that ended.
+        let ended = match effect {
+            Effect::CancelSent { task_id, .. } => Some(*task_id),
+            Effect::StateChanged { task_id, to, .. }
+                if !matches!(to, State::Running | State::NeedsApproval | State::Assigned) =>
+            {
+                Some(*task_id)
+            }
+            _ => None,
+        };
+        if let Some(live) = ended.and_then(|task_id| self.live.get(&task_id)) {
+            live.cancel.store(true, Ordering::SeqCst);
+        }
+        self.inbox.push(effect.clone());
+    }
+
+    /// Whether the run of this task may still act: it holds the lease, and was not canceled.
+    pub fn may_act(&self, task_id: &TaskId, lease_id: &LeaseId) -> bool {
+        self.live
+            .get(task_id)
+            .is_some_and(|live| live.lease_id == *lease_id && !live.cancel.load(Ordering::SeqCst))
     }
 
     fn end(&mut self, task_id: &TaskId) {
@@ -168,8 +214,15 @@ impl Agents {
     }
 
     /// What the device sends now: its answers to offers, and a heartbeat when one is due. The
-    /// runs it claimed start when the engine has room for them.
-    pub fn act(&mut self, now: Millis) -> Vec<Event> {
+    /// runs it claimed start when the engine has room for them. A task of the owner's own is
+    /// claimed only while fewer than `max_runs` such tasks are held; the others are declined and
+    /// offered again after a rest, so they never hold the places subagents need.
+    pub fn act(
+        &mut self,
+        now: Millis,
+        is_child: &dyn Fn(&TaskId) -> bool,
+        max_runs: usize,
+    ) -> Vec<Event> {
         let mut out = Vec::new();
         for effect in std::mem::take(&mut self.inbox) {
             match effect {
@@ -180,9 +233,11 @@ impl Agents {
                     ..
                 } => {
                     let full = self.live.len() >= self.info.slots as usize;
+                    let own_held = self.live.keys().filter(|id| !is_child(id)).count();
+                    let too_many = !is_child(&task_id) && own_held >= max_runs;
                     // Without the runtime there is no thread to run on: the offer is declined
                     // and goes elsewhere or waits.
-                    if full || self.handle.is_none() {
+                    if full || too_many || self.handle.is_none() {
                         out.push(Event::Decline {
                             device_id: self.info.id.clone(),
                             task_id,
@@ -280,6 +335,8 @@ pub(crate) struct RunThread {
     pub mcp: Arc<McpServers>,
     pub live_text: LiveText,
     pub artifact_limit: u64,
+    /// The files of artifacts: an artifact is hashed and written here, outside the engine.
+    pub artifacts: Arc<ArtifactStore>,
 }
 
 impl RunThread {
@@ -400,12 +457,42 @@ impl RunThread {
                             |name| name.to_string_lossy().into_owned(),
                         )
                     });
+                    // Hashed and written here, so the engine is not held up by a large file.
+                    let sha = match self.artifacts.put_bytes(&bytes) {
+                        Ok(sha) => sha,
+                        Err(error) => {
+                            return (format!("The artifact could not be kept: {error}."), true);
+                        }
+                    };
+                    let size = bytes.len() as u64;
+                    drop(bytes);
                     let run = run.clone();
                     self.handle
                         .call(move |engine, now| {
-                            engine.agent_artifact_save(now, &run, &name, &bytes)
+                            engine.agent_artifact_save(now, &run, &name, &sha, size)
                         })
                         .unwrap_or_else(|| ("The app is stopping.".to_string(), true))
+                }
+                WORKER_COLLECT | AGENT_COLLECT => {
+                    // Only when the owner made collecting a side-effect tool and allowed it:
+                    // otherwise the engine answers it without a record. It waits for the
+                    // children here, and stops waiting when the run is canceled.
+                    loop {
+                        let (run, call) = (run.clone(), call.clone());
+                        match self
+                            .handle
+                            .call(move |engine, _| engine.agent_collect_now(&run, &call))
+                        {
+                            None => return ("The app is stopping.".to_string(), true),
+                            Some(Err(message)) => return (message, true),
+                            Some(Ok(Some(text))) => return (text, false),
+                            Some(Ok(None)) => {}
+                        }
+                        if cancelled() {
+                            return ("The run was canceled.".to_string(), true);
+                        }
+                        std::thread::sleep(WAIT_POLL);
+                    }
                 }
                 MEMORY_SEARCH | MEMORY_WRITE | WORKER_DISPATCH | AGENT_SPAWN => {
                     let (run, call) = (run.clone(), call.clone());

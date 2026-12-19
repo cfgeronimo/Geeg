@@ -7,6 +7,7 @@
 
 pub mod fs_tools;
 pub mod grants;
+mod job;
 pub mod mcp;
 pub mod registry;
 pub mod shell;

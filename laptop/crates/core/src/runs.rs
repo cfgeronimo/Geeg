@@ -18,7 +18,7 @@ use geeg_protocol::messages::{ApprovalScope, ToolClass};
 use geeg_protocol::schema::{self, Schema};
 use geeg_protocol::types::{
     Action, ArtifactPolicy, ArtifactRef, Budget, Envelope, ErrorCode, Inputs, Millis, Origin,
-    ProtocolError, Requirement, TaskId, TaskKind,
+    ProtocolError, Requirement, State, TaskId, TaskKind,
 };
 use geeg_storage::{
     ArtifactRow, GrantRow, McpServerRow, MemoryRow, RunRow, RunStepRow, SpawnRow, SpendRow,
@@ -37,7 +37,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::agents::{Authorized, RunThread, start_mcp};
+use crate::agents::{Authorized, CHILDREN_AT_ONCE, MAX_RUNS_LIMIT, RunThread, start_mcp};
 use crate::approvals::{ApprovalAsk, ApprovalState, ApprovalView};
 use crate::engine::Engine;
 use crate::runtime::CoreHandle;
@@ -84,6 +84,15 @@ impl AgentSettings {
 
 /// The key of the setting that holds [`AgentSettings`].
 pub(crate) const SETTINGS_KEY: &str = "agents";
+
+/// What a model call on its way may cost at worst. It counts against the day's cap until the
+/// call's real cost is recorded, so runs that check at the same moment cannot pass the cap
+/// together.
+pub(crate) struct SpendHeld {
+    pub provider: String,
+    pub day: String,
+    pub micros: u64,
+}
 
 /// One step of a run, for the run view.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -323,10 +332,17 @@ impl Engine {
 
     /// Lets the agent device act: claims, heartbeats, and runs to start.
     pub(crate) fn tick_agents(&mut self, now: Millis) -> Result<(), CoreError> {
+        let orchestrator = &self.orchestrator;
+        let is_child = |id: &TaskId| {
+            orchestrator
+                .task(*id)
+                .is_some_and(|task| task.envelope.parent_task_id.is_some())
+        };
+        let max_runs = self.agent_settings.max_runs as usize;
         let Some(agents) = self.agents.as_mut() else {
             return Ok(());
         };
-        for event in agents.act(now) {
+        for event in agents.act(now, &is_child, max_runs) {
             self.apply(now, event)?;
         }
         // The runs it holds start when there is room: new ones, and those found open at a start.
@@ -410,6 +426,7 @@ impl Engine {
                 mcp,
                 live_text,
                 artifact_limit: self.artifact_limit,
+                artifacts: self.artifacts.clone(),
             }
             .spawn(run),
             Err(why) => {
@@ -671,6 +688,7 @@ impl Engine {
         lease_id: geeg_protocol::types::LeaseId,
         run: &RunState,
     ) {
+        self.spend_held.remove(&run.run_id);
         let Some(agents) = self.agents.as_mut() else {
             return;
         };
@@ -866,6 +884,64 @@ impl Engine {
         notes
     }
 
+    /// Whether a run may still start a tool or model call: its task runs or waits for the owner,
+    /// and the device still holds the run's lease, uncanceled.
+    fn run_may_act(&self, run: &RunState) -> bool {
+        let running = self
+            .orchestrator
+            .task(run.task_id)
+            .is_some_and(|task| matches!(task.state, State::Running | State::NeedsApproval));
+        let lease = self
+            .orchestrator
+            .task(run.task_id)
+            .and_then(|task| task.lease.as_ref())
+            .map(|lease| lease.id);
+        running
+            && match (self.agents.as_ref(), lease) {
+                (Some(agents), Some(lease)) => agents.may_act(&run.task_id, &lease),
+                _ => false,
+            }
+    }
+
+    /// What the named children came to, for a collect call the owner allowed. `None` while one
+    /// still runs.
+    pub(crate) fn agent_collect_now(
+        &self,
+        run: &RunState,
+        call: &ToolCall,
+    ) -> Result<Option<String>, String> {
+        self.collect(run, call)
+    }
+
+    /// What this task's subagents may spend or have spent, all together: for one that still
+    /// runs, the budget it was given (or more, if it spent more); for one that ended, what it
+    /// spent. It counts against the task's own budget.
+    fn held_by_children(&self, task_id: TaskId) -> u64 {
+        self.orchestrator
+            .tasks()
+            .filter(|task| {
+                task.envelope.parent_task_id == Some(task_id)
+                    && task.envelope.kind == TaskKind::Agent
+            })
+            .map(|task| {
+                let spent: u64 = self
+                    .db
+                    .runs_for_task(&task.envelope.task_id.to_string())
+                    .map(|runs| runs.iter().map(|row| row.cost_micros).sum())
+                    .unwrap_or(0);
+                let given = task
+                    .envelope
+                    .budget
+                    .as_ref()
+                    .and_then(|budget| budget.max_micro_dollars);
+                match given {
+                    Some(given) if !task.state.is_terminal() => given.max(spent),
+                    _ => spent,
+                }
+            })
+            .fold(0u64, u64::saturating_add)
+    }
+
     /// Decides a tool call: it runs, it waits for the owner, or its result is known now.
     pub(crate) fn agent_authorize(
         &mut self,
@@ -880,6 +956,13 @@ impl Engine {
                 is_error: true,
             })
         };
+        if !self.run_may_act(run) {
+            return Authorized::Done(ToolOutcome::EndRun {
+                code: "canceled".to_string(),
+                message: "The task is no longer running.".to_string(),
+                retryable: false,
+            });
+        }
         let Some(tool) = self.tool_defs.get(&call.name).cloned() else {
             return refuse(format!("There is no tool named {}.", call.name));
         };
@@ -897,8 +980,14 @@ impl Engine {
                 });
             }
         }
-        // Collecting waits for the children without a record; its record is made once they end.
-        if call.name == WORKER_COLLECT || call.name == AGENT_COLLECT {
+        let permission = decide(&tool, &run.run_id, &run.task_class, &self.active_grants());
+        // Collecting, while it is read-only and on, waits for the children without a record;
+        // its record is made once they end. Switched off or made a side-effect tool by the
+        // owner, it goes the way of every other tool below.
+        let plain_collect = (call.name == WORKER_COLLECT || call.name == AGENT_COLLECT)
+            && matches!(permission, Permission::Run { .. })
+            && tool.class == ToolClass::ReadOnly;
+        if plain_collect {
             return match self.collect(run, call) {
                 Err(message) => refuse(message),
                 Ok(None) => Authorized::Wait,
@@ -943,7 +1032,7 @@ impl Engine {
             &call.input,
             &notes,
         );
-        match decide(&tool, &run.run_id, &run.task_class, &self.active_grants()) {
+        match permission {
             Permission::Off => {
                 row.state = "off".to_string();
                 row.is_error = true;
@@ -984,6 +1073,21 @@ impl Engine {
                             return refuse("The tool call could not be recorded.".to_string());
                         }
                         Authorized::Wait
+                    }
+                    // Too large to put in front of the owner: the model hears why and can try
+                    // a smaller call, such as a file written in parts.
+                    Err(CoreError::BadRequest(why)) => {
+                        let message = format!(
+                            "{why} The arguments of {} must stay under 64 KiB; split the work into smaller calls.",
+                            call.name
+                        );
+                        row.state = "failed".to_string();
+                        row.is_error = true;
+                        row.ended_at = Some(now);
+                        row.result = Some(message.clone());
+                        let _ = self.db.write(|w| w.put_tool_call(&row));
+                        self.audit_call(now, run, &row, "refused");
+                        refuse(message)
                     }
                     Err(error) => Authorized::Done(ToolOutcome::EndRun {
                         code: "internal".to_string(),
@@ -1118,33 +1222,66 @@ impl Engine {
                 ),
             };
         }
+        if !self.run_may_act(run) {
+            return SpendDecision::Stop {
+                code: "canceled".to_string(),
+                message: "The task is no longer running.".to_string(),
+            };
+        }
         let day = local_day(now);
-        let spent = self
-            .db
-            .spent_on(setting.provider.as_str(), &day)
-            .unwrap_or(0);
-        let cap = self.agent_settings.cap(setting.provider);
+        let provider = setting.provider.as_str().to_string();
+        // A run makes one call at a time: what it held for its last call is let go here.
+        self.spend_held.remove(&run.run_id);
         let mut notes = Vec::new();
-        if spent.saturating_add(estimate) > cap {
+        let spent = match self.db.spent_on(&provider, &day) {
+            Ok(spent) => spent,
+            Err(_) => {
+                notes.push("Today's spend could not be read, so the owner is asked.".to_string());
+                0
+            }
+        };
+        // Calls of other runs that are on their way count as spent at their worst case.
+        let in_flight: u64 = self
+            .spend_held
+            .values()
+            .filter(|held| held.provider == provider && held.day == day)
+            .map(|held| held.micros)
+            .fold(0, u64::saturating_add);
+        let committed = spent.saturating_add(in_flight);
+        let cap = self.agent_settings.cap(setting.provider);
+        if committed.saturating_add(estimate) > cap {
             notes.push(format!(
-                "It may pass the daily cap of {} for {}: {} spent today, this call up to {}.",
+                "It may pass the daily cap of {} for {}: {} spent today, {} on its way in other calls, this call up to {}.",
                 format_micros(cap),
                 setting.provider.label(),
                 format_micros(spent),
+                format_micros(in_flight),
                 format_micros(estimate)
             ));
         }
+        let children = self.held_by_children(run.task_id);
         if let Some(budget) = run.limits.budget_micros
-            && run.cost_micros.saturating_add(estimate) > budget
+            && run
+                .cost_micros
+                .saturating_add(children)
+                .saturating_add(estimate)
+                > budget
         {
             notes.push(format!(
-                "It may pass the task's budget of {}: {} spent, this call up to {}.",
+                "It may pass the task's budget of {}: {} spent, {} given to its subagents, this call up to {}.",
                 format_micros(budget),
                 format_micros(run.cost_micros),
+                format_micros(children),
                 format_micros(estimate)
             ));
         }
+        let hold = SpendHeld {
+            provider: provider.clone(),
+            day: day.clone(),
+            micros: estimate,
+        };
         if notes.is_empty() {
+            self.spend_held.insert(run.run_id.clone(), hold);
             return SpendDecision::Go;
         }
         let tool = spend_tool(setting.provider.as_str());
@@ -1162,6 +1299,7 @@ impl Engine {
                     row.ended_at = Some(now);
                     let _ = self.db.write(|w| w.update_tool_call(&row));
                     self.audit_call(now, run, &row, "started");
+                    self.spend_held.insert(run.run_id.clone(), hold);
                     SpendDecision::Go
                 }
                 _ => {
@@ -1209,6 +1347,7 @@ impl Engine {
                 row.ended_at = Some(now);
                 let _ = self.db.write(|w| w.put_tool_call(&row));
                 self.audit_call(now, run, &row, "started");
+                self.spend_held.insert(run.run_id.clone(), hold);
                 SpendDecision::Go
             }
             _ => {
@@ -1254,6 +1393,8 @@ impl Engine {
         } else {
             self.role_setting(role).0
         };
+        // The call arrived: what it really cost replaces what was held for it.
+        self.spend_held.remove(&run.run_id);
         let row = SpendRow {
             at: now,
             day: local_day(now),
@@ -1337,32 +1478,34 @@ impl Engine {
         Ok(())
     }
 
-    /// Keeps a file of the workspace as an artifact of the run's task.
+    /// Records an artifact of the run's task. The run's thread has already written its bytes to
+    /// the store, outside the engine; here only the record is kept.
     pub(crate) fn agent_artifact_save(
         &mut self,
         now: Millis,
         run: &RunState,
         name: &str,
-        bytes: &[u8],
+        sha: &str,
+        size: u64,
     ) -> (String, bool) {
         let name: String = name.chars().filter(|c| !c.is_control()).take(200).collect();
         if name.trim().is_empty() {
             return ("An artifact needs a name.".to_string(), true);
         }
-        let sha = match self.artifacts.put_bytes(bytes) {
-            Ok(sha) => sha,
-            Err(error) => return (format!("The artifact could not be kept: {error}."), true),
-        };
+        if self.artifacts.size(sha) != Some(size) {
+            return ("The artifact is not in the store.".to_string(), true);
+        }
+        let sha = sha.to_string();
         let row = ArtifactRow {
             sha256: sha.clone(),
-            size_bytes: bytes.len() as u64,
+            size_bytes: size,
             media_type: None,
             received_from: "laptop".to_string(),
             created_at: now,
         };
         let task = run.task_id.to_string();
         let detail =
-            json!({ "name": name, "sha256": sha, "size_bytes": bytes.len(), "run_id": run.run_id })
+            json!({ "name": name, "sha256": sha, "size_bytes": size, "run_id": run.run_id })
                 .to_string();
         let actor = format!("run:{}", run.run_id);
         let written = self.db.write(|w| {
@@ -1372,10 +1515,7 @@ impl Engine {
         });
         match written {
             Ok(_) => (
-                format!(
-                    "Kept {name} as an artifact: {} bytes, SHA-256 {sha}.",
-                    bytes.len()
-                ),
+                format!("Kept {name} as an artifact: {size} bytes, SHA-256 {sha}."),
                 false,
             ),
             Err(error) => (
@@ -1488,6 +1628,16 @@ impl Engine {
         envelope: Envelope,
         extra: Option<SpawnRow>,
     ) -> Result<TaskId, String> {
+        // The same child again (its call ran a second time after a restart): it exists, with
+        // its record of the spawn, and nothing more is written. A second record would name a
+        // task that was never made.
+        if let Some(existing) = self.orchestrator.tasks().find(|task| {
+            task.envelope.origin == envelope.origin
+                && task.envelope.origin_device_id == envelope.origin_device_id
+                && task.envelope.idempotency_key == envelope.idempotency_key
+        }) {
+            return Ok(existing.envelope.task_id);
+        }
         let as_json = serde_json::to_value(&envelope)
             .map_err(|_| "the task could not be written".to_string())?;
         schema::validate(Schema::TaskEnvelope, &as_json)
@@ -1654,17 +1804,48 @@ impl Engine {
                 .cloned()
                 .collect(),
         };
+        let going = self
+            .orchestrator
+            .tasks()
+            .filter(|task| {
+                task.envelope.parent_task_id == Some(run.task_id)
+                    && task.envelope.kind == TaskKind::Agent
+                    && !task.state.is_terminal()
+            })
+            .count();
+        let key = format!("{}:{}", run.run_id, call.id);
+        // The same call again, after a restart: the subagent it started is the answer.
+        let repeat = self.orchestrator.tasks().any(|task| {
+            task.envelope.origin == Origin::Laptop && task.envelope.idempotency_key == key
+        });
+        if going >= CHILDREN_AT_ONCE && !repeat {
+            return (
+                format!(
+                    "This run has {going} subagents going, the most at once. Collect one with agent_collect before starting another."
+                ),
+                true,
+            );
+        }
         let share = call
             .input
             .get("budget_share")
             .and_then(Value::as_f64)
             .filter(|share| *share > 0.0 && *share <= 1.0)
             .unwrap_or(0.5);
+        // A subagent's budget comes out of what the task has left after its own spend and what
+        // its other subagents hold, so all of them together stay inside the task's budget.
         let budget = run.limits.budget_micros.map(|total| {
-            let left = total.saturating_sub(run.cost_micros) as f64;
+            let left = total
+                .saturating_sub(run.cost_micros)
+                .saturating_sub(self.held_by_children(run.task_id)) as f64;
             (left * share) as u64
         });
-        let key = format!("{}:{}", run.run_id, call.id);
+        if budget == Some(0) && !repeat {
+            return (
+                "The task's budget has nothing left to give a subagent.".to_string(),
+                true,
+            );
+        }
         let mut envelope = self.child_envelope(now, &parent, key, TaskKind::Agent, brief);
         envelope.required_capabilities = vec![Requirement::named("agent")];
         envelope.idempotent = false;
@@ -2212,6 +2393,11 @@ impl Engine {
             return Err(CoreError::BadRequest(
                 "Runs at once and model calls per run are at least 1.".to_string(),
             ));
+        }
+        if settings.max_runs > MAX_RUNS_LIMIT {
+            return Err(CoreError::BadRequest(format!(
+                "At most {MAX_RUNS_LIMIT} runs at once."
+            )));
         }
         let text = serde_json::to_string(&settings)
             .map_err(|_| CoreError::Corrupt("the settings".to_string()))?;

@@ -309,8 +309,10 @@ As built at Gate 5 (ADR 0016):
 - The agent runtime is a device of the laptop (tier local, capability `agent`). It claims agent
   tasks and runs each on a thread of its own; the thread comes back into the engine for every
   decision through a handle that does not keep the engine alive, and calls models and tools
-  outside the engine's lock. Runs of tasks of their own start while fewer than two are active;
-  subagents always.
+  outside the engine's lock. It claims a task of the owner's own only while fewer than the
+  setting (two, four at most) are held, and declines the rest until a place frees; subagents are
+  always claimed and start at once, three at most for a run. A call on its way holds its worst
+  case against the day's cap, and subagents' budgets come out of what their task has left.
 - The loop is `geeg-agent-runtime`: a plan (for a task of its own), then model calls and tool
   calls, the results of one reply going back together, and simple compaction (the conversation
   becomes one message with the task and a summary; the steps stay in `run_steps`). The system

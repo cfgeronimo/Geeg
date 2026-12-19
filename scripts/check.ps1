@@ -212,11 +212,12 @@ function Step-Bridge {
 # phones on the loopback address.
 #   slice.mjs   the five steps of the first slice (Gate 2)
 #   bridge.mjs  a stand-in for the N30's bridge pairs, sends tasks and is unpaired (Gate 3)
+#   agents.mjs  an agent task with the fake model, approved once from the Approvals page (Gate 5)
 function Step-E2e {
     $r = Invoke-HeavyStep -What 'app build' -Command 'cargo build -p geeg-harness --locked' -Minutes 10 -Resumes 4 -LogName 'app-build'
     if ($r.Code -ne 0) { Get-Tail $r.Log 40 | Write-Host; return "cargo build exited with $($r.Code)" }
     $exe = Join-Path $RepoRoot 'target\debug\geeg-harness.exe'
-    foreach ($run in @(@{ Script = 'slice.mjs'; Out = '.heavy\e2e' }, @{ Script = 'bridge.mjs'; Out = '.heavy\e2e-bridge' })) {
+    foreach ($run in @(@{ Script = 'slice.mjs'; Out = '.heavy\e2e' }, @{ Script = 'bridge.mjs'; Out = '.heavy\e2e-bridge' }, @{ Script = 'agents.mjs'; Out = '.heavy\e2e-agents' })) {
         $out = Join-Path $RepoRoot $run.Out
         $log = Join-Path $LogDir "$stamp-e2e-$([IO.Path]::GetFileNameWithoutExtension($run.Script)).log"
         Write-Host "  $($run.Script)"

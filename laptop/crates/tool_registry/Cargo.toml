@@ -13,6 +13,11 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 regex = { workspace = true }
 
+# A job object around each command of the workspace shell, so that ending the command ends
+# every process it started.
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true }
+
 # A stand-in MCP server for the tests: it speaks the protocol on its standard streams and says
 # whatever version it is told to. It is not part of the app.
 [[bin]]

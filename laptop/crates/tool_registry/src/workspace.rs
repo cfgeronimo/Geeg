@@ -1,11 +1,17 @@
 //! A task's workspace: the folder its file tools and commands work in (`docs/ARCHITECTURE.md`,
 //! section 10). The file tools refuse a path that leaves it, also through a link or a junction:
 //! a path is judged by where it really is, after every link on the way is followed.
+//!
+//! A path that does not start in the workspace is first judged by its text, before anything is
+//! opened. On Windows, opening a network path makes the laptop contact that computer and offer
+//! it the owner's sign-in, and opening a device path opens the device. Both are refused, and so
+//! is a full path that does not name the workspace. Every path the file tools open is on the
+//! workspace's own drive.
 
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 /// Why a path was refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,7 +85,9 @@ impl Workspace {
     }
 
     /// The path as given, joined to the workspace when it is relative. Refuses what cannot be a
-    /// file's path here: nothing, control characters, a stream after a colon, a device name.
+    /// file's path here: nothing, control characters, a stream after a colon, a device name, a
+    /// network or device path, and a full path that does not name the workspace. Nothing is
+    /// opened to decide.
     fn joined(&self, path: &str) -> Result<PathBuf, PathError> {
         let invalid = |reason| PathError::Invalid {
             path: path.to_string(),
@@ -111,11 +119,62 @@ impl Workspace {
                 }
             }
         }
-        Ok(if given.is_absolute() {
-            given.to_path_buf()
+        // A full path is judged by its text, and only its part after the workspace's root is
+        // kept: every path returned is the root joined to a path without a drive.
+        let full = match given.components().next() {
+            Some(Component::Prefix(prefix)) => match prefix.kind() {
+                Prefix::UNC(..) | Prefix::VerbatimUNC(..) => {
+                    return Err(invalid(
+                        "it is a network path, and the file tools stay in the workspace",
+                    ));
+                }
+                Prefix::DeviceNS(_) | Prefix::Verbatim(_) => {
+                    return Err(invalid("it names a device, not a file in the workspace"));
+                }
+                Prefix::Disk(_) | Prefix::VerbatimDisk(_) if given.has_root() => {
+                    given.to_path_buf()
+                }
+                // "C:file.txt" is relative to a folder that depends on the app's state.
+                Prefix::Disk(_) | Prefix::VerbatimDisk(_) => {
+                    return Err(invalid("a drive letter must be followed by a backslash"));
+                }
+            },
+            // "\folder" starts at the root of the workspace's own drive.
+            Some(Component::RootDir) => self.root.join(given),
+            // A relative path starts in the workspace.
+            _ => return Ok(self.root.join(given)),
+        };
+        let rest = self.after_root(&full).ok_or_else(|| PathError::Outside {
+            path: path.to_string(),
+        })?;
+        Ok(if rest.as_os_str().is_empty() {
+            self.root.clone()
         } else {
-            self.root.join(given)
+            self.root.join(rest)
         })
+    }
+
+    /// The part of a full path after the workspace's root, judged by the text alone: `None` when
+    /// the path does not start with the root. Windows' `\\?\` before a drive makes no difference,
+    /// and on Windows neither does the case of a letter.
+    fn after_root(&self, path: &Path) -> Option<PathBuf> {
+        let (root_drive, root_parts) = from_drive(&self.root)?;
+        let (drive, parts) = from_drive(path)?;
+        if drive != root_drive || parts.len() < root_parts.len() {
+            return None;
+        }
+        let same = |a: &Component<'_>, b: &Component<'_>| {
+            if cfg!(windows) {
+                a.as_os_str().to_string_lossy().to_lowercase()
+                    == b.as_os_str().to_string_lossy().to_lowercase()
+            } else {
+                a == b
+            }
+        };
+        if !root_parts.iter().zip(&parts).all(|(a, b)| same(a, b)) {
+            return None;
+        }
+        Some(parts[root_parts.len()..].iter().collect())
     }
 
     /// A path that must exist, for reading or listing: where it really is, inside.
@@ -231,4 +290,24 @@ impl Workspace {
             Err(_) => real.to_string_lossy().into_owned(),
         }
     }
+}
+
+/// The drive a full path starts on, by its text (`None` on a system without drives), and the
+/// path's parts after the drive's root. `None` when the path does not start at a drive's root.
+fn from_drive(path: &Path) -> Option<(Option<u8>, Vec<Component<'_>>)> {
+    let mut parts = path.components();
+    let drive = match parts.next()? {
+        Component::Prefix(prefix) => match prefix.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                Some(letter.to_ascii_uppercase())
+            }
+            _ => return None,
+        },
+        Component::RootDir => None,
+        _ => return None,
+    };
+    let parts = parts
+        .filter(|part| !matches!(part, Component::RootDir | Component::CurDir))
+        .collect();
+    Some((drive, parts))
 }

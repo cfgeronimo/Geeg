@@ -52,8 +52,8 @@ export async function connect(port, outDir) {
     return result.result.value;
   };
   // A real key press, through the browser's input pipeline.
-  const key = async (name, { ctrl = false, code = name, vk = 0, text } = {}) => {
-    const base = { key: name, code, windowsVirtualKeyCode: vk, modifiers: ctrl ? 2 : 0 };
+  const key = async (name, { ctrl = false, shift = false, code = name, vk = 0, text } = {}) => {
+    const base = { key: name, code, windowsVirtualKeyCode: vk, modifiers: (ctrl ? 2 : 0) | (shift ? 8 : 0) };
     await send("Input.dispatchKeyEvent", { ...base, type: text ? "keyDown" : "rawKeyDown", ...(text ? { text } : {}) });
     await send("Input.dispatchKeyEvent", { ...base, type: "keyUp" });
     await sleep(120);

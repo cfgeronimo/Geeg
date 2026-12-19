@@ -334,6 +334,158 @@ fn names_windows_keeps_for_itself_are_refused() {
     ));
 }
 
+#[cfg(windows)]
+#[test]
+fn a_network_or_device_path_is_refused_by_its_text_before_anything_is_opened() {
+    let workspace = Workspace::open(&temp_dir().join("ws")).unwrap();
+    // Opening one of these would make Windows reach a host or open a device. Each refusal below
+    // comes from the path's text alone, and the host's name can never resolve (RFC 6761).
+    let refused = |path: &str, words: &str| {
+        for result in [workspace.existing(path), workspace.for_write(path)] {
+            assert!(
+                matches!(&result, Err(PathError::Invalid { reason, .. }) if reason.contains(words)),
+                "{path}: {result:?}"
+            );
+        }
+        for (tool, input) in [
+            (FS_READ, json!({"path": path})),
+            ("fs_list", json!({"path": path})),
+            ("fs_search", json!({"pattern": "x", "path": path})),
+            (FS_WRITE, json!({"path": path, "content": "x"})),
+        ] {
+            let said = fs_tools::run(&workspace, tool, &input).unwrap_err();
+            assert!(said.0.contains(words), "{tool} {path}: {said}");
+        }
+    };
+    for network in [
+        r"\\geeg-test-host.invalid\share\x.txt",
+        "//geeg-test-host.invalid/share/x.txt",
+        r"\\?\UNC\geeg-test-host.invalid\share\x.txt",
+    ] {
+        refused(network, "network path");
+    }
+    for device in [
+        r"\\.\pipe\geeg-test-pipe",
+        "//./pipe/geeg-test-pipe",
+        r"\\?\GLOBALROOT\Device\Null",
+        r"\\?\Volume{00000000-0000-0000-0000-000000000000}\x.txt",
+    ] {
+        refused(device, "device");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_full_path_is_judged_by_its_text_and_must_name_the_workspace() {
+    let base = temp_dir();
+    let workspace = Workspace::open(&base.join("ws")).unwrap();
+    std::fs::write(workspace.root().join("a.txt"), "inside").unwrap();
+    let plain = workspace
+        .root()
+        .to_str()
+        .unwrap()
+        .trim_start_matches(r"\\?\")
+        .to_string();
+    // The workspace's own path is fine: with or without Windows' \\?\, in any case, with either
+    // slash.
+    for inside in [
+        format!(r"{plain}\a.txt"),
+        format!(r"\\?\{plain}\a.txt"),
+        format!(r"{}\A.TXT", plain.to_uppercase()),
+        format!("{}/a.txt", plain.replace('\\', "/")),
+    ] {
+        assert!(workspace.existing(&inside).is_ok(), "{inside}");
+    }
+
+    // A junction outside the workspace that leads into it. A full path through it does not
+    // name the workspace, so it is refused: where it leads is never looked up.
+    let door = base.join("door-in");
+    let made = std::process::Command::new("cmd")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(&door)
+        .arg(base.join("ws"))
+        .output()
+        .is_ok_and(|out| out.status.success());
+    assert!(made, "a junction can be made without any privilege");
+    let through = door.join("a.txt");
+    assert_eq!(std::fs::read_to_string(&through).unwrap(), "inside");
+    let through = through.to_str().unwrap();
+    assert!(matches!(
+        workspace.existing(through),
+        Err(PathError::Outside { .. })
+    ));
+    assert!(matches!(
+        workspace.for_write(through),
+        Err(PathError::Outside { .. })
+    ));
+    assert!(matches!(
+        workspace.existing(r"C:\Windows\win.ini"),
+        Err(PathError::Outside { .. })
+    ));
+    // A drive letter with no backslash after it means a folder that depends on the app's state.
+    assert!(matches!(
+        workspace.existing("C:a.txt"),
+        Err(PathError::Invalid { .. })
+    ));
+}
+
+#[test]
+fn a_large_file_is_read_in_part_and_says_so() {
+    let workspace = Workspace::open(&temp_dir().join("ws")).unwrap();
+    let most = usize::try_from(fs_tools::READ_MAX_BYTES).unwrap();
+    let tail = |text: &str| -> String {
+        text.chars()
+            .rev()
+            .take(300)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect()
+    };
+    // One line longer than one call reads.
+    std::fs::write(
+        workspace.root().join("long.txt"),
+        "x".repeat(most + 40 * 1024),
+    )
+    .unwrap();
+    let read = fs_tools::run(&workspace, FS_READ, &json!({"path": "long.txt"})).unwrap();
+    assert!(read.len() < most + 1024, "{} bytes", read.len());
+    assert!(read.contains("cut"), "{}", tail(&read));
+
+    // Many lines: the first call stops near the limit and says where to go on, and the lines
+    // past the limit can still be read.
+    let lines: String = (1..=4_000)
+        .map(|n| format!("line {n:04} {}\n", "y".repeat(90)))
+        .collect();
+    std::fs::write(workspace.root().join("many.txt"), &lines).unwrap();
+    let start = fs_tools::run(
+        &workspace,
+        FS_READ,
+        &json!({"path": "many.txt", "limit": 5_000}),
+    )
+    .unwrap();
+    assert!(start.len() < most + 1024, "{} bytes", start.len());
+    assert!(start.contains("     1\tline 0001"), "{}", tail(&start));
+    assert!(start.contains("give offset"), "{}", tail(&start));
+    let later = fs_tools::run(
+        &workspace,
+        FS_READ,
+        &json!({"path": "many.txt", "offset": 3_999}),
+    )
+    .unwrap();
+    assert!(
+        later.contains("  3999\tline 3999") && later.contains("  4000\tline 4000"),
+        "{later}"
+    );
+    let past = fs_tools::run(
+        &workspace,
+        FS_READ,
+        &json!({"path": "many.txt", "offset": 4_001}),
+    )
+    .unwrap();
+    assert_eq!(past, "many.txt has 4000 lines; none from line 4001.");
+}
+
 // ---- the shell ----
 
 #[test]
@@ -395,6 +547,102 @@ fn a_command_that_runs_too_long_or_is_canceled_is_stopped() {
     assert!(outcome.cancelled);
     assert!(!outcome.succeeded());
     assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+/// The process id a command wrote to a file, once it is there in full.
+#[cfg(windows)]
+fn pid_in(path: &Path) -> Option<u32> {
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+/// Whether a process still runs. PowerShell is asked, so the answer does not depend on the
+/// language Windows speaks.
+#[cfg(windows)]
+fn still_runs(pid: u32) -> bool {
+    let out = std::process::Command::new("powershell.exe")
+        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"])
+        .arg(format!(
+            "if (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ 'yes' }} else {{ 'no' }}"
+        ))
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim() == "yes"
+}
+
+/// A command that leaves a process behind. The process holds the command's output streams for
+/// 30 seconds, and it is no longer in the command's process tree, where taskkill /T looks:
+/// `start /b` makes it, and cmd ends at once. It writes its process id to `left.pid`.
+#[cfg(windows)]
+const LEAVES_AN_ORPHAN: &str = "cmd /c start /b powershell -NoProfile -Command 'Set-Content -Path left.pid -Value $PID; Start-Sleep 30'; Start-Sleep 30";
+
+#[cfg(windows)]
+#[test]
+fn a_process_a_command_leaves_behind_does_not_hold_it_up_and_ends_with_it() {
+    let workspace = Workspace::open(&temp_dir().join("ws")).unwrap();
+    // The process inherits the command's output streams and sleeps for 30 seconds.
+    let command = "$left = Start-Process -NoNewWindow -PassThru powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 30'; Set-Content -Path left.pid -Value $left.Id; 'done'";
+    let started = Instant::now();
+    let outcome = shell::run(command, workspace.root(), Duration::from_secs(60), &|| {
+        false
+    })
+    .unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(15),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(outcome.succeeded(), "{outcome:?}");
+    assert_eq!(outcome.stdout.trim(), "done");
+    let pid = pid_in(&workspace.root().join("left.pid")).expect("the command wrote the id");
+    assert!(!still_runs(pid), "the process ended with the command");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_canceled_command_ends_a_process_that_left_its_tree() {
+    let workspace = Workspace::open(&temp_dir().join("ws")).unwrap();
+    let written = workspace.root().join("left.pid");
+    let started = Instant::now();
+    // Canceled once the process is there.
+    let outcome = shell::run(
+        LEAVES_AN_ORPHAN,
+        workspace.root(),
+        Duration::from_secs(60),
+        &|| pid_in(&written).is_some(),
+    )
+    .unwrap();
+    assert!(outcome.cancelled, "{outcome:?}");
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(!still_runs(pid_in(&written).unwrap()));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_timed_out_command_ends_a_process_that_left_its_tree() {
+    let workspace = Workspace::open(&temp_dir().join("ws")).unwrap();
+    let written = workspace.root().join("left.pid");
+    let started = Instant::now();
+    let outcome = shell::run(
+        LEAVES_AN_ORPHAN,
+        workspace.root(),
+        Duration::from_secs(8),
+        &|| false,
+    )
+    .unwrap();
+    assert!(outcome.timed_out, "{outcome:?}");
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
+    // PowerShell starts within 8 seconds unless the laptop is very busy.
+    if let Some(pid) = pid_in(&written) {
+        assert!(!still_runs(pid));
+    }
 }
 
 #[test]
@@ -512,4 +760,45 @@ fn a_server_that_never_answers_runs_out_of_time_and_a_missing_one_cannot_start()
         McpClient::start(&missing, Duration::from_secs(2)),
         Err(McpError::Spawn(_))
     ));
+}
+
+#[test]
+fn a_server_gets_no_secret_of_the_laptops() {
+    // A server inherits this process's environment, so the fake keys must be in it. Setting a
+    // variable here would need `unsafe`, so the test runs itself again, as a child process that
+    // starts with them.
+    const MARK: &str = "GEEG_TEST_MCP_API_KEY";
+    if std::env::var_os(MARK).is_none() {
+        let inner = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["a_server_gets_no_secret_of_the_laptops", "--exact"])
+            .env(MARK, fake_key())
+            .env("ANTHROPIC_API_KEY", fake_key())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&inner.stdout);
+        assert!(
+            inner.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
+        return;
+    }
+    let mut client = McpClient::start(&server("1.4.2", &[]), Duration::from_secs(20)).unwrap();
+    // The names of the server's variables, never their values.
+    let names = client
+        .call_tool("env_names", json!({}), Duration::from_secs(20), &|| false)
+        .unwrap()
+        .text;
+    client.stop();
+    let names: Vec<&str> = names.lines().collect();
+    for secret in [MARK, "ANTHROPIC_API_KEY"] {
+        assert!(
+            !names.iter().any(|name| name.eq_ignore_ascii_case(secret)),
+            "{secret} reached the server: {names:?}"
+        );
+    }
+    // The rest of the environment is still there.
+    assert!(
+        names.iter().any(|name| name.eq_ignore_ascii_case("PATH")),
+        "{names:?}"
+    );
 }
