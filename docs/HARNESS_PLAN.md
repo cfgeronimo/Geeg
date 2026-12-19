@@ -380,6 +380,10 @@ under high latency although the laptop renewed it) and `s13` (a task that needs 
 to a phone whose heartbeat says it stopped). Both are defects of the system, confirmed in the code,
 and are fixed at Gate 7.
 
+The Gate 7 regression run, the same set with the fixes (`docs/TESTER_REPORT.md`): 100 of 100
+scenario runs held every check; task success 0.982, episode accuracy 1.0, containment 1.0, routing
+accuracy 1.0. The baseline above stays the Gate 6 record.
+
 ## 17. Candidates
 
 None yet: no `optimize` run has been made. It needs the owner's key.

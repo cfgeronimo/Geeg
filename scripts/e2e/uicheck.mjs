@@ -127,31 +127,38 @@ async function reach(page, screen, runGoal) {
 }
 
 async function tabPass(page, where) {
+  // Past the last control the focus leaves the page and comes back to the first: that stop is the
+  // page itself, and it is where the cycle starts again, not a lost focus.
   const seen = [];
   for (let i = 0; i < 30; i++) {
     await page.key("Tab", { code: "Tab", vk: 9 });
     const focus = await page.evaluate(FOCUS);
+    if (focus.what === "the page itself") {
+      if (seen.length > 0) break;
+      continue;
+    }
     seen.push(focus.what);
-    if (!focus.ok) problem(where, `Tab stop ${i + 1} shows no focus: ${focus.what}`);
+    if (!focus.ok) problem(where, `Tab stop ${seen.length} shows no focus: ${focus.what}`);
   }
   return seen;
 }
 
+// The app's answers are held back at the network: Tauri's calls go to http://ipc.localhost, which
+// the DevTools protocol can pause. The page's own objects are not touched.
+const held = new WeakMap();
 async function holdAnswers(page, ms) {
-  await page.evaluate(`(() => {
-    const inner = window.__TAURI_INTERNALS__;
-    if (!inner || inner.__held) return;
-    const invoke = inner.invoke.bind(inner);
-    inner.__held = invoke;
-    inner.invoke = (...args) => new Promise((resolve, reject) => setTimeout(() => invoke(...args).then(resolve, reject), ${ms}));
-  })()`);
+  if (!held.has(page)) {
+    held.set(page, { ms });
+    page.on("Fetch.requestPaused", ({ requestId }) => {
+      setTimeout(() => page.send("Fetch.continueRequest", { requestId }).catch(() => {}), held.get(page).ms);
+    });
+  }
+  held.get(page).ms = ms;
+  await page.send("Fetch.enable", { patterns: [{ urlPattern: "*ipc.localhost*" }] });
 }
 
 async function releaseAnswers(page) {
-  await page.evaluate(`(() => {
-    const inner = window.__TAURI_INTERNALS__;
-    if (inner && inner.__held) { inner.invoke = inner.__held; delete inner.__held; }
-  })()`);
+  await page.send("Fetch.disable");
 }
 
 const port = () => 9300 + Math.floor(Math.random() * 500);

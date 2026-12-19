@@ -10,7 +10,8 @@ Geeg is a personal assistant. This repository holds two things:
 
 Phase 2 is built gate by gate (`docs/PHASE2_SPEC.md`, "Gates"). Gate 2, the laptop skeleton, the
 laptop's half of Gate 3, the N30 bridge, Gate 4, the worker phones, Gate 5, the agent runtime
-and its tools, and Gate 6, the tester, are built. Each gate's
+and its tools, Gate 6, the tester, and Gate 7, hardening, are built. `docs/PHASE2_FINAL_REPORT.md`
+says where Phase 2 stands against its acceptance list. Each gate's
 report (`docs/GATE2_REPORT.md` and on) says what was built and how it was checked, and what
 needs a real phone still.
 
@@ -92,6 +93,19 @@ The tester (Gate 6):
 - Each run writes `tester\runs\<kind>-<time>\` (summary, report, traces). The Tester page shows the
   runs, their metrics against the baseline, and any proposed change, which it never applies.
   `docs/TESTER_REPORT.md` is the baseline.
+
+Backup, export and restart (Gate 7):
+
+- Settings, "Backup and export": a backup is a copy of everything the app holds, as encrypted as
+  it keeps it, restorable only under this Windows account; an export is plain text of every task,
+  run, log entry, memory entry and device, with no key, for the day the Windows profile is lost.
+  Restoring a backup or importing an export starts the app again; what it held is moved to a
+  `replaced-<time>` folder in its data folder, never deleted.
+- Killing the app, not closing it, loses nothing: a test kills a copy of the app with a task in
+  each of the ten states, two agent runs, phones and memory, and finds all of it again.
+- `scripts\e2e\uicheck.mjs` checks the nine screens by keyboard, at 100 and 150 percent, against
+  the look rules, with their empty, loading and error states; its last screenshots are in
+  `docs\gate7-ui-check\`.
 
 The phone's side is `mobile/devicebridge`, a Kotlin library with no Android code. It is tested
 on the JVM and against the laptop's real listener, but it is not in any app on a phone yet: the

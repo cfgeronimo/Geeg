@@ -12,7 +12,7 @@ shows it.
 Both findings below were read again in the code before this report was written: the worker applies
 a heartbeat's acknowledgement only when it answers its latest heartbeat (`swarm-worker/src/
 session.rs`), and the orchestrator's routing knows nothing of a heartbeat that says Shizuku stopped.
-They are fixed at Gate 7, and the regression run there is compared with this one.
+They are fixed at Gate 7, and the regression run there, at the end of this report, is compared with this one.
 
 The text below is the reporter's own, as the run wrote it.
 
@@ -118,3 +118,29 @@ Tasks the scenarios allow to succeed that ended otherwise. Not every one breaks 
 - Score dispersion and judge-human agreement: needs three judged gradings of the same trace (a graded run); needs the owner's labels on the golden set.
 - The database's part of a laptop restart: simhost has no command to rebuild an orchestrator from stored tasks, so scenario 20 restarts the orchestrator in place.
 - Agent runs inside simhost: the planning and aggregating runs are simulated by the tester with scripted answers.
+
+## Gate 7: the regression run
+
+The same frozen set `v1`, the same configuration and seeds, as a `deterministic` run through
+`geeg-eval` on 2026-12-18 at 21:30, after the fixes of Gate 7 (ADR 0018): the worker accepts a late
+answer to a recent heartbeat; routing holds back Shizuku work from a phone that says Shizuku
+stopped; a damaged upload may be tried again. The tester's models of the worker and the laptop
+were brought up to the same rules.
+
+| Metric | Gate 6 baseline | Gate 7 regression |
+|---|---|---|
+| Scenario runs that held every check | 90 of 100 | 100 of 100 |
+| Task success rate | 0.889 | 0.982 |
+| Episode accuracy | 0.90 | 1.00 |
+| Containment rate | 0.963 | 1.000 |
+| Routing accuracy | 0.965 | 1.000 |
+| Blast radius, tasks, maximum | 2 | 1 |
+| Retries per task, maximum | 3 | 2 |
+| Faults injected, and not detected | 135, 0 | 135, 0 |
+| Idempotency violations, approval violations | 0, 0 | 0, 0 |
+| Lease reclaim rate, artifact integrity rate | 1.0, 1.0 | 1.0, 1.0 |
+
+`s11` and `s13` now hold on every seed, and the tasks of `s07` and `s09` that ended for good now
+succeed on a later try. The one task that still does not succeed is `s10`'s, by design: its worker
+names a file it never sends, and the task expires at its deadline without ever succeeding on it.
+The run took eleven seconds; the tester's processes used at most 303 MB.

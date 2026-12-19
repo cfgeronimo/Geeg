@@ -32,13 +32,21 @@ export async function connect(port, outDir) {
   });
   let next = 1;
   const waiting = new Map();
+  const listeners = new Map();
   socket.onmessage = (message) => {
     const data = JSON.parse(message.data);
     if (data.id && waiting.has(data.id)) {
       const { resolve, reject } = waiting.get(data.id);
       waiting.delete(data.id);
       data.error ? reject(new Error(data.error.message)) : resolve(data.result);
+    } else if (data.method && listeners.has(data.method)) {
+      for (const listen of listeners.get(data.method)) listen(data.params);
     }
+  };
+  /** Calls `listen` with the params of every event of this method the page sends. */
+  const on = (method, listen) => {
+    if (!listeners.has(method)) listeners.set(method, []);
+    listeners.get(method).push(listen);
   };
   const send = (method, params = {}) =>
     new Promise((resolve, reject) => {
@@ -94,5 +102,5 @@ export async function connect(port, outDir) {
     await enter();
     await waitFor("the palette to close", `!document.querySelector('[role=dialog][aria-label="Commands"]')`, 5);
   };
-  return { socket, send, evaluate, key, type, shot, waitFor, tabTo, enter, command };
+  return { socket, send, on, evaluate, key, type, shot, waitFor, tabTo, enter, command };
 }
