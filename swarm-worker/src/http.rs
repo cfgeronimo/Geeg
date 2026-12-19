@@ -146,8 +146,13 @@ impl Artifacts {
         sha256: &str,
         size: u64,
     ) -> Result<(), TransferError> {
-        // The file must still be what was hashed.
-        match hash_file(path) {
+        // The file must still be what was hashed. Hashing waits on the disk, so it runs on a
+        // thread of its own and the worker's heartbeats go on meanwhile.
+        let file = path.to_path_buf();
+        let hashed = tokio::task::spawn_blocking(move || hash_file(&file))
+            .await
+            .unwrap_or_else(|_| Err(std::io::Error::other("hashing stopped")));
+        match hashed {
             Ok((hash, length)) if hash == sha256 && length == size => {}
             _ => {
                 return Err(TransferError::Refused {

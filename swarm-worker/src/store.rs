@@ -1,4 +1,4 @@
-//! What the worker keeps on the phone, all in its own folder:
+﻿//! What the worker keeps on the phone, all in its own folder:
 //!
 //! - `state.json`: the laptop it is paired with, the results the laptop has not acknowledged,
 //!   the results it recorded for each task and attempt, and how far its ledger was acknowledged.
@@ -10,7 +10,7 @@
 //! - `tasks/{task}/{attempt}/`: each task's own folder.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use geeg_protocol::messages::{LedgerEntry, TaskResult};
@@ -57,6 +57,31 @@ impl Home {
             .join("tasks")
             .join(task_id.to_string())
             .join(attempt.to_string())
+    }
+
+    /// Removes an attempt's folder, and the task's folder once it is empty. A result the laptop
+    /// took needs its files no more.
+    pub fn remove_task(&self, task_id: TaskId, attempt: u32) {
+        let _ = fs::remove_dir_all(self.task_dir(task_id, attempt));
+        let _ = fs::remove_dir(self.root.join("tasks").join(task_id.to_string()));
+    }
+
+    /// Takes the folder for this process alone. Two workers on one folder would mix up the
+    /// ledger's numbers and overwrite each other's state. The lock goes with the file.
+    pub fn lock(&self) -> io::Result<File> {
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.root.join("worker.lock"))?;
+        match file.try_lock() {
+            Ok(()) => Ok(file),
+            Err(fs::TryLockError::WouldBlock) => Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "another geeg-worker runs with this folder",
+            )),
+            Err(fs::TryLockError::Error(error)) => Err(error),
+        }
     }
 }
 
@@ -160,7 +185,8 @@ impl Ledger {
         Ledger { path }
     }
 
-    /// Adds one entry and puts it on the disk before it returns.
+    /// Adds one entry and puts it on the disk before it returns. A line a power cut left
+    /// unfinished is ended first, so the new entry is a line of its own.
     pub fn append(&self, entry: &LedgerEntry) -> io::Result<()> {
         let mut line = serde_json::to_string(entry).map_err(|_| {
             io::Error::new(io::ErrorKind::InvalidData, "an entry could not be written")
@@ -168,32 +194,49 @@ impl Ledger {
         line.push('\n');
         let mut file = OpenOptions::new()
             .create(true)
+            .read(true)
             .append(true)
             .open(&self.path)?;
+        let length = file.metadata()?.len();
+        if length > 0 {
+            let mut last = [0u8; 1];
+            file.seek(SeekFrom::Start(length - 1))?;
+            file.read_exact(&mut last)?;
+            if last[0] != b'\n' {
+                line.insert(0, '\n');
+            }
+        }
         file.write_all(line.as_bytes())?;
         file.sync_data()
+    }
+
+    /// Every entry that can be read, oldest first. A line that cannot be read, such as the end
+    /// of a write a power cut stopped, or one cut in the middle of a character, is skipped.
+    fn entries(&self) -> io::Result<Vec<LedgerEntry>> {
+        let bytes = match fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        Ok(bytes
+            .split(|byte| *byte == b'\n')
+            .filter_map(|line| serde_json::from_slice::<LedgerEntry>(line).ok())
+            .collect())
+    }
+
+    /// The highest number in the file, or 0.
+    pub fn highest_seq(&self) -> io::Result<u64> {
+        Ok(self.entries()?.iter().map(|entry| entry.seq).max().unwrap_or(0))
     }
 
     /// The entries with a number above `after`, oldest first, at most `limit`. A line that
     /// cannot be read (the end of a write a power cut stopped) is skipped.
     pub fn after(&self, after: u64, limit: usize) -> io::Result<Vec<LedgerEntry>> {
-        let file = match File::open(&self.path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(error),
-        };
-        let mut entries = Vec::new();
-        for line in BufReader::new(file).lines() {
-            let Ok(entry) = serde_json::from_str::<LedgerEntry>(&line?) else {
-                continue;
-            };
-            if entry.seq > after {
-                entries.push(entry);
-                if entries.len() >= limit {
-                    break;
-                }
-            }
-        }
-        Ok(entries)
+        Ok(self
+            .entries()?
+            .into_iter()
+            .filter(|entry| entry.seq > after)
+            .take(limit)
+            .collect())
     }
 }

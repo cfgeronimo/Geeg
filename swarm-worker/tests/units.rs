@@ -1,4 +1,4 @@
-//! The worker's parts on their own: its key, what it keeps on the disk, its ledger, and how it
+﻿//! The worker's parts on their own: its key, what it keeps on the disk, its ledger, and how it
 //! runs a task in its folder.
 
 use std::path::PathBuf;
@@ -185,14 +185,20 @@ fn packet(action: Action, args: serde_json::Value, required: &[&str]) -> Packet 
 }
 
 fn run_job(packet: Packet) -> runner::Finished {
-    let folder = temp_dir().join("task");
+    run_job_with(packet, 3_600_000, 1 << 20, temp_dir().join("task"))
+}
+
+/// Runs a job whose lease lasts `lease_ms` from now, in `folder`.
+fn run_job_with(packet: Packet, lease_ms: u64, max_bytes: u64, folder: PathBuf) -> runner::Finished {
     let platform = Fixed::desktop();
+    let home = folder.parent().unwrap().to_path_buf();
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap()
         .block_on(async move {
             let (done, mut finished) = mpsc::unbounded_channel();
+            let (_lease_tx, lease) = tokio::sync::watch::channel(geeg_worker::clock::boot_ms() + lease_ms);
             let _handle = runner::start(
                 Job {
                     task_id: packet.task_id,
@@ -202,11 +208,63 @@ fn run_job(packet: Packet) -> runner::Finished {
                     folder,
                     facts: platform.facts(),
                     readings: platform.readings(),
+                    lease,
+                    home,
+                    max_artifact_bytes: max_bytes,
                 },
                 done,
             );
             finished.recv().await.unwrap()
         })
+}
+
+#[test]
+fn a_task_stops_when_its_lease_runs_out_even_if_nobody_tells_it() {
+    let slow = packet(
+        Action::Shell,
+        json!({ "command": if cfg!(windows) { "ping -n 30 127.0.0.1" } else { "sleep 30" } }),
+        &[],
+    );
+    let started = std::time::Instant::now();
+    let finished = run_job_with(slow, 1_000, 1 << 20, temp_dir().join("task"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(15), "{:?}", started.elapsed());
+    assert_eq!(finished.stopped, Some(runner::Stopped::Told));
+}
+
+#[test]
+fn a_file_larger_than_the_phone_sends_is_not_collected() {
+    let finished = run_job_with(
+        packet(Action::Shell, json!({ "command": writes("big.txt", "far more than eight bytes") }), &["big.txt"]),
+        3_600_000,
+        8,
+        temp_dir().join("task"),
+    );
+    assert_eq!(finished.exit_code, Some(0));
+    assert!(finished.made.is_empty());
+}
+
+#[test]
+fn a_link_named_as_a_result_is_not_collected() {
+    let folder = temp_dir().join("task");
+    std::fs::create_dir_all(&folder).unwrap();
+    let secret = folder.parent().unwrap().join("worker.key");
+    std::fs::write(&secret, "not for the laptop").unwrap();
+    #[cfg(windows)]
+    let linked = std::os::windows::fs::symlink_file(&secret, folder.join("report.txt"));
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(&secret, folder.join("report.txt"));
+    if linked.is_err() {
+        // Windows lets only some accounts make links; where it does not, nothing can be planted.
+        eprintln!("no link could be made here: {linked:?}");
+        return;
+    }
+    let finished = run_job_with(
+        packet(Action::Shell, json!({ "command": "exit 0" }), &["report.txt"]),
+        3_600_000,
+        1 << 20,
+        folder,
+    );
+    assert!(finished.made.is_empty(), "{:?}", finished.made);
 }
 
 fn writes(name: &str, line: &str) -> String {
@@ -305,4 +363,60 @@ fn heat_is_read_from_the_battery_on_androids_scale() {
     assert_eq!(heat_level(44.5), 2);
     assert_eq!(heat_level(47.0), 3);
     assert_eq!(heat_level(55.0), 4);
+}
+
+fn entry(seq: u64) -> LedgerEntry {
+    LedgerEntry {
+        seq,
+        task_id: TaskId(Uuid::from_u128(9)),
+        attempt: 1,
+        action: "task.exit".to_string(),
+        target: "exit 0: echo é".to_string(),
+        duration_ms: 5,
+        ok: true,
+        at: 1_000,
+    }
+}
+
+#[test]
+fn a_ledger_line_a_power_cut_left_unfinished_breaks_nothing() {
+    let path = temp_dir().join("ledger.jsonl");
+    let ledger = Ledger::new(path.clone());
+    ledger.append(&entry(1)).unwrap();
+    // The end of a write a power cut stopped, cut inside a two-byte character.
+    let mut torn = serde_json::to_vec(&entry(2)).unwrap();
+    let cut = torn.iter().position(|byte| *byte == 0xC3).unwrap() + 1;
+    torn.truncate(cut);
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.extend_from_slice(&torn);
+    std::fs::write(&path, bytes).unwrap();
+    ledger.append(&entry(3)).unwrap();
+    let read: Vec<u64> = ledger.after(0, 10).unwrap().iter().map(|e| e.seq).collect();
+    assert_eq!(read, vec![1, 3], "the torn line is skipped, the next entry is whole");
+    assert_eq!(ledger.highest_seq().unwrap(), 3);
+}
+
+#[test]
+fn a_ledger_number_is_not_used_twice_after_a_crash() {
+    let home = temp_dir();
+    std::fs::create_dir_all(&home).unwrap();
+    // The entry reached the ledger; the state that counts numbers did not.
+    Ledger::new(home.join("ledger.jsonl")).append(&entry(7)).unwrap();
+    State { next_ledger_seq: 3, ..State::default() }.save(&home.join("state.json")).unwrap();
+    let worker = geeg_worker::session::Worker::open(
+        &home,
+        std::sync::Arc::new(Fixed::desktop()),
+        geeg_worker::session::WorkerOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(worker.state().next_ledger_seq, 8);
+}
+
+#[test]
+fn two_workers_cannot_share_a_folder() {
+    let home = geeg_worker::store::Home::open(&temp_dir()).unwrap();
+    let first = home.lock().unwrap();
+    assert!(home.lock().is_err());
+    drop(first);
+    assert!(home.lock().is_ok());
 }

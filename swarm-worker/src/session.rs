@@ -1,4 +1,4 @@
-//! The worker's life with the laptop: pairing once, then sessions, one after another, for as
+﻿//! The worker's life with the laptop: pairing once, then sessions, one after another, for as
 //! long as it runs (`docs/PROTOCOL.md`, sections 3 to 9, 11 and 12).
 //!
 //! In a session the worker sends a heartbeat on the laptop's interval with its readings and
@@ -164,8 +164,19 @@ pub struct Worker {
     ledger: Ledger,
     running: BTreeMap<(TaskId, u32), Running>,
     leases: BTreeMap<LeaseId, LeaseClock>,
+    /// Tells each running task when its lease runs out, so it stops then by itself.
+    lease_watch: BTreeMap<LeaseId, watch::Sender<u64>>,
     finished_tx: mpsc::UnboundedSender<Finished>,
     finished_rx: mpsc::UnboundedReceiver<Finished>,
+    /// The worker's folder, held for this process while it works.
+    lock: Option<std::fs::File>,
+}
+
+/// What became of a result's files: sent (with the error of a file the laptop refused), or
+/// not yet, because the connection failed and the result must wait a little.
+enum Prepared {
+    Ready(Option<ProtocolError>),
+    Later,
 }
 
 impl Worker {
@@ -177,10 +188,12 @@ impl Worker {
         let home = Home::open(home)?;
         let identity = Identity::load_or_create(&home.key_path())?;
         let mut state = State::load(&home.state_path())?;
-        if state.next_ledger_seq == 0 {
-            state.next_ledger_seq = 1;
-        }
         let ledger = Ledger::new(home.ledger_path());
+        // A number written to the ledger before a crash kept it from being saved is not used again.
+        state.next_ledger_seq = state
+            .next_ledger_seq
+            .max(ledger.highest_seq().unwrap_or(0) + 1)
+            .max(1);
         let (finished_tx, finished_rx) = mpsc::unbounded_channel();
         Ok(Worker {
             home,
@@ -191,8 +204,10 @@ impl Worker {
             ledger,
             running: BTreeMap::new(),
             leases: BTreeMap::new(),
+            lease_watch: BTreeMap::new(),
             finished_tx,
             finished_rx,
+            lock: None,
         })
     }
 
@@ -415,7 +430,37 @@ impl Worker {
     // ---- working ----
 
     /// Works until `stop` says so, connecting again whenever the connection is lost.
-    pub async fn run(&mut self, mut stop: watch::Receiver<bool>) -> Result<(), WorkerError> {
+    pub async fn run(&mut self, stop: watch::Receiver<bool>) -> Result<(), WorkerError> {
+        if self.lock.is_none() {
+            self.lock = Some(self.home.lock()?);
+        }
+        // A worker that stopped without ending its tasks left them running: they end now.
+        crate::platform::end_leftovers(self.home.root());
+        let outcome = self.work(stop).await;
+        // However the work ends, no task goes on without the worker that holds its lease.
+        let why = match &outcome {
+            Err(WorkerError::Unpaired) => "unpaired",
+            _ => "worker.stop",
+        };
+        self.wind_down(why).await;
+        outcome
+    }
+
+    /// Stops every running task, and waits a little for them to end, keeping what they leave.
+    async fn wind_down(&mut self, why: &str) {
+        self.stop_all(why);
+        let until = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !self.running.is_empty() {
+            tokio::select! {
+                Some(finished) = self.finished_rx.recv() => {
+                    let _ = self.finished(finished);
+                }
+                () = tokio::time::sleep_until(until) => break,
+            }
+        }
+    }
+
+    async fn work(&mut self, mut stop: watch::Receiver<bool>) -> Result<(), WorkerError> {
         let mut wait = RETRY_FIRST;
         loop {
             if *stop.borrow() {
@@ -485,7 +530,7 @@ impl Worker {
         let artifacts = Artifacts::new(&pin.address, tls_config, token);
         let beat_ms = welcome.heartbeat_interval_ms.max(1_000);
 
-        let (ready_tx, mut ready_rx) = mpsc::unbounded_channel::<(Uuid, Option<ProtocolError>)>();
+        let (ready_tx, mut ready_rx) = mpsc::unbounded_channel::<(Uuid, Prepared)>();
         // Whatever waited for the laptop goes now: results after their files, then the ledger.
         for pending in self.state.outbox.clone() {
             self.prepare(&artifacts, pending, ready_tx.clone());
@@ -561,11 +606,18 @@ impl Worker {
                         self.prepare(&artifacts, pending, ready_tx.clone());
                     }
                 }
-                Some((msg_id, refused)) = ready_rx.recv() => {
-                    if let Some(frame) = self.result_frame(msg_id, refused) {
-                        let _ = send_on(&mut sink, &frame).await;
+                Some((msg_id, prepared)) = ready_rx.recv() => match prepared {
+                    Prepared::Ready(refused) => {
+                        if let Some(frame) = self.result_frame(msg_id, refused) {
+                            let _ = send_on(&mut sink, &frame).await;
+                        }
                     }
-                }
+                    // A file could not go: the result tries again in a while, not only after
+                    // the next connection.
+                    Prepared::Later => {
+                        resend.insert(msg_id, boot_ms() + RESEND_AFTER_MS * 2);
+                    }
+                },
                 changed = stop.changed() => {
                     if changed.is_err() || *stop.borrow() {
                         let _ = sink.send(Message::Close(None)).await;
@@ -579,10 +631,21 @@ impl Worker {
                         // The laptop has said nothing for too long: this connection is dead.
                         return Ok(End::Lost);
                     }
+                    // A lease shorter than the heartbeat interval is renewed in time: the next
+                    // heartbeat comes after a third of the shortest lease held.
+                    let interval = self
+                        .leases
+                        .values()
+                        .map(|lease| lease.lease_ms / 3)
+                        .min()
+                        .map_or(beat_ms, |third| third.clamp(500, beat_ms));
+                    if let Some((_, sent)) = beat {
+                        next_beat = next_beat.min(sent + interval);
+                    }
                     if now >= next_beat {
                         let frame = Frame::new(Kind::Heartbeat, &self.heartbeat());
                         beat = Some((frame.msg_id, now));
-                        next_beat = now + beat_ms;
+                        next_beat = now + interval;
                         if !send_on(&mut sink, &frame).await {
                             return Ok(End::Lost);
                         }
@@ -599,7 +662,10 @@ impl Worker {
                             self.prepare(&artifacts, pending, ready_tx.clone());
                         }
                     }
-                    if ledger_sent == 0 {
+                    // Only when there is something the laptop has not acknowledged.
+                    if ledger_sent == 0
+                        && self.state.next_ledger_seq.saturating_sub(1) > self.state.ledger_acked
+                    {
                         ledger_sent = self.send_ledger(&mut sink, 0).await;
                     }
                 }
@@ -694,10 +760,14 @@ impl Worker {
             if let Some(lease) = self.leases.get_mut(lease_id) {
                 // Counted from when the heartbeat was sent: the worker gives up first.
                 lease.valid_until = sent_at + lease.lease_ms;
+                if let Some(watch) = self.lease_watch.get(lease_id) {
+                    watch.send_replace(lease.valid_until);
+                }
             }
         }
         for lease_id in &ack.abandon {
             if let Some(lease) = self.leases.remove(lease_id) {
+                self.lease_watch.remove(lease_id);
                 self.stop_one(lease.task_id, lease.attempt, "lease.abandon");
             }
         }
@@ -714,6 +784,7 @@ impl Worker {
             .collect();
         for (id, lease) in lost {
             self.leases.remove(&id);
+            self.lease_watch.remove(&id);
             self.stop_one(lease.task_id, lease.attempt, "lease.lost");
         }
     }
@@ -736,6 +807,8 @@ impl Worker {
             self.stop_one(task_id, attempt, why);
         }
         self.leases.retain(|_, lease| lease.task_id != task_id);
+        let leases = &self.leases;
+        self.lease_watch.retain(|id, _| leases.contains_key(id));
     }
 
     fn stop_all(&mut self, why: &str) {
@@ -744,6 +817,7 @@ impl Worker {
             self.stop_one(task_id, attempt, why);
         }
         self.leases.clear();
+        self.lease_watch.clear();
     }
 
     /// Whether the phone can take an offer now, and if not, why not.
@@ -822,10 +896,34 @@ impl Worker {
                 valid_until: now + offer.lease_ms,
             },
         );
+        let (watch_tx, watch_rx) = watch::channel(now + offer.lease_ms);
+        self.lease_watch.insert(offer.lease_id, watch_tx);
         claims.insert(claim.msg_id, key);
         let _ = send_on(sink, &claim).await;
         let folder = self.home.task_dir(offer.task_id, offer.attempt);
         let what = describe(&offer);
+        if !offer.packet.inputs.input_artifacts.is_empty() {
+            // Said plainly rather than run without its files.
+            let _ = self.finished_tx.send(Finished {
+                task_id: offer.task_id,
+                attempt: offer.attempt,
+                lease_id: offer.lease_id,
+                exit_code: None,
+                run_ms: 0,
+                stopped: None,
+                summary: String::new(),
+                error: Some(ProtocolError {
+                    code: ErrorCode::BadMessage,
+                    message: "This worker cannot fetch a task's input files yet.".to_string(),
+                    retryable: false,
+                    diagnostics_ref: None,
+                }),
+                made: Vec::new(),
+                what: what.clone(),
+            });
+            self.log(offer.task_id, offer.attempt, "task.refuse", "input files", 0, false);
+            return;
+        }
         let handle = runner::start(
             Job {
                 task_id: offer.task_id,
@@ -835,6 +933,9 @@ impl Worker {
                 folder: folder.clone(),
                 facts: self.platform.facts(),
                 readings: self.platform.readings(),
+                lease: watch_rx,
+                home: self.home.root().to_path_buf(),
+                max_artifact_bytes: self.options.max_artifact_bytes,
             },
             self.finished_tx.clone(),
         );
@@ -860,6 +961,7 @@ impl Worker {
             .map_or(finished.lease_id, |running| running.lease_id);
         if finished.stopped == Some(Stopped::Told) {
             self.leases.remove(&lease_id);
+            self.lease_watch.remove(&lease_id);
             self.log(
                 finished.task_id,
                 finished.attempt,
@@ -939,7 +1041,7 @@ impl Worker {
         &self,
         artifacts: &Artifacts,
         pending: Pending,
-        ready: mpsc::UnboundedSender<(Uuid, Option<ProtocolError>)>,
+        ready: mpsc::UnboundedSender<(Uuid, Prepared)>,
     ) {
         let artifacts = artifacts.clone();
         let folder = self
@@ -973,11 +1075,14 @@ impl Worker {
                             diagnostics_ref: None,
                         });
                     }
-                    // The connection failed: the result waits for the next try.
-                    Err(TransferError::Failed(_)) => return,
+                    // The connection failed: the result tries again in a while.
+                    Err(TransferError::Failed(_)) => {
+                        let _ = ready.send((pending.msg_id, Prepared::Later));
+                        return;
+                    }
                 }
             }
-            let _ = ready.send((pending.msg_id, refused));
+            let _ = ready.send((pending.msg_id, Prepared::Ready(refused)));
         });
     }
 
@@ -1008,11 +1113,15 @@ impl Worker {
         };
         let pending = self.state.outbox.remove(index);
         self.leases.remove(&pending.result.lease_id);
+        self.lease_watch.remove(&pending.result.lease_id);
+        let (task_id, attempt) = (pending.result.task_id, pending.result.attempt);
         self.state.record_done(Done {
             msg_id: pending.msg_id,
             result: pending.result,
         });
         let _ = self.save();
+        // The laptop has the result and its files: the folder is not needed any more.
+        self.home.remove_task(task_id, attempt);
     }
 
     /// Sends the ledger entries the laptop has not acknowledged, one batch. The number of

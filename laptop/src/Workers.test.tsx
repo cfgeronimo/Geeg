@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+﻿import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
@@ -184,6 +184,19 @@ describe("a worker phone on the devices page", () => {
     await user.type(panel.getByRole("textbox", { name: "Power group" }), "-b{Escape}");
     expect(api.setPowerGroup).toHaveBeenCalledTimes(1);
     expect(panel.getByRole("button", { name: /Power group: shelf-a/ })).toHaveFocus();
+  });
+
+  test("leaving the power group field by Tab keeps what was typed, and saves it once", async () => {
+    const user = userEvent.setup();
+    const api = fakeApi();
+    api.devices = [p3()];
+    const panel = await workerPanel(api);
+    await user.click(panel.getByRole("button", { name: /Power group: none/ }));
+    await user.type(panel.getByRole("textbox", { name: "Power group" }), "shelf-c");
+    await user.tab();
+    await waitFor(() => expect(api.setPowerGroup).toHaveBeenCalledWith(api.devices[0]!.id, "shelf-c"));
+    expect(await panel.findByRole("button", { name: /Power group: shelf-c/ })).toBeInTheDocument();
+    expect(api.setPowerGroup).toHaveBeenCalledTimes(1);
   });
 
   test("a phone of the owner's has no power group and no load", async () => {

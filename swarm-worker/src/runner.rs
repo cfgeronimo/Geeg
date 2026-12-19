@@ -1,4 +1,4 @@
-//! Running one attempt of a task in its own folder (`docs/ARCHITECTURE.md`, section 13).
+﻿//! Running one attempt of a task in its own folder (`docs/ARCHITECTURE.md`, section 13).
 //!
 //! - `shell`: `args.command`, run by `sh -c` in the task's folder.
 //! - `script`: `args.script` written to a file in the folder, run by `args.interpreter` (`sh`
@@ -21,13 +21,19 @@ use geeg_protocol::messages::Packet;
 use geeg_protocol::types::{Action, ErrorCode, LeaseId, ProtocolError, TaskId};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::clock::boot_ms;
 use crate::platform::{Facts, Readings};
 
 /// The longest summary a result carries (`task.result`'s schema).
 pub const SUMMARY_MAX: usize = 4_000;
+
+/// A task that writes more output than this is stopped: the phone's storage is not its own.
+pub const OUTPUT_MAX_BYTES: u64 = 64 * 1024 * 1024;
+
+/// How often a running task's lease and output are looked at.
+const WATCH_EVERY: Duration = Duration::from_millis(500);
 
 /// A file a task made, ready to be sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +51,8 @@ pub enum Stopped {
     Told,
     /// Its time ran out.
     TimedOut,
+    /// It wrote more output than [`OUTPUT_MAX_BYTES`].
+    TooMuchOutput,
 }
 
 /// How an attempt ended.
@@ -86,6 +94,14 @@ pub struct Job {
     pub folder: PathBuf,
     pub facts: Facts,
     pub readings: Readings,
+    /// When its lease runs out, on the phone's boot clock. The task is stopped then, whatever
+    /// else the worker is doing, such as connecting again.
+    pub lease: watch::Receiver<u64>,
+    /// The worker's folder. Every process of a task carries it, so that one left over from a
+    /// worker that stopped can be found and ended.
+    pub home: PathBuf,
+    /// The largest file the phone sends; a larger one is not collected.
+    pub max_artifact_bytes: u64,
 }
 
 fn failure(code: ErrorCode, message: &str, retryable: bool) -> ProtocolError {
@@ -227,7 +243,7 @@ async fn run(job: Job, stop: oneshot::Receiver<()>) -> Finished {
             finished.what = format!("probe {what}");
             finished.exit_code = Some(0);
             finished.summary = bounded(&text, SUMMARY_MAX);
-            finished.made = collect(&job.folder, &job.packet);
+            finished.made = collect_off_thread(&job).await;
             finished.run_ms = began.elapsed().as_millis() as u64;
             return finished;
         }
@@ -282,12 +298,22 @@ async fn run(job: Job, stop: oneshot::Receiver<()>) -> Finished {
         }
         Ok(Ended::Stopped(reason)) => {
             finished.stopped = Some(reason);
-            if reason == Stopped::TimedOut {
-                finished.error = Some(failure(
-                    ErrorCode::DeadlineExceeded,
-                    "The task ran out of time and was stopped.",
-                    false,
-                ));
+            match reason {
+                Stopped::TimedOut => {
+                    finished.error = Some(failure(
+                        ErrorCode::DeadlineExceeded,
+                        "The task ran out of time and was stopped.",
+                        false,
+                    ));
+                }
+                Stopped::TooMuchOutput => {
+                    finished.error = Some(failure(
+                        ErrorCode::Internal,
+                        "The task wrote more than 64 MiB of output and was stopped.",
+                        false,
+                    ));
+                }
+                Stopped::Told => {}
             }
         }
         Ok(Ended::Exited(code)) => {
@@ -308,10 +334,19 @@ async fn run(job: Job, stop: oneshot::Receiver<()>) -> Finished {
                 };
                 finished.error = Some(failure(ErrorCode::Internal, &message, retryable));
             }
-            finished.made = collect(&job.folder, &job.packet);
+            finished.made = collect_off_thread(&job).await;
         }
     }
     finished
+}
+
+/// Hashes the files the task names on a thread of its own: a large file must not hold up the
+/// worker's heartbeats and lease checks.
+async fn collect_off_thread(job: &Job) -> Vec<Made> {
+    let (folder, packet, max) = (job.folder.clone(), job.packet.clone(), job.max_artifact_bytes);
+    tokio::task::spawn_blocking(move || collect(&folder, &packet, max))
+        .await
+        .unwrap_or_default()
 }
 
 /// The task's own limit: its run-time budget or the time left before its deadline, whichever
@@ -346,9 +381,28 @@ async fn execute(
         .stderr(Stdio::from(stderr))
         .env("GEEG_TASK_ID", job.task_id.to_string())
         .env("GEEG_ATTEMPT", job.attempt.to_string())
+        .env(crate::platform::TASK_MARK, &job.home)
         .kill_on_drop(true);
     let mut child = program.spawn()?;
     let pid = child.id();
+    let mut lease = job.lease.clone();
+    let folder = job.folder.clone();
+    let watchdog = async move {
+        loop {
+            tokio::time::sleep(WATCH_EVERY).await;
+            if boot_ms() >= *lease.borrow_and_update() {
+                return Stopped::Told;
+            }
+            let written = ["stdout.txt", "stderr.txt"]
+                .iter()
+                .filter_map(|name| fs::metadata(folder.join(name)).ok())
+                .map(|meta| meta.len())
+                .fold(0u64, u64::saturating_add);
+            if written > OUTPUT_MAX_BYTES {
+                return Stopped::TooMuchOutput;
+            }
+        }
+    };
     let deadline = async {
         match limit {
             Some(limit) => tokio::time::sleep(limit).await,
@@ -356,10 +410,19 @@ async fn execute(
         }
     };
     tokio::select! {
-        status = child.wait() => Ok(Ended::Exited(status?.code())),
+        status = child.wait() => {
+            let code = status?.code();
+            // Anything the task left running in the background ends with it: its lease is over.
+            end_group(pid);
+            Ok(Ended::Exited(code))
+        }
         _ = stop => {
             end_all(&mut child, pid).await;
             Ok(Ended::Stopped(Stopped::Told))
+        }
+        why = watchdog => {
+            end_all(&mut child, pid).await;
+            Ok(Ended::Stopped(why))
         }
         _ = deadline => {
             end_all(&mut child, pid).await;
@@ -384,8 +447,9 @@ fn shell(command: &str) -> tokio::process::Command {
     program
 }
 
-/// Stops the task's process and, on a phone, every process of its group.
-async fn end_all(child: &mut tokio::process::Child, pid: Option<u32>) {
+/// Ends every process of the task's group, on a phone. On a desktop it does nothing.
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn end_group(pid: Option<u32>) {
     #[cfg(unix)]
     if let Some(pid) = pid
         .and_then(|pid| i32::try_from(pid).ok())
@@ -393,6 +457,11 @@ async fn end_all(child: &mut tokio::process::Child, pid: Option<u32>) {
     {
         let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
     }
+}
+
+/// Stops the task's process and, on a phone, every process of its group.
+async fn end_all(child: &mut tokio::process::Child, pid: Option<u32>) {
+    end_group(pid);
     // On a desktop, where the worker only runs for tests, the shell's children are ended with
     // it by Windows' own tool for a process tree.
     #[cfg(not(unix))]
@@ -408,15 +477,42 @@ async fn end_all(child: &mut tokio::process::Child, pid: Option<u32>) {
     let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
 }
 
-/// Hashes the files the task names. One that is missing is left out: the laptop then says
-/// what the task did not produce.
-fn collect(folder: &Path, packet: &Packet) -> Vec<Made> {
+/// True when the path, and each folder on the way to it below `folder`, is what it says and
+/// no link: a link could hand back a file from outside the task's folder, such as the worker's
+/// own key.
+fn plain_file(folder: &Path, path: &Path, max: u64) -> bool {
+    let Ok(relative) = path.strip_prefix(folder) else {
+        return false;
+    };
+    let mut at = folder.to_path_buf();
+    let parts: Vec<_> = relative.components().collect();
+    for (index, part) in parts.iter().enumerate() {
+        at.push(part);
+        let Ok(meta) = fs::symlink_metadata(&at) else {
+            return false;
+        };
+        let last = index + 1 == parts.len();
+        let fine = if last {
+            meta.file_type().is_file() && meta.len() <= max
+        } else {
+            meta.file_type().is_dir()
+        };
+        if !fine {
+            return false;
+        }
+    }
+    !parts.is_empty()
+}
+
+/// Hashes the files the task names. One that is missing, is a link, or is larger than the phone
+/// sends is left out: the laptop then says what the task did not produce.
+fn collect(folder: &Path, packet: &Packet, max: u64) -> Vec<Made> {
     let mut made = Vec::new();
     for name in wanted(packet) {
         let Some(path) = inside(folder, &name) else {
             continue;
         };
-        if !path.is_file() {
+        if !plain_file(folder, &path, max) {
             continue;
         }
         if let Ok((sha256, size_bytes)) = hash_file(&path) {

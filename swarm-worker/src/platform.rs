@@ -1,4 +1,4 @@
-//! What the phone is and how it is doing: the facts for the manifest, and the readings for each
+﻿//! What the phone is and how it is doing: the facts for the manifest, and the readings for each
 //! heartbeat (`docs/PROTOCOL.md`, sections 5 and 6).
 //!
 //! On a phone the worker reads Android's properties with `getprop`, the battery through
@@ -263,3 +263,48 @@ fn storage_mb(home: &Path) -> Option<(u64, u64)> {
 fn storage_mb(_home: &Path) -> Option<(u64, u64)> {
     None
 }
+
+/// The variable every process of a task carries: the worker's folder. A task's processes that
+/// outlived a worker which stopped without ending them are found by it.
+pub const TASK_MARK: &str = "GEEG_TASK_OF";
+
+/// Ends what a worker that stopped without ending its tasks left running: every process of this
+/// user whose environment carries [`TASK_MARK`] for this folder. It runs before the worker takes
+/// any task, so none of them is a task of its own. On a desktop it does nothing.
+#[cfg(unix)]
+pub fn end_leftovers(home: &Path) {
+    let mark = format!("{TASK_MARK}={}", home.display());
+    let me = std::process::id();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if pid == me {
+            continue;
+        }
+        // Another user's process cannot be read, and is left alone.
+        let Ok(environment) = std::fs::read(entry.path().join("environ")) else {
+            continue;
+        };
+        let ours = environment
+            .split(|byte| *byte == 0)
+            .any(|variable| variable == mark.as_bytes());
+        if ours
+            && let Some(pid) = i32::try_from(pid)
+                .ok()
+                .and_then(rustix::process::Pid::from_raw)
+        {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+pub fn end_leftovers(_home: &Path) {}

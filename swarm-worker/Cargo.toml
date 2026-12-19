@@ -1,4 +1,4 @@
-[package]
+﻿[package]
 name = "geeg-worker"
 description = "The worker for swarm phones: it runs inside Termux, takes work only from the laptop it is paired with, and keeps a ledger of what it did"
 version.workspace = true
@@ -19,7 +19,7 @@ uuid = { workspace = true }
 sha2 = { workspace = true }
 getrandom = { workspace = true }
 p256 = { workspace = true }
-tokio = { workspace = true, features = ["process"] }
+tokio = { workspace = true, features = ["process", "signal"] }
 rustls = { workspace = true }
 tokio-rustls = { workspace = true }
 tokio-tungstenite = { workspace = true }

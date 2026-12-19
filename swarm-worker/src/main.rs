@@ -1,4 +1,4 @@
-//! `geeg-worker`: the worker for swarm phones, run inside Termux.
+﻿//! `geeg-worker`: the worker for swarm phones, run inside Termux.
 //!
 //! ```text
 //! geeg-worker pair <host:port> <code> [--name NAME] [--expect DIGITS]
@@ -173,7 +173,13 @@ fn main() -> ExitCode {
             }
         }
         "run" => {
-            let (_stop, stopping) = watch::channel(false);
+            let (stop, stopping) = watch::channel(false);
+            // Ctrl-C, or Termux closing the session, stops the worker the way it stops itself:
+            // its tasks end with it.
+            runtime.spawn(async move {
+                stop_signal().await;
+                let _ = stop.send(true);
+            });
             println!(
                 "Working for {}. Folder: {}",
                 worker
@@ -221,5 +227,29 @@ fn main() -> ExitCode {
             }
         },
         _ => usage(),
+    }
+}
+
+/// Waits for Ctrl-C, and on a phone also for the signals that end a session or a process.
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match (signal(SignalKind::terminate()), signal(SignalKind::hangup())) {
+            (Ok(mut terminate), Ok(mut hangup)) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = terminate.recv() => {}
+                    _ = hangup.recv() => {}
+                }
+            }
+            _ => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
     }
 }

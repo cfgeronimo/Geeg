@@ -1,4 +1,4 @@
-# ADR 0015: Decisions made while building Gate 4
+﻿# ADR 0015: Decisions made while building Gate 4
 
 Status: made by the architect on 2026-12-18, while building the worker phones' gate. Each is for
 the owner to overrule.
@@ -42,7 +42,7 @@ real phone is listed as not run in `docs/GATE4_REPORT.md`.
 | Transport | A connection carries one request and is closed when nothing moves on it for ten seconds, or after fifteen minutes | The Gate 3 rule closed every connection ten seconds after it opened, which would cut every upload that takes longer; silent connections must still give their places back | A phone on a link that stalls for ten seconds starts its part again |
 | Worker | One Rust program, `geeg-worker`, built for `aarch64-linux-android` (API 26) with the NDK on this laptop | ADR 0004, point 5, left the choice to Gate 4; the NDK was already installed | A phone older than Android 8 cannot run it |
 | Worker | The key is a file in the worker's own folder (0600), and the manifest says `file` | Whether Termux's Keystore add-on can sign with P-256 could not be checked without a phone (ADR 0008, point 23) | A key that could be copied by whoever can read Termux's files |
-| Worker | Heat is read from the battery's temperature, on Android's scale: 0 under 40 °C, then 43, 46, 49, and 4 above | Android's own thermal status needs a permission Termux does not have | A hot processor with a cool battery is not seen |
+| Worker | Heat is read from the battery's temperature, on Android's scale: 0 under 40 Â°C, then 43, 46, 49, and 4 above | Android's own thermal status needs a permission Termux does not have | A hot processor with a cool battery is not seen |
 | Worker | A non-zero exit is a retryable failure, except 126 and 127; a task that runs out of time is `deadline_exceeded`, not retryable | A program that is not there will not be there next time | A flaky command that exits 127 is not tried again |
 | Worker | A task's processes are stopped as a group on a phone, and as a tree with `taskkill /T` on a desktop | A shell's children must not live on after their lease | None |
 | Worker | The worker does not check its own hours | It has no reliable local time offset; the laptop routes by the hours in the manifest | A phone offered work at the edge of its hours takes it |
@@ -50,6 +50,14 @@ real phone is listed as not run in `docs/GATE4_REPORT.md`.
 | Worker | The worker counts leases on `CLOCK_BOOTTIME` from the heartbeat that renewed them, and looks at them every half second | `docs/PROTOCOL.md`, section 8: the worker gives up first, and sleep counts | Not confirmed on a phone |
 | Screens | The new-task dialog has a command, the files to bring back, and a box the owner ticks to let a worker phone run it | ADR 0013: a task typed on the laptop is the owner's own words and goes to a worker only with leave | None |
 | Screens | A phone's power group is edited in place; a worker's readings are in its panel, its load in the list | One field is edited where it is shown | None |
+| Review | A result is checked, and its files linked, only under the task's current lease or the lease in doubt of a blocked task; the attempt is the lease's | A result for another task could stop the engine, and a stale one could attach files | None |
+| Review | An upload and a HEAD name their task with `?task_id=`; any paired tier that holds the lease may send | The task's size limit applies, and a personal phone that runs work can send its files | The worker and the listener change together |
+| Review | Disk is bounded: 1 GiB of unfinished uploads, 2 GiB a phone an hour, unfinished parts swept hourly, progress every 5 s keeping the last 4,096 characters, and a session may send 200 messages at once and 20 a second | The session log and the ledger are only ever added to, and a full disk stops the engine | A phone that legitimately sends more waits |
+| Review | A restart forgets the wave of starts, and a device is restored as routing was last told about it, from the database | The memory must equal a replay | None |
+| Review | The worker watches each lease inside its task every half second, as well as in its session | A reconnect could hold the session for half a minute past a lease | None |
+| Review | A task's processes end with it: its group after a normal exit, every task when the worker stops (Ctrl-C, Termux closing), and at start whatever carries its folder's mark, `GEEG_TASK_OF` | A task must not outlive its lease | None |
+| Review | A file named as a result that is a link, lies under one, or is larger than the phone sends, is not collected | A task could hand back the worker's own key | A task that makes its output through a link loses it |
+| Review | A task with input files is refused with `bad_message`: the worker does not fetch inputs yet | Better said than run without them | Tasks with inputs cannot run on a worker |
 | Tests | The UI tests run in one worker thread with thirty seconds per test | This laptop runs other heavy work, and the heavy-job wrapper runs tests at below-normal priority | A slower run |
 | Tests | The eight-worker fan-out is a case file written by its test from the scenario in code | One source for the scenario, checked on every run | Changing the scenario means writing the file again (`GEEG_WRITE_CASES=1`) |
 
@@ -65,6 +73,10 @@ real phone is listed as not run in `docs/GATE4_REPORT.md`.
   stops them; a result made meanwhile waits on its disk for the next connection.
 - The UI tests fail to start their worker when the laptop's processor is saturated by other
   work: the test runner gives a worker 60 seconds to start, and that is not a setting.
+- A phone that holds a task's lease can learn by HEAD whether the laptop holds a file of a given
+  SHA-256. It must know the hash first.
+- The worker's code for a phone (process groups, signals, the end of leftovers) was compiled and
+  linted for Android, and tested only on Windows, where it does nothing.
 
 ## Consequences
 

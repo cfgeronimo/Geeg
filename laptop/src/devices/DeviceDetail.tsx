@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+﻿import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import type { Api } from "../api";
 import { batteryOf, heatOf, kindOf, shortId, statusOf, when } from "../lib/labels";
 import { type DeviceView, messageOf } from "../types";
@@ -33,18 +33,28 @@ function PowerGroup({ api, device, onChanged }: { api: Api; device: DeviceView; 
     }
   }, [editing]);
 
-  function leave() {
-    returning.current = true;
+  // Set once Enter or Escape has decided, so that the blur of the field closing does not
+  // decide a second time.
+  const decided = useRef(false);
+
+  /** Closes the field. The focus goes back to the value only when the keyboard closed it. */
+  function leave(returnFocus = true) {
+    returning.current = returnFocus;
+    setProblem(null);
     setEditing(false);
   }
 
-  async function keep() {
+  async function keep(returnFocus: boolean) {
     const group = text.trim() === "" ? null : text.trim();
+    if (group === (device.power_group ?? null)) {
+      leave(returnFocus);
+      return;
+    }
     try {
       onChanged(await api.setPowerGroup(device.id, group));
-      setProblem(null);
-      leave();
+      leave(returnFocus);
     } catch (failure) {
+      decided.current = false;
       setProblem(messageOf(failure));
     }
   }
@@ -52,11 +62,13 @@ function PowerGroup({ api, device, onChanged }: { api: Api; device: DeviceView; 
   function onKey(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === "Enter") {
       event.preventDefault();
-      void keep();
+      decided.current = true;
+      void keep(true);
     } else if (event.key === "Escape") {
       // Escape here leaves the field, not the panel.
       event.preventDefault();
       event.stopPropagation();
+      decided.current = true;
       setText(device.power_group ?? "");
       leave();
     }
@@ -73,6 +85,7 @@ function PowerGroup({ api, device, onChanged }: { api: Api; device: DeviceView; 
           aria-label={`Power group: ${device.power_group ?? "none"}. Change it`}
           onClick={() => {
             setText(device.power_group ?? "");
+            decided.current = false;
             setEditing(true);
           }}
         >
@@ -87,8 +100,11 @@ function PowerGroup({ api, device, onChanged }: { api: Api; device: DeviceView; 
             onChange={(event) => setText(event.target.value)}
             onKeyDown={onKey}
             onBlur={() => {
-              setText(device.power_group ?? "");
-              setEditing(false);
+              // Leaving the field by mouse or Tab keeps what was typed, as Enter does.
+              if (!decided.current) {
+                decided.current = true;
+                void keep(false);
+              }
             }}
           />
         ) : null}
