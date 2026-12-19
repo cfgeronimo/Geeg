@@ -29,6 +29,23 @@ What went in last, for 1.0:
 - The link to the Claude plan follows the laptop when the router gives it another address.
 - The thread no longer shows through the header behind the status line.
 
+How it was checked (Dec 18 and 19):
+- 908 unit tests pass and lint has no errors; the laptop service has 27 tests of its own. Four more tests
+  ask real services and only run when asked: from the laptop, the guarded page fetcher read real pages and
+  search results, and the app's own client got answers from the Claude plan.
+- On the N30, typed and silent, the phone untouched and under the laptop's lock: the version in the menu;
+  the Claude plan over Wi-Fi under its one name (2.0 s); a sum; a research job on the free service (60 s,
+  five sources); earlier that night two research jobs and a task inside Chrome on the plan.
+- On the N30, spoken without the microphone and with the volume turned down (`tools\n30-calltest.ps1`, sets
+  conductor and agent, 24 requests): opening YouTube, Settings, email and Discord, playing music and a
+  YouTube video, a web search and plain questions were answered rightly. What missed: the test voice was
+  misheard four times ("hot" as "heart", "for me" as "from me", "play" as "place", "Chrome and" as "and
+  crumbs"); one question's turn was taken by a finished job reporting back; the phone's own model did not
+  connect "that planet" to Jupiter three turns earlier; and three expected wordings in the lists were out of
+  date. None of it is new in 1.0.
+- Not checked: alarms and timers on the phone itself (a test alarm would have rung in the night; the rule
+  and the tool call are unit-tested), anything said by cfg himself, the plan stepping back at 85% for real.
+
 What it does not have yet:
 - No free service that needs a key has answered on the phone: cfg has pasted no key (Menu > Brain).
 - Away from home the Claude plan cannot be reached; the free services answer.

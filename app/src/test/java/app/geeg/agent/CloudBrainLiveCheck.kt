@@ -45,6 +45,24 @@ class CloudBrainLiveCheck {
     }
 
     @Test
+    fun thePageFetcherStillReadsThePublicWeb() = runBlocking {
+        live()
+        // The guard that keeps a job out of the home network must not keep it off the web: a public page, read
+        // directly and through the reader the app uses, with the same client the phone has.
+        val http = OkPageHttp()
+        val direct = http.get("https://example.com/", emptyMap())
+        println("LIVE page direct: ${direct?.length} chars")
+        assertTrue(direct.orEmpty().contains("Example Domain"))
+        val web = AndroidWeb(http)
+        val read = web.read("https://en.wikipedia.org/wiki/Lithium-ion_battery", 4_000)
+        println("LIVE page read: ${read?.length} chars: ${read?.take(120)?.replace('\n', ' ')}")
+        assertTrue(read.orEmpty().length >= 1_000)
+        val hits = web.search("best budget phone 2026", 5)
+        println("LIVE search: ${hits.size} hits, first ${hits.firstOrNull()?.url}")
+        assertTrue(hits.isNotEmpty())
+    }
+
+    @Test
     fun hisClaudePlanAnswersThroughTheLaptopsService() = runBlocking {
         live()
         assumeTrue("set GEEGEE_KEY_PLAN to the link (token@address) to ask cfg's plan", !System.getenv("GEEGEE_KEY_PLAN").isNullOrBlank())
