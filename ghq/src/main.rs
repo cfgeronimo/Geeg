@@ -77,9 +77,18 @@ fn main() {
         },
         "economy" => {
             let rules = ghq::life::LifeRules::load_or_write(&catalog_dir.join("life.json"));
+            let dials = ghq::dials::Dials::load(&data_dir.join("dials.json"));
+            println!("Without the money pieces:\n");
             print!(
                 "{}",
                 ghq::economy::markdown(&ghq::economy::standard_check(&rules))
+            );
+            println!(
+                "\nWith the money pieces (rent, bank, stipend, loopholes, bills, games, market):\n"
+            );
+            print!(
+                "{}",
+                ghq::economy::money_markdown(&ghq::economy::money_check(&rules, &dials))
             );
             0
         }

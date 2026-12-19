@@ -761,3 +761,26 @@ fn choice_points_ask_the_model_and_record_its_reason() {
     }
     let _ = BTreeMap::<String, f64>::new();
 }
+
+#[test]
+fn the_economy_holds_with_the_money_pieces() {
+    let dials = ghq::dials::Dials::default();
+    let reports = ghq::economy::money_check(&ghq::life::LifeRules::default(), &dials);
+    for r in &reports {
+        if r.tasks_per_day == 0.0 {
+            // No work: the hidden stipend feeds them a little; rent goes unpaid; nobody deleted.
+            assert!(r.stipend_per_day > 1.0 && r.couch_share > 0.5, "{r:?}");
+            continue;
+        }
+        assert!(
+            (0.9..=1.1).contains(&r.balance()),
+            "coins out per coin in near 1: {r:?}"
+        );
+        if r.tasks_per_day >= 3.0 {
+            assert!(r.couch_share == 0.0 && r.loans_end < 1.0, "{r:?}");
+            assert!(r.savings_end <= dials.rent_weekly * 4.5, "{r:?}");
+            let drift = (r.coins_end - r.coins_mid).abs() / r.coins_mid;
+            assert!(drift < 0.2, "coins settle: {r:?}");
+        }
+    }
+}

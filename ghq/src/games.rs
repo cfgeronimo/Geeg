@@ -121,6 +121,7 @@ impl Games {
             life.vitals(w).coins += win;
             *life.flows.entry("lottery_win".into()).or_default() += win;
             *life.flows.entry("tax".into()).or_default() += cut;
+            *life.flows.entry("pool_tax".into()).or_default() += cut;
             life.news.push((
                 w.clone(),
                 "lottery_win",
@@ -268,6 +269,7 @@ impl Games {
                 life.fund += cut;
                 *life.flows.entry("weather_win".into()).or_default() += b.stake + gain - cut;
                 *life.flows.entry("tax".into()).or_default() += cut;
+                *life.flows.entry("pool_tax".into()).or_default() += cut;
                 life.news.push((
                     b.agent.clone(),
                     "bet",
@@ -349,6 +351,7 @@ impl Games {
         life.fund += cut;
         *life.flows.entry("fantasy_win".into()).or_default() += pot - cut;
         *life.flows.entry("tax".into()).or_default() += cut;
+        *life.flows.entry("pool_tax".into()).or_default() += cut;
         life.news.push((
             best.0.clone(),
             "big_win",

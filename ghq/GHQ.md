@@ -190,6 +190,32 @@ The fund settles too: it takes its share of pay, tickets and the betting cut, an
 holidays, builds and a daily upkeep of 3% of what it holds (section 21), so it levels off near
 a month of its income instead of piling up.
 
+**With the money pieces (clean list rule 8, re-run after section 23's bank, rent and games).**
+`ghq economy` now prints a second table: the same 8 agents and 120 days, plus weekly rent of 30
+to the fund, the bank (savings at 0.1% a day, loans at 0.5% a day, credit-scaled loan cap 80),
+the hidden 3-coin food stipend, the loopholes at their caps, surprise bills (3.5% a day, 5–20
+coins), breakdowns (fixed by an agent for 6 coins from the fund, or a 15-coin contractor), the
+Saturday lottery, Friday poker, and a market on a seeded random walk with no drift. Real agents
+choose their own money moves; the run uses a fixed habit instead (keep two weeks' rent in hand,
+repay loans first, save a fifth of the rest until savings hold four weeks' rent).
+
+| Tasks per agent per day | Coins in per day | Coins out per day | Out per coin in | Mean coins, day 80 | Mean coins, day 120 | Poorest | Richest | Savings | Loans | Couch days | Furniture sold | Stipend per day | Hungry hours | Fund |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 3.5 | 3.6 | 1.02 | 4 | 0 | 0 | 0 | 0 | 77 | 95% | 0 | 2.83 | 83% | 123 |
+| 1 | 10.2 | 9.9 | 0.98 | 14 | 15 | 0 | 31 | 0 | 69 | 64% | 1 | 1.06 | 31% | 938 |
+| 3 | 22.8 | 21.6 | 0.95 | 63 | 62 | 18 | 135 | 86 | 0 | 0% | 0 | 0.00 | 14% | 2371 |
+| 6 | 47.6 | 46.0 | 0.97 | 142 | 160 | 117 | 219 | 132 | 0 | 0% | 0 | 0.00 | 13% | 3391 |
+| 12 | 89.3 | 88.2 | 0.99 | 280 | 294 | 230 | 331 | 133 | 0 | 0% | 0 | 0.00 | 13% | 4912 |
+
+What it shows: the whole economy stays balanced (out per coin in 0.95–1.02) at every workload.
+At three or more tasks a day nobody misses rent or borrows, and savings stop at the rainy-day
+pot. At one task a day single agents struggle: most end on the couch with a loan, which is the
+going-broke path working as meant. With no work the stipend keeps them fed a little and they are
+never deleted. Two tuning picks came out of the run: savings stop at four weeks' rent (without
+that, savings grew without end at high workloads and out per coin in fell to 0.68), and an agent
+on the couch pays no new rent for the room it is not in, only the back rent (without that, low
+workloads spiralled into debt with no way out).
+
 ## 13. The wires and phone health
 
 Every 30 s GHQ checks each phone's model server with `GET /v1/models`, sending the same key a

@@ -246,7 +246,10 @@ impl Bank {
         if self.account_of(agent).rent_paid_day == Some(day) {
             return Vec::new();
         }
-        let due = dials.rent_weekly + self.account_of(agent).rent_owed;
+        // Pick: an agent on the couch pays no new rent for the room it is not in; the back rent
+        // stays owed until it is paid.
+        let acct = self.account_of(agent);
+        let due = if acct.evicted { 0.0 } else { dials.rent_weekly } + acct.rent_owed;
         let (paid, sold) = self.collect(agent, due, life, rules, dials);
         life.fund += paid;
         *life.flows.entry("rent".into()).or_default() += paid;

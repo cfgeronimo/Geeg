@@ -402,13 +402,36 @@ impl Life {
         let get = |k: &str| self.flows.get(k).copied().unwrap_or(0.0);
         let grade = get("grade");
         (
-            get("pay") + get("fund_tax") + get("rush") + get("resale") + grade.max(0.0),
+            get("pay")
+                + get("fund_tax")
+                + get("rush")
+                + get("resale")
+                + grade.max(0.0)
+                // The money pieces (clean list): coins the bank or the market makes, the hidden
+                // stipend, loopholes, and payouts out of pools.
+                + get("interest")
+                + get("stipend")
+                + get("loophole")
+                + get("loan")
+                + get("market_sell")
+                + get("lottery_win")
+                + get("fantasy_win")
+                + get("weather_win")
+                + get("pool_tax"),
             get("meal")
                 + get("shop")
                 + get("fund_spend")
                 + get("holiday_feast")
                 + get("upkeep")
-                + (-grade).max(0.0),
+                + (-grade).max(0.0)
+                + get("repay")
+                + get("market_buy")
+                + get("bill")
+                + get("contractor")
+                + get("free_coffee")
+                + get("lottery")
+                + get("fantasy")
+                + get("weather_bet"),
         )
     }
 }
