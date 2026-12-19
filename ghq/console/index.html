@@ -1,0 +1,1182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GHQ</title>
+<style>
+  :root {
+    /* Geeg's own palette (laptop desktop and the N30 app): warm dark with a clay accent. */
+    --bg: #1F1E1D; --panel: #262624; --panel2: #30302E; --line: #3D3C39; --text: #F5F4EF;
+    --mute: #A6A39A; --accent: #D97757; --ok: #8FBF8A; --bad: #F0958A; --warn: #E0B25A;
+    font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+  button:hover { border-color: #3a414d; }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button.primary { background: var(--accent); color: #1F1E1D; border-color: var(--accent); font-weight: 600; }
+  input, select, textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  label { font-size: 12px; color: var(--mute); display: block; margin: 8px 0 4px; }
+  #app { display: grid; grid-template-columns: 248px 1fr; grid-template-rows: 48px 1fr; height: 100%; }
+  header { grid-column: 1 / 3; display: flex; align-items: center; gap: 12px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 16px; margin: 0; letter-spacing: .08em; }
+  header .grow { flex: 1; }
+  header .stat { font-size: 12px; color: var(--mute); }
+  header .seg { flex-wrap: nowrap; gap: 4px; }
+  header .seg button { padding: 4px 8px; font-size: 12.5px; white-space: nowrap; }
+  #counts { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+  #world { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  header .grow { min-width: 8px; }
+  #roster { border-right: 1px solid var(--line); background: var(--panel); overflow-y: auto; }
+  .who { display: grid; grid-template-columns: 28px 1fr auto; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .who:hover, .who.sel { background: var(--panel2); }
+  .badge { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; }
+  .who .n { font-size: 13px; font-weight: 600; }
+  .who .d { font-size: 11px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .mood { font-size: 10px; padding: 2px 6px; border-radius: 10px; background: var(--panel2); color: var(--mute); }
+  #stage { position: relative; overflow: hidden; }
+  #map { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; }
+  #map.drag { cursor: grabbing; }
+  #mini { position: absolute; right: 12px; bottom: 12px; border: 1px solid var(--line); border-radius: 8px; background: #000a; cursor: zoom-in; }
+  #bigmap { position: absolute; inset: 24px; border: 1px solid var(--line); border-radius: 10px; background: #0b0d10f2; display: none; }
+  #bigmap canvas { width: 100%; height: 100%; }
+  #bigmap button { position: absolute; top: 10px; right: 10px; }
+  #drawer { position: absolute; top: 0; right: 0; bottom: 0; width: 420px; background: var(--panel); border-left: 1px solid var(--line); transform: translateX(100%); transition: transform .18s ease-out; overflow-y: auto; padding: 14px; }
+  #drawer.open { transform: none; }
+  @media (prefers-reduced-motion: reduce) { #drawer { transition: none; } }
+  #drawer h2 { margin: 0 0 4px; font-size: 18px; }
+  #drawer h3 { margin: 18px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--mute); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 10px; font-size: 13px; }
+  .kv div:nth-child(odd) { color: var(--mute); }
+  .feed { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11.5px; line-height: 1.45; }
+  .feed .e { padding: 3px 0; border-bottom: 1px dashed #232832; }
+  .feed .k { color: var(--accent); }
+  .feed .p { color: var(--mute); }
+  .files { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  .files a { color: var(--text); text-decoration: none; display: block; padding: 2px 0; }
+  .files a:hover { color: var(--accent); }
+  pre.view { background: #0a0c0f; border: 1px solid var(--line); border-radius: 6px; padding: 10px; max-height: 340px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
+  .chips span { font-size: 11px; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 2px 8px; margin: 0 4px 4px 0; display: inline-block; }
+  .card { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin: 8px 0; }
+  #approvals { position: absolute; left: 12px; top: 12px; width: 340px; }
+  #approvals .card { border-color: var(--warn); }
+  #sendbox { position: absolute; left: 12px; bottom: 12px; width: 360px; display: none; }
+  #buildbox { position: absolute; left: 12px; bottom: 12px; width: 380px; display: none; max-height: 70%; overflow-y: auto; }
+  #toast { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: var(--panel2); border: 1px solid var(--line); padding: 8px 12px; border-radius: 8px; display: none; font-size: 13px; }
+  .hint { font-size: 12px; color: var(--mute); }
+  .bar { height: 6px; background: var(--bg); border-radius: 3px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+  .tl { font-size: 12px; border-left: 2px solid var(--line); padding-left: 10px; }
+  .tl div { margin: 0 0 6px; }
+  .tl b { color: var(--mute); font-weight: 500; font-size: 11px; display: block; }
+  .seg button.on { border-color: var(--accent); color: var(--accent); }
+  #world { font-size: 12px; color: var(--mute); }
+  #world b { color: var(--text); font-weight: 600; }
+  #world .ev { margin-left: 8px; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; }
+  .ans { font-size: 10px; border-radius: 8px; padding: 0 6px; border: 1px solid var(--line); color: var(--mute); }
+  .ans.answers { color: var(--ok); border-color: var(--ok); }
+  .ans.no_answer { color: var(--bad); border-color: var(--bad); }
+  #talkbox { position: absolute; left: 12px; bottom: 12px; width: 440px; display: none; max-height: 75%; overflow-y: auto; }
+  .talk .l { font-size: 12px; margin: 2px 0; }
+  .talk .l b { font-weight: 600; }
+  #econbox { position: absolute; left: 12px; bottom: 12px; width: 420px; display: none; max-height: 75%; overflow-y: auto; }
+  table.t { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.t td { padding: 2px 4px; border-bottom: 1px dashed #232832; }
+  table.t td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  .panel { position: absolute; left: 12px; bottom: 12px; width: 460px; display: none; max-height: 80%; overflow-y: auto; }
+  .panel h3 { font-size: 12px; color: var(--mute); margin: 14px 0 6px; text-transform: uppercase; letter-spacing: .06em; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+  /* /embed: GHQ as a live window inside Geeg (item 53): the building only, nothing to change. */
+  body.embed #app { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+  body.embed header, body.embed #roster, body.embed #mini, body.embed #approvals, body.embed #drawer { display: none !important; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>GHQ</h1>
+    <span class="stat" id="clock"></span>
+    <span id="world"></span>
+    <span class="grow"></span>
+    <span class="stat" id="counts"></span>
+    <div class="seg row">
+      <button id="btnEdit" title="Move, add or take out furniture">Customize</button>
+      <button id="btnBuild" title="Build a new place with the building fund">Build</button>
+      <button id="btnEcon" title="Coins in and out, the shop, and play-coin sports bets">Economy</button>
+      <button id="btnTalks" title="Real talks between agents, to rate">Talks</button>
+      <button id="btnFeed" title="Everything that happened: feed, dashboard, board, clips, replays">Feed</button>
+      <button id="btnMarket" title="The market agents trade in (play coins)">Market</button>
+      <button id="btnLooks" title="Change how each person looks">Looks</button>
+      <button id="btnMgr" title="Your dials, the bank, loopholes found, social switches">Manager</button>
+      <button id="btnDetail" title="Drawing detail: auto, low or high">Detail</button>
+      <button id="btnSend" class="primary">New task</button>
+    </div>
+  </header>
+  <nav id="roster" aria-label="Agents"></nav>
+  <main id="stage">
+    <canvas id="map" aria-label="The building, seen from an angle. Arrow keys walk the manager; M finds him."></canvas>
+    <canvas id="mini" width="222" height="132" title="Open the full map"></canvas>
+    <div id="bigmap"><canvas id="bigc"></canvas><button id="closeBig">Close map</button></div>
+    <div id="approvals"></div>
+    <div id="sendbox" class="card">
+      <div class="row" style="justify-content:space-between"><b>New task</b><button id="closeSend">Close</button></div>
+      <label for="goal">What should be done</label>
+      <textarea id="goal" rows="3" style="width:100%"></textarea>
+      <label>Whose words are these?</label>
+      <div class="row">
+        <label style="margin:0;color:var(--text)"><input type="radio" name="sens" value="work" checked> Work (any agent)</label>
+        <label style="margin:0;color:var(--text)"><input type="radio" name="sens" value="personal"> Personal (laptop only)</label>
+      </div>
+      <label for="target">Send to</label>
+      <select id="target" style="width:100%"></select>
+      <div class="row" style="margin-top:10px"><button id="doSend" class="primary">Send task</button><span class="hint" id="sendNote"></span></div>
+    </div>
+    <div id="buildbox" class="card">
+      <div class="row" style="justify-content:space-between"><b>Build a place</b><button id="closeBuild">Close</button></div>
+      <div class="hint">Paid from the building fund. Places come from files in catalog/places; a new file is a new place.</div>
+      <div id="buildList"></div>
+    </div>
+    <div id="econbox" class="card">
+      <div class="row" style="justify-content:space-between"><b>Economy</b><button id="closeEcon">Close</button></div>
+      <div id="econBody" class="hint">Loading…</div>
+      <h3 style="font-size:12px;color:var(--mute);margin:14px 0 6px">Add a sports event or its result</h3>
+      <div class="hint">Play coins only, never real money. Results are typed here or posted to /api/sports by a script; GHQ reads no scores feed.</div>
+      <input id="spId" placeholder="id, e.g. 2026-12-20-home-away" style="width:100%;margin-top:6px">
+      <input id="spTitle" placeholder="title, e.g. Home v Away" style="width:100%;margin-top:6px">
+      <input id="spOpts" placeholder="options, comma separated, e.g. Home, Away" style="width:100%;margin-top:6px">
+      <div class="row" style="margin-top:6px"><label class="hint">Result</label><select id="spResult"><option value="">not played yet</option><option value="0">first option won</option><option value="1">second option won</option><option value="2">third option won</option></select><button id="spSave">Save event</button></div>
+    </div>
+    <div id="talkbox" class="card">
+      <div class="row" style="justify-content:space-between"><b>Talks</b><button id="closeTalks">Close</button></div>
+      <div class="hint">Short real talks: two lines each, from each agent's own model. Rate them so the owner's view is kept with each talk.</div>
+      <div id="talkList"></div>
+    </div>
+    <div id="feedbox" class="card panel">
+      <div class="row" style="justify-content:space-between"><b>Feed</b><button id="closeFeed">Close</button></div>
+      <div class="row seg" id="feedTabs"><button data-tab="feed">Feed</button><button data-tab="dashboard">Dashboard</button><button data-tab="board">Board</button><button data-tab="clips">Clips</button><button data-tab="replay">Replay</button>
+      <select id="feedWho" title="Whose events"><option value="">Everyone</option></select></div>
+      <div id="feedBody" class="hint">Loading…</div>
+    </div>
+    <div id="mgrbox" class="card panel"><div class="row" style="justify-content:space-between"><b>Manager</b><button id="closeMgr">Close</button></div><div id="mgrBody" class="hint">Loading…</div></div>
+    <div id="marketbox" class="card panel"><div class="row" style="justify-content:space-between"><b>Market</b><button id="closeMarket">Close</button></div><div id="marketBody" class="hint">Loading…</div></div>
+    <div id="lookbox" class="card panel"><div class="row" style="justify-content:space-between"><b>Looks</b><button id="closeLooks">Close</button></div><select id="lookWho" style="width:100%;margin-top:6px"></select><div id="lookBody" class="hint">Loading…</div></div>
+    <div id="toast" role="status"></div>
+    <aside id="drawer" aria-label="Details"></aside>
+  </main>
+</div>
+<script>
+"use strict";
+const EMBED = location.pathname === "/embed";
+if (EMBED) document.body.classList.add("embed");
+const T = 24;                         // pixels per tile at zoom 1
+let layout = null, decor = [], state = null, prevState = null, stateAt = 0, prevAt = 0;
+let selected = null;                  // {type:'agent'|'object'|'place', id}
+let editMode = false, dragObj = null, token = localStorage.getItem("ghq-token") || "";
+const cam = { x: 0, y: 0, z: 1, fitted: false };
+const map = document.getElementById("map"), ctx = map.getContext("2d");
+const mini = document.getElementById("mini"), mctx = mini.getContext("2d");
+const big = document.getElementById("bigc"), bctx = big.getContext("2d");
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// ---------- data ----------
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  if (body !== undefined && token) opt.headers["X-GHQ-Token"] = token;
+  const r = await fetch(path, opt);
+  if (r.status === 401) {
+    const t = prompt("This GHQ asks for its token to make changes:");
+    if (t) { token = t; localStorage.setItem("ghq-token", t); return api(path, body); }
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+  return j;
+}
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 3200); }
+async function loadLayout() { const j = await api("/api/layout"); layout = j.layout; decor = j.decor; buildFloorCache(); if (!cam.fitted) fit(); }
+async function poll() {
+  try {
+    const s = await api("/api/state");
+    const first = !state;
+    prevState = state; prevAt = stateAt; state = s; stateAt = performance.now();
+    if (first) buildFloorCache();   // offices and rooms take their owners' colours
+    renderRoster(); renderApprovals(); renderCounts(); renderWorld();
+    if (selected && $("drawer").classList.contains("open") && performance.now() - (poll.last || 0) > 1500) { poll.last = performance.now(); refreshDrawer(); }
+  } catch (e) { $("counts").textContent = "connection lost: " + e.message; }
+  setTimeout(poll, 500);   // two looks a second; positions are smoothed in between
+}
+
+// ---------- looks ----------
+// The building is drawn isometric (clean list item 11): flat, semi-realistic shapes, three tones
+// per surface, sorted by depth so people walk behind counters and in front of desks.
+const HW = 32, HH = 16, WALL_H = 16, TOP = 44;    // half a tile's width and height at zoom 1
+let OX = 0, worldW = 0, worldH = 0;
+const placeLook = {
+  gym:        { floor: "#3a3d42", accent: "#ff8a5b", name: "Gym", pattern: "rubber" },
+  library:    { floor: "#6b4c33", accent: "#e6c27a", name: "Library", pattern: "wood" },
+  break_room: { floor: "#4a5361", accent: "#7fb4ff", name: "Break room", pattern: "tile" },
+  cafeteria:  { floor: "#5e554c", accent: "#f2c14e", name: "Cafeteria", pattern: "check" },
+  courtyard:  { floor: "#3f6a45", accent: "#9be37a", name: "Courtyard", pattern: "grass" },
+  corridor:   { floor: "#46433f", accent: "#c9ced8", name: "Corridor", pattern: "plain" },
+};
+function agentById(id) { return state?.agents.find((a) => a.id === id); }
+function letterOf(id) { const i = state?.agents.findIndex((a) => a.id === id); return i >= 0 ? String.fromCharCode(65 + i) : "?"; }
+function styleOf(ownerId) { const a = agentById(ownerId); return a ? a.style : null; }
+function toHex(c) { if (!c) return "#888888"; if (c.startsWith("#")) return c.length === 4 ? "#" + [...c.slice(1)].map((x) => x + x).join("") : c; const m = c.match(/\d+/g) || [0, 0, 0]; return "#" + m.slice(0, 3).map((v) => (+v).toString(16).padStart(2, "0")).join(""); }
+function hexA(hex, a) { const n = parseInt(toHex(hex).slice(1), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; }
+function shade(hex, f) { const n = parseInt(toHex(hex).slice(1), 16); const c = (v) => Math.max(0, Math.min(255, Math.round(v * f))); return `rgb(${c(n >> 16 & 255)},${c(n >> 8 & 255)},${c(n & 255)})`; }
+function mix(a, b, f) { const x = parseInt(toHex(a).slice(1), 16), y = parseInt(toHex(b).slice(1), 16); const m = (s) => Math.round((x >> s & 255) * (1 - f) + (y >> s & 255) * f); return "#" + [16, 8, 0].map((s) => m(s).toString(16).padStart(2, "0")).join(""); }
+function rnd(seed) { let s = 0; for (const ch of seed) s = (s * 31 + ch.charCodeAt(0)) | 0; return () => ((s = (s * 1103515245 + 12345) | 0) >>> 0) / 4294967296; }
+function iso(tx, ty, z = 0) { return [OX + (tx - ty) * HW, TOP + (tx + ty) * HH - z]; }
+function fromIso(wx, wy) { const a = (wx - OX) / HW, b = (wy - TOP) / HH; return { x: (a + b) / 2, y: (b - a) / 2 }; }
+
+// ---------- detail and frame rate (item 12: tuned to the laptop) ----------
+// Auto picks from the browser's cores and memory and GHQ's own CPU count; the owner can force
+// low or high in the header. Low draws a smaller floor, no glows, and 20 frames a second; the
+// page stops drawing when hidden so Geeg and the phone servers keep the machine.
+const detail = { pick: localStorage.getItem("ghq-detail") || "auto", level: "high", fps: 30, fs: 1 };
+async function tuneDetail() {
+  let cpus = navigator.hardwareConcurrency || 4;
+  try { const s = await api("/api/system"); if (s.cpus) cpus = Math.min(cpus, s.cpus); } catch (e) { }
+  const mem = navigator.deviceMemory || 8;
+  const auto = cpus <= 4 || mem <= 4 ? "low" : "high";
+  detail.level = detail.pick === "auto" ? auto : detail.pick;
+  detail.fps = detail.level === "low" ? 20 : 30;
+  detail.fs = detail.level === "low" ? 0.75 : Math.min(1.5, window.devicePixelRatio || 1);
+  const b = document.getElementById("btnDetail"); if (b) b.textContent = "Detail: " + (detail.pick === "auto" ? `auto (${detail.level})` : detail.level);
+  buildFloorCache();
+}
+
+// ---------- art drop-ins (item 21) ----------
+const art = { files: new Set(), img: {}, tinted: {} };
+async function loadArt() {
+  try { const j = await api("/art/manifest.json"); for (const f of j.files) if (!f.endsWith("/_placeholder.png")) art.files.add(f); } catch (e) { }
+  for (const f of art.files) { const im = new Image(); im.src = "/art/" + f; im.onload = () => { art.img[f] = im; if (f.startsWith("tiles/")) buildFloorCache(); }; }
+}
+function artImg(folder, name) { return art.img[`${folder}/${name}.png`] || null; }
+function tinted(folder, name, color) {
+  const im = artImg(folder, name); if (!im) return null;
+  const key = `${folder}/${name}/${color}`; if (art.tinted[key]) return art.tinted[key];
+  const c = document.createElement("canvas"); c.width = im.width; c.height = im.height;
+  const g = c.getContext("2d"); g.drawImage(im, 0, 0);
+  g.globalCompositeOperation = "multiply"; g.fillStyle = color; g.fillRect(0, 0, c.width, c.height);
+  g.globalCompositeOperation = "destination-in"; g.drawImage(im, 0, 0);
+  return (art.tinted[key] = c);
+}
+
+// ---------- the floor ----------
+let floorCache = null, placeGrid = [], walls = [], statics = [];
+function placeColors(p) {
+  if (!p) return placeLook.corridor;
+  if (p.kind === "office" || p.kind === "room") {
+    const st = styleOf(p.owner) || { surface: "#555", accent: "#ccc", background: "#222" };
+    return p.kind === "office"
+      ? { floor: mix(toHex(st.surface), "#8a6a4a", 0.55), accent: st.accent, pattern: "wood" }
+      : { floor: mix(toHex(st.surface), "#9a8f84", 0.6), accent: st.accent, pattern: "carpet" };
+  }
+  if (p.kind === "venue") {
+    const v = (layout.venues || []).find((x) => x.place === p.id);
+    if (v) return { floor: v.floor, accent: v.accent, pattern: "tile" };
+  }
+  return placeLook[p.kind] || placeLook.corridor;
+}
+function diamond(g, tx, ty, z = 0, w = 1, d = 1) {
+  const a = iso(tx, ty, z), b = iso(tx + w, ty, z), c = iso(tx + w, ty + d, z), e = iso(tx, ty + d, z);
+  g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.lineTo(c[0], c[1]); g.lineTo(e[0], e[1]); g.closePath();
+}
+function buildFloorCache() {
+  if (!layout) return;
+  OX = layout.height * HW + 8;
+  worldW = (layout.width + layout.height) * HW + 16;
+  worldH = (layout.width + layout.height) * HH + TOP + 16;
+  placeGrid = Array.from({ length: layout.height }, () => Array(layout.width).fill(null));
+  for (const p of layout.places) for (let y = p.y0; y <= p.y1; y++) for (let x = p.x0; x <= p.x1; x++) if (placeGrid[y]) placeGrid[y][x] = p;
+  const c = document.createElement("canvas");
+  c.width = Math.ceil(worldW * detail.fs); c.height = Math.ceil(worldH * detail.fs);
+  const g = c.getContext("2d"); g.scale(detail.fs, detail.fs);
+  for (let y = 0; y < layout.height; y++) for (let x = 0; x < layout.width; x++) {
+    const ch = layout.rows[y][x]; if (ch === "#") continue;
+    let p = placeGrid[y][x];
+    if (ch === "+") p = placeGrid[y - 1]?.[x] && placeGrid[y - 1][x].kind === "corridor" ? placeGrid[y - 1][x] : (placeGrid[y + 1]?.[x] || p);
+    const look = placeColors(p), r = rnd(`${x},${y}`);
+    let col = toHex(look.floor);
+    const tileArt = artImg("tiles", look.pattern);
+    if (tileArt) { const [ax, ay] = iso(x, y); g.drawImage(tileArt, ax - HW, ay, HW * 2, HH * 2); continue; }
+    if (look.pattern === "wood") col = shade(col, (x % 2 ? 0.94 : 1.04) * (0.98 + r() * 0.04));
+    else if (look.pattern === "check") col = shade(col, (x + y) % 2 ? 0.9 : 1.08);
+    else if (look.pattern === "tile") col = shade(col, (x + y) % 2 ? 0.96 : 1.03);
+    else if (look.pattern === "grass") col = shade(col, 0.9 + r() * 0.2);
+    else if (look.pattern === "carpet") col = shade(col, 0.98 + r() * 0.04);
+    g.fillStyle = col; diamond(g, x, y); g.fill();
+    if (look.pattern === "tile" || look.pattern === "check" || look.pattern === "wood") { g.strokeStyle = "rgba(0,0,0,.12)"; g.lineWidth = 0.6; g.stroke(); }
+    if (ch === "+") { g.fillStyle = "rgba(255,240,210,.14)"; diamond(g, x + 0.15, y + 0.15, 0, 0.7, 0.7); g.fill(); }
+  }
+  // Soft light pooled in each room, in its own accent.
+  if (detail.level !== "low") for (const p of layout.places) {
+    if (p.kind === "corridor") continue;
+    const look = placeColors(p), [cx, cy] = iso((p.x0 + p.x1 + 1) / 2, (p.y0 + p.y1 + 1) / 2);
+    const rad = (p.x1 - p.x0 + p.y1 - p.y0 + 2) * HW * 0.45;
+    g.save(); g.globalCompositeOperation = "lighter";
+    const grad = g.createRadialGradient(cx, cy, 4, cx, cy, rad);
+    grad.addColorStop(0, hexA(look.accent, 0.12)); grad.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = grad; g.beginPath(); g.ellipse(cx, cy, rad, rad / 2, 0, 0, 7); g.fill(); g.restore();
+  }
+  floorCache = c;
+  // Walls that face a floor, and the furniture: drawn each frame, in depth order with people.
+  walls = [];
+  const open = (x, y) => layout.rows[y] && layout.rows[y][x] && layout.rows[y][x] !== "#";
+  for (let y = 0; y < layout.height; y++) for (let x = 0; x < layout.width; x++) {
+    if (layout.rows[y][x] !== "#") continue;
+    if ([[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]].some(([dx, dy]) => open(x + dx, y + dy))) walls.push({ x, y, d: x + y + 0.5 });
+  }
+  statics = walls.map((w) => ({ d: w.d, k: 0, draw: (g) => drawWall(g, w.x, w.y) }))
+    .concat(layout.objects.map((o) => ({ d: o.x + o.y + (o.kind === "rug" || o.kind === "mat" ? 0 : 1), k: 1, o, draw: (g, t) => drawObject(g, o, t) })));
+  statics.sort((a, b) => a.d - b.d || a.k - b.k);
+}
+
+// ---------- boxes, walls and furniture ----------
+function box(g, cx, cy, w, d, h, z, base, faces) {
+  const x0 = cx - w / 2, x1 = cx + w / 2, y0 = cy - d / 2, y1 = cy + d / 2;
+  const P = (x, y, zz) => iso(x, y, zz);
+  const poly = (pts, fill) => { g.beginPath(); g.moveTo(pts[0][0], pts[0][1]); for (const p of pts.slice(1)) g.lineTo(p[0], p[1]); g.closePath(); g.fillStyle = fill; g.fill(); };
+  const c = toHex(base);
+  poly([P(x0, y1, z), P(x1, y1, z), P(x1, y1, z + h), P(x0, y1, z + h)], faces?.left || shade(c, 0.84));   // facing down-left
+  poly([P(x1, y0, z), P(x1, y1, z), P(x1, y1, z + h), P(x1, y0, z + h)], faces?.right || shade(c, 0.68));  // facing down-right
+  poly([P(x0, y0, z + h), P(x1, y0, z + h), P(x1, y1, z + h), P(x0, y1, z + h)], faces?.top || shade(c, 1.1));
+}
+// A point on a box's down-left face: u across (0..1), v up (0..1).
+function onLeft(cx, cy, w, d, h, z, u, v) { return iso(cx - w / 2 + w * u, cy + d / 2, z + h * v); }
+function onRight(cx, cy, w, d, h, z, u, v) { return iso(cx + w / 2, cy - d / 2 + d * u, z + h * v); }
+function quadOnLeft(g, cx, cy, w, d, h, z, u0, v0, u1, v1, fill) {
+  const a = onLeft(cx, cy, w, d, h, z, u0, v0), b = onLeft(cx, cy, w, d, h, z, u1, v0), c = onLeft(cx, cy, w, d, h, z, u1, v1), e = onLeft(cx, cy, w, d, h, z, u0, v1);
+  g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.lineTo(c[0], c[1]); g.lineTo(e[0], e[1]); g.closePath(); g.fillStyle = fill; g.fill();
+}
+function drawWall(g, x, y) {
+  box(g, x + 0.5, y + 0.5, 1, 1, WALL_H, 0, "#3d3a36", { top: "#5a5650", left: "#34312d", right: "#2a2825" });
+}
+const ACTIVE_STATION = { thinking: "desk", reading: "bookshelf", typing: "computer", running: "terminal", waiting: "door_bell", succeeded: "outbox", failed: "outbox", starting: "inbox_tray" };
+// Item 16: what each station is for.
+const STATION_ROLE = { terminal: "Coding", computer: "Writing", bookshelf: "Research", whiteboard: "Design", data_desk: "Data", desk: "Thinking", inbox_tray: "Tasks in", outbox: "Tasks out", door_bell: "Asks you" };
+function objectActive(o) {
+  if (!state) return false;
+  const owner = o.place.startsWith("office-") ? o.place.slice(7) : null;
+  if (!owner) return false;
+  const a = agentById(owner);
+  if (!a || !a.busy) return false;
+  if (o.kind === "data_desk") return (a.status.kind || "") === "data";
+  return ACTIVE_STATION[a.status.activity] === o.kind;
+}
+function ownerAccent(o) {
+  if (o.place.startsWith("office-") || o.place.startsWith("room-")) return styleOf(o.place.split("-").slice(1).join("-"))?.accent || "#cccccc";
+  return placeLook[(layout.places.find((p) => p.id === o.place) || {}).kind]?.accent || "#cccccc";
+}
+const WOOD = "#8a6a4a", DARK = "#2b2d31";
+function desk(g, cx, cy, top = WOOD) { box(g, cx, cy, 0.8, 0.5, 13, 0, shade(top, 0.7)); box(g, cx, cy, 0.86, 0.56, 3, 13, top); }
+function drawObject(g, o, t) {
+  const cx = o.x + 0.5, cy = o.y + 0.5, k = o.kind, active = objectActive(o), accent = toHex(ownerAccent(o));
+  const fa = artImg("furniture", k);
+  if (fa) { const [x, y] = iso(cx, cy); g.drawImage(fa, x - HW, y - HW * 2 + HH, HW * 2, HW * 2); }
+  else if (k === "desk") { desk(g, cx, cy); box(g, cx - 0.15, cy, 0.25, 0.18, 1, 16, "#f1ede4"); if (active) { const [x, y] = iso(cx, cy, 26); g.fillStyle = hexA(accent, 0.9); g.font = "700 10px system-ui"; g.textAlign = "center"; g.fillText("…", x, y + Math.sin(t / 200) * 2); } }
+  else if (k === "computer") { desk(g, cx, cy); box(g, cx, cy - 0.12, 0.42, 0.05, 14, 17, "#1d1f24"); quadOnLeft(g, cx, cy - 0.12, 0.42, 0.05, 14, 17, 0.08, 0.12, 0.92, 0.9, active ? hexA(accent, 0.95) : "#1b3a4a"); if (active) for (let i = 0; i < 3; i++) quadOnLeft(g, cx, cy - 0.12, 0.42, 0.05, 14, 17, 0.15, 0.7 - i * 0.18, 0.15 + 0.1 + ((t / 400 + i) % 6) / 10, 0.74 - i * 0.18, "#ffffffaa"); }
+  else if (k === "terminal") { desk(g, cx, cy, "#3a3d44"); box(g, cx + 0.12, cy - 0.05, 0.22, 0.3, 22, 16, "#15171a"); box(g, cx - 0.15, cy - 0.12, 0.34, 0.05, 12, 16, "#111"); for (let i = 0; i < 4; i++) quadOnLeft(g, cx - 0.15, cy - 0.12, 0.34, 0.05, 12, 16, 0.1, 0.8 - i * 0.2, 0.1 + (active ? 0.2 + ((t / 200 + i * 3) % 6) / 10 : 0.4), 0.86 - i * 0.2, active ? "#6fcf8a" : "#1f5130"); }
+  else if (k === "data_desk") { desk(g, cx, cy, "#5b6470"); box(g, cx, cy - 0.12, 0.5, 0.05, 14, 17, "#1d1f24"); const hs = [0.3, 0.6, 0.45, 0.8, 0.55]; hs.forEach((h, i) => { const hh = active ? h * (0.7 + 0.3 * Math.sin(t / 500 + i)) : h * 0.6; quadOnLeft(g, cx, cy - 0.12, 0.5, 0.05, 14, 17, 0.1 + i * 0.17, 0.1, 0.22 + i * 0.17, 0.1 + hh * 0.8, active ? accent : "#3a5a6a"); }); }
+  else if (k === "bookshelf" || k === "shelf" || k === "bookcase") { box(g, cx, cy - 0.2, 0.85, 0.3, 40, 0, "#4a3320"); const cols = ["#b5543c", "#3f7d9c", "#c9a44a", "#5b8a4a", "#8a4a7a", "#d9d2c0"]; const r = rnd(o.id); for (let s = 0; s < 3; s++) for (let i = 0; i < 7; i++) quadOnLeft(g, cx, cy - 0.2, 0.85, 0.3, 40, 0, 0.06 + i * 0.13, 0.06 + s * 0.32, 0.06 + i * 0.13 + 0.1, 0.06 + s * 0.32 + 0.22 + r() * 0.06, cols[Math.floor(r() * 6)]); }
+  else if (k === "whiteboard") { box(g, cx - 0.35, cy - 0.15, 0.05, 0.05, 30, 0, "#777"); box(g, cx + 0.35, cy - 0.15, 0.05, 0.05, 30, 0, "#777"); box(g, cx, cy - 0.15, 0.85, 0.05, 22, 10, "#eceff3"); for (let i = 0; i < 3; i++) quadOnLeft(g, cx, cy - 0.15, 0.85, 0.05, 22, 10, 0.1, 0.75 - i * 0.22, 0.75 - i * 0.12, 0.79 - i * 0.22, accent); }
+  else if (k === "inbox_tray" || k === "outbox") { box(g, cx, cy, 0.5, 0.4, 12, 0, "#4a4f58"); box(g, cx, cy, 0.38, 0.3, 4, 12, k === "outbox" ? "#3e4a3a" : "#3a3f4a"); box(g, cx, cy, 0.28, 0.22, 2, 14, "#e9e2cf"); if (active) box(g, cx, cy, 0.28, 0.22, 2, 16, accent); }
+  else if (k === "door_bell") { box(g, cx, cy, 0.1, 0.1, 20, 0, "#6b6252"); const [x, y] = iso(cx, cy, 24); g.fillStyle = active ? "#f2c14e" : "#8a7f6a"; g.beginPath(); g.arc(x, y, active ? 5 + Math.sin(t / 150) : 4, 0, 7); g.fill(); }
+  else if (k === "bed") { box(g, cx, cy, 0.9, 0.95, 8, 0, shade(accent, 0.55)); box(g, cx, cy, 0.84, 0.88, 5, 8, "#ece8de"); box(g, cx, cy - 0.3, 0.6, 0.2, 3, 13, "#ffffff"); box(g, cx, cy + 0.14, 0.86, 0.55, 3, 12, accent); box(g, cx, cy - 0.46, 0.9, 0.05, 20, 0, shade(accent, 0.45)); }
+  else if (k === "couch") { box(g, cx, cy, 0.95, 0.55, 8, 0, shade(accent, 0.7)); box(g, cx, cy - 0.22, 0.95, 0.12, 18, 0, shade(accent, 0.6)); box(g, cx - 0.43, cy, 0.1, 0.55, 13, 0, shade(accent, 0.6)); box(g, cx + 0.43, cy, 0.1, 0.55, 13, 0, shade(accent, 0.6)); }
+  else if (k === "armchair" || k === "reading_chair") { box(g, cx, cy, 0.6, 0.55, 8, 0, shade(accent, 0.75)); box(g, cx, cy - 0.22, 0.6, 0.12, 18, 0, shade(accent, 0.65)); }
+  else if (k === "beanbag") { const [x, y] = iso(cx, cy, 6); g.fillStyle = shade(accent, 0.8); g.beginPath(); g.ellipse(x, y, 13, 9, 0, 0, 7); g.fill(); }
+  else if (k === "window") { box(g, cx, cy - 0.45, 0.8, 0.06, 20, 14, "#9fd0f0", { left: "rgba(160,210,240,.55)", right: "#6a8aa0", top: "#cfe6f5" }); quadOnLeft(g, cx, cy - 0.45, 0.8, 0.06, 20, 14, 0.48, 0, 0.52, 1, "#ddeeff"); }
+  else if (k === "plant") { box(g, cx, cy, 0.3, 0.3, 10, 0, "#8a5a3a"); const [x, y] = iso(cx, cy, 18); const sway = detail.level === "low" ? 0 : Math.sin(t / 900 + o.x) * 1.2; g.fillStyle = "#4f9a4a"; for (let i = 0; i < 6; i++) { g.beginPath(); g.arc(x + Math.cos(i * 1.1) * 6 + sway, y + Math.sin(i * 1.1) * 4 - 4, 5, 0, 7); g.fill(); } g.fillStyle = "#6fbf5f"; g.beginPath(); g.arc(x + sway, y - 8, 4, 0, 7); g.fill(); }
+  else if (k === "trophy_shelf") { box(g, cx, cy - 0.2, 0.7, 0.3, 24, 0, "#3d2f22"); for (let i = 0; i < 3; i++) box(g, cx - 0.22 + i * 0.22, cy - 0.2, 0.08, 0.08, 7, 24, "#e0b04a"); }
+  else if (k === "treadmill") { box(g, cx, cy, 0.42, 0.9, 5, 0, "#2a2d33"); box(g, cx, cy, 0.34, 0.8, 1, 5, "#15171a"); box(g, cx, cy - 0.42, 0.42, 0.06, 24, 0, "#3a3d44"); }
+  else if (k === "weights") { box(g, cx, cy, 0.3, 0.8, 8, 0, "#3a3d44"); box(g, cx, cy - 0.3, 0.8, 0.05, 2, 20, "#8a8f99"); box(g, cx - 0.36, cy - 0.3, 0.08, 0.2, 10, 15, "#222"); box(g, cx + 0.36, cy - 0.3, 0.08, 0.2, 10, 15, "#222"); }
+  else if (k === "mat") { g.fillStyle = hexA(accent, 0.6); diamond(g, o.x + 0.15, o.y + 0.05, 1, 0.7, 0.9); g.fill(); }
+  else if (k === "coffee_machine") { box(g, cx, cy, 0.8, 0.5, 14, 0, "#5c4a3a"); box(g, cx, cy - 0.05, 0.3, 0.3, 14, 14, "#2b2b2e"); const [x, y] = iso(cx, cy, 30); g.fillStyle = "#c33"; g.fillRect(x - 2, y + 4, 4, 2); if (detail.level !== "low") { g.strokeStyle = "rgba(255,255,255,.35)"; g.beginPath(); g.moveTo(x, y - 2); g.quadraticCurveTo(x + 4 * Math.sin(t / 300), y - 8, x, y - 14); g.stroke(); } }
+  else if (k === "game_table" || k === "table") { box(g, cx, cy, 0.08, 0.08, 13, 0, "#444"); const [x, y] = iso(cx, cy, 14); g.fillStyle = k === "table" ? "#9a7a55" : "#2f6b45"; g.beginPath(); g.ellipse(x, y, HW * 0.7, HH * 0.7, 0, 0, 7); g.fill(); g.fillStyle = "rgba(255,255,255,.12)"; g.beginPath(); g.ellipse(x, y - 1, HW * 0.55, HH * 0.5, 0, 0, 7); g.fill(); }
+  else if (k === "counter") { box(g, cx, cy, 0.98, 0.6, 16, 0, "#5c4a3a"); box(g, cx, cy, 1.0, 0.64, 2, 16, "#cfc6b8"); }
+  else if (k === "bench") { box(g, cx - 0.35, cy, 0.06, 0.3, 6, 0, "#444"); box(g, cx + 0.35, cy, 0.06, 0.3, 6, 0, "#444"); box(g, cx, cy, 0.9, 0.35, 2, 6, "#8a6a45"); }
+  else if (k === "fountain") { const [x, y] = iso(cx, cy, 0); g.fillStyle = "#7b8493"; g.beginPath(); g.ellipse(x, y - 4, HW * 0.9, HH * 0.9, 0, 0, 7); g.fill(); g.fillStyle = "#5fb0e8"; g.beginPath(); g.ellipse(x, y - 7, HW * 0.7, HH * 0.68, 0, 0, 7); g.fill(); g.strokeStyle = "rgba(255,255,255,.5)"; g.beginPath(); const rr = 3 + (t / 200 % 12); g.ellipse(x, y - 7, rr * 2, rr, 0, 0, 7); g.stroke(); box(g, cx, cy, 0.12, 0.12, 16, 4, "#9aa3b2"); }
+  else if (k === "lamp") { box(g, cx, cy, 0.06, 0.06, 26, 0, "#555"); const [x, y] = iso(cx, cy, 30); g.fillStyle = "#f6e2a8"; g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); }
+  else if (k === "rug") { g.fillStyle = hexA(accent, 0.35); diamond(g, o.x - 0.3, o.y - 0.2, 0.5, 1.6, 1.4); g.fill(); }
+  else if (k === "painting") { box(g, cx, cy - 0.45, 0.6, 0.04, 16, 14, "#8a6a3a"); quadOnLeft(g, cx, cy - 0.45, 0.6, 0.04, 16, 14, 0.12, 0.15, 0.88, 0.85, accent); }
+  else if (k === "aquarium") { box(g, cx, cy, 0.7, 0.35, 10, 0, "#2b2d31"); box(g, cx, cy, 0.7, 0.35, 16, 10, "#1d3c55", { left: "rgba(60,130,180,.6)", right: "rgba(40,90,130,.6)", top: "rgba(120,190,230,.4)" }); const p = onLeft(cx, cy, 0.7, 0.35, 16, 10, 0.2 + (t / 4000 % 0.6), 0.5); g.fillStyle = "#f2a64e"; g.fillRect(p[0], p[1], 4, 2); }
+  else if (k === "record_player") { box(g, cx, cy, 0.5, 0.4, 8, 0, "#2b2b2e"); const [x, y] = iso(cx, cy, 9); g.fillStyle = "#111"; g.beginPath(); g.ellipse(x, y, 9, 5, 0, 0, 7); g.fill(); }
+  else if (k === "tv") { const on = state?.agents.some((a) => a.walker?.target === o.id && !a.walker.walking); box(g, cx, cy, 0.7, 0.3, 8, 0, "#2a2a2e"); box(g, cx, cy - 0.05, 0.85, 0.05, 20, 9, "#111"); quadOnLeft(g, cx, cy - 0.05, 0.85, 0.05, 20, 9, 0.05, 0.08, 0.95, 0.92, on ? `hsl(${(t / 30) % 360},45%,${40 + 10 * Math.sin(t / 400)}%)` : "#1a1d22"); }
+  else if (k === "arcade") { box(g, cx, cy, 0.45, 0.45, 34, 0, "#3b2a5a"); quadOnLeft(g, cx, cy, 0.45, 0.45, 34, 0, 0.12, 0.55, 0.88, 0.85, `hsl(${(t / 20) % 360},70%,60%)`); }
+  else {
+    const v = (layout.venues || []).find((x) => x.place === o.place);
+    if (v) {
+      box(g, cx, cy, 0.6, 0.6, 12, 0, shade(v.accent, 0.6));
+      const icon = v.icons[k];
+      if (icon) { const [x, y] = iso(cx, cy, 24); g.font = "15px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(icon, x, y); g.textBaseline = "alphabetic"; }
+    } else box(g, cx, cy, 0.6, 0.6, 12, 0, "#666666");
+  }
+  if (active && detail.level !== "low") { const [x, y] = iso(cx, cy); g.save(); g.globalCompositeOperation = "lighter"; const gr = g.createRadialGradient(x, y, 2, x, y, 40); gr.addColorStop(0, hexA(accent, 0.3)); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.beginPath(); g.ellipse(x, y, 40, 22, 0, 0, 7); g.fill(); g.restore(); }
+  if (simInfo?.broken?.some((b) => b.object === o.id)) { const [x, y] = iso(cx, cy, 34); g.fillStyle = "#f0958a"; g.font = "700 13px system-ui"; g.textAlign = "center"; g.fillText("!", x, y + Math.sin(t / 200) * 2); }
+  if (selected?.type === "object" && selected.id === o.id) { g.strokeStyle = "#fff"; g.lineWidth = 1.5; diamond(g, o.x, o.y); g.stroke(); }
+}
+
+// ---------- people (item 13: layered characters) ----------
+const LOOK_CHOICES = {
+  skin: ["0", "1", "2", "3", "4", "5"],
+  body: ["slim", "regular", "broad"],
+  outfit: ["shirt", "hoodie", "jacket", "dress", "overalls"],
+  hair: ["short", "buzz", "long", "bun", "curly", "ponytail", "bald"],
+  face: ["smile", "calm", "focused", "freckles"],
+  accessory: ["none", "glasses", "headphones", "cap", "beanie", "earrings", "scarf"],
+};
+const SKIN = ["#f3d5bd", "#e8bf9c", "#d39a72", "#b07650", "#8a5636", "#5e3a24"];
+const HAIR_COLORS = ["#1f1a17", "#4a2f1d", "#7a4b2a", "#b5803d", "#d9b56a", "#8c8c8c", "#a8432a", "#2e3a6b"];
+let looks = {};
+function lookOf(id, accent) {
+  const r = rnd("look/" + id), pick = (arr) => arr[Math.floor(r() * arr.length)];
+  const base = { skin: pick(LOOK_CHOICES.skin), body: pick(LOOK_CHOICES.body), outfit: pick(LOOK_CHOICES.outfit), outfit_color: toHex(accent || "#7f8fa6"), hair: pick(LOOK_CHOICES.hair), hair_color: pick(HAIR_COLORS), face: pick(LOOK_CHOICES.face), accessory: r() < 0.5 ? "none" : pick(LOOK_CHOICES.accessory) };
+  return { ...base, ...(looks[id] || {}) };
+}
+// Draws a person standing at screen point (x, y) (the feet). facing: e, s, n or w.
+function drawPerson(g, look, x, y, facing, walking, t, sc = 1) {
+  const front = facing === "s" || facing === "e", flip = facing === "e" || facing === "n" ? -1 : 1;
+  const skin = SKIN[+look.skin] || SKIN[1], oc = toHex(look.outfit_color || "#7f8fa6"), hc = toHex(look.hair_color || "#4a2f1d");
+  const bw = { slim: 10, regular: 12, broad: 15 }[look.body] || 12;
+  const step = walking ? Math.sin(t / 110) : 0, bob = walking ? Math.abs(Math.sin(t / 110)) * 1.2 : 0;
+  g.save(); g.translate(x, y); g.scale(sc * flip, sc);
+  g.fillStyle = "rgba(0,0,0,.32)"; g.beginPath(); g.ellipse(0, 0, 10, 4.5, 0, 0, 7); g.fill();
+  const layer = (folder, name, color) => { const im = color ? tinted(folder, name, color) : artImg(folder, name); if (im) { g.drawImage(im, -16, -48, 32, 48); return true; } return false; };
+  const fullArt = layer("skin", look.skin);
+  if (!fullArt) {
+    // Legs and shoes.
+    const legC = look.outfit === "overalls" ? shade(oc, 0.8) : look.outfit === "dress" ? skin : "#3a3f4a";
+    g.fillStyle = legC; g.fillRect(-4.5 + step * 1.5, -14, 3.5, 13); g.fillRect(1 - step * 1.5, -14, 3.5, 13);
+    g.fillStyle = "#1e1f22"; g.fillRect(-5 + step * 1.5, -2, 4.5, 2.5); g.fillRect(0.5 - step * 1.5, -2, 4.5, 2.5);
+  }
+  g.translate(0, -bob);
+  if (!layer("body", look.body) && !layer("outfit", look.outfit, oc)) {
+    // Torso in the outfit.
+    g.fillStyle = oc;
+    if (look.outfit === "dress") { g.beginPath(); g.moveTo(-bw / 2, -28); g.lineTo(bw / 2, -28); g.lineTo(bw / 2 + 3, -10); g.lineTo(-bw / 2 - 3, -10); g.closePath(); g.fill(); }
+    else { g.beginPath(); g.roundRect(-bw / 2, -28, bw, 15, 3); g.fill(); }
+    if (look.outfit === "jacket" && front) { g.fillStyle = shade(oc, 0.7); g.fillRect(-0.6, -28, 1.2, 15); g.fillStyle = "#e8e4da"; g.beginPath(); g.moveTo(-2.5, -28); g.lineTo(0, -23); g.lineTo(2.5, -28); g.fill(); }
+    if (look.outfit === "hoodie") { g.fillStyle = shade(oc, 0.85); g.beginPath(); g.ellipse(0, -28, bw / 2 - 1, 3, 0, 0, 7); g.fill(); if (front) { g.fillStyle = shade(oc, 0.75); g.fillRect(-3.5, -19, 7, 3.5); } }
+    if (look.outfit === "overalls" && front) { g.fillStyle = shade(oc, 0.8); g.fillRect(-bw / 2 + 2, -22, bw - 4, 9); g.fillStyle = "#e8e4da"; g.fillRect(-bw / 2 + 2, -28, 2, 6); g.fillRect(bw / 2 - 4, -28, 2, 6); }
+    // Arms.
+    g.fillStyle = shade(oc, 0.88);
+    g.save(); g.translate(-bw / 2 - 1, -27); g.rotate(walking ? step * 0.4 : 0.05); g.fillRect(-2, 0, 3.5, 11); g.fillStyle = skin; g.fillRect(-2, 10, 3.5, 3); g.restore();
+    g.fillStyle = shade(oc, 0.88);
+    g.save(); g.translate(bw / 2 + 1, -27); g.rotate(walking ? -step * 0.4 : -0.05); g.fillRect(-1.5, 0, 3.5, 11); g.fillStyle = skin; g.fillRect(-1.5, 10, 3.5, 3); g.restore();
+  }
+  // Head.
+  g.fillStyle = skin; g.fillRect(-1.8, -31, 3.6, 3);
+  g.beginPath(); g.arc(0, -36, 6.4, 0, 7); g.fill();
+  if (front && !layer("face", look.face)) {
+    g.fillStyle = "#2a1f1a"; g.fillRect(-3.2, -37.5, 1.6, 1.8); g.fillRect(1.2, -37.5, 1.6, 1.8);
+    g.strokeStyle = "#7a3b2e"; g.lineWidth = 0.9; g.beginPath();
+    if (look.face === "smile") g.arc(-0.5, -34.2, 2.2, 0.2, Math.PI - 0.2);
+    else if (look.face === "focused") { g.moveTo(-2, -33); g.lineTo(1.5, -33); }
+    else { g.moveTo(-1.8, -33.2); g.quadraticCurveTo(0, -32.4, 1.6, -33.2); }
+    g.stroke();
+    if (look.face === "freckles") { g.fillStyle = "rgba(140,80,50,.6)"; for (const [fx, fy] of [[-3.6, -35], [-2.6, -34.4], [2.4, -35], [3.4, -34.4]]) g.fillRect(fx, fy, 0.8, 0.8); }
+  }
+  // Hair.
+  if (!layer("hair", look.hair, hc)) {
+    g.fillStyle = hc;
+    const hs = look.hair;
+    if (hs === "short") { g.beginPath(); g.arc(0, -37, 6.8, Math.PI * 1.02, Math.PI * 1.98); g.fill(); g.fillRect(-6.8, -38, 2, front ? 3 : 7); g.fillRect(4.8, -38, 2, front ? 3 : 7); if (!front) { g.beginPath(); g.arc(0, -36, 6.6, 0, 7); g.fill(); } }
+    else if (hs === "buzz") { g.globalAlpha = 0.7; g.beginPath(); g.arc(0, -36.5, 6.6, Math.PI, 0); g.fill(); g.globalAlpha = 1; }
+    else if (hs === "long") { g.beginPath(); g.arc(0, -37, 7, Math.PI, 0); g.fill(); g.fillRect(-7, -37, 3, 13); g.fillRect(4, -37, 3, 13); if (!front) g.fillRect(-7, -37, 14, 13); }
+    else if (hs === "bun") { g.beginPath(); g.arc(0, -37.5, 6.8, Math.PI, 0); g.fill(); g.beginPath(); g.arc(0, -45, 3.5, 0, 7); g.fill(); }
+    else if (hs === "curly") { for (let i = 0; i < 9; i++) { g.beginPath(); g.arc(Math.cos(Math.PI + i * Math.PI / 8) * 6, -37 + Math.sin(Math.PI + i * Math.PI / 8) * 5.5, 2.8, 0, 7); g.fill(); } }
+    else if (hs === "ponytail") { g.beginPath(); g.arc(0, -37, 6.8, Math.PI, 0); g.fill(); g.beginPath(); g.ellipse(front ? 6.5 : -1, -33, 2.4, 6, 0.3, 0, 7); g.fill(); }
+  }
+  // Accessory.
+  if (look.accessory !== "none" && !layer("accessory", look.accessory)) {
+    const a = look.accessory;
+    if (a === "glasses" && front) { g.strokeStyle = "#111"; g.lineWidth = 0.9; g.strokeRect(-4.2, -38.5, 3.2, 2.6); g.strokeRect(0.6, -38.5, 3.2, 2.6); g.beginPath(); g.moveTo(-1, -37.4); g.lineTo(0.6, -37.4); g.stroke(); }
+    else if (a === "headphones") { g.strokeStyle = "#222"; g.lineWidth = 1.6; g.beginPath(); g.arc(0, -37, 7.4, Math.PI * 1.05, Math.PI * 1.95); g.stroke(); g.fillStyle = "#333"; g.fillRect(-8, -38, 3, 5); g.fillRect(5, -38, 3, 5); }
+    else if (a === "cap") { g.fillStyle = oc; g.beginPath(); g.arc(0, -39, 6.8, Math.PI, 0); g.fill(); if (front) g.fillRect(-2, -40, 10, 2); }
+    else if (a === "beanie") { g.fillStyle = shade(oc, 0.8); g.beginPath(); g.arc(0, -38.5, 7, Math.PI, 0); g.fill(); g.fillRect(-7, -39.5, 14, 2.5); }
+    else if (a === "earrings" && front) { g.fillStyle = "#e0b04a"; g.fillRect(-6.8, -34, 1.4, 1.4); g.fillRect(5.4, -34, 1.4, 1.4); }
+    else if (a === "scarf") { g.fillStyle = "#c9503c"; g.fillRect(-5, -30, 10, 3); g.fillRect(1, -28, 3, 6); }
+  }
+  g.restore();
+}
+function walkerPos(i) {
+  const cur = state.agents[i].walker; if (!cur) return null;
+  const prev = prevState?.agents?.[i]?.walker;
+  if (!prev) return { x: cur.x, y: cur.y };
+  const f = Math.min(1, (performance.now() - stateAt) / Math.max(1, stateAt - prevAt));
+  return { x: prev.x + (cur.x - prev.x) * f, y: prev.y + (cur.y - prev.y) * f };
+}
+const MOOD_MARK = { focused: "•••", proud: "★", frustrated: "✕", tired: "z", waiting: "!", relaxed: "~", curious: "?" };
+function bubbleAt(g, x, y, text) {
+  g.font = "10px system-ui"; g.textAlign = "center"; const s = text.length > 38 ? text.slice(0, 37) + "…" : text; const bw = Math.min(220, g.measureText(s).width + 12);
+  g.fillStyle = "rgba(250,248,242,.96)"; g.beginPath(); g.roundRect(x - bw / 2, y - 16, bw, 16, 6); g.fill();
+  g.beginPath(); g.moveTo(x - 3, y); g.lineTo(x + 3, y); g.lineTo(x, y + 5); g.fill();
+  g.fillStyle = "#1a1a1a"; g.fillText(s, x, y - 5);
+}
+function badge(g, x, y, letter, bg, fg) {
+  g.fillStyle = bg; g.beginPath(); g.arc(x, y, 6.5, 0, 7); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.45)"; g.lineWidth = 1; g.stroke();
+  g.fillStyle = fg; g.font = "700 8.5px system-ui"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(letter, x, y + 0.5); g.textBaseline = "alphabetic";
+}
+function drawAgent(g, a, i, pos, t) {
+  const [x, y] = iso(pos.x + 0.5, pos.y + 0.5), st = a.style, w = a.walker;
+  const look = lookOf(a.id, st.accent);
+  drawPerson(g, look, x, y, w.facing || "s", w.walking, t + i * 300);
+  if (w.sick) { g.fillStyle = "#8fbf8a"; g.font = "9px system-ui"; g.textAlign = "center"; g.fillText("sick", x, y - 52); }
+  badge(g, x, y - 54, letterOf(a.id), st.accent, st.background || "#111");
+  const mark = a.busy ? ({ thinking: "…", reading: "≡", typing: "⌨", running: "›_", waiting: "!" }[a.status.activity] || "•") : MOOD_MARK[a.mood];
+  if (mark) { g.font = "700 10px system-ui"; g.textAlign = "left"; g.fillStyle = a.status.activity === "waiting" ? "#f2c14e" : "#fff"; g.fillText(mark, x + 9, y - 50); }
+  if (cam.z > 0.75 || (selected?.type === "agent" && selected.id === a.id)) {
+    g.font = "600 9px system-ui"; g.textAlign = "center"; const label = a.name; const tw = g.measureText(label).width + 8;
+    g.fillStyle = "rgba(0,0,0,.55)"; g.beginPath(); g.roundRect(x - tw / 2, y + 4, tw, 12, 6); g.fill(); g.fillStyle = "#f5f4ef"; g.fillText(label, x, y + 13);
+  }
+  const bubble = w.bubble || (a.busy && a.status.said ? a.status.said.slice(0, 48) : null);
+  if (bubble) bubbleAt(g, x, y - 64, bubble);
+  if (selected?.type === "agent" && selected.id === a.id) { g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.beginPath(); g.ellipse(x, y, 13, 6.5, 0, 0, 7); g.stroke(); }
+}
+
+// ---------- the manager (item 14): cfg walks the building ----------
+// Arrow keys or WASD move him; he is drawn here only and touches nothing.
+const mgr = { x: 0, y: 0, facing: "s", walking: false, keys: new Set(), placed: false };
+function placeManager() {
+  if (!layout || mgr.placed) return;
+  const lobby = layout.places.find((p) => p.kind === "corridor") || layout.places[0];
+  mgr.x = (lobby.x0 + lobby.x1) / 2; mgr.y = (lobby.y0 + lobby.y1) / 2; mgr.placed = true;
+}
+function walkableAt(x, y) {
+  const tx = Math.floor(x), ty = Math.floor(y);
+  if (!layout.rows[ty] || !layout.rows[ty][tx] || layout.rows[ty][tx] === "#") return false;
+  return !layout.objects.some((o) => o.x === tx && o.y === ty && !["rug", "mat"].includes(o.kind));
+}
+function stepManager(dt) {
+  let dx = 0, dy = 0; const k = mgr.keys;
+  // Screen-up moves north-west in the building, and so on, so keys match what you see.
+  if (k.has("ArrowUp") || k.has("w")) { dx -= 1; dy -= 1; }
+  if (k.has("ArrowDown") || k.has("s")) { dx += 1; dy += 1; }
+  if (k.has("ArrowLeft") || k.has("a")) { dx -= 1; dy += 1; }
+  if (k.has("ArrowRight") || k.has("d")) { dx += 1; dy -= 1; }
+  mgr.walking = dx !== 0 || dy !== 0;
+  if (!mgr.walking) return;
+  const n = Math.hypot(dx, dy), sp = 3.2 * dt;
+  const nx = mgr.x + dx / n * sp, ny = mgr.y + dy / n * sp;
+  if (walkableAt(nx, mgr.y)) mgr.x = nx;
+  if (walkableAt(mgr.x, ny)) mgr.y = ny;
+  mgr.facing = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? "e" : "w") : (dy > 0 ? "s" : "n");
+}
+function drawManager(g, t) {
+  const [x, y] = iso(mgr.x, mgr.y);
+  const look = { skin: "2", body: "regular", outfit: "jacket", outfit_color: "#2e3440", hair: "short", hair_color: "#1f1a17", face: "calm", accessory: "none", ...(state?.manager?.look || {}) };
+  drawPerson(g, look, x, y, mgr.facing, mgr.walking, t, 1.08);
+  badge(g, x, y - 58, "★", "#d97757", "#1f1e1d");
+  g.font = "600 9px system-ui"; g.textAlign = "center"; const label = "cfg · manager"; const tw = g.measureText(label).width + 8;
+  g.fillStyle = "rgba(217,119,87,.85)"; g.beginPath(); g.roundRect(x - tw / 2, y + 4, tw, 12, 6); g.fill(); g.fillStyle = "#1f1e1d"; g.fillText(label, x, y + 13);
+}
+
+// ---------- the frame ----------
+function fit() {
+  if (!layout) return;
+  const r = map.getBoundingClientRect();
+  cam.z = Math.min(r.width / worldW, r.height / worldH) * 0.98;
+  cam.x = (r.width - worldW * cam.z) / 2; cam.y = (r.height - worldH * cam.z) / 2; cam.fitted = true;
+}
+let lastFrame = 0, lastStep = 0;
+function frame(t) {
+  requestAnimationFrame(frame);
+  if (document.hidden) return;
+  if (t - lastFrame < 1000 / detail.fps - 1) return;
+  const dt = Math.min(0.1, (t - (lastStep || t)) / 1000); lastStep = t; lastFrame = t;
+  stepManager(dt);
+  const dpr = window.devicePixelRatio || 1, r = map.getBoundingClientRect();
+  if (map.width !== Math.round(r.width * dpr) || map.height !== Math.round(r.height * dpr)) { map.width = Math.round(r.width * dpr); map.height = Math.round(r.height * dpr); }
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = "#1a1918"; ctx.fillRect(0, 0, map.width, map.height);
+  if (layout && floorCache) {
+    ctx.setTransform(dpr * cam.z, 0, 0, dpr * cam.z, dpr * cam.x, dpr * cam.y);
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(floorCache, 0, 0, worldW, worldH);
+    drawScene(ctx, t, state ? state.agents.map((a, i) => ({ a, i, pos: walkerPos(i) })) : [], true);
+    if (state) {
+      ctx.font = "600 11px system-ui"; ctx.textAlign = "center";
+      for (const p of layout.places) { if (p.kind === "corridor") continue; const [x, y] = iso((p.x0 + p.x1 + 1) / 2, p.y0, WALL_H + 6); ctx.fillStyle = "rgba(245,244,239,.7)"; ctx.fillText(p.name, x, y); }
+    }
+    if (state?.world?.happening?.some((h) => h.kind === "power_outage")) { ctx.fillStyle = "rgba(0,0,12,.45)"; ctx.fillRect(0, 0, worldW, worldH); }
+    if (editMode) { ctx.strokeStyle = "rgba(255,255,255,.06)"; ctx.lineWidth = 0.5; for (let y = 0; y < layout.height; y++) for (let x = 0; x < layout.width; x++) if (layout.rows[y][x] !== "#") { diamond(ctx, x, y); ctx.stroke(); } }
+  }
+  drawMini(mctx, mini.width, mini.height, false);
+  if ($("bigmap").style.display === "block") { const br = big.getBoundingClientRect(); if (big.width !== br.width * dpr) { big.width = br.width * dpr; big.height = br.height * dpr; } drawMini(bctx, big.width, big.height, true); }
+}
+// Walls, furniture and people in depth order. `people` items: {a, i, pos}. Used by the live view
+// and the clip player.
+function drawScene(g, t, people, withManager) {
+  const movers = people.filter((p) => p.pos).map((p) => ({ d: p.pos.x + p.pos.y + 1.05, k: 2, draw: (gg, tt) => drawAgent(gg, p.a, p.i, p.pos, tt) }));
+  if (withManager && mgr.placed) movers.push({ d: mgr.x + mgr.y + 0.55, k: 2, draw: (gg, tt) => drawManager(gg, tt) });
+  movers.sort((a, b) => a.d - b.d);
+  let m = 0;
+  for (const s of statics) {
+    while (m < movers.length && movers[m].d < s.d) movers[m++].draw(g, t);
+    s.draw(g, t);
+  }
+  while (m < movers.length) movers[m++].draw(g, t);
+}
+function drawMini(g, W, H, labels) {
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
+  if (!layout) return;
+  const z = Math.min(W / layout.width, H / layout.height), ox = (W - layout.width * z) / 2, oy = (H - layout.height * z) / 2;
+  for (const p of layout.places) {
+    const c = placeColors(p);
+    g.fillStyle = p.kind === "corridor" ? "#3a3835" : shade(toHex(c.floor), 1.3);
+    g.fillRect(ox + p.x0 * z, oy + p.y0 * z, (p.x1 - p.x0 + 1) * z, (p.y1 - p.y0 + 1) * z);
+    if (labels && p.kind !== "corridor") { g.fillStyle = "#fff9"; g.font = `${Math.max(10, z * .9)}px system-ui`; g.fillText(p.name, ox + p.x0 * z + 4, oy + p.y0 * z + z * 1.2); }
+  }
+  if (state) state.agents.forEach((a, i) => {
+    const pos = walkerPos(i); if (!pos) return;
+    g.fillStyle = a.style.accent; g.beginPath(); g.arc(ox + (pos.x + .5) * z, oy + (pos.y + .5) * z, labels ? z * .7 : 2.6, 0, 7); g.fill();
+    if (labels) { g.fillStyle = "#fff"; g.font = `600 ${Math.max(10, z * .8)}px system-ui`; g.fillText(`${letterOf(a.id)} ${a.name}`, ox + (pos.x + 1.4) * z, oy + (pos.y + .8) * z); }
+  });
+  if (mgr.placed) { g.fillStyle = "#d97757"; g.beginPath(); g.arc(ox + mgr.x * z, oy + mgr.y * z, labels ? z * .8 : 3, 0, 7); g.fill(); }
+  if (!labels) {
+    // The part of the building the big view shows now: the screen's corners on the floor.
+    const r = map.getBoundingClientRect();
+    const corner = (sx, sy) => { const p = fromIso((sx - cam.x) / cam.z, (sy - cam.y) / cam.z); return [ox + p.x * z, oy + p.y * z]; };
+    const pts = [corner(0, 0), corner(r.width, 0), corner(r.width, r.height), corner(0, r.height)];
+    g.strokeStyle = "#fff8"; g.lineWidth = 1; g.beginPath(); g.moveTo(...pts[0]); for (const p of pts.slice(1)) g.lineTo(...p); g.closePath(); g.stroke();
+  }
+}
+
+// ---------- panels ----------
+function healthDot(h) { return { ok: "var(--ok)", unreachable: "var(--bad)", no_key: "var(--warn)", bad_key: "var(--bad)" }[h] || "#555"; }
+function renderRoster() {
+  $("roster").innerHTML = state.agents.map((a) => `
+    <div class="who ${selected?.type === "agent" && selected.id === a.id ? "sel" : ""}" data-agent="${esc(a.id)}" tabindex="0" role="button" aria-label="${esc(a.name)}">
+      <div class="badge" title="${esc(a.style.glyph)}" style="background:${esc(a.style.accent)};color:${esc(a.style.background)};font-weight:700">${esc(letterOf(a.id))}</div>
+      <div><div class="n">${esc(a.name)} <span class="dot" title="model server: ${esc(a.health)}" style="background:${healthDot(a.health)}"></span> <span class="ans ${esc(a.answers?.state)}" title="${esc(answersTitle(a.answers))}">${esc(answersMark(a.answers))}</span> <span class="hint">${esc(a.placement)}</span></div>
+      <div class="d">${esc(a.walker?.doing || "")}</div></div>
+      <span class="mood" title="${esc(a.mood_why)}">${esc(a.mood)}</span>
+    </div>`).join("");
+}
+function answersMark(x) { return { answers: "answers", no_answer: "no answer", not_asked: "not asked yet" }[x?.state] || ""; }
+function answersTitle(x) { return x?.detail ? `model: ${x.detail}` : "whether the model answers a real question"; }
+function callsTable(calls) {
+  const rows = Object.entries(calls || {});
+  if (!rows.length) return '<span class="hint">No small calls yet.</span>';
+  return `<table class="t">${rows.map(([m, c]) => `<tr><td colspan="2"><b>${esc(m)}</b></td></tr>
+    <tr><td>calls (failed, retried, empty)</td><td>${c.calls} (${c.failed}, ${c.retried}, ${c.empty})</td></tr>
+    <tr><td>plans usable / asked · places off the menu</td><td>${c.plans_usable}/${c.plans} · ${c.places_off_menu}</td></tr>
+    <tr><td>insights kept / dropped · reflections</td><td>${c.insights_kept}/${c.insights_dropped} · ${c.reflections}</td></tr>
+    <tr><td>talk lines</td><td>${c.talks}</td></tr>
+    <tr><td>tokens in / out</td><td>${c.tokens_in} / ${c.tokens_out}</td></tr>
+    ${c.last_error ? `<tr><td colspan="2" class="hint">last failure: ${esc(c.last_error)}</td></tr>` : ""}`).join("")}</table>`;
+}
+function renderCounts() {
+  const busy = state.agents.filter((a) => a.busy).length, q = state.agents.reduce((n, a) => n + a.queue, 0);
+  $("counts").textContent = `${busy} working · ${q} queued · ${state.approvals.length} waiting for you · phones running ${state.power.length} · building fund ${state.fund.toFixed(1)} coins`;
+  $("clock").textContent = "building hour " + String(state.agents[0]?.hour ?? 0).padStart(2, "0") + ":00";
+}
+function renderWorld() {
+  const w = state.world; if (!w) return;
+  const evs = (w.happening || []).map((h) => `<span class="ev">${esc(h.title)}</span>`).join("");
+  $("world").innerHTML = `<b>${esc(w.date)}</b> · ${esc(w.season)}${w.holiday ? " · " + esc(w.holiday) : ""}${evs}`;
+}
+function renderApprovals() {
+  $("approvals").innerHTML = state.approvals.map((p) => `
+    <div class="card"><b>${esc(agentById(p.agent)?.name || p.agent)}</b> asks to use <b>${esc(p.tool)}</b>
+      <pre class="view" style="max-height:90px">${esc(p.args)}</pre>
+      <div class="row"><button class="primary" data-approve="${p.id}">Allow once</button><button data-deny="${p.id}">Deny</button></div></div>`).join("");
+}
+document.addEventListener("click", async (e) => {
+  const el = e.target.closest("[data-agent],[data-approve],[data-deny],[data-file],[data-visit],[data-remove],[data-grade]");
+  if (!el) return;
+  if (el.dataset.agent) select({ type: "agent", id: el.dataset.agent });
+  if (el.dataset.approve) await api(`/api/approvals/${el.dataset.approve}`, { approve: true }).catch((x) => toast(x.message));
+  if (el.dataset.deny) await api(`/api/approvals/${el.dataset.deny}`, { approve: false }).catch((x) => toast(x.message));
+  if (el.dataset.file) showFile(el.dataset.owner, el.dataset.file);
+  if (el.dataset.visit) { const who = $("visitWho").value; await api(`/api/agents/${who}/visit`, { object: el.dataset.visit, minutes: 10 }).then(() => toast("On the way. A task still comes first.")).catch((x) => toast(x.message)); }
+  if (el.dataset.grade) await api(`/api/tasks/${el.dataset.grade}/grade`, { stars: +el.dataset.stars }).then((j) => toast(`Graded: ${j.change >= 0 ? "+" : ""}${j.change.toFixed(1)} coins`)).catch((x) => toast(x.message));
+  if (el.dataset.remove) await api("/api/layout/remove", { id: el.dataset.remove }).then((j) => { layout = j; buildFloorCache(); select(null); }).catch((x) => toast(x.message));
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { select(null); $("bigmap").style.display = "none"; closePanels(); }
+  if (e.key === "Enter" && e.target.dataset?.agent) select({ type: "agent", id: e.target.dataset.agent });
+});
+
+function select(sel) { selected = sel; const d = $("drawer"); if (!sel) { d.classList.remove("open"); return; } d.classList.add("open"); refreshDrawer(); }
+async function refreshDrawer() {
+  if (!selected) return;
+  const d = $("drawer");
+  if (selected.type === "agent") {
+    const j = await api(`/api/agents/${selected.id}`).catch(() => null); if (!j) return;
+    const a = agentById(selected.id); const s = j.spec, st = j.status, rec = j.record;
+    const lvlXp = j.xp; const need = levelNeed(j.level, j.xp);
+    const keepScroll = d.scrollTop;
+    d.innerHTML = `
+      <div class="row" style="justify-content:space-between"><div class="row"><div class="badge" style="width:40px;height:40px;font-size:20px;font-weight:700;background:${esc(s.style.accent)};color:${esc(s.style.background)}">${esc(letterOf(s.id))}</div>
+      <div><h2>${esc(s.name)}</h2><div class="hint">${esc(s.placement.on === "worker" ? "Phone P" + s.placement.slot : "Laptop")} · ${esc(s.style.theme)}</div></div></div><button onclick="select(null)">Close</button></div>
+      <p style="font-size:13px">${esc(s.persona.bio)}</p>
+      <div class="chips">${s.persona.traits.map((t) => `<span>${esc(t)}</span>`).join("")}</div>
+      <h3>Right now</h3>
+      <div class="kv">
+        <div>Mood</div><div><b>${esc(a?.mood)}</b> <span class="hint">${esc(a?.mood_why)}</span></div>
+        <div>Doing</div><div>${esc(a?.walker?.doing)}</div>
+        <div>Where</div><div>${esc(placeName(a?.walker?.place))}</div>
+        <div>Activity</div><div>${esc(st.activity)}${st.turn ? " · turn " + st.turn : ""}</div>
+        <div>Task</div><div>${esc(st.goal || "none")}</div>
+        <div>From</div><div>${esc(st.source || "")}</div>
+        <div>Model</div><div>${esc(st.model)} <span class="dot" style="background:${healthDot(a?.health)}"></span> ${esc(a?.health)}</div>
+        <div>Queue</div><div>${a?.queue ?? 0}</div>
+      </div>
+      ${st.todo.length ? `<h3>Whiteboard</h3><ol style="font-size:13px;margin:0;padding-left:18px">${st.todo.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>` : ""}
+      <h3>Stats</h3>
+      ${a ? statBars(a.vitals) : ""}
+      ${simPart(j.sim, s.id)}
+      <h3>Level ${j.level}</h3>
+      <div class="bar" title="${lvlXp} experience"><i style="width:${Math.round(need.into / need.size * 100)}%"></i></div>
+      <div class="kv" style="margin-top:8px">
+        <div>Done well</div><div>${rec.tasks_done} (${rec.clean_runs} quick)</div>
+        <div>Failed</div><div>${rec.tasks_failed}</div>
+        <div>Streak</div><div>${rec.streak}</div>
+        <div>Tokens</div><div>${rec.tokens.toLocaleString()}</div>
+        <div>Skills</div><div>${Object.entries(rec.skill).map(([k, v]) => `${esc(k)} ${v}`).join(" · ") || "none yet"}</div>
+        <div>Free time</div><div>${j.free_time.sort((x, y) => y[1] - x[1]).slice(0, 3).map(([k, v]) => `${esc(k)} ${Math.round(v / 60)} min`).join(" · ") || "none yet"}</div>
+      </div>
+      <h3>Belief and ritual</h3>
+      <div class="kv">
+        <div>Believes</div><div>${esc(s.persona.belief || "nothing in particular")}</div>
+        <div>Ritual</div><div>${s.persona.ritual ? `${esc(s.persona.ritual.name)}: ${esc(s.persona.ritual.action)} <span class="hint">(${esc(String(s.persona.ritual.place).replace(/_/g, " "))}, ${s.persona.ritual.hour}:00)</span>` : '<span class="hint">none</span>'}</div>
+      </div>
+      <h3>Who they are now</h3>
+      <div style="font-size:13px">${j.who_i_am ? esc(j.who_i_am) : '<span class="hint">Nothing learned yet.</span>'}</div>
+      <h3>Model</h3>
+      <div class="kv"><div>Answers</div><div>${esc(answersMark(j.answers))} <span class="hint">${esc(j.answers?.detail || "")}</span></div></div>
+      ${callsTable(j.calls)}
+      <h3>Cards about the others</h3>
+      <div>${(j.cards || []).map((c) => `<div class="card" style="padding:6px 8px;font-size:12px"><b>${esc(c.name)}</b> <span class="hint">${esc(c.label)} ${c.score > 0 ? "+" : ""}${c.score}</span><div>${esc(c.card)}</div></div>`).join("")}</div>
+      <h3>Friends and rivals</h3>
+      <div class="kv">${(j.opinions || []).filter((o) => o.label !== "neutral").map((o) => `<div>${esc(o.label === "friend" ? "Friend" : "Rival")}</div><div>${esc(agentById(o.agent)?.name || o.agent)} <span class="hint">${o.score > 0 ? "+" : ""}${o.score}</span></div>`).join("") || '<div>Nobody yet</div><div class="hint">Opinions grow from time spent together, shared work and presents.</div>'}</div>
+      <h3>Owns</h3>
+      <div class="chips">${(j.owned || []).map((id) => `<span>${esc(id.split("/").pop().split("-bought-")[0].replace(/_/g, " "))}</span>`).join("") || '<span class="hint" style="border:0;background:none">Nothing bought yet.</span>'}</div>
+      ${(j.bets || []).length ? `<h3>Open bets (play coins)</h3><div class="kv">${j.bets.map((b) => `<div>${esc(b.event)}</div><div>${b.stake.toFixed(1)} on option ${b.pick + 1}</div>`).join("")}</div>` : ""}
+      <h3>On their mind</h3>
+      <div class="kv">
+        <div>Today's plan</div><div>${j.day_plan ? esc(j.day_plan.text) : '<span class="hint">not planned yet</span>'}</div>
+        <div>Thinks</div><div>${j.reflections.map((r) => `<div>“${esc(r.text)}”</div>`).join("") || '<span class="hint">no reflections yet</span>'}</div>
+        <div>Remembers</div><div>${j.memories.slice().reverse().map((m) => `<div class="hint">${esc(m.kind)}: ${esc(m.text.slice(0, 90))}</div>`).join("") || '<span class="hint">nothing yet</span>'}</div>
+      </div>
+      <h3>Tasks for you</h3>
+      <div>${state.tasks.filter((t) => t.agent === s.id && t.outcome).slice(0, 6).map((t) => `<div class="card" style="padding:8px"><div style="font-size:12px">${esc(t.goal)}</div><div class="hint">${esc(t.outcome.status)} · ${t.outcome.turns} turns · ${esc(t.outcome.summary.slice(0, 80))}</div><div class="row" style="margin-top:4px">${[1, 2, 3, 4, 5].map((n) => `<button data-grade="${esc(t.id)}" data-stars="${n}" title="${n} stars">${"★".repeat(n)}</button>`).join("")}</div></div>`).join("") || '<span class="hint">No finished tasks in view.</span>'}</div>
+      <h3>Office computer</h3>
+      <div class="files">${j.files.map((f) => `<a href="#" data-owner="${esc(s.id)}" data-file="${esc(f.path)}">${esc(f.path)} <span class="hint">${f.bytes} B</span></a>`).join("") || '<span class="hint">No files yet.</span>'}</div>
+      <pre class="view" id="fileView" style="display:none"></pre>
+      <h3>Live screen</h3>
+      <div class="feed">${j.events.slice(-40).reverse().map((e) => `<div class="e"><span class="k">${esc(e.kind)}</span> ${esc(e.preview)}<div class="p">${esc(e.purpose)}${e.tokens ? " · " + e.tokens + " tokens" : ""}</div></div>`).join("")}</div>
+      <h3>Their story</h3>
+      <div class="tl">${rec.history.slice(-25).reverse().map((h) => `<div><b>${new Date(h.at_ms).toLocaleString()} · ${esc(h.kind)}</b>${esc(h.text)}</div>`).join("") || '<span class="hint">Nothing yet.</span>'}</div>
+      <h3>Settings</h3>
+      <label>Bio</label><textarea id="pBio" rows="2" style="width:100%">${esc(s.persona.bio)}</textarea>
+      <label>Traits (comma separated)</label><input id="pTraits" style="width:100%" value="${esc(s.persona.traits.join(", "))}">
+      <label>Likes (gym, library, break_room, cafeteria, courtyard, room)</label><input id="pLikes" style="width:100%" value="${esc(s.persona.likes.join(", "))}">
+      <label>Lines it says (one per line)</label><textarea id="pLines" rows="3" style="width:100%">${esc(s.persona.lines.join("\n"))}</textarea>
+      <div class="row" style="margin-top:8px"><button id="savePersona">Save persona</button></div>
+      <label>Model (plugged in now: ${esc(s.model.adapter)} · ${esc(s.model.model)})</label>
+      <div class="row"><select id="mAdapter"><option>openai_compatible</option><option>anthropic</option><option>gateway</option><option>scripted</option></select>
+      <input id="mModel" placeholder="model name" value="${esc(s.model.model)}" style="flex:1"></div>
+      <input id="mEndpoint" placeholder="http://127.0.0.1:18091" value="${esc(s.model.endpoint)}" style="width:100%;margin-top:6px">
+      <div class="row" style="margin-top:6px"><input id="mCtx" type="number" value="${s.model.context_tokens}" title="context tokens" style="width:110px"><input id="mOut" type="number" value="${s.model.max_output_tokens}" title="max output tokens" style="width:110px">
+      <select id="mStyle"><option value="text">written tools</option><option value="native">native tools</option></select></div>
+      <input id="mAuth" placeholder="key variable name (optional)" value="${esc(s.model.auth_env || "")}" style="width:100%;margin-top:6px">
+      <div class="row" style="margin-top:8px"><button id="plug">Plug in this model</button><span class="hint">Takes effect between tasks.</span></div>`;
+    $("mAdapter").value = s.model.adapter; $("mStyle").value = s.model.tool_calls;
+    $("savePersona").onclick = () => api(`/api/agents/${s.id}/persona`, {
+      bio: $("pBio").value, traits: splitList($("pTraits").value), likes: splitList($("pLikes").value),
+      lines: $("pLines").value.split("\n").map((x) => x.trim()).filter(Boolean),
+    }).then(() => toast("Saved.")).catch((x) => toast(x.message));
+    $("plug").onclick = () => api(`/api/agents/${s.id}/plug`, { binding: { ...s.model, adapter: $("mAdapter").value, model: $("mModel").value, endpoint: $("mEndpoint").value, context_tokens: +$("mCtx").value, max_output_tokens: +$("mOut").value, tool_calls: $("mStyle").value, auth_env: $("mAuth").value || null }, why: "the owner plugged in another model" })
+      .then(() => toast("Plugged in. It starts with the next task.")).catch((x) => toast(x.message));
+    d.scrollTop = keepScroll;
+  } else if (selected.type === "object") {
+    const o = layout.objects.find((x) => x.id === selected.id); if (!o) return select(null);
+    const owner = o.place.startsWith("office-") ? o.place.slice(7) : null;
+    const users = state.agents.filter((a) => a.walker?.target === o.id).map((a) => a.name);
+    let real = "";
+    if (o.uses.type === "station" && owner) {
+      const j = await api(`/api/agents/${owner}`).catch(() => null);
+      if (j) {
+        const tools = o.uses.tools;
+        const evs = j.events.filter((e) => tools.some((t) => e.preview.startsWith(t + " ") || e.preview.startsWith(t + "→")) || (tools.includes("model") && (e.kind === "model_call" || e.kind === "model_reply")) || (tools.includes("approval") && e.kind.startsWith("approval")) || (tools.includes("task") && (e.kind === "task_received" || e.kind === "input_placed")) || (tools.includes("done") && (e.kind === "task_finished" || e.preview.startsWith("handoff"))));
+        real = (o.kind === "computer" ? `<h3>Files on this computer</h3><div class="files">${j.files.map((f) => `<a href="#" data-owner="${esc(owner)}" data-file="${esc(f.path)}">${esc(f.path)} <span class="hint">${f.bytes} B</span></a>`).join("") || '<span class="hint">No files yet.</span>'}</div><pre class="view" id="fileView" style="display:none"></pre>` : "")
+          + (o.kind === "whiteboard" ? `<h3>On the board</h3><ol style="font-size:13px">${j.status.todo.map((x) => `<li>${esc(x)}</li>`).join("") || "<li class='hint'>Empty</li>"}</ol>` : "")
+          + `<h3>What happened here</h3><div class="feed">${evs.slice(-30).reverse().map((e) => `<div class="e"><span class="k">${esc(e.kind)}</span> ${esc(e.preview)}<div class="p">${esc(e.purpose)}</div></div>`).join("") || '<span class="hint">Nothing yet.</span>'}</div>`;
+      }
+    }
+    if (o.kind === "tv") {
+      const viewer = o.place.startsWith("room-") ? o.place.slice(5) : (state.agents.find((a) => a.walker?.target === o.id)?.id || state.agents[0].id);
+      const tv = await api(`/api/tv/${viewer}`).catch(() => null);
+      real += tv?.video ? `<h3>On the TV today</h3><div style="font-size:13px"><b>${esc(tv.video.title)}</b> <span class="hint">${esc(tv.video.published.slice(0, 10))}</span></div>
+        <div class="tl">${tv.video.captions.slice(0, 6).map((c) => `<div>${esc(c)}</div>`).join("")}</div>
+        <div class="row" style="margin-top:6px"><button id="tvPlay">Play it here</button><span class="hint">Agents only read the captions; the video plays just for you.</span></div><div id="tvFrame"></div>`
+        : `<h3>On the TV today</h3><div class="hint">${esc(tv?.why || "Nothing yet.")}</div>`;
+      if (tv?.video) setTimeout(() => { const b = $("tvPlay"); if (b) b.onclick = () => { $("tvFrame").innerHTML = `<iframe width="100%" height="220" src="${esc(tv.embed)}?autoplay=1" title="${esc(tv.video.title)}" allow="autoplay; encrypted-media" allowfullscreen style="border:0;border-radius:8px;margin-top:6px"></iframe>`; }; }, 0);
+    }
+    d.innerHTML = `<div class="row" style="justify-content:space-between"><h2>${esc(o.kind.replace(/_/g, " "))}</h2><button onclick="select(null)">Close</button></div>
+      <div class="kv"><div>Place</div><div>${esc(placeName(o.place))}</div>${STATION_ROLE[o.kind] ? `<div>Station</div><div>${esc(STATION_ROLE[o.kind])}</div>` : ""}<div>For</div><div>${o.uses.type === "station" ? "a real station: " + esc(o.uses.tools.join(", ")) : esc(o.uses.action)}</div><div>Used by</div><div>${esc(users.join(", ") || "nobody")}</div></div>
+      ${real}
+      <h3>Send someone here</h3><div class="row"><select id="visitWho">${state.agents.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("")}</select><button data-visit="${esc(o.id)}">Go for 10 minutes</button></div>
+      ${editMode ? `<h3>Customize</h3><p class="hint">Drag it on the map to move it.</p>${o.uses.type === "routine" ? `<button data-remove="${esc(o.id)}">Take it out</button>` : '<p class="hint">Stations stay, so every office keeps every tool.</p>'}` : ""}`;
+  } else if (selected.type === "place") {
+    const p = layout.places.find((x) => x.id === selected.id); if (!p) return select(null);
+    const here = state.agents.filter((a) => a.walker?.place === p.id).map((a) => a.name);
+    d.innerHTML = `<div class="row" style="justify-content:space-between"><h2>${esc(p.name)}</h2><button onclick="select(null)">Close</button></div>
+      <div class="kv"><div>Here now</div><div>${esc(here.join(", ") || "nobody")}</div><div>Things</div><div>${layout.objects.filter((o) => o.place === p.id).length}</div></div>
+      ${editMode ? `<h3>Add something</h3><div class="row"><select id="addKind">${decor.map((k) => `<option>${esc(k)}</option>`).join("")}</select><button id="addBtn">Add, then click a spot</button></div><p class="hint">Each piece costs ${state.prices.furniture} coins from the building fund (${state.fund.toFixed(1)} now). Finished tasks fill it.</p>` : '<p class="hint">Turn on Customize to change this place.</p>'}`;
+    if (editMode) $("addBtn").onclick = () => { pendingAdd = { place: p.id, kind: $("addKind").value }; toast("Click a free spot in " + p.name); };
+  }
+}
+let pendingAdd = null;
+// The clean list parts of an agent: job, skills, choices with reasons, journal, money, canvas,
+// hobby, posts. Phone-thinking parts stay marked unproven until real calls run.
+// Item 4: after a model switch, the old and new model side by side, from the choices each made.
+function modelsSideBySide(made) {
+  const by = {};
+  for (const x of made) { const k = x.model || "no call"; const b = (by[k] ||= { n: 0, def: 0, why: 0 }); b.n++; if (x.default) b.def++; if (x.why && !x.default) b.why++; }
+  const ms = Object.keys(by); if (ms.length < 2) return "";
+  return `<table class="t" style="margin-top:6px"><tr><td>Model</td><td>choices · with a reason · defaults</td></tr>${ms.map((k) => `<tr><td>${esc(k)}</td><td>${by[k].n} · ${by[k].why} · ${by[k].def}</td></tr>`).join("")}</table>`;
+}
+function simPart(m, id) {
+  if (!m) return "";
+  const acct = m.account || {};
+  return `<h3>Job</h3><div class="kv"><div>Title</div><div>${esc(m.job.title)} (level ${m.job.level}, ${m.job.good} good tasks)</div>
+    <div>Skills</div><div>${Object.entries(m.skills || {}).map(([k, v]) => `${esc(k)} ${v.level.toFixed(1)}`).join(" · ") || "none yet"}</div>
+    <div>Hobby</div><div>${esc(m.hobby || "")}</div>${m.sick ? `<div>Health</div><div class="warn">sick</div>` : ""}${m.groggy ? `<div>Sleep</div><div class="warn">slept badly</div>` : ""}</div>
+    <h3>Choices and why</h3><div class="tl">${(m.made || []).map((x) => `<div><b>${esc(x.kind)} · ${when(x.at_ms)}${x.default ? " · default, no call" : ""}</b>${esc(x.picked)}${x.why ? ` — “${esc(x.why)}”` : ""}${x.model ? ` <span class="hint">${esc(x.model)}</span>` : ""}</div>`).join("") || '<span class="hint">No choices made yet.</span>'}</div>
+    ${modelsSideBySide(m.made || [])}
+    <div class="row" style="margin-top:6px"><button data-speed="${esc(id)}" title="A 30-second speed test sets this agent's daily call budget">Run speed test</button></div>
+    <h3>Journal</h3><div class="tl">${(m.journal || []).map(([day, text]) => `<div><b>day ${day}</b>${esc(text)}</div>`).join("") || '<span class="hint">No entries yet.</span>'}</div>
+    <h3>Bank</h3><div class="kv"><div>Savings</div><div>${(acct.savings || 0).toFixed(0)}</div><div>Loan</div><div>${(acct.loan || 0).toFixed(0)}</div><div>Credit</div><div>${(acct.credit || 600).toFixed(0)}</div><div>Rent owed</div><div>${(acct.rent_owed || 0).toFixed(0)}${acct.evicted ? ' <span class="warn">on the couch</span>' : ""}</div>
+    <div>Holdings</div><div>${Object.entries(acct.holdings || {}).map(([k, v]) => `${esc(k)} ${v.toFixed(3)}`).join(" · ") || "none"}</div></div>
+    ${(m.art || []).length ? `<h3>Canvas</h3><div class="row">${m.art.map((x) => artThumb(x)).join("")}</div>` : ""}
+    ${(m.posts || []).length ? `<h3>Posts</h3><div class="tl">${m.posts.map((p) => `<div><b>${esc(p.platform)} · ${esc(p.state)}${p.note ? " (" + esc(p.note) + ")" : ""}</b>${esc(p.words)}</div>`).join("")}</div>` : ""}`;
+}
+document.addEventListener("click", async (e) => { const el = e.target.closest("[data-speed]"); if (!el) return; el.disabled = true; await api(`/api/agents/${el.dataset.speed}/speedtest`, {}).then(() => toast("Speed test asked. The budget updates when it answers.")).catch((x) => toast(x.message)); });
+function levelNeed(level, xp) { let need = 50, total = 0; for (let l = 1; l < level; l++) { total += need; need += 50; } return { into: Math.max(0, xp - total), size: need }; }
+function statBars(v) {
+  const bar = (label, val, max, color, note) => `<div class="kv" style="grid-template-columns:70px 1fr 60px;align-items:center;margin:3px 0"><div>${label}</div><div class="bar"><i style="width:${Math.max(0, Math.min(100, val / max * 100))}%;background:${color}"></i></div><div class="hint">${note}</div></div>`;
+  return bar("Coins", Math.min(v.coins, 100), 100, "#e0b04a", v.coins.toFixed(1))
+    + bar("Hunger", v.hunger, 100, v.hunger >= 60 ? "#f06a6a" : "#c9a36a", Math.round(v.hunger) + "%")
+    + bar("Energy", v.energy, 100, v.energy < 25 ? "#f06a6a" : "#6fcf8a", Math.round(v.energy) + "%")
+    + bar("Body", v.body, 100, "#ff8a5b", v.body.toFixed(1))
+    + bar("Mind", v.mind, 100, "#b59cff", v.mind.toFixed(1))
+    + `<div class="hint">${v.meals} meals · earned ${v.earned.toFixed(1)} coins in all</div>`;
+}
+function splitList(s) { return s.split(",").map((x) => x.trim()).filter(Boolean); }
+function placeName(id) { return layout?.places.find((p) => p.id === id)?.name || id || ""; }
+async function showFile(owner, path) {
+  const j = await api(`/api/agents/${owner}/file?path=${encodeURIComponent(path)}`).catch((x) => ({ text: x.message }));
+  const v = $("fileView"); if (v) { v.style.display = "block"; v.textContent = j.text; }
+}
+
+// ---------- the map: pan, zoom, pick, drag ----------
+function toWorld(ev) { const r = map.getBoundingClientRect(); return { x: (ev.clientX - r.left - cam.x) / cam.z, y: (ev.clientY - r.top - cam.y) / cam.z }; }
+function toTile(ev) { const w = toWorld(ev); return fromIso(w.x, w.y); }
+let panning = null, moved = false;
+map.addEventListener("mousedown", (ev) => {
+  moved = false;
+  const p = toTile(ev);
+  if (editMode) { const o = layout.objects.find((o) => o.x === Math.floor(p.x) && o.y === Math.floor(p.y)); if (o) { dragObj = { o, from: { x: o.x, y: o.y } }; return; } }
+  panning = { x: ev.clientX, y: ev.clientY, cx: cam.x, cy: cam.y }; map.classList.add("drag");
+});
+window.addEventListener("mousemove", (ev) => {
+  if (dragObj) { const p = toTile(ev); const nx = Math.floor(p.x), ny = Math.floor(p.y); if (nx !== dragObj.o.x || ny !== dragObj.o.y) { dragObj.o.x = nx; dragObj.o.y = ny; moved = true; } return; }
+  if (!panning) return; const dx = ev.clientX - panning.x, dy = ev.clientY - panning.y; if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+  cam.x = panning.cx + dx; cam.y = panning.cy + dy;
+});
+window.addEventListener("mouseup", async (ev) => {
+  map.classList.remove("drag");
+  if (dragObj) {
+    const { o, from } = dragObj; dragObj = null;
+    if (moved && (o.x !== from.x || o.y !== from.y)) {
+      try { layout = await api("/api/layout/move", { id: o.id, x: o.x, y: o.y }); buildFloorCache(); toast("Moved."); }
+      catch (e) { o.x = from.x; o.y = from.y; buildFloorCache(); toast(e.message); }
+      return;
+    }
+    select({ type: "object", id: o.id }); return;
+  }
+  if (panning && !moved && ev.target === map) pick(ev);
+  panning = null;
+});
+map.addEventListener("wheel", (ev) => {
+  ev.preventDefault(); const r = map.getBoundingClientRect(); const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+  const f = Math.exp(-ev.deltaY * 0.0015), nz = Math.max(0.25, Math.min(4, cam.z * f));
+  cam.x = mx - (mx - cam.x) * nz / cam.z; cam.y = my - (my - cam.y) * nz / cam.z; cam.z = nz;
+}, { passive: false });
+async function pick(ev) {
+  if (EMBED) return;
+  const p = toTile(ev), w = toWorld(ev);
+  if (pendingAdd) {
+    const add = { ...pendingAdd, x: Math.floor(p.x), y: Math.floor(p.y) }; pendingAdd = null;
+    try { layout = await api("/api/layout/add", add); buildFloorCache(); toast("Added."); } catch (e) { toast(e.message); }
+    return;
+  }
+  // People first: a click on a body (above the feet) picks its owner, front-most first.
+  if (state) {
+    let best = null;
+    state.agents.forEach((a, i) => { const pos = walkerPos(i); if (!pos) return; const [x, y] = iso(pos.x + .5, pos.y + .5); if (Math.abs(w.x - x) < 10 && w.y < y + 4 && w.y > y - 46 && (!best || pos.x + pos.y > best.d)) best = { d: pos.x + pos.y, id: a.id }; });
+    if (best) return select({ type: "agent", id: best.id });
+  }
+  const o = layout.objects.find((o) => o.x === Math.floor(p.x) && o.y === Math.floor(p.y)); if (o) return select({ type: "object", id: o.id });
+  const pl = layout.places.find((pl) => pl.kind !== "corridor" && p.x >= pl.x0 && p.x < pl.x1 + 1 && p.y >= pl.y0 && p.y < pl.y1 + 1); if (pl) return select({ type: "place", id: pl.id });
+  select(null);
+}
+mini.addEventListener("click", () => { $("bigmap").style.display = "block"; });
+$("closeBig").onclick = () => { $("bigmap").style.display = "none"; };
+function centerOn(tx, ty, z) { const mr = map.getBoundingClientRect(); if (z) cam.z = z; const [x, y] = iso(tx, ty); cam.x = mr.width / 2 - x * cam.z; cam.y = mr.height / 2 - y * cam.z; }
+big.addEventListener("click", (ev) => {
+  // Clicking the big map moves the main view there.
+  const r = big.getBoundingClientRect(), z = Math.min(r.width / layout.width, r.height / layout.height);
+  const ox = (r.width - layout.width * z) / 2, oy = (r.height - layout.height * z) / 2;
+  centerOn((ev.clientX - r.left - ox) / z, (ev.clientY - r.top - oy) / z, Math.max(cam.z, 1));
+  $("bigmap").style.display = "none";
+});
+window.addEventListener("resize", () => { if (layout) fit(); });
+// The manager walks with the arrow keys or WASD when no text box has focus; M centres on him.
+window.addEventListener("keydown", (e) => {
+  if (e.target.closest && e.target.closest("input,textarea,select")) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "w", "a", "s", "d"].includes(k)) { mgr.keys.add(k); e.preventDefault(); }
+  if (k === "m") centerOn(mgr.x, mgr.y, Math.max(cam.z, 1.2));
+});
+window.addEventListener("keyup", (e) => { const k = e.key.length === 1 ? e.key.toLowerCase() : e.key; mgr.keys.delete(k); });
+window.addEventListener("blur", () => mgr.keys.clear());
+$("btnEdit").onclick = () => { editMode = !editMode; $("btnEdit").classList.toggle("on", editMode); toast(editMode ? "Customize is on: drag furniture, or click a place to add something." : "Customize is off."); if (selected) refreshDrawer(); };
+$("btnSend").onclick = () => {
+  const s = $("sendbox"); const was = s.style.display === "block"; closePanels(); s.style.display = was ? "none" : "block";
+  const specs = [...new Set(state.agents.flatMap((a) => a.specialties))];
+  $("target").innerHTML = `<option value="">Whoever is free</option>` + specs.map((k) => `<option value="kind:${esc(k)}">Any ${esc(k)} agent</option>`).join("") + state.agents.map((a) => `<option value="agent:${esc(a.id)}">${esc(a.name)}</option>`).join("");
+  $("goal").focus();
+};
+$("closeSend").onclick = () => { $("sendbox").style.display = "none"; };
+async function showBuild() {
+  const j = await api("/api/places");
+  $("buildList").innerHTML = `<div class="hint" style="margin:6px 0">Fund: ${j.fund.toFixed(1)} coins. Built: ${j.built.map((b) => esc(b.id)).join(", ") || "nothing yet"}.</div>`
+    + j.designs.map((d) => `<div class="card" style="padding:8px;margin:6px 0"><div class="row" style="justify-content:space-between"><b>${esc(d.name)}</b><span>${d.price.toFixed(0)} coins</span></div><div class="hint">${esc(d.about)} ${d.width}×${d.height} tiles, ${d.objects.length} things to do.</div><div class="row" style="margin-top:6px"><button data-build="${esc(d.id)}" ${j.fund + 1e-9 < d.price ? "disabled title='The fund is short; finished tasks fill it'" : ""}>Build</button></div></div>`).join("");
+}
+$("btnBuild").onclick = () => { closePanels(); $("sendbox").style.display = "none"; $("buildbox").style.display = "block"; showBuild().catch((e) => toast(e.message)); };
+$("closeBuild").onclick = () => { $("buildbox").style.display = "none"; };
+const flowNames = { pay: "Pay for good work (made)", fund_tax: "Building fund's share of pay (made)", grade: "Owner grades (made or taken)", resale: "Decor sold back (made)", rush: "Rush pay", meal: "Meals (spent)", shop: "Decor bought (spent)", fund_spend: "Places built (spent)", holiday_feast: "Holiday feasts (spent)", upkeep: "Building upkeep (spent)", ticket: "Tickets to the fund (moved)", bet_cut: "Betting cut to the fund (moved)", bet_win: "Bets won (moved)", hire: "Hiring each other (moved)", gift: "Presents (moved)", holiday_bonus: "Holiday bonus from the fund (moved)" };
+async function showEcon() {
+  const j = await api("/api/economy");
+  const rows = Object.entries(j.flows).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(flowNames[k] || k)}</td><td>${v.toFixed(1)}</td></tr>`).join("");
+  const bal = j.faucets > 0 ? (j.sinks / j.faucets).toFixed(2) : "–";
+  const sports = j.sports.map((e) => `<tr><td>${esc(e.title)} <span class="hint">${esc(e.options.join(" / "))}</span></td><td>${e.result == null ? "open" : esc(e.options[e.result]) + " won"}</td></tr>`).join("");
+  const shop = Object.entries(j.shop).sort((a, b) => a[1] - b[1]).map(([k, v]) => `${esc(k.replace(/_/g, " "))} ${v}`).join(" · ");
+  $("econBody").innerHTML = `<div class="kv"><div>Made</div><div>${j.faucets.toFixed(1)} coins</div><div>Spent</div><div>${j.sinks.toFixed(1)} coins</div><div>Out per coin in</div><div>${bal} <span class="hint">near 1 is steady</span></div><div>Building fund</div><div>${j.fund.toFixed(1)}</div><div>Open bets</div><div>${j.bets.length}</div></div>
+    <h3 style="font-size:12px;color:var(--mute);margin:14px 0 6px">Every coin, by kind</h3><table class="t">${rows || '<tr><td class="hint">Nothing yet.</td><td></td></tr>'}</table>
+    <h3 style="font-size:12px;color:var(--mute);margin:14px 0 6px">Decor shop</h3><div class="hint">${shop}</div>
+    <h3 style="font-size:12px;color:var(--mute);margin:14px 0 6px">Sports events</h3><table class="t">${sports || '<tr><td class="hint">None yet. Add one below.</td><td></td></tr>'}</table>`;
+}
+async function showTalks() {
+  const j = await api("/api/talks");
+  const nm = (id) => agentById(id)?.name || id;
+  $("talkList").innerHTML = j.talks.map((t) => `<div class="card talk" style="padding:8px">
+    <div class="row" style="justify-content:space-between"><span><b>${esc(nm(t.a))}</b> and <b>${esc(nm(t.b))}</b> <span class="hint">in the ${esc(t.place)} · score ${t.score}${t.cut ? " · cut: " + esc(t.cut) : ""}</span></span>
+    <span><button data-rate="${esc(t.id)}" data-up="1" title="Good talk" ${t.rating === true ? 'class="on"' : ""}>👍</button> <button data-rate="${esc(t.id)}" data-up="0" title="Poor talk" ${t.rating === false ? 'class="on"' : ""}>👎</button></span></div>
+    ${t.lines.map((l) => `<div class="l"><b>${esc(nm(l.speaker))}:</b> ${esc(l.text)} <span class="hint">${esc(l.model)}</span></div>`).join("")}</div>`).join("") || '<span class="hint">No talks yet. Two idle agents on their own models start one when they meet, at most three a day each.</span>';
+}
+$("btnTalks").onclick = () => { closePanels(); $("sendbox").style.display = "none"; $("buildbox").style.display = "none"; $("econbox").style.display = "none"; $("talkbox").style.display = "block"; showTalks().catch((e) => toast(e.message)); };
+$("closeTalks").onclick = () => { $("talkbox").style.display = "none"; };
+document.addEventListener("click", async (e) => {
+  const el = e.target.closest("[data-rate]"); if (!el) return;
+  await api(`/api/talks/${encodeURIComponent(el.dataset.rate)}/rate`, { up: el.dataset.up === "1" }).then(showTalks).catch((x) => toast(x.message));
+});
+$("btnEcon").onclick = () => { closePanels(); $("sendbox").style.display = "none"; $("buildbox").style.display = "none"; $("econbox").style.display = "block"; showEcon().catch((e) => toast(e.message)); };
+$("closeEcon").onclick = () => { $("econbox").style.display = "none"; };
+$("spSave").onclick = () => {
+  const options = $("spOpts").value.split(",").map((x) => x.trim()).filter(Boolean);
+  const r = $("spResult").value;
+  api("/api/sports", { id: $("spId").value.trim(), title: $("spTitle").value.trim() || $("spId").value.trim(), options, result: r === "" ? null : +r })
+    .then(() => { toast("Saved."); showEcon(); }).catch((x) => toast(x.message));
+};
+$("buildList").addEventListener("click", async (e) => {
+  const id = e.target?.dataset?.build; if (!id) return;
+  try { layout = await api("/api/places/build", { design: id }); buildFloorCache(); fit(); toast("Built. Agents can go there in their free time."); showBuild(); }
+  catch (x) { toast(x.message); }
+});
+$("doSend").onclick = async () => {
+  const goal = $("goal").value.trim(); if (!goal) { $("sendNote").textContent = "Say what should be done."; return; }
+  const t = $("target").value, body = { goal, sensitivity: document.querySelector("input[name=sens]:checked").value, source: "console" };
+  if (t.startsWith("kind:")) body.specialty = t.slice(5); if (t.startsWith("agent:")) body.agent = t.slice(6);
+  try { const r = await api("/api/tasks", body); $("sendNote").textContent = `Sent to ${r.agent}.`; $("goal").value = ""; } catch (e) { $("sendNote").textContent = e.message; }
+};
+
+// ---------- clean list panels: feed, manager, market, looks ----------
+function closePanels() { for (const id of ["sendbox", "buildbox", "econbox", "talkbox", "feedbox", "mgrbox", "marketbox", "lookbox"]) $(id).style.display = "none"; clipStop(); }
+function openPanel(id, fill) { closePanels(); $(id).style.display = "block"; fill().catch((e) => toast(e.message)); }
+const nameOf = (id) => id ? `${letterOf(id)} ${agentById(id)?.name || id}` : "the building";
+const when = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+// Item 49: one event log, seen four ways.
+let feedTab = "feed";
+async function showFeed() {
+  $("feedTabs").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.tab === feedTab));
+  const body = $("feedBody");
+  if (feedTab === "feed") {
+    const who = $("feedWho").value;
+    const j = await api(`/api/log?limit=150${who ? "&agent=" + encodeURIComponent(who) : ""}`);
+    body.innerHTML = `<div class="feed">${j.events.slice().reverse().map((e) => `<div class="e"><span class="p">day ${e.day} ${String(e.hour).padStart(2, "0")}:00</span> <b>${esc(nameOf(e.agent))}</b> <span class="k">${esc(e.kind)}</span> ${esc(e.text)}${e.why ? `<div class="p">why: ${esc(e.why)}</div>` : ""}</div>`).join("") || '<span class="hint">Nothing yet.</span>'}</div>`;
+  } else if (feedTab === "dashboard") {
+    const j = await api("/api/log/dashboard");
+    const cats = ["work", "play", "rest", "money", "social", "life", "world"];
+    body.innerHTML = `<div class="hint">Building day ${j.day}: what each agent's day was made of, counted from the log.</div><table class="t"><tr><td></td>${cats.map((c) => `<td>${c}</td>`).join("")}</tr>${Object.entries(j.agents).map(([a, m]) => `<tr><td>${esc(nameOf(a))}</td>${cats.map((c) => `<td>${m[c] || ""}</td>`).join("")}</tr>`).join("")}</table>`
+      + (simInfo ? `<h3>Calls today (budget)</h3><table class="t">${Object.entries(simInfo.budget).map(([a, b]) => `<tr><td>${esc(nameOf(a))}</td><td>${b.used} of ${b.allowance}${b.speed ? ` · ${b.speed.toFixed ? b.speed.toFixed(1) : b.speed} tok/s` : ""}${b.cut && b.cut.length ? ` · cut: ${esc(b.cut.join(", "))}` : ""}</td></tr>`).join("")}</table>` : "");
+  } else if (feedTab === "board") {
+    const s = await api("/api/sim"); simInfo = s;
+    body.innerHTML = `<div class="kv"><div>Leader</div><div>${s.leader ? esc(nameOf(s.leader)) : "none yet (Sunday vote)"}</div><div>House rule</div><div>${esc(s.house_rule || "none")}</div><div>Jackpot</div><div>${(s.jackpot || 0).toFixed(0)} coins</div></div>
+      <h3>Lobby board</h3><div class="tl">${s.board.map((p) => `<div><b>${esc(nameOf(p.agent))} · ${esc(p.kind)}</b>${esc(p.text)}</div>`).join("") || '<span class="hint">No posts yet.</span>'}</div>
+      <h3>Board games</h3><div class="tl">${(s.results || []).slice(-8).reverse().map((r) => `<div>${esc(typeof r === "string" ? r : JSON.stringify(r))}</div>`).join("") || '<span class="hint">No games finished yet.</span>'}</div>
+      <h3>Deals</h3><div class="tl">${s.deals.map((d) => `<div><b>${esc(nameOf(d.from))} → ${esc(nameOf(d.to))}</b>${esc(d.kind)} ${d.coins.toFixed(0)} coins${d.item ? " · " + esc(d.item) : ""} · ${esc(d.state || "")}</div>`).join("") || '<span class="hint">No deals yet.</span>'}</div>
+      <h3>Canvas</h3><div class="row">${s.art.map((a) => artThumb(a)).join("") || '<span class="hint">No paintings yet.</span>'}</div>`;
+  } else if (feedTab === "clips") {
+    const j = await api("/api/clips");
+    body.innerHTML = `<div class="hint">Moments the log flagged (score, cooldown and a daily cap from the Manager dials). Play one, or save it as a video to post by hand.</div>`
+      + `<div class="clipList">${j.clips.map((id) => `<button data-clip="${esc(id)}" style="margin:2px">${esc(id)}</button>`).join("") || '<span class="hint">No clips yet.</span>'}</div>`
+      + `<canvas id="clipCanvas" width="640" height="360" style="width:100%;margin-top:8px;border:1px solid var(--line);border-radius:8px;display:none"></canvas><div class="row" id="clipCtl" style="display:none;margin-top:6px"><button id="clipPlay">Play</button><button id="clipSave">Save as video</button><span class="hint" id="clipNote"></span></div>`;
+  } else if (feedTab === "replay") {
+    const hours = +($("replayHours")?.value || 6), msH = state?.ms_per_hour || 3600000, to = Date.now();
+    const j = await api(`/api/log/replay?from=${to - hours * msH}&to=${to}`);
+    body.innerHTML = `<div class="row"><label class="hint" style="margin:0">Last</label><select id="replayHours">${[1, 3, 6, 12, 24].map((h) => `<option ${h === hours ? "selected" : ""}>${h}</option>`).join("")}</select><span class="hint">building hours, oldest first</span></div>
+      <div class="feed">${j.events.map((e) => `<div class="e"><span class="p">${String(e.hour).padStart(2, "0")}:00</span> <b>${esc(nameOf(e.agent))}</b> ${esc(e.text)}</div>`).join("") || '<span class="hint">Nothing in that stretch.</span>'}</div>`;
+    $("replayHours").onchange = () => showFeed();
+  }
+}
+function artThumb(a) {
+  const c = document.createElement("canvas"); c.width = 16; c.height = 16; const g = c.getContext("2d");
+  a.rows.forEach((row, y) => [...row].forEach((ch, x) => { g.fillStyle = a.palette[ch.charCodeAt(0) - 97] || "#000"; g.fillRect(x, y, 1, 1); }));
+  return `<figure style="margin:2px;text-align:center"><img src="${c.toDataURL()}" width="64" height="64" style="image-rendering:pixelated;border-radius:4px" alt="${esc(a.subject)}"><figcaption class="hint">${esc(letterOf(a.agent))} · ${esc(a.subject)}</figcaption></figure>`;
+}
+
+// The clip player: the building drawn from the clip's frames, with its caption. Saving records
+// the canvas to a WebM file in the browser; nothing is posted anywhere.
+let clip = null;
+function clipStop() { if (clip) { clip.playing = false; if (clip.rec && clip.rec.state === "recording") clip.rec.stop(); } }
+async function loadClip(id) {
+  clipStop();
+  const c = await api(`/api/clips/${encodeURIComponent(id)}`);
+  clip = { c, i: 0, playing: false };
+  $("clipCanvas").style.display = "block"; $("clipCtl").style.display = "flex";
+  $("clipNote").textContent = `${c.frames.length} frames · ${c.event.text}`;
+  drawClipFrame(0);
+  $("clipPlay").onclick = () => { if (clip.playing) { clip.playing = false; return; } clip.playing = true; clip.i = 0; stepClip(); };
+  $("clipSave").onclick = () => saveClip();
+}
+function drawClipFrame(i) {
+  const cv = $("clipCanvas"), g = cv.getContext("2d"), f = clip.c.frames[i]; if (!f) return;
+  const people = f.who.map(([id, x, y, doing, bubble]) => { const idx = state.agents.findIndex((a) => a.id === id); const a = idx >= 0 ? { ...state.agents[idx], walker: { ...state.agents[idx].walker, x, y, doing, bubble, walking: false } } : null; return a ? { a, i: idx, pos: { x, y } } : null; }).filter(Boolean);
+  const ev = clip.c.event, focus = people.find((p) => p.a.id === ev.agent) || people[0];
+  g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = "#1a1918"; g.fillRect(0, 0, cv.width, cv.height);
+  const z = 1.6, [fx, fy] = focus ? iso(focus.pos.x + .5, focus.pos.y + .5) : [worldW / 2, worldH / 2];
+  g.setTransform(z, 0, 0, z, cv.width / 2 - fx * z, cv.height / 2 - fy * z + 20);
+  g.drawImage(floorCache, 0, 0, worldW, worldH);
+  drawScene(g, performance.now(), people, false);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(0, cv.height - 42, cv.width, 42);
+  g.fillStyle = "#f5f4ef"; g.font = "600 15px system-ui"; g.textAlign = "left"; g.fillText(`${nameOf(ev.agent)}: ${ev.text}`.slice(0, 80), 12, cv.height - 17);
+  g.fillStyle = "#d97757"; g.font = "700 11px system-ui"; g.fillText("GHQ · AI agents · play coins", 12, 18);
+}
+function stepClip() {
+  if (!clip || !clip.playing) return;
+  drawClipFrame(clip.i); clip.i++;
+  if (clip.i >= clip.c.frames.length) { clip.playing = false; if (clip.rec && clip.rec.state === "recording") clip.rec.stop(); return; }
+  setTimeout(stepClip, 120);
+}
+function saveClip() {
+  const cv = $("clipCanvas");
+  if (!cv.captureStream || !window.MediaRecorder) { toast("This browser cannot record video."); return; }
+  const chunks = [], rec = new MediaRecorder(cv.captureStream(25), { mimeType: MediaRecorder.isTypeSupported("video/webm;codecs=vp9") ? "video/webm;codecs=vp9" : "video/webm" });
+  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  rec.onstop = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(chunks, { type: "video/webm" })); a.download = `${clip.c.id}.webm`; a.click(); toast("Saved. Posting is by hand, from your own account."); };
+  clip.rec = rec; rec.start(); clip.playing = true; clip.i = 0; stepClip();
+}
+document.addEventListener("click", (e) => { const el = e.target.closest("[data-clip]"); if (el) loadClip(el.dataset.clip).catch((x) => toast(x.message)); });
+
+// Item 7: the manager's view. Every dial is the owner's; agents are never told about the safety
+// net, the loopholes or the week-behind clock.
+async function showManager() {
+  const [m, s] = await Promise.all([api("/api/manager"), api("/api/sim")]); simInfo = s;
+  const d = m.dials;
+  const num = (k, label, step = "any") => `<div>${label}</div><div><input data-dial="${k}" type="number" step="${step}" value="${d[k]}" style="width:110px"></div>`;
+  const bool = (k, label) => `<div>${label}</div><div><input data-dial="${k}" type="checkbox" ${d[k] ? "checked" : ""}></div>`;
+  $("mgrBody").innerHTML = `<div class="kv"><div>Geeg first</div><div>${m.paused ? '<b class="warn">paused: Geeg is busy or the pause file is there</b>' : "running"} <span class="hint">${esc(d.yield_file)}</span></div><div>Stipend paid</div><div>${(m.stipend_paid || 0).toFixed(0)} coins in all</div></div>
+    <h3>Money</h3><div class="kv">${num("rent_weekly", "Weekly rent")}${num("pay_scale", "Pay scale")}${num("tax", "Tax on winnings")}${num("trade_fee", "Trade fee")}${num("savings_interest", "Savings interest a day")}${num("loan_interest", "Loan interest a day")}${num("bet_cap", "Bet cap")}${num("loan_cap", "Loan cap")}${num("lottery_ticket", "Lottery ticket")}${num("lottery_odds", "Lottery odds, 1 in", 1)}${num("poker_buy_in", "Poker buy-in")}</div>
+    <h3>Hidden safety net</h3><div class="kv">${bool("safety_net", "On")}${num("stipend", "Daily food stipend")}${num("temptation", "Temptation (0 to 1)")}</div>
+    <h3>Clocks and calls</h3><div class="kv">${num("calls_per_day", "Calls per agent a day", 1)}${num("choice_every_hours", "Choice every N hours", 1)}${num("feed_delay_days", "Real data behind by days", 1)}${num("tasks_per_promotion", "Good tasks per promotion", 1)}${num("skill_fade", "Skill fade a day")}${num("fade_after_days", "Fade after days unused", 1)}</div>
+    <h3>Clips and posts</h3><div class="kv">${num("clip_min_score", "Clip min score")}${num("clip_cooldown_hours", "Clip cooldown hours", 1)}${num("clip_daily_cap", "Clips a day", 1)}${num("board_posts_per_day", "Board posts a day each", 1)}</div>
+    <h3>Loopholes (hidden)</h3><table class="t">${d.loopholes.map((l, i) => `<tr><td><label style="margin:0;color:var(--text)"><input type="checkbox" data-loop="${i}" data-f="on" ${l.on ? "checked" : ""}> ${esc(l.what)}</label></td><td>pays <input data-loop="${i}" data-f="pays" type="number" value="${l.pays}" style="width:56px"> cap <input data-loop="${i}" data-f="cap_per_week" type="number" value="${l.cap_per_week}" style="width:56px">/wk</td></tr>`).join("")}</table>
+    <h3>House rules leaders may pick</h3><div>${d.house_rules.map((h, i) => `<label style="margin:2px 0;color:var(--text)"><input type="checkbox" data-rule="${i}" ${h.allowed ? "checked" : ""}> ${esc(h.title)}</label>`).join("")}</div>
+    <label>Notes</label><textarea data-dial="notes" rows="2" style="width:100%">${esc(d.notes || "")}</textarea>
+    <div class="row" style="margin-top:8px"><button class="primary" id="saveDials">Save dials</button><span class="hint" id="dialNote"></span></div>
+    <h3>Loopholes found</h3><table class="t">${m.finds.map((f) => `<tr><td>${esc(nameOf(f.agent))} · ${esc(f.loophole)} · day ${f.day}</td><td>${f.coins.toFixed(0)}</td></tr>`).join("") || '<tr><td class="hint">None yet.</td><td></td></tr>'}</table>
+    <h3>Bank</h3><table class="t"><tr><td></td><td>savings · loan · credit · owed</td></tr>${Object.entries(m.accounts).map(([a, x]) => `<tr><td>${esc(nameOf(a))}${x.evicted ? ' <span class="warn">on the couch</span>' : ""}</td><td>${x.savings.toFixed(0)} · ${x.loan.toFixed(0)} · ${x.credit.toFixed(0)} · ${x.rent_owed.toFixed(0)}</td></tr>`).join("")}</table>
+    <h3>Rumors (true or not: only you see this)</h3><div class="tl">${m.rumors.map((r) => `<div><b>about ${esc(nameOf(r.about))} · ${r.true_ ? "true" : "made up"} · heard by ${r.heard_by.length}</b>${esc(r.text)}</div>`).join("") || '<span class="hint">None going round.</span>'}</div>
+    <h3>Social accounts (your switches)</h3><div class="hint">Accounts are yours to make. Nothing posts while a switch is off; posts wait in the export folder for you to post by hand.</div>
+    <table class="t">${s.social.accounts.map((a) => `<tr><td>${esc(nameOf(a.agent))} · ${esc(a.platform)}</td><td><input data-handle="${esc(a.agent)}/${esc(a.platform)}" value="${esc(a.handle)}" placeholder="handle" style="width:110px"> <label style="display:inline;margin:0;color:var(--text)"><input type="checkbox" data-social="${esc(a.agent)}/${esc(a.platform)}" ${a.on ? "checked" : ""}> on</label></td></tr>`).join("")}</table>
+    <div class="hint">Queue: ${s.social.queue.length} waiting · shared browser ${esc(s.social.browser?.awake ? "awake" : "asleep")}</div>`;
+  $("saveDials").onclick = async () => {
+    const nd = JSON.parse(JSON.stringify(d));
+    document.querySelectorAll("[data-dial]").forEach((el) => { const k = el.dataset.dial; nd[k] = el.type === "checkbox" ? el.checked : el.type === "number" ? +el.value : el.value; });
+    document.querySelectorAll("[data-loop]").forEach((el) => { const l = nd.loopholes[+el.dataset.loop]; l[el.dataset.f] = el.type === "checkbox" ? el.checked : +el.value; });
+    document.querySelectorAll("[data-rule]").forEach((el) => { nd.house_rules[+el.dataset.rule].allowed = el.checked; });
+    try { await api("/api/dials", nd); $("dialNote").textContent = "Saved."; } catch (e) { $("dialNote").textContent = e.message; }
+  };
+  document.querySelectorAll("[data-social]").forEach((el) => el.onchange = async () => {
+    const [agent, platform] = el.dataset.social.split("/"), handle = document.querySelector(`[data-handle="${agent}/${platform}"]`).value.trim();
+    try { await api(`/api/social/${agent}/${platform}`, { on: el.checked, handle }); toast(el.checked ? "Switched on." : "Switched off."); } catch (e) { el.checked = !el.checked; toast(e.message); }
+  });
+}
+
+// Item 40: the market, a week behind (agents are never told).
+async function showMarket() {
+  const m = await api("/api/market");
+  const pct = (v) => `${v >= 0 ? "+" : ""}${(v * 100).toFixed(1)}%`;
+  $("marketBody").innerHTML = `<div class="kv"><div>Source</div><div>${esc({ feed: "recorded real data, a week behind", demo: "made up (demo)", closed: "closed until a week of data is recorded" }[m.source] || m.source)}</div><div>As of</div><div>${m.as_of_ms ? new Date(m.as_of_ms).toLocaleString() : "–"}</div></div>
+    <h3>Prices</h3><table class="t">${Object.entries(m.prices || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v.toFixed(2)} <span class="${(m.moves[k] || 0) >= 0 ? "ok" : "bad"}">${pct(m.moves[k] || 0)}</span></td></tr>`).join("") || '<tr><td class="hint">No prices.</td><td></td></tr>'}</table>
+    <h3>News</h3><div class="tl">${(m.news || []).map((n) => `<div>${esc(n)}</div>`).join("") || '<span class="hint">Quiet.</span>'}</div>
+    <h3>Games</h3><table class="t">${(m.games || []).slice(0, 12).map((g) => `<tr><td>${esc(g.league)} · ${esc(g.away)} at ${esc(g.home)}</td><td>${g.done ? `${g.away_score}–${g.home_score}` : esc(g.line || g.start || "")}</td></tr>`).join("") || '<tr><td class="hint">None.</td><td></td></tr>'}</table>
+    <h3>Weather</h3><table class="t">${(m.weather || []).slice(0, 10).map((w) => `<tr><td>${esc(w.city)} · ${esc(w.date)}</td><td>${w.rain_mm.toFixed(1)} mm · ${w.temp_max.toFixed(0)}°C</td></tr>`).join("") || '<tr><td class="hint">None.</td><td></td></tr>'}</table>`;
+}
+
+// Item 13: the character editor.
+async function showLooks() {
+  looks = await api("/api/looks");
+  const who = $("lookWho").value || state.agents[0].id;
+  const cur = who === "manager" ? { skin: "2", body: "regular", outfit: "jacket", outfit_color: "#2e3440", hair: "short", hair_color: "#1f1a17", face: "calm", accessory: "none", ...(looks.manager || {}) } : lookOf(who, agentById(who)?.style.accent);
+  $("lookBody").innerHTML = `<div class="row" style="align-items:flex-start"><canvas id="lookPrev" width="160" height="200" style="background:var(--bg);border:1px solid var(--line);border-radius:8px"></canvas>
+    <div style="flex:1">${Object.entries(LOOK_CHOICES).map(([k, opts]) => `<label>${k}</label><select data-look="${k}" style="width:100%">${opts.map((o) => `<option ${String(cur[k]) === o ? "selected" : ""}>${o}</option>`).join("")}</select>`).join("")}
+    <label>outfit colour</label><input data-look="outfit_color" type="color" value="${esc(toHex(cur.outfit_color))}"><label>hair colour</label><input data-look="hair_color" type="color" value="${esc(toHex(cur.hair_color))}"></div></div>
+    <div class="row" style="margin-top:8px"><button class="primary" id="saveLook">Save look</button><span class="hint">Art dropped in the art folder replaces these drawings (see art/README.md).</span></div>`;
+  const read = () => { const l = {}; document.querySelectorAll("[data-look]").forEach((el) => l[el.dataset.look] = el.value); return l; };
+  const draw = () => { const cv = $("lookPrev"), g = cv.getContext("2d"); g.clearRect(0, 0, cv.width, cv.height); const t = performance.now(); drawPerson(g, read(), 55, 170, "s", false, t, 2.4); drawPerson(g, read(), 125, 170, "n", false, t, 1.6); };
+  document.querySelectorAll("[data-look]").forEach((el) => el.oninput = draw); draw();
+  $("saveLook").onclick = async () => { try { await api(`/api/looks/${who}`, read()); looks[who] = read(); toast("Saved."); } catch (e) { toast(e.message); } };
+}
+
+let simInfo = null;
+$("btnFeed").onclick = () => { $("feedWho").innerHTML = `<option value="">Everyone</option>` + state.agents.map((a) => `<option value="${esc(a.id)}">${esc(letterOf(a.id))} ${esc(a.name)}</option>`).join(""); openPanel("feedbox", showFeed); };
+$("feedTabs").addEventListener("click", (e) => { const t = e.target.dataset?.tab; if (t) { feedTab = t; showFeed().catch((x) => toast(x.message)); } });
+$("feedWho").onchange = () => showFeed();
+$("closeFeed").onclick = closePanels; $("closeMgr").onclick = closePanels; $("closeMarket").onclick = closePanels; $("closeLooks").onclick = closePanels;
+$("btnMgr").onclick = () => openPanel("mgrbox", showManager);
+$("btnMarket").onclick = () => openPanel("marketbox", showMarket);
+$("btnLooks").onclick = () => { $("lookWho").innerHTML = state.agents.map((a) => `<option value="${esc(a.id)}">${esc(letterOf(a.id))} ${esc(a.name)}</option>`).join("") + `<option value="manager">cfg (manager)</option>`; openPanel("lookbox", showLooks); };
+$("lookWho").onchange = () => showLooks();
+$("btnDetail").onclick = () => { const order = ["auto", "low", "high"]; detail.pick = order[(order.indexOf(detail.pick) + 1) % 3]; localStorage.setItem("ghq-detail", detail.pick); tuneDetail(); };
+async function pollSim() { try { simInfo = await api("/api/sim"); } catch (e) { } setTimeout(pollSim, 5000); }
+async function loadLooks() { try { looks = await api("/api/looks"); } catch (e) { } }
+loadLayout().then(async () => { placeManager(); await Promise.all([tuneDetail(), loadLooks(), loadArt()]); poll(); pollSim(); requestAnimationFrame(frame); });
+</script>
+</body>
+</html>
