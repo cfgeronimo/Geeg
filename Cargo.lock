@@ -1710,6 +1710,11 @@ dependencies = [
 [[package]]
 name = "geeg-eval-bridge"
 version = "0.1.0"
+dependencies = [
+ "geeg-secrets",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "geeg-harness"

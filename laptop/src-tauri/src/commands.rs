@@ -93,6 +93,8 @@ pub struct AppState {
     phones: Mutex<Phones>,
     /// The providers' keys, under DPAPI. `None` when the core could not start.
     keys: Option<geeg_secrets::ProviderKeys>,
+    /// The app's data folder. `None` when it could not be found.
+    data_dir: Option<std::path::PathBuf>,
 }
 
 const NOT_STARTED: &str = "The listener for phones has not been started.";
@@ -110,6 +112,7 @@ impl AppState {
                 problem: Some(NOT_STARTED.to_string()),
             }),
             keys: None,
+            data_dir: None,
         }
     }
 
@@ -117,6 +120,20 @@ impl AppState {
     pub fn with_keys(mut self, keys: geeg_secrets::ProviderKeys) -> AppState {
         self.keys = Some(keys);
         self
+    }
+
+    /// The same, with the app's data folder.
+    pub fn with_data_dir(mut self, dir: std::path::PathBuf) -> AppState {
+        self.data_dir = Some(dir);
+        self
+    }
+
+    /// The app's data folder.
+    pub fn data_dir(&self) -> Result<&Path, UiError> {
+        self.data_dir.as_deref().ok_or_else(|| UiError {
+            code: "not_ready".to_string(),
+            message: "The app's data folder is not known.".to_string(),
+        })
     }
 
     pub fn keys(&self) -> Result<&geeg_secrets::ProviderKeys, UiError> {
@@ -139,6 +156,7 @@ impl AppState {
                 problem: Some(message),
             }),
             keys: None,
+            data_dir: None,
         }
     }
 

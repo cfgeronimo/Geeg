@@ -6,6 +6,7 @@
 
 pub mod agent_commands;
 pub mod commands;
+pub mod tester_commands;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,6 +31,8 @@ use geeg_orchestrator::Decision;
 use geeg_protocol::messages::{ApprovalDecision, WireTier};
 use tauri::ipc::Channel;
 use tauri::{Manager, State};
+use tauri_plugin_dialog::DialogExt;
+use tester_commands::TesterView;
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -131,11 +134,13 @@ fn start_core(dir: &Path) -> AppState {
             }
             let runtime = Runtime::new(engine, now_ms);
             runtime.start_ticker(Duration::from_secs(1));
-            let state = AppState::started(runtime, fake_device).with_keys(keys);
+            let state = AppState::started(runtime, fake_device)
+                .with_keys(keys)
+                .with_data_dir(dir.to_path_buf());
             state.start_listener(dir, &geeg_secrets::Dpapi, listener_settings());
             state
         }
-        Err(error) => AppState::failed(error.to_string()),
+        Err(error) => AppState::failed(error.to_string()).with_data_dir(dir.to_path_buf()),
     }
 }
 
@@ -397,6 +402,43 @@ fn provider_key_remove(
     agent_commands::provider_key_remove(state.runtime()?, state.keys()?, &provider)
 }
 
+/// The tester's runs (ADR 0017). The app only reads them.
+fn tester_view(state: &AppState) -> TesterView {
+    let folder = match state.data_dir() {
+        Ok(dir) => tester_commands::tester_folder(dir),
+        Err(_) => None,
+    };
+    tester_commands::tester_runs(folder.as_deref())
+}
+
+#[tauri::command(async)]
+fn tester_runs(state: State<'_, AppState>) -> TesterView {
+    tester_view(&state)
+}
+
+/// Lets the owner pick the tester's folder with the system's own dialog. Nothing changes when
+/// the dialog is closed.
+#[tauri::command(async)]
+fn tester_choose_folder(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<TesterView, UiError> {
+    let picked = app
+        .dialog()
+        .file()
+        .blocking_pick_folder()
+        .and_then(|path| path.into_path().ok());
+    if let Some(folder) = picked {
+        tester_commands::choose_tester_folder(state.data_dir()?, &folder).map_err(|message| {
+            UiError {
+                code: "bad_request".to_string(),
+                message,
+            }
+        })?;
+    }
+    Ok(tester_view(&state))
+}
+
 /// Builds the application and runs it until its last window closes.
 pub fn run() {
     tauri::Builder::default()
@@ -454,7 +496,9 @@ pub fn run() {
             provider_keys,
             provider_key_from_clipboard,
             provider_key_from_env,
-            provider_key_remove
+            provider_key_remove,
+            tester_runs,
+            tester_choose_folder
         ])
         .run(tauri::generate_context!())
         .expect("Geeg Harness could not start");
