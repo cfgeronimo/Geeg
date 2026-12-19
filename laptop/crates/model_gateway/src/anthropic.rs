@@ -238,7 +238,8 @@ pub fn to_params(request: &ModelRequest) -> Result<MessageCreateParams, ModelErr
                 reason: format!("the schema of tool {} is not usable: {error}", tool.name),
             }
         })?;
-        params = params.add_tool(Tool::new(tool.name.clone(), schema).description(tool.description.clone()));
+        params = params
+            .add_tool(Tool::new(tool.name.clone(), schema).description(tool.description.clone()));
     }
     Ok(params)
 }
@@ -484,7 +485,10 @@ fn from_stream_error(error: &anthropic::error::StreamError, model: &str) -> Mode
                     retry_after_s: event.retry_after().map(|wait| wait.as_secs()),
                 },
                 _ if event.is_client_error() => ModelError::BadRequest { reason },
-                _ => ModelError::Server { status: 500, reason },
+                _ => ModelError::Server {
+                    status: 500,
+                    reason,
+                },
             }
         }
         StreamError::Timeout(_) => ModelError::Timeout,

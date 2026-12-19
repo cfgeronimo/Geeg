@@ -99,8 +99,8 @@ impl FakeModel {
         self
     }
 
-    /// Answers from a function when the queue is empty. It may say nothing, and then the call
-    /// fails as one with no answer scripted.
+    /// Answers from a function first: when it says nothing, the queue answers, and when that is
+    /// empty the call fails as one with no answer scripted.
     pub fn respond_with(
         &self,
         responder: impl Fn(&ModelRequest) -> Option<Scripted> + Send + 'static,
@@ -151,16 +151,17 @@ impl ModelGateway for FakeModel {
                     reason: "not_found_error: model not found".to_string(),
                 });
             }
-            match state.script.pop_front() {
+            let answered = state
+                .responder
+                .as_ref()
+                .and_then(|respond| respond(request));
+            match answered.or_else(|| state.script.pop_front()) {
                 Some(answer) => answer,
-                None => match state.responder.as_ref().and_then(|respond| respond(request)) {
-                    Some(answer) => answer,
-                    None => {
-                        return Err(ModelError::BadRequest {
-                            reason: "the fake model has no answer for this call".to_string(),
-                        });
-                    }
-                },
+                None => {
+                    return Err(ModelError::BadRequest {
+                        reason: "the fake model has no answer for this call".to_string(),
+                    });
+                }
             }
         };
         if cancelled() {

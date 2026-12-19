@@ -90,7 +90,9 @@ impl Effort {
     }
 
     pub fn parse(name: &str) -> Option<Effort> {
-        Effort::ALL.into_iter().find(|effort| effort.as_str() == name)
+        Effort::ALL
+            .into_iter()
+            .find(|effort| effort.as_str() == name)
     }
 }
 
@@ -357,23 +359,43 @@ pub enum Delta {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelError {
     /// The laptop has no client for this provider yet.
-    NoClient { provider: Provider },
+    NoClient {
+        provider: Provider,
+    },
     /// No key is stored for the provider.
-    NoKey { provider: Provider },
+    NoKey {
+        provider: Provider,
+    },
     /// The provider says the model does not exist or this key may not use it.
-    Unavailable { model: String, reason: String },
+    Unavailable {
+        model: String,
+        reason: String,
+    },
     /// The key was refused.
-    Auth { reason: String },
-    RateLimited { retry_after_s: Option<u64> },
+    Auth {
+        reason: String,
+    },
+    RateLimited {
+        retry_after_s: Option<u64>,
+    },
     Overloaded,
     /// The provider refused the request as it was written.
-    BadRequest { reason: String },
-    Server { status: u16, reason: String },
-    Network { reason: String },
+    BadRequest {
+        reason: String,
+    },
+    Server {
+        status: u16,
+        reason: String,
+    },
+    Network {
+        reason: String,
+    },
     Timeout,
     Cancelled,
     /// The reply could not be read.
-    Decode { reason: String },
+    Decode {
+        reason: String,
+    },
 }
 
 impl ModelError {
@@ -437,7 +459,9 @@ impl fmt::Display for ModelError {
             ModelError::Server { status, reason } => {
                 write!(f, "The provider failed with status {status}: {reason}")
             }
-            ModelError::Network { reason } => write!(f, "The provider could not be reached: {reason}"),
+            ModelError::Network { reason } => {
+                write!(f, "The provider could not be reached: {reason}")
+            }
             ModelError::Timeout => f.write_str("The provider did not answer in time."),
             ModelError::Cancelled => f.write_str("The call was canceled."),
             ModelError::Decode { reason } => write!(f, "The reply could not be read: {reason}"),
