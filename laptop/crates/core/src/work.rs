@@ -1,4 +1,4 @@
-﻿//! Work on phones (`docs/PROTOCOL.md`, sections 7, 8, 11 and 12): offers and cancels the laptop
+//! Work on phones (`docs/PROTOCOL.md`, sections 7, 8, 11 and 12): offers and cancels the laptop
 //! sends, the claims, declines, progress, results and ledger entries a worker sends back, and
 //! who may send or fetch which artifact.
 //!
@@ -298,7 +298,11 @@ impl Engine {
             let too_large: Vec<String> = report
                 .artifacts
                 .iter()
-                .filter(|artifact| policy.max_bytes.is_some_and(|max| artifact.size_bytes > max))
+                .filter(|artifact| {
+                    policy
+                        .max_bytes
+                        .is_some_and(|max| artifact.size_bytes > max)
+                })
                 .map(|artifact| artifact.name.clone())
                 .collect();
             if report.outcome == Outcome::Succeeded && !too_large.is_empty() {
@@ -514,7 +518,9 @@ impl Engine {
             return 0;
         };
         sent.retain(|(at, _)| now.saturating_sub(*at) < HOUR_MS);
-        sent.iter().map(|(_, bytes)| *bytes).fold(0, u64::saturating_add)
+        sent.iter()
+            .map(|(_, bytes)| *bytes)
+            .fold(0, u64::saturating_add)
     }
 
     /// A phone may send an artifact for the task it names while it holds that task's claimed
@@ -734,7 +740,10 @@ impl Engine {
         self.devices.set_group(device_id, group);
         // A phone that is connected is routed under its new group from now on. Telling routing
         // about it again forgets its readings, so they are told again too.
-        let online = self.orchestrator.device(device_id).filter(|device| device.online);
+        let online = self
+            .orchestrator
+            .device(device_id)
+            .filter(|device| device.online);
         let readings = online.and_then(|device| device.status.clone());
         if let Some(info) = self.devices.routing_of(device_id)
             && online.is_some()

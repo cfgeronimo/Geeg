@@ -1,4 +1,4 @@
-﻿//! Running one attempt of a task in its own folder (`docs/ARCHITECTURE.md`, section 13).
+//! Running one attempt of a task in its own folder (`docs/ARCHITECTURE.md`, section 13).
 //!
 //! - `shell`: `args.command`, run by `sh -c` in the task's folder.
 //! - `script`: `args.script` written to a file in the folder, run by `args.interpreter` (`sh`
@@ -343,7 +343,11 @@ async fn run(job: Job, stop: oneshot::Receiver<()>) -> Finished {
 /// Hashes the files the task names on a thread of its own: a large file must not hold up the
 /// worker's heartbeats and lease checks.
 async fn collect_off_thread(job: &Job) -> Vec<Made> {
-    let (folder, packet, max) = (job.folder.clone(), job.packet.clone(), job.max_artifact_bytes);
+    let (folder, packet, max) = (
+        job.folder.clone(),
+        job.packet.clone(),
+        job.max_artifact_bytes,
+    );
     tokio::task::spawn_blocking(move || collect(&folder, &packet, max))
         .await
         .unwrap_or_default()

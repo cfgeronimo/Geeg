@@ -1,4 +1,4 @@
-﻿//! The worker's parts on their own: its key, what it keeps on the disk, its ledger, and how it
+//! The worker's parts on their own: its key, what it keeps on the disk, its ledger, and how it
 //! runs a task in its folder.
 
 use std::path::PathBuf;
@@ -189,7 +189,12 @@ fn run_job(packet: Packet) -> runner::Finished {
 }
 
 /// Runs a job whose lease lasts `lease_ms` from now, in `folder`.
-fn run_job_with(packet: Packet, lease_ms: u64, max_bytes: u64, folder: PathBuf) -> runner::Finished {
+fn run_job_with(
+    packet: Packet,
+    lease_ms: u64,
+    max_bytes: u64,
+    folder: PathBuf,
+) -> runner::Finished {
     let platform = Fixed::desktop();
     let home = folder.parent().unwrap().to_path_buf();
     tokio::runtime::Builder::new_current_thread()
@@ -198,7 +203,8 @@ fn run_job_with(packet: Packet, lease_ms: u64, max_bytes: u64, folder: PathBuf) 
         .unwrap()
         .block_on(async move {
             let (done, mut finished) = mpsc::unbounded_channel();
-            let (_lease_tx, lease) = tokio::sync::watch::channel(geeg_worker::clock::boot_ms() + lease_ms);
+            let (_lease_tx, lease) =
+                tokio::sync::watch::channel(geeg_worker::clock::boot_ms() + lease_ms);
             let _handle = runner::start(
                 Job {
                     task_id: packet.task_id,
@@ -227,14 +233,22 @@ fn a_task_stops_when_its_lease_runs_out_even_if_nobody_tells_it() {
     );
     let started = std::time::Instant::now();
     let finished = run_job_with(slow, 1_000, 1 << 20, temp_dir().join("task"));
-    assert!(started.elapsed() < std::time::Duration::from_secs(15), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(15),
+        "{:?}",
+        started.elapsed()
+    );
     assert_eq!(finished.stopped, Some(runner::Stopped::Told));
 }
 
 #[test]
 fn a_file_larger_than_the_phone_sends_is_not_collected() {
     let finished = run_job_with(
-        packet(Action::Shell, json!({ "command": writes("big.txt", "far more than eight bytes") }), &["big.txt"]),
+        packet(
+            Action::Shell,
+            json!({ "command": writes("big.txt", "far more than eight bytes") }),
+            &["big.txt"],
+        ),
         3_600_000,
         8,
         temp_dir().join("task"),
@@ -259,7 +273,11 @@ fn a_link_named_as_a_result_is_not_collected() {
         return;
     }
     let finished = run_job_with(
-        packet(Action::Shell, json!({ "command": "exit 0" }), &["report.txt"]),
+        packet(
+            Action::Shell,
+            json!({ "command": "exit 0" }),
+            &["report.txt"],
+        ),
         3_600_000,
         1 << 20,
         folder,
@@ -392,7 +410,11 @@ fn a_ledger_line_a_power_cut_left_unfinished_breaks_nothing() {
     std::fs::write(&path, bytes).unwrap();
     ledger.append(&entry(3)).unwrap();
     let read: Vec<u64> = ledger.after(0, 10).unwrap().iter().map(|e| e.seq).collect();
-    assert_eq!(read, vec![1, 3], "the torn line is skipped, the next entry is whole");
+    assert_eq!(
+        read,
+        vec![1, 3],
+        "the torn line is skipped, the next entry is whole"
+    );
     assert_eq!(ledger.highest_seq().unwrap(), 3);
 }
 
@@ -401,8 +423,15 @@ fn a_ledger_number_is_not_used_twice_after_a_crash() {
     let home = temp_dir();
     std::fs::create_dir_all(&home).unwrap();
     // The entry reached the ledger; the state that counts numbers did not.
-    Ledger::new(home.join("ledger.jsonl")).append(&entry(7)).unwrap();
-    State { next_ledger_seq: 3, ..State::default() }.save(&home.join("state.json")).unwrap();
+    Ledger::new(home.join("ledger.jsonl"))
+        .append(&entry(7))
+        .unwrap();
+    State {
+        next_ledger_seq: 3,
+        ..State::default()
+    }
+    .save(&home.join("state.json"))
+    .unwrap();
     let worker = geeg_worker::session::Worker::open(
         &home,
         std::sync::Arc::new(Fixed::desktop()),

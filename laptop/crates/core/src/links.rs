@@ -1,4 +1,4 @@
-﻿//! Phones, as the core sees them: pairing, signing in, and every message a phone may send
+//! Phones, as the core sees them: pairing, signing in, and every message a phone may send
 //! (`docs/PROTOCOL.md`, sections 3, 4, 6, 7, 9 and 14).
 //!
 //! A *link* is one connection of a phone. The transport opens a link, hands the core each frame
@@ -270,10 +270,9 @@ impl Devices {
             .filter_map(|device| {
                 let tier = device.tier?;
                 Some(
-                    device
-                        .routed
-                        .clone()
-                        .unwrap_or_else(|| routing_info(&device.manifest, tier, device.group.clone())),
+                    device.routed.clone().unwrap_or_else(|| {
+                        routing_info(&device.manifest, tier, device.group.clone())
+                    }),
                 )
             })
             .collect()

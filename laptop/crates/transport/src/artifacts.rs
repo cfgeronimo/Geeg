@@ -1,4 +1,4 @@
-﻿//! Artifacts over HTTPS on the listener's port (`docs/PROTOCOL.md`, section 11):
+//! Artifacts over HTTPS on the listener's port (`docs/PROTOCOL.md`, section 11):
 //!
 //! - `HEAD /v1/artifacts/{sha256}`: how many bytes the laptop holds, in the headers
 //!   `x-geeg-received-bytes` and `x-geeg-complete`.
@@ -235,7 +235,13 @@ pub(crate) async fn put(
     // Its record is made if an earlier upload stored the file and could not record it.
     match tokio::task::block_in_place(|| store.status(&sha256)) {
         Ok(held) if held.complete => {
-            return record(&shared, &granted.device_id, &sha256, media_type.as_deref(), &held);
+            return record(
+                &shared,
+                &granted.device_id,
+                &sha256,
+                media_type.as_deref(),
+                &held,
+            );
         }
         Ok(_) => {}
         Err(error) => return store_failed(&error),
@@ -281,7 +287,13 @@ pub(crate) async fn put(
     }
     match tokio::task::block_in_place(|| store.status(&sha256)) {
         Ok(held) if held.complete => {
-            return record(&shared, &granted.device_id, &sha256, media_type.as_deref(), &held);
+            return record(
+                &shared,
+                &granted.device_id,
+                &sha256,
+                media_type.as_deref(),
+                &held,
+            );
         }
         Ok(held) if held.received_bytes != start => {
             return status_response(StatusCode::RANGE_NOT_SATISFIABLE, &held);
@@ -348,7 +360,13 @@ pub(crate) async fn put(
         },
     };
     if held.complete {
-        return record(&shared, &granted.device_id, &sha256, media_type.as_deref(), &held);
+        return record(
+            &shared,
+            &granted.device_id,
+            &sha256,
+            media_type.as_deref(),
+            &held,
+        );
     }
     status_response(StatusCode::OK, &held)
 }

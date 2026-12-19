@@ -1,4 +1,4 @@
-﻿//! The worker's life with the laptop: pairing once, then sessions, one after another, for as
+//! The worker's life with the laptop: pairing once, then sessions, one after another, for as
 //! long as it runs (`docs/PROTOCOL.md`, sections 3 to 9, 11 and 12).
 //!
 //! In a session the worker sends a heartbeat on the laptop's interval with its readings and
@@ -921,7 +921,14 @@ impl Worker {
                 made: Vec::new(),
                 what: what.clone(),
             });
-            self.log(offer.task_id, offer.attempt, "task.refuse", "input files", 0, false);
+            self.log(
+                offer.task_id,
+                offer.attempt,
+                "task.refuse",
+                "input files",
+                0,
+                false,
+            );
             return;
         }
         let handle = runner::start(

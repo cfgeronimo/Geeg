@@ -1,4 +1,4 @@
-﻿//! `geeg-worker`: the worker for swarm phones, run inside Termux.
+//! `geeg-worker`: the worker for swarm phones, run inside Termux.
 //!
 //! ```text
 //! geeg-worker pair <host:port> <code> [--name NAME] [--expect DIGITS]
@@ -235,7 +235,10 @@ async fn stop_signal() {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{SignalKind, signal};
-        match (signal(SignalKind::terminate()), signal(SignalKind::hangup())) {
+        match (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::hangup()),
+        ) {
             (Ok(mut terminate), Ok(mut hangup)) => {
                 tokio::select! {
                     _ = tokio::signal::ctrl_c() => {}

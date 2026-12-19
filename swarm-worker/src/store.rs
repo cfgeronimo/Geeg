@@ -1,4 +1,4 @@
-﻿//! What the worker keeps on the phone, all in its own folder:
+//! What the worker keeps on the phone, all in its own folder:
 //!
 //! - `state.json`: the laptop it is paired with, the results the laptop has not acknowledged,
 //!   the results it recorded for each task and attempt, and how far its ledger was acknowledged.
@@ -226,7 +226,12 @@ impl Ledger {
 
     /// The highest number in the file, or 0.
     pub fn highest_seq(&self) -> io::Result<u64> {
-        Ok(self.entries()?.iter().map(|entry| entry.seq).max().unwrap_or(0))
+        Ok(self
+            .entries()?
+            .iter()
+            .map(|entry| entry.seq)
+            .max()
+            .unwrap_or(0))
     }
 
     /// The entries with a number above `after`, oldest first, at most `limit`. A line that

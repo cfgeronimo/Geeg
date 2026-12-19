@@ -1,4 +1,4 @@
-﻿//! Artifacts over HTTPS on the listener's port, with a worker phone that holds a lease
+//! Artifacts over HTTPS on the listener's port, with a worker phone that holds a lease
 //! (`docs/TEST_PLAN.md`, section 5, Gate 4: "Artifact integrity"): sending in parts, going on
 //! after a break, a wrong hash refused and audited, a size limit, a fetch checked.
 
@@ -322,7 +322,16 @@ fn a_request_without_the_session_token_or_with_another_is_refused() {
         worker.pair(&laptop).await;
         let (_wire, welcome) = worker.sign_in(&laptop).await;
         let token = geeg_protocol::messages::decode_base64(&welcome.session_token).unwrap();
-        let idle = put(&laptop, Some(&token), &sha, Some(TaskId(Uuid::new_v4())), b"x", 0, 1).await;
+        let idle = put(
+            &laptop,
+            Some(&token),
+            &sha,
+            Some(TaskId(Uuid::new_v4())),
+            b"x",
+            0,
+            1,
+        )
+        .await;
         assert_eq!(idle.status, 403);
         assert_eq!(idle.json()["code"], "policy_blocked");
         // An upload names its task.
