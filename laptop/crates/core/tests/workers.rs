@@ -897,3 +897,32 @@ fn a_phone_that_sends_too_fast_is_told_to_slow_down() {
         kinds(&reply)
     );
 }
+
+#[test]
+fn whether_shizuku_runs_reaches_routing_and_the_log() {
+    // Found by the tester (s13): the heartbeat's reading was kept for the screen only.
+    let (mut bench, worker) = bench_with_worker();
+    bench.send(
+        &worker,
+        "heartbeat",
+        json!({ "free_slots": 1, "leases": [], "shizuku_running": false }),
+    );
+    let status = bench
+        .engine
+        .orchestrator()
+        .device(&worker.id)
+        .and_then(|device| device.status.clone())
+        .unwrap();
+    assert_eq!(status.shizuku_running, Some(false));
+    let stored: Vec<Event> = bench
+        .engine
+        .database()
+        .events_after(0, 10_000)
+        .unwrap()
+        .into_iter()
+        .filter(|row| row.kind == "in")
+        .map(|row| serde_json::from_str(&row.body).unwrap())
+        .filter(|event| matches!(event, Event::DeviceStatus { status, .. } if status.shizuku_running == Some(false)))
+        .collect();
+    assert_eq!(stored.len(), 1, "a replay sees it too");
+}
