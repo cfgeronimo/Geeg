@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use ghq::catalog;
 use ghq::model::*;
 use ghq::office::*;
-use ghq::sandbox::{self, Sandbox};
+use ghq::sandbox;
+#[cfg(unix)]
+use ghq::sandbox::Sandbox;
 use ghq::screen::{EventKind, Screen};
 use ghq::spec::*;
 use ghq::tools::{self, text_protocol};
