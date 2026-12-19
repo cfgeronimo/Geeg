@@ -498,6 +498,18 @@ and a virtual clock. It writes to its own database, never the app's. The budget 
 Gates 4 and 5 must emit the trace events the tester reads. They are the structured events
 described in section 16.
 
+As built at Gate 6 (ADR 0017):
+
+- `geeg-eval` starts `py -3.12 -E -s -m geeg_tester` from `tester/` with `GEEG_EVAL=1` and
+  `GEEG_EVAL_BRIDGE=1`, holds the ledger over the sidecar's standard streams, writes every ledger
+  event to the run's `budget.jsonl`, and ends a sidecar that runs past 30 minutes or is silent for
+  5. A run goes to `tester/runs/<kind>-<time>/`: `summary.json`, `report.md`, traces and
+  `tester.db`.
+- The sidecar is Python's standard library. It plays the phones, the network and the laptop's core
+  around the real orchestrator in `geeg-simhost`; only `model.py` may call a model, through
+  Anthropic's Python SDK, and only with a reservation.
+- The app's Tester page reads the runs; it starts none.
+
 ## 16. Telemetry and the audit log
 
 - Every component emits structured events. Names and fields follow OpenTelemetry's conventions

@@ -15,10 +15,11 @@
     fmt      cargo fmt --check
     clippy   cargo clippy, warnings as errors
     rust     cargo test for the whole workspace
+    tester   the tester's own tests (Python, standard library), against geeg-simhost
     bridge   the device bridge's own tests (Kotlin, on the JVM), and the bridge against the
              laptop's real listener on the loopback address
-    e2e      the built app, driven by keyboard: the five steps of the first slice, and then
-             a stand-in phone that pairs, sends tasks and is unpaired.
+    e2e      the built app, driven by keyboard: the five steps of the first slice, then a
+             stand-in phone that pairs, sends tasks and is unpaired, then an agent task.
              It opens the app's window for about two minutes, so it runs only when asked
              for: -E2e, or -Only e2e
 
@@ -208,6 +209,24 @@ function Step-Bridge {
     return $null
 }
 
+# The tester's own tests (Gate 6): Python's standard library, against the simulation host that the
+# rust step built. A test that needs it and does not find it fails here instead of skipping.
+function Step-Tester {
+    $launcher = Get-Command py.exe -ErrorAction SilentlyContinue
+    if (-not $launcher) { return 'py.exe, the Python launcher, was not found' }
+    $simhost = Join-Path $RepoRoot 'target\debug\geeg-simhost.exe'
+    if (-not (Test-Path -LiteralPath $simhost)) { return 'geeg-simhost.exe is missing: the rust step builds it' }
+    $env:GEEG_TESTER_REQUIRE_SIMHOST = '1'
+    $r = Invoke-HeavyStep -What 'tester tests' -Command 'py -3.12 -E -s -m unittest discover -s tester/tests -t tester' -Minutes 10 -LogName 'tester'
+    Remove-Item Env:\GEEG_TESTER_REQUIRE_SIMHOST -ErrorAction SilentlyContinue
+    $ran = Get-Content -LiteralPath $r.Log | Where-Object { $_ -match '^Ran \d+ tests' } | Select-Object -Last 1
+    $verdict = Get-Content -LiteralPath $r.Log | Where-Object { $_ -match '^(OK|FAILED)' } | Select-Object -Last 1
+    Write-Host "  tester: $ran; $verdict"
+    if ($r.Code -ne 0) { Get-Tail $r.Log 60 | Write-Host; return "the tester's tests exited with $($r.Code)" }
+    if ($verdict -match 'skipped') { return 'a tester test was skipped' }
+    return $null
+}
+
 # The app itself, by keyboard. Each run uses a throwaway data folder and holds the listener for
 # phones on the loopback address.
 #   slice.mjs   the five steps of the first slice (Gate 2)
@@ -239,6 +258,7 @@ $steps = [ordered]@{
     fmt     = ${function:Step-Fmt}
     clippy  = ${function:Step-Clippy}
     rust    = ${function:Step-Rust}
+    tester  = ${function:Step-Tester}
     bridge  = ${function:Step-Bridge}
     e2e     = ${function:Step-E2e}
 }

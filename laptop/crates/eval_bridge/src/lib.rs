@@ -129,11 +129,19 @@ pub fn run(request: RunRequest) -> Result<Outcome, RunError> {
         .arg(&simhost)
         .current_dir(&tester)
         .env("GEEG_EVAL", "1")
+        // How the sidecar knows the bridge holds its ledger (a graded or optimize run needs it).
+        .env("GEEG_EVAL_BRIDGE", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::from(File::create(out.join("sidecar.log"))?));
     if let Some(seeds) = request.seeds {
         command.arg("--seeds").arg(seeds.to_string());
+    }
+    // A deterministic run reads no key. For the others, a key from the store wins over the
+    // environment: the sidecar reads the first line of its input only when the variable is unset.
+    let key = request.key.as_ref().filter(|_| request.kind != "deterministic");
+    if key.is_some() {
+        command.env_remove("ANTHROPIC_API_KEY");
     }
     let mut child = command.spawn()?;
     let mut stdin = child
@@ -144,7 +152,7 @@ pub fn run(request: RunRequest) -> Result<Outcome, RunError> {
         .stdout
         .take()
         .ok_or_else(|| RunError::BadRequest("no stdout".to_string()))?;
-    if let Some(key) = &request.key {
+    if let Some(key) = key {
         let text = std::str::from_utf8(key.expose())
             .map_err(|_| RunError::BadRequest("the stored key is not text".to_string()))?;
         let line = serde_json::json!({ "op": "key", "value": text }).to_string();

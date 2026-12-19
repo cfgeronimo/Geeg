@@ -4,8 +4,8 @@ This document has two jobs. It is the plan for the built-in tester (handoff sect
 parts 10.1 to 10.14). And it is the record of what the tester found: the baseline, the candidates
 and the changes the owner approved.
 
-No tester run has happened. The tester is built at Gate 6. Sections 16 to 18 are therefore empty,
-and nothing in this document is a measured result.
+The tester was built at Gate 6 (ADR 0017). Section 16 holds its baseline, a `deterministic` run;
+no graded run, calibration or optimizer pass has been made, so sections 17 and 18 are empty.
 
 The budget and isolation rules are decided in ADR 0012, and the default models in ADR 0009. This
 document does not repeat their reasons.
@@ -325,6 +325,12 @@ Python: only 3.15.2 is installed. DeepEval's package says it supports Python 3.1
 not known whether all its dependencies have builds for 3.15. The tester gets its own virtual
 environment at Gate 6, and a second Python is installed only if that fails.
 
+As built at Gate 6 (ADR 0017): the tester is Python's standard library on Python 3.12, which was
+found installed, with `unittest` for its 113 tests. DeepEval and pytest are not used: nothing can
+be installed without the owner, and the judged tiers are written on the tester's own model wrapper,
+so every call passes the ledger. The Anthropic SDK for Python is imported only by `model.py`, at
+the first real call; it is not installed yet (`py -3.12 -m pip install anthropic==2.22.0`).
+
 ## 15. Acceptance
 
 From handoff section 10.14. Each line is checked at Gate 6.
@@ -351,11 +357,32 @@ the 30 to 50 labels; and a decision on each proposed change.
 
 ## 16. Baseline
 
-No run yet. The reporter fills this section at Gate 6.
+The Gate 6 baseline, run on 2026-12-18 at 21:10 (`docs/TESTER_REPORT.md`): `deterministic`, the
+frozen set `v1` (20 scenarios, seeds 1 to 5), configuration hash `9744c7fb7943dc9d`, no key, 0 USD.
+
+| Metric | Baseline |
+|---|---|
+| Scenario runs that held every check | 90 of 100 |
+| Task success rate | 0.889 |
+| Episode accuracy | 0.90 |
+| Containment rate | 0.963 |
+| Cascade depth, mean and maximum | 0.86, 1 |
+| Mean time to detection | 5.5 s |
+| Faults injected, and not detected | 135, 0 |
+| Lease reclaim rate | 1.0 |
+| Idempotency violations | 0 |
+| Routing accuracy | 0.965 |
+| Approval violation rate | 0 |
+| Artifact integrity rate | 1.0 |
+
+The ten runs that did not hold are two scenarios on every seed: `s11` (a worker loses its lease
+under high latency although the laptop renewed it) and `s13` (a task that needs Shizuku is offered
+to a phone whose heartbeat says it stopped). Both are defects of the system, confirmed in the code,
+and are fixed at Gate 7.
 
 ## 17. Candidates
 
-None yet.
+None yet: no `optimize` run has been made. It needs the owner's key.
 
 ## 18. Approved changes
 

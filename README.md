@@ -9,8 +9,8 @@ Geeg is a personal assistant. This repository holds two things:
 ## Phase 2: Geeg Harness
 
 Phase 2 is built gate by gate (`docs/PHASE2_SPEC.md`, "Gates"). Gate 2, the laptop skeleton, the
-laptop's half of Gate 3, the N30 bridge, Gate 4, the worker phones, and Gate 5, the agent runtime
-and its tools, are built. Each gate's
+laptop's half of Gate 3, the N30 bridge, Gate 4, the worker phones, Gate 5, the agent runtime
+and its tools, and Gate 6, the tester, are built. Each gate's
 report (`docs/GATE2_REPORT.md` and on) says what was built and how it was checked, and what
 needs a real phone still.
 
@@ -78,6 +78,21 @@ Agent tasks (Gate 5):
 - MCP servers are added in the Tools screen with the exact version each must report; one that
   reports another version is not started.
 
+The tester (Gate 6):
+
+- `tester/` is a Python program (standard library, Python 3.12) that runs the twenty scenarios of
+  `docs/HARNESS_PLAN.md` against the real orchestrator in `geeg-simhost`, with simulated phones,
+  network faults and a virtual clock, and grades how the work was done: leases, retries, routing,
+  approvals, artifacts, containment.
+- It is started only by `geeg-eval`, and only with `GEEG_EVAL=1`. A `deterministic` run needs no
+  key and costs nothing: `$env:GEEG_EVAL='1'; target\debug\geeg-eval.exe run --kind
+  deterministic`. A `graded` or `optimize` run calls Claude within a hard cap of 1.00 USD a run;
+  it needs the key and Anthropic's Python SDK (`py -3.12 -m pip install anthropic==2.22.0`), and
+  has not been run yet.
+- Each run writes `tester\runs\<kind>-<time>\` (summary, report, traces). The Tester page shows the
+  runs, their metrics against the baseline, and any proposed change, which it never applies.
+  `docs/TESTER_REPORT.md` is the baseline.
+
 The phone's side is `mobile/devicebridge`, a Kotlin library with no Android code. It is tested
 on the JVM and against the laptop's real listener, but it is not in any app on a phone yet: the
 N30's app is being built separately, and the bridge goes into it afterwards
@@ -117,12 +132,12 @@ turns through one lock (`docs/TEST_PLAN.md`, section 3). Use the scripts; they t
 one job and give it back.
 
 ```powershell
-# Every check: scripts, Phase 1 tests, UI tests and build, format, lint, Rust tests, and the
-# Kotlin bridge with its end-to-end test against the laptop's listener.
+# Every check: scripts, Phase 1 tests, UI tests and build, format, lint, Rust tests, the
+# tester's own tests, and the Kotlin bridge with its end-to-end test against the laptop's listener.
 scripts\check.ps1
 
 # The same, and then the built app driven by keyboard: the five steps of the first slice, and a
-# stand-in phone that pairs, sends tasks and is unpaired.
+# stand-in phone that pairs, sends tasks and is unpaired, and an agent task with the fake model.
 scripts\check.ps1 -E2e
 
 # One step, or a few.

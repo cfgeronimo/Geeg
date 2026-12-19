@@ -56,3 +56,6 @@ __pycache__/
 *.db-shm
 *.sqlite
 tester/traces/
+# The tester's run folders and Python's caches
+tester/out/
+tester/runs/
