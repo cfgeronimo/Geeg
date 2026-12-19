@@ -22,7 +22,7 @@ pub use approvals::{ApprovalAsk, ApprovalState, ApprovalView};
 pub use engine::{Created, Engine, Options, Paths};
 pub use links::{LinkId, Opened, Outgoing, Push, Reply};
 pub use runs::{
-    AgentSettings, GrantView, McpServerView, MemoryView, RunView, SpendView, StepView,
+    AgentSettings, AuditView, GrantView, McpServerView, MemoryView, RunView, SpendView, StepView,
     ToolCallView, ToolView,
 };
 pub use runtime::{CoreHandle, LinkSink, Runtime, Sink};

@@ -91,6 +91,8 @@ pub struct AppState {
     core: Result<Arc<Runtime>, String>,
     fake_device: bool,
     phones: Mutex<Phones>,
+    /// The providers' keys, under DPAPI. `None` when the core could not start.
+    keys: Option<geeg_secrets::ProviderKeys>,
 }
 
 const NOT_STARTED: &str = "The listener for phones has not been started.";
@@ -107,7 +109,21 @@ impl AppState {
                 bound: None,
                 problem: Some(NOT_STARTED.to_string()),
             }),
+            keys: None,
         }
+    }
+
+    /// The same, with the store of the providers' keys.
+    pub fn with_keys(mut self, keys: geeg_secrets::ProviderKeys) -> AppState {
+        self.keys = Some(keys);
+        self
+    }
+
+    pub fn keys(&self) -> Result<&geeg_secrets::ProviderKeys, UiError> {
+        self.keys.as_ref().ok_or_else(|| UiError {
+            code: "not_ready".to_string(),
+            message: "The store of keys is not open.".to_string(),
+        })
     }
 
     /// The core could not start. The app still opens, and shows the message.
@@ -122,6 +138,7 @@ impl AppState {
                 bound: None,
                 problem: Some(message),
             }),
+            keys: None,
         }
     }
 
@@ -480,17 +497,18 @@ pub fn approval_list(runtime: &Runtime) -> Vec<ApprovalView> {
     runtime.call(|engine, _| engine.approvals_pending())
 }
 
-/// The owner's answer on the laptop, for this one request. Answers that reach further take
-/// effect with the tool registry, so the screen does not offer them yet.
+/// The owner's answer on the laptop. An approval for the session or a task class is also a
+/// grant for later calls of the same tool (ADR 0010, point 9). Once, when left out.
 pub fn approval_answer(
     runtime: &Runtime,
     id: &str,
     decision: ApprovalDecision,
+    scope: Option<ApprovalScope>,
 ) -> Result<ApprovalView, UiError> {
     let id = Uuid::parse_str(id).map_err(|_| UiError {
         code: "bad_request".to_string(),
         message: "That is not an approval id.".to_string(),
     })?;
-    Ok(runtime
-        .call(|engine, now| engine.answer_approval(now, id, decision, ApprovalScope::Once))?)
+    let scope = scope.unwrap_or(ApprovalScope::Once);
+    Ok(runtime.call(|engine, now| engine.answer_approval(now, id, decision, scope))?)
 }

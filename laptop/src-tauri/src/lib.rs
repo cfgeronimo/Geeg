@@ -4,10 +4,22 @@
 //! notification and global shortcut (`capabilities/main.json`, ADR 0003). Everything else it
 //! can do is one of the typed commands in [`commands`].
 
+pub mod agent_commands;
 pub mod commands;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use agent_commands::{MemoryInput, ProviderKeyView};
+use geeg_core::{
+    AgentSettings, AgentSetup, AuditView, GrantView, McpServerView, MemoryView, RunView, SpendView,
+    ToolView,
+};
+use geeg_model_gateway::{AnthropicGateway, FakeModel, ModelGateway, Scripted};
+use geeg_protocol::messages::{ApprovalScope, ToolClass};
+use geeg_secrets::ProviderKeys;
+use geeg_tool_registry::McpServerConfig;
 
 use commands::{AppState, AppStatus, ListenerSettings, ListenerStatus, UiError};
 use geeg_core::{
@@ -59,19 +71,67 @@ fn listener_settings() -> ListenerSettings {
     settings
 }
 
+/// A model for the debug build's keyboard runs, when `GEEG_HARNESS_FAKE_MODEL` is set: it plans,
+/// lists the workspace (or writes a note when the goal says `fake:write`, which waits for the
+/// owner), and answers. Nothing calls it unless the variable asks for it.
+fn demo_model() -> FakeModel {
+    let model = FakeModel::new();
+    model.respond_with(|request| {
+        let goal = request.messages.first().map(geeg_model_gateway::Message::text).unwrap_or_default();
+        Some(if request.system == geeg_agent_runtime::prompts::PLANNER_SYSTEM {
+            Scripted::text("1. Look at the workspace\n2. Answer the owner")
+        } else if request.system == geeg_agent_runtime::prompts::COMPACTOR_SYSTEM {
+            Scripted::text("The workspace was looked at.")
+        } else if request.messages.len() == 1 && goal.contains("fake:write") {
+            Scripted::tools(&[("demo-1", "fs_write", serde_json::json!({ "path": "note.txt", "content": "written by the fake model" }))])
+        } else if request.messages.len() == 1 {
+            Scripted::tools(&[("demo-1", "fs_list", serde_json::json!({ "path": "." }))])
+        } else {
+            Scripted::text("The fake model is done: it looked, and answered.")
+        })
+    });
+    model
+}
+
+/// The model interface for agent runs: Anthropic's, with the key from the store; or, in a debug
+/// build that asks for it, the fake one.
+fn gateway(keys: &ProviderKeys) -> Result<Arc<dyn ModelGateway>, String> {
+    if cfg!(debug_assertions)
+        && std::env::var_os("GEEG_HARNESS_FAKE_MODEL").is_some_and(|value| !value.is_empty())
+    {
+        return Ok(Arc::new(demo_model()));
+    }
+    let source = keys.clone();
+    AnthropicGateway::new(Arc::new(move || source.load("anthropic").ok().flatten()))
+        .map(|gateway| Arc::new(gateway) as Arc<dyn ModelGateway>)
+        .map_err(|error| error.to_string())
+}
+
 /// Opens the core, starts its one-second tick, and starts the listener for phones. If the core
 /// cannot start, the app still opens and says why.
 fn start_core(dir: &Path) -> AppState {
     let fake_device = cfg!(debug_assertions);
+    let keys = ProviderKeys::new(&dir.join("providers"), Arc::new(geeg_secrets::Dpapi));
+    // Without a model interface the app still runs; agent tasks then find no device.
+    let agents = gateway(&keys)
+        .ok()
+        .map(|gateway| AgentSetup { gateway, slots: 6 });
     let options = Options {
         fake_device,
+        agents,
         ..Options::default()
     };
     match Engine::open(&Paths::in_dir(dir), &geeg_secrets::Dpapi, options, now_ms()) {
-        Ok(engine) => {
+        Ok(mut engine) => {
+            // The stored key is a secret the engine must never write, whatever its shape.
+            if let Ok(Some(key)) = keys.load("anthropic")
+                && let Ok(text) = std::str::from_utf8(key.expose())
+            {
+                engine.add_secret(text);
+            }
             let runtime = Runtime::new(engine, now_ms);
             runtime.start_ticker(Duration::from_secs(1));
-            let state = AppState::started(runtime, fake_device);
+            let state = AppState::started(runtime, fake_device).with_keys(keys);
             state.start_listener(dir, &geeg_secrets::Dpapi, listener_settings());
             state
         }
@@ -209,8 +269,132 @@ fn approval_answer(
     state: State<'_, AppState>,
     id: String,
     decision: ApprovalDecision,
+    scope: Option<ApprovalScope>,
 ) -> Result<ApprovalView, UiError> {
-    commands::approval_answer(state.runtime()?, &id, decision)
+    commands::approval_answer(state.runtime()?, &id, decision, scope)
+}
+
+#[tauri::command(async)]
+fn run_get(state: State<'_, AppState>, id: String) -> Result<Option<RunView>, UiError> {
+    agent_commands::run_get(state.runtime()?, &id)
+}
+
+#[tauri::command(async)]
+fn tools_list(state: State<'_, AppState>) -> Result<Vec<ToolView>, UiError> {
+    Ok(agent_commands::tools_list(state.runtime()?))
+}
+
+#[tauri::command(async)]
+fn tool_set_class(
+    state: State<'_, AppState>,
+    name: String,
+    class: ToolClass,
+) -> Result<Vec<ToolView>, UiError> {
+    agent_commands::tool_set_class(state.runtime()?, &name, class)
+}
+
+#[tauri::command(async)]
+fn tool_set_enabled(
+    state: State<'_, AppState>,
+    name: String,
+    enabled: bool,
+) -> Result<Vec<ToolView>, UiError> {
+    agent_commands::tool_set_enabled(state.runtime()?, &name, enabled)
+}
+
+#[tauri::command(async)]
+fn grants_list(state: State<'_, AppState>) -> Result<Vec<GrantView>, UiError> {
+    agent_commands::grants_list(state.runtime()?)
+}
+
+#[tauri::command(async)]
+fn grant_withdraw(state: State<'_, AppState>, id: String) -> Result<Vec<GrantView>, UiError> {
+    agent_commands::grant_withdraw(state.runtime()?, &id)
+}
+
+#[tauri::command(async)]
+fn memory_list(state: State<'_, AppState>) -> Result<Vec<MemoryView>, UiError> {
+    agent_commands::memory_list(state.runtime()?)
+}
+
+#[tauri::command(async)]
+fn memory_put(state: State<'_, AppState>, entry: MemoryInput) -> Result<MemoryView, UiError> {
+    agent_commands::memory_put(state.runtime()?, entry)
+}
+
+#[tauri::command(async)]
+fn memory_delete(state: State<'_, AppState>, id: String) -> Result<(), UiError> {
+    agent_commands::memory_delete(state.runtime()?, &id)
+}
+
+#[tauri::command(async)]
+fn agent_settings_get(state: State<'_, AppState>) -> Result<AgentSettings, UiError> {
+    Ok(agent_commands::agent_settings_get(state.runtime()?))
+}
+
+#[tauri::command(async)]
+fn agent_settings_set(
+    state: State<'_, AppState>,
+    settings: AgentSettings,
+) -> Result<AgentSettings, UiError> {
+    agent_commands::agent_settings_set(state.runtime()?, settings)
+}
+
+#[tauri::command(async)]
+fn spend_today(state: State<'_, AppState>) -> Result<SpendView, UiError> {
+    agent_commands::spend_today(state.runtime()?)
+}
+
+#[tauri::command(async)]
+fn mcp_list(state: State<'_, AppState>) -> Result<Vec<McpServerView>, UiError> {
+    agent_commands::mcp_list(state.runtime()?)
+}
+
+#[tauri::command(async)]
+fn mcp_add(
+    state: State<'_, AppState>,
+    config: McpServerConfig,
+) -> Result<Vec<McpServerView>, UiError> {
+    agent_commands::mcp_add(state.runtime()?, config)
+}
+
+#[tauri::command(async)]
+fn mcp_remove(state: State<'_, AppState>, name: String) -> Result<Vec<McpServerView>, UiError> {
+    agent_commands::mcp_remove(state.runtime()?, &name)
+}
+
+#[tauri::command(async)]
+fn audit_list(state: State<'_, AppState>, limit: Option<u32>) -> Result<Vec<AuditView>, UiError> {
+    agent_commands::audit_list(state.runtime()?, limit)
+}
+
+#[tauri::command(async)]
+fn provider_keys(state: State<'_, AppState>) -> Result<Vec<ProviderKeyView>, UiError> {
+    Ok(agent_commands::provider_keys(state.keys()?))
+}
+
+#[tauri::command(async)]
+fn provider_key_from_clipboard(
+    state: State<'_, AppState>,
+    provider: String,
+) -> Result<Vec<ProviderKeyView>, UiError> {
+    agent_commands::provider_key_from_clipboard(state.runtime()?, state.keys()?, &provider)
+}
+
+#[tauri::command(async)]
+fn provider_key_from_env(
+    state: State<'_, AppState>,
+    provider: String,
+) -> Result<Vec<ProviderKeyView>, UiError> {
+    agent_commands::provider_key_from_env(state.runtime()?, state.keys()?, &provider)
+}
+
+#[tauri::command(async)]
+fn provider_key_remove(
+    state: State<'_, AppState>,
+    provider: String,
+) -> Result<Vec<ProviderKeyView>, UiError> {
+    agent_commands::provider_key_remove(state.runtime()?, state.keys()?, &provider)
 }
 
 /// Builds the application and runs it until its last window closes.
@@ -250,7 +434,27 @@ pub fn run() {
             pairing_confirm,
             pairing_cancel,
             approval_list,
-            approval_answer
+            approval_answer,
+            run_get,
+            tools_list,
+            tool_set_class,
+            tool_set_enabled,
+            grants_list,
+            grant_withdraw,
+            memory_list,
+            memory_put,
+            memory_delete,
+            agent_settings_get,
+            agent_settings_set,
+            spend_today,
+            mcp_list,
+            mcp_add,
+            mcp_remove,
+            audit_list,
+            provider_keys,
+            provider_key_from_clipboard,
+            provider_key_from_env,
+            provider_key_remove
         ])
         .run(tauri::generate_context!())
         .expect("Geeg Harness could not start");

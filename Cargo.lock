@@ -1715,10 +1715,13 @@ version = "0.1.0"
 name = "geeg-harness"
 version = "0.1.0"
 dependencies = [
+ "geeg-agent-runtime",
  "geeg-core",
+ "geeg-model-gateway",
  "geeg-orchestrator",
  "geeg-protocol",
  "geeg-secrets",
+ "geeg-tool-registry",
  "geeg-transport",
  "rusqlite",
  "serde",

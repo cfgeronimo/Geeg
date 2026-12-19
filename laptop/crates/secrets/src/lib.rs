@@ -14,10 +14,16 @@ use std::path::Path;
 use zeroize::Zeroize;
 
 #[cfg(windows)]
+mod clipboard;
+#[cfg(windows)]
 mod dpapi;
+mod providers;
 
 #[cfg(windows)]
+pub use clipboard::{empty as empty_clipboard, read_text as read_clipboard_text};
+#[cfg(windows)]
 pub use dpapi::Dpapi;
+pub use providers::{ProviderKeys, looks_like_key};
 
 /// A database key is 32 random bytes.
 pub const KEY_LENGTH: usize = 32;
@@ -90,6 +96,8 @@ pub enum SecretsError {
     },
     /// The operating system gave no random bytes.
     Random,
+    /// The clipboard could not be read. The code is Windows' own.
+    Clipboard { code: i32 },
 }
 
 impl fmt::Display for SecretsError {
@@ -109,6 +117,12 @@ impl fmt::Display for SecretsError {
             }
             SecretsError::Io { what, kind } => write!(f, "could not {what}: {kind}"),
             SecretsError::Random => f.write_str("the operating system gave no random bytes"),
+            SecretsError::Clipboard { code } => {
+                write!(
+                    f,
+                    "Windows would not let the clipboard be read (code {code:#x})"
+                )
+            }
         }
     }
 }

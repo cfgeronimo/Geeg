@@ -213,6 +213,17 @@ pub struct McpServerView {
     pub tools: Vec<String>,
 }
 
+/// One row of the audit log.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AuditView {
+    pub seq: i64,
+    pub at: Millis,
+    pub actor: String,
+    pub action: String,
+    pub subject: Option<String>,
+    pub detail: Value,
+}
+
 /// What the providers cost today, against their caps.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SpendView {
@@ -2211,6 +2222,39 @@ impl Engine {
         })?;
         self.agent_settings = settings;
         Ok(())
+    }
+
+    /// The newest rows of the audit log, newest first, for the audit screen.
+    pub fn audit_newest(&self, limit: u32) -> Result<Vec<AuditView>, CoreError> {
+        Ok(self
+            .db
+            .audit_newest(limit.min(5_000))?
+            .into_iter()
+            .map(|row| AuditView {
+                seq: row.seq,
+                at: row.at,
+                actor: row.actor,
+                action: row.action,
+                subject: row.subject,
+                detail: serde_json::from_str(&row.detail).unwrap_or(Value::Null),
+            })
+            .collect())
+    }
+
+    /// Records that a provider's key was set or forgotten. The key itself is never written.
+    pub fn note_provider_key(
+        &mut self,
+        now: Millis,
+        provider: &str,
+        action: &str,
+    ) -> Result<(), CoreError> {
+        self.record(
+            now,
+            "owner",
+            "provider.key",
+            Some(provider),
+            json!({ "action": action }),
+        )
     }
 
     /// A secret the engine must never write, such as a provider's key.

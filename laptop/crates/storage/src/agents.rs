@@ -500,6 +500,28 @@ impl Database {
         rows.collect::<Result<_, _>>().map_err(sqlite(what))
     }
 
+    /// The newest audit rows, newest first.
+    pub fn audit_newest(&self, limit: u32) -> Result<Vec<crate::AuditRow>, StorageError> {
+        let what = "read the newest audit rows";
+        let mut statement = self
+            .conn
+            .prepare("SELECT seq, at, actor, action, subject, detail FROM audit ORDER BY seq DESC LIMIT ?1")
+            .map_err(sqlite(what))?;
+        let rows = statement
+            .query_map(params![limit], |row| {
+                Ok(crate::AuditRow {
+                    seq: row.get(0)?,
+                    at: row.get(1)?,
+                    actor: row.get(2)?,
+                    action: row.get(3)?,
+                    subject: row.get(4)?,
+                    detail: row.get(5)?,
+                })
+            })
+            .map_err(sqlite(what))?;
+        rows.collect::<Result<_, _>>().map_err(sqlite(what))
+    }
+
     /// Every tool of the registry, as `(name, definition as JSON)`.
     pub fn tools(&self) -> Result<Vec<(String, String)>, StorageError> {
         let what = "read the tools";

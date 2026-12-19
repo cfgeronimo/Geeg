@@ -27,6 +27,9 @@ geeg-orchestrator = { path = "../crates/orchestrator" }
 geeg-protocol = { path = "../crates/protocol" }
 geeg-secrets = { path = "../crates/secrets" }
 geeg-transport = { path = "../crates/transport" }
+geeg-model-gateway = { path = "../crates/model_gateway" }
+geeg-tool-registry = { path = "../crates/tool_registry" }
+geeg-agent-runtime = { path = "../crates/agent_runtime" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }

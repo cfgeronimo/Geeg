@@ -326,7 +326,8 @@ fn the_owner_answers_an_approval_on_the_laptop_and_the_first_answer_stands() {
         code(commands::approval_answer(
             runtime,
             "nope",
-            ApprovalDecision::Approve
+            ApprovalDecision::Approve,
+            None
         )),
         "bad_request"
     );
@@ -334,19 +335,21 @@ fn the_owner_answers_an_approval_on_the_laptop_and_the_first_answer_stands() {
         code(commands::approval_answer(
             runtime,
             &uuid::Uuid::new_v4().to_string(),
-            ApprovalDecision::Approve
+            ApprovalDecision::Approve,
+            None
         )),
         "not_found"
     );
 
-    let answered = commands::approval_answer(runtime, &id, ApprovalDecision::Approve).unwrap();
+    let answered =
+        commands::approval_answer(runtime, &id, ApprovalDecision::Approve, None).unwrap();
     let answered = serde_json::to_value(&answered).unwrap();
     assert_eq!(answered["state"], "approved");
     assert_eq!(answered["scope"], "once");
     assert_eq!(answered["answered_by"], "laptop");
     assert!(commands::approval_list(runtime).is_empty());
 
-    let late = commands::approval_answer(runtime, &id, ApprovalDecision::Deny).unwrap();
+    let late = commands::approval_answer(runtime, &id, ApprovalDecision::Deny, None).unwrap();
     assert_eq!(serde_json::to_value(&late).unwrap()["state"], "approved");
     pass(runtime, &clock, 5);
     let task = commands::task_get(runtime, &created.task.id.to_string()).unwrap();
